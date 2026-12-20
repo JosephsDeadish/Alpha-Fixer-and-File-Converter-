@@ -552,6 +552,8 @@ class _FrameListWidget(QListWidget):
         self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.setIconSize(QSize(_THUMB_W, _THUMB_H))
         self.setSpacing(6)
+        self.setUniformItemSizes(True)
+        self._update_frame_grid_size()
         self.setViewMode(QListWidget.ViewMode.IconMode)
         self.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.setWrapping(True)
@@ -564,6 +566,19 @@ class _FrameListWidget(QListWidget):
             "will land. Use Move Earlier / Move Later for precise moves. "
             "Right-click a frame to export it or its source's retained frames as PNG."
         )
+
+    def _update_frame_grid_size(self) -> None:
+        # A fixed cell prevents long labels or changing font metrics from
+        # giving neighboring drag targets different geometry.
+        self.setGridSize(QSize(
+            _THUMB_W + 32,
+            _THUMB_H + self.fontMetrics().height() * 2 + 20,
+        ))
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._update_frame_grid_size()
 
     def set_entry(self, item: QListWidgetItem, entry: _FrameEntry) -> None:
         self._next_entry_token += 1

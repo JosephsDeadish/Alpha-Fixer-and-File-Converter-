@@ -2,8 +2,8 @@
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QPoint, QSize, Qt, QTimer
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import QModelIndex, QPoint, QSize, Qt, QTimer
+from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
@@ -61,6 +61,37 @@ def test_model_mime_data_serializes_single_and_multiple_frame_selections(
         and widget.entry_for_item(widget.item(row)) is entries[row]
         for row in selected_rows
     )
+
+
+def test_frame_grid_uses_uniform_cells_for_long_labels_and_font_changes(frame_list, app):
+    widget, entries = frame_list
+    widget.item(0).setText(
+        "a-very-long-frame-name-without-spaces-that-could-expand-grid-cells.png"
+    )
+    widget.item(0).setToolTip("/full/path/to/the/original/long-frame-name.png")
+    widget.resize(360, 420)
+    widget.show()
+    app.processEvents()
+
+    original_cell_size = widget.gridSize()
+    rects = [widget.visualItemRect(widget.item(row)) for row in range(widget.count())]
+    assert all(rect.size() == rects[0].size() for rect in rects)
+
+    font = QFont(widget.font())
+    font.setPointSize(font.pointSize() + 8)
+    widget.setFont(font)
+    app.processEvents()
+
+    updated_cell_size = widget.gridSize()
+    rects = [widget.visualItemRect(widget.item(row)) for row in range(widget.count())]
+    assert updated_cell_size.width() == original_cell_size.width()
+    assert updated_cell_size.height() > original_cell_size.height()
+    assert all(rect.size() == rects[0].size() for rect in rects)
+    assert widget.model().moveRows(QModelIndex(), 0, 1, QModelIndex(), widget.count())
+    assert [
+        widget.entry_for_item(widget.item(row))
+        for row in range(widget.count())
+    ] == [*entries[1:], entries[0]]
 
 
 @pytest.fixture
