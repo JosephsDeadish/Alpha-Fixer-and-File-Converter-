@@ -1626,12 +1626,16 @@ class ConverterTab(QWidget):
         src_meta: str,
         out_meta: str,
     ) -> None:
+        if sip.isdeleted(self):
+            return
         if request_id != self._preview_request_id or expected_path != self._current_preview_path:
             return
         self._preview_loader = None
         self._on_preview_ready(src_qi, out_qi, src_meta, out_meta)
 
     def _on_preview_failed_if_current(self, request_id: int, expected_path: str, err: str) -> None:
+        if sip.isdeleted(self):
+            return
         if request_id != self._preview_request_id or expected_path != self._current_preview_path:
             return
         self._preview_loader = None
@@ -2058,6 +2062,7 @@ class ConverterTab(QWidget):
             self._status_lbl.setText("Stopping…")
 
     def _stop_preview_loader(self) -> None:
+        self._preview_request_id += 1
         loader = self._preview_loader
         if loader is None:
             return

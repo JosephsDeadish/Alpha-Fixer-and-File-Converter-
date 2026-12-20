@@ -545,6 +545,32 @@ def test_real_inflight_loader_survives_selection_change_until_finished(alpha, tm
     assert alpha._before_stats_lbl.text() == ""
 
 
+def test_alpha_close_retires_running_preview_loader(alpha, tmp_path, app):
+    entered = threading.Event()
+    release = threading.Event()
+    alpha._preview_path = str(tmp_path / "blocked.png")
+
+    def delayed_load(_path):
+        entered.set()
+        assert release.wait(5)
+        return Image.new("RGBA", (8, 8), (30, 40, 50, 255))
+
+    with patch("src.core.alpha_processor.load_image", delayed_load), \
+            patch("src.ui.alpha_tool._AlphaPreviewLoader", _AlphaPreviewLoader):
+        alpha._update_compare()
+        loader = alpha._preview_loader
+        try:
+            assert entered.wait(5)
+            alpha.close()
+            assert alpha._preview_loader is None
+            assert loader in alpha._retired_preview_loaders
+        finally:
+            release.set()
+            assert loader.wait(5000)
+        app.processEvents()
+    assert loader not in alpha._retired_preview_loaders
+
+
 @pytest.fixture
 def queue(app):
     widget = DropFileList()

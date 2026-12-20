@@ -1,12 +1,14 @@
 from pathlib import Path
+import gc
 import threading
+import weakref
 from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtGui import QColor, QImage, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QLabel, QLineEdit
 
@@ -16,6 +18,7 @@ from src.core.worker import AlphaWorker, ConverterWorker
 from src.ui._ui_utils import batch_completion_summary, verified_originals
 from src.ui.alpha_tool import AlphaFixerTab, _FileCollectThread
 from src.ui.converter_tool import ConverterTab
+from src.ui.preview_pane import _ConverterPreviewLoader
 from src.ui.gif_builder import GifBuilderDialog
 from src.ui.video_tool import VideoToolDialog
 from src.ui.theme_engine import PRESET_THEMES, HIDDEN_THEMES, build_stylesheet
@@ -99,6 +102,77 @@ def test_completed_folder_scan_selects_discovered_file(tool, app, tmp_path):
     assert tool._file_list.count() == 1
     assert tool._file_list.currentItem().text() == str(source)
     assert tool._collect_thread is None
+
+
+@pytest.mark.parametrize("tool", ["converter"], indirect=True)
+@pytest.mark.parametrize("action", ["clear", "close"])
+def test_converter_retains_running_preview_until_thread_finishes(tool, app, tmp_path, action):
+    source = tmp_path / "preview.png"
+    with Image.new("RGBA", (8, 8), "red") as image:
+        image.save(source)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_open(path):
+        entered.set()
+        assert release.wait(5)
+        return Image.open(path)
+
+    with patch("src.core.file_converter._open_image", blocked_open):
+        tool._file_list.addItem(str(source))
+        tool._file_list.setCurrentRow(0)
+        loader = tool._preview_loader
+        reference = weakref.ref(loader)
+        try:
+            assert entered.wait(5)
+            if action == "clear":
+                tool._btn_clear.click()
+            else:
+                tool.close()
+            assert tool._preview_loader is None
+            assert loader in _ConverterPreviewLoader._live_threads
+            del loader
+            gc.collect()
+            assert reference() is not None
+        finally:
+            release.set()
+            running = reference()
+            if running is not None:
+                assert running.wait(5000)
+        app.processEvents()
+    assert running not in _ConverterPreviewLoader._live_threads
+
+
+@pytest.mark.parametrize("tool", ["converter"], indirect=True)
+def test_converter_retains_preview_after_result_before_thread_finishes(tool, app, tmp_path):
+    source = tmp_path / "preview.png"
+    with Image.new("RGBA", (8, 8), "red") as image:
+        image.save(source)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def emit_then_wait(loader):
+        image = QImage(8, 8, QImage.Format.Format_RGBA8888)
+        image.fill(QColor("red"))
+        loader.ready.emit(image, image, "source", "output")
+        entered.set()
+        assert release.wait(5)
+
+    with patch.object(_ConverterPreviewLoader, "run", emit_then_wait):
+        tool._file_list.addItem(str(source))
+        tool._file_list.setCurrentRow(0)
+        loader = tool._preview_loader
+        try:
+            assert entered.wait(5)
+            app.processEvents()
+            assert tool._preview_loader is None
+            assert loader.isRunning()
+            assert loader in _ConverterPreviewLoader._live_threads
+        finally:
+            release.set()
+            assert loader.wait(5000)
+        app.processEvents()
+    assert loader not in _ConverterPreviewLoader._live_threads
 
 
 @pytest.mark.parametrize("success,errors,total,stopped,pct,prefix,remaining", [

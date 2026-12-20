@@ -1431,6 +1431,8 @@ class AlphaFixerTab(QWidget):
         self._file_list._clear_all()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._preview_debounce.stop()
+        self._stop_preview_loader()
         self._stop_collect_thread()
         super().closeEvent(event)
 

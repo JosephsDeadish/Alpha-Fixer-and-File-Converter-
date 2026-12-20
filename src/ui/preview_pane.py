@@ -1216,6 +1216,7 @@ class _ConverterPreviewLoader(QThread):
     """
     ready = pyqtSignal(QImage, QImage, str, str)   # (src_qi, out_qi, src_meta, out_meta)
     failed = pyqtSignal(str)
+    _live_threads: set = set()
 
     def __init__(self, path: str, target_fmt: str, quality: int, max_size: int = 512,
                  *, resize: tuple[int, int] | None = None, keep_metadata: bool = False):
@@ -1227,6 +1228,19 @@ class _ConverterPreviewLoader(QThread):
         self._resize = resize
         self._keep_metadata = keep_metadata
         self._abort = False
+
+    def start(self, priority=QThread.Priority.InheritPriority) -> None:
+        self._live_threads.add(self)
+        self.finished.connect(self._release)
+        try:
+            super().start(priority)
+        except Exception:
+            self._live_threads.discard(self)
+            raise
+
+    def _release(self) -> None:
+        self._live_threads.discard(self)
+        self.deleteLater()
 
     def stop(self) -> None:
         """Request that the thread abandon work as soon as it can check."""
