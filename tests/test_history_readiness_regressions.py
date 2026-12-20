@@ -395,6 +395,32 @@ def test_corrupt_gif_uses_real_source_fallback(history, tmp_path):
     assert not history._gif_anim_delegate._tick_timer.isActive()
 
 
+def test_video_history_prefers_rendered_output_then_falls_back_to_source(history, tmp_path):
+    source = tmp_path / "source.png"
+    output = tmp_path / "rendered.gif"
+    with Image.new("RGB", (12, 8), "red") as image:
+        image.save(source)
+    with Image.new("RGB", (12, 8), "blue") as first, \
+            Image.new("RGB", (12, 8), "green") as second:
+        first.save(output, save_all=True, append_images=[second], duration=100)
+    record = entry(0, tmp_path)
+    record.update(output=str(output), first_file=str(source))
+    seed(history._settings, "video_builder", [record])
+    history.refresh()
+    item = history._vid_tree.topLevelItem(0)
+    icon = item.icon(0).pixmap(32, 32).toImage()
+    assert icon.pixelColor(16, 16).blue() > icon.pixelColor(16, 16).red()
+    assert "output thumbnail shown" in item.toolTip(0)
+
+    record["output"] = str(tmp_path / "missing-output.gif")
+    seed(history._settings, "video_builder", [record])
+    history.refresh()
+    item = history._vid_tree.topLevelItem(0)
+    icon = item.icon(0).pixmap(32, 32).toImage()
+    assert icon.pixelColor(16, 16).red() > icon.pixelColor(16, 16).blue()
+    assert "first clip thumbnail shown" in item.toolTip(0)
+
+
 def test_failed_pillow_thumbnail_conversion_closes_input(app, tmp_path):
     path = tmp_path / "source.tga"
     with Image.new("RGBA", (12, 8), "red") as image:

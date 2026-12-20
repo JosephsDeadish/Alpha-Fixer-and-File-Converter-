@@ -1625,7 +1625,7 @@ _NORMAL: dict[str, list[str]] = {
         "Shows remap range, threshold, invert, and binary-cut status at a glance.",
         "Updates instantly as you change any control — no guessing what will happen.",
         "Example: 'remap → [0–128]  ·  thresh=64' means remap to 0–128, threshold 64.",
-        "All alpha values in the image are remapped into the shown [Min–Max] range.",
+        "Eligible alpha values map into the shown [Min–Max] range. With a selective threshold, values at or above it are protected from the alpha fix.",
         "The label turns orange/yellow when non-default settings are active — a quick visual warning.",
         "Presets override this display with their own label when 'Use preset' is checked.",
         "This summary is the source of truth — what you see here is exactly what gets applied.",

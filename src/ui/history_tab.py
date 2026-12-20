@@ -1585,8 +1585,14 @@ class HistoryTab(QWidget):
                 errors=n_err,
                 fps=fps,
             )
-            thumb = _load_thumb(entry.get("first_file", ""))
-            preview_text = "Preview: first clip thumbnail shown." if not thumb.isNull() else "Preview: no thumbnail available."
+            thumb = _load_thumb(raw_output or "")
+            preview_text = "Preview: output thumbnail shown." if not thumb.isNull() else ""
+            if thumb.isNull():
+                thumb = _load_thumb(entry.get("first_file", ""))
+                preview_text = (
+                    "Preview: first clip thumbnail shown."
+                    if not thumb.isNull() else "Preview: no thumbnail available."
+                )
             if not thumb.isNull():
                 item.setIcon(0, thumb)
             note_text = f"\nNotes: {notes}" if notes else ""

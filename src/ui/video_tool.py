@@ -2423,7 +2423,7 @@ def _fit_frame_to_canvas(pil_img, canvas_size: tuple[int, int], fmt: str) -> "PI
             max(0, (canvas_size[0] - fitted.width) // 2),
             max(0, (canvas_size[1] - fitted.height) // 2),
         )
-        canvas.paste(fitted, offset, fitted)
+        canvas.alpha_composite(fitted, dest=offset)
         return canvas
     finally:
         if fitted is not rgba:

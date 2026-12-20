@@ -6027,6 +6027,20 @@ class TestVideoProbeFallbacks(unittest.TestCase):
         finally:
             src.close()
 
+    def test_letterboxing_does_not_apply_source_alpha_twice(self):
+        from src.ui.video_tool import _fit_frame_to_canvas
+
+        src = Image.new("RGBA", (2, 1), (255, 0, 0, 128))
+        try:
+            framed = _fit_frame_to_canvas(src, (4, 4), "gif")
+            try:
+                self.assertEqual(framed.getpixel((1, 1)), (255, 0, 0, 128))
+                self.assertEqual(framed.getpixel((0, 0)), (0, 0, 0, 0))
+            finally:
+                framed.close()
+        finally:
+            src.close()
+
     def test_clip_timing_supports_still_duration_and_speed_mapping(self):
         try:
             from src.ui import video_tool as vt

@@ -432,6 +432,11 @@ def test_zero_and_disabled_rgba_deltas_do_not_claim_processing_changes(app, alph
 def test_cycling_tooltip_modes_describe_normalized_binary_cut(app, alpha):
     from src.ui.tooltip_manager import _MODE_TIPS
 
+    finetune_tips = _MODE_TIPS["Normal"][0]["finetune_params_lbl"]
+    assert any("selective threshold" in tip.lower() and "protected" in tip.lower()
+               for tip in finetune_tips)
+    assert not any("all alpha values in the image are remapped" in tip.lower()
+                   for tip in finetune_tips)
     for mode, (tips, _fallback) in _MODE_TIPS.items():
         for text in tips["binary_cut_check"]:
             assert "ignores Min/Max" not in text, mode
