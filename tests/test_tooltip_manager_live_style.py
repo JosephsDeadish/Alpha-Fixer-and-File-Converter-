@@ -169,6 +169,19 @@ def test_reorder_tooltips_are_present_for_each_wording_mode(app, mode, key):
     assert ("earlier" if key.endswith("earlier") else "later") in variants[0].lower()
 
 
+@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+@pytest.mark.parametrize(
+    "key",
+    ["video_undo", "video_redo", "project_save", "project_open", "project_recover"],
+)
+def test_history_and_project_tooltips_are_present_for_each_wording_mode(app, mode, key):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    variants = _MODE_TIPS[mode][0][key]
+    assert variants
+    assert all(variant.strip() for variant in variants)
+
+
 @pytest.mark.parametrize(
     "key",
     ["gif_stream_selection", "video_stream_selection", "video_adjustment"],

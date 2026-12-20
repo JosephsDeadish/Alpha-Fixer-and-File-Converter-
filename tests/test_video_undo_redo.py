@@ -66,6 +66,8 @@ def test_reorder_buttons_register_distinct_mode_aware_tooltips(builder):
     manager.register.assert_has_calls([
         call(builder._btn_move_clip_up, "timeline_move_earlier"),
         call(builder._btn_move_clip_down, "timeline_move_later"),
+        call(builder._btn_undo, "video_undo"),
+        call(builder._btn_redo, "video_redo"),
         call(builder._stream_picker_combo, "video_stream_selection"),
         call(builder._audio_stream_picker_combo, "video_stream_selection"),
         call(builder._btn_apply_stream, "video_stream_selection"),
@@ -79,6 +81,8 @@ def test_reorder_buttons_register_distinct_mode_aware_tooltips(builder):
     ], any_order=True)
     assert builder._btn_move_clip_up.accessibleName()
     assert builder._btn_move_clip_down.accessibleName()
+    assert builder._btn_undo.accessibleDescription()
+    assert builder._btn_redo.accessibleDescription()
     assert builder._stream_picker_combo.accessibleDescription()
     assert builder._audio_stream_picker_combo.accessibleDescription()
     assert builder._btn_apply_stream.accessibleDescription()

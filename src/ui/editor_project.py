@@ -123,6 +123,16 @@ class EditorProjectController(QObject):
         )
         self.save_button.setToolTip("Alt+S: save editable project (not media export). Ctrl+S still exports media.")
         self.open_button.setToolTip("Alt+O: open an editable project, replacing this editor's current contents.")
+        self.save_button.setAccessibleDescription("Save the editable project, not the media export.")
+        self.open_button.setAccessibleDescription("Open an editable project, replacing the current builder contents.")
+        self.recover_button.setAccessibleDescription(
+            "Choose a retained autosave from a closed or crashed builder session; active sessions are excluded."
+        )
+        tooltip_manager = getattr(dialog, "_tooltip_mgr", None)
+        if tooltip_manager is not None:
+            tooltip_manager.register(self.save_button, "project_save")
+            tooltip_manager.register(self.open_button, "project_open")
+            tooltip_manager.register(self.recover_button, "project_recover")
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
         self.timer.timeout.connect(self.poll)

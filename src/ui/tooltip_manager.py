@@ -2639,6 +2639,26 @@ _NORMAL: dict[str, list[str]] = {
         "Move the selected frame or clip one position later in the timeline.",
         "Use this button for precise reordering without dragging.",
     ],
+    "video_undo": [
+        "Undo the latest Video Builder timeline or control edit.",
+        "Undo restores the previous clip order, timing, adjustments, or other edit.",
+    ],
+    "video_redo": [
+        "Redo the most recently undone Video Builder edit.",
+        "Redo reapplies the edit you just reversed, if no new edit replaced it.",
+    ],
+    "project_save": [
+        "Save this builder's editable project; this does not export media.",
+        "Project files preserve editable entries and controls for later work.",
+    ],
+    "project_open": [
+        "Open an editable project and replace this builder's current contents.",
+        "Unsaved edits are checked before the project is replaced.",
+    ],
+    "project_recover": [
+        "Choose a retained autosave from a closed or crashed builder session.",
+        "Active sessions are excluded; recovery copies remain until removed manually.",
+    ],
     "gif_media_add": [
         "Add image files or video files to the GIF Builder.",
         "Animated GIF sources contribute all frames; videos are decoded into GIF frames automatically.",
@@ -4783,6 +4803,26 @@ _DUMBED: dict[str, list[str]] = {
     "timeline_move_later": [
         "Move the selected frame or clip one place later. No dragging required.",
         "One click moves your selection towards the end of the timeline.",
+    ],
+    "video_undo": [
+        "Undo the last timeline or settings change. One step back.",
+        "Restore the previous clip order, timing, or adjustments.",
+    ],
+    "video_redo": [
+        "Redo the edit you just undid, if nothing new replaced it.",
+        "Put that last reversed change back.",
+    ],
+    "project_save": [
+        "Save your editable project, not the finished media file.",
+        "Keep the clips and settings so you can continue later.",
+    ],
+    "project_open": [
+        "Open a project. It replaces what's in this builder after checking unsaved edits.",
+        "Load an editable project here; unsaved work gets a warning first.",
+    ],
+    "project_recover": [
+        "Pick an autosave from a builder session that already closed or crashed.",
+        "Open a saved recovery copy; active sessions won't appear here.",
     ],
     "gif_media_add": [
         "Add images or videos to the GIF Builder. Yes, videos too now.",
@@ -7039,6 +7079,26 @@ _VULGAR: dict[str, list[str]] = {
         "Reorder precisely without dragging the frame or clip.",
         "Move the selected item later; the other items keep their order.",
         "The button is unavailable when the selection is already last.",
+    ],
+    "video_undo": [
+        "Undo the latest Video Builder edit. Yes, that one.",
+        "Put the previous clip order, timing, or adjustments back.",
+    ],
+    "video_redo": [
+        "Redo the edit you just undid, unless a newer edit cleared that redo.",
+        "Reapply the last reversed change.",
+    ],
+    "project_save": [
+        "Save the editable project—not the exported media. Different file, different job.",
+        "Keep the clips and settings for later. That's what project files are for.",
+    ],
+    "project_open": [
+        "Open an editable project and replace this builder's current contents.",
+        "Unsaved edits get checked before replacement. No surprise wipe.",
+    ],
+    "project_recover": [
+        "Choose a retained autosave from a closed or crashed builder session.",
+        "Active sessions are excluded; recovery copies stay until you remove them.",
     ],
     "gif_media_add": [
         "Add images or videos to the GIF Builder. Yes, videos too. Finally.",

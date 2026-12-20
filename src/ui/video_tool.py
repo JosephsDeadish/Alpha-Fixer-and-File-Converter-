@@ -4225,6 +4225,8 @@ class VideoToolDialog(QDialog):
         mgr.register(self._btn_add_img, "video_media_add")
         mgr.register(self._btn_remove, "video_timeline")
         mgr.register(self._btn_split, "video_timeline")
+        mgr.register(self._btn_undo, "video_undo")
+        mgr.register(self._btn_redo, "video_redo")
         mgr.register(self._insert_mode_combo, "video_timeline")
         mgr.register(self._clip_list, "video_timeline")
         mgr.register(self._btn_move_clip_up, "timeline_move_earlier")
@@ -4412,7 +4414,9 @@ class VideoToolDialog(QDialog):
         for button, stack, verb in ((self._btn_undo, self._undo_stack, "Undo"),
                                     (self._btn_redo, self._redo_stack, "Redo")):
             button.setEnabled(bool(stack) and not busy)
-            button.setToolTip(f"{verb}: {stack[-1].label}" if stack else f"Nothing to {verb.lower()}")
+            detail = f"{verb}: {stack[-1].label}" if stack else f"Nothing to {verb.lower()}"
+            button.setToolTip(detail)
+            button.setAccessibleDescription(detail)
         self._btn_clear.setEnabled(bool(self._clips) and not busy)
 
     def _undo(self) -> None:

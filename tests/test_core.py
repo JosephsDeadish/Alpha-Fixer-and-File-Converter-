@@ -9570,6 +9570,11 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
             "gif_export",
             "video_stream_selection",
             "video_adjustment",
+            "video_undo",
+            "video_redo",
+            "project_save",
+            "project_open",
+            "project_recover",
         ):
             self.assertEqual(src.count(f'"{key}"'), 3, f"{key} must appear in all 3 tooltip mode dicts")
 
