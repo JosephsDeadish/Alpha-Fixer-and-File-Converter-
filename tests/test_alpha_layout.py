@@ -84,7 +84,7 @@ def controls(widget):
         widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_remove,
         widget._btn_atlas_clear, widget._btn_atlas_rescan, widget._compare, widget._btn_run,
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
-        widget._quick_range_combo,
+        widget._alpha_profile_combo, widget._quick_range_combo,
         widget._invert_check, widget._advanced_toggle,
         widget._binary_cut_check, widget._threshold_spin,
         widget._red_spin, widget._green_spin, widget._blue_spin,

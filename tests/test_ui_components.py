@@ -9270,7 +9270,7 @@ class TestDialogAccessibility(unittest.TestCase):
         self.assertIn("history and unlock progress", settings._btn_import_theme.accessibleDescription().lower())
         self.assertIn("locked entries stay greyed out", settings._theme_preset_combo.toolTip().lower())
         self.assertIn("compare layouts", settings._theme_preset_combo.toolTip().lower())
-        self.assertIn("use the live preview below", settings._theme_preset_combo.toolTip().lower())
+        self.assertIn("use the live preview pane below", settings._theme_preset_combo.toolTip().lower())
         self.assertIn("first match", settings._theme_search.toolTip().lower())
         self.assertIn("particle style", settings._click_effects_theme_check.toolTip().lower())
         self.assertIn("manual particle style", settings._click_effects_theme_check.accessibleDescription().lower())

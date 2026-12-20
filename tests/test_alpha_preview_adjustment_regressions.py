@@ -1,12 +1,13 @@
+import time
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent
+from PyQt6.QtCore import QCoreApplication, QEvent, QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.core.alpha_processor import apply_alpha_preset, apply_manual_alpha
 from src.core.presets import AlphaPreset, PresetManager
@@ -229,9 +230,24 @@ def test_alpha_profile_selector_updates_controls_preview_and_batch(alpha, app, t
     wait_for_preview(widget, app, expected)
 
     widget._suffix_edit.setText("_fixed")
+
+    def keep_originals():
+        for dialog in QApplication.topLevelWidgets():
+            if isinstance(dialog, QMessageBox) and dialog.windowTitle() == "Delete Original Files?":
+                button = next(
+                    (candidate for candidate in dialog.buttons()
+                     if candidate.text() == "Keep Originals"),
+                    None,
+                )
+                if button:
+                    button.click()
+                    return
+        QTimer.singleShot(10, keep_originals)
+
+    QTimer.singleShot(0, keep_originals)
     widget._run()
-    deadline = __import__("time").monotonic() + 10
-    while widget._worker.isRunning() and __import__("time").monotonic() < deadline:
+    deadline = time.monotonic() + 10
+    while widget._worker.isRunning() and time.monotonic() < deadline:
         app.processEvents()
         QTest.qWait(10)
     app.processEvents()
