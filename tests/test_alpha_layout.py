@@ -339,12 +339,6 @@ def test_disclosure_preserves_active_settings_pixels_and_focus(app, alpha, size,
     assert "2 on" in alpha._advanced_toggle.text()
     assert alpha._compare.after_image() == image
     assert alpha._build_manual_params() == params
-
-
-def test_output_labels_are_buddies_for_editable_fields(alpha):
-    labels = {label.text(): label for label in alpha.findChildren(QLabel)}
-    assert labels["Output folder:"].buddy() is alpha._out_dir_edit
-    assert labels["Filename suffix:"].buddy() is alpha._suffix_edit
     assert alpha._preview_request_id == request
     assert alpha._after_stats_lbl.text() == stats
     assert not alpha._preview_debounce.isActive()
@@ -363,6 +357,12 @@ def test_output_labels_are_buddies_for_editable_fields(alpha):
     assert "selective threshold 128" in alpha._advanced_status.text()
     assert "Saved RGBA deltas (disabled): R +7, A -10" in alpha._advanced_status.text()
     assert alpha._threshold_spin.accessibleName() == "Selective threshold (0–255)"
+
+
+def test_output_labels_are_buddies_for_editable_fields(alpha):
+    labels = {label.text(): label for label in alpha.findChildren(QLabel)}
+    assert labels["Output folder:"].buddy() is alpha._out_dir_edit
+    assert labels["Filename suffix:"].buddy() is alpha._suffix_edit
 
 
 def test_basic_default_and_keyboard_skips_collapsed_controls(app, alpha):

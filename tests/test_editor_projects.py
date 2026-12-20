@@ -2,7 +2,7 @@
 import json
 import subprocess
 import time
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 from PIL import Image, TiffImagePlugin
@@ -71,6 +71,23 @@ def open_project(widget, path):
             patch("src.ui.editor_project.QMessageBox.question", return_value=QMessageBox.StandardButton.Discard):
         widget._project.open_button.click()
         wait(widget)
+
+
+@pytest.mark.parametrize("kind", ["gif", "video"])
+def test_project_actions_register_mode_aware_tooltips(dialogs, kind):
+    dialog_class = GifBuilderDialog if kind == "gif" else VideoToolDialog
+    manager = Mock()
+    with patch.object(dialog_class, "_resolve_tooltip_mgr", return_value=manager):
+        widget = dialogs(kind)
+    project = widget._project
+    manager.register.assert_has_calls([
+        call(project.save_button, "project_save"),
+        call(project.open_button, "project_open"),
+        call(project.recover_button, "project_recover"),
+    ], any_order=True)
+    assert project.save_button.accessibleDescription()
+    assert project.open_button.accessibleDescription()
+    assert project.recover_button.accessibleDescription()
 
 
 @pytest.mark.parametrize("kind", ["gif", "video"])
