@@ -219,6 +219,8 @@ class SelectiveAlphaCanvas(QWidget):
         self._poly_pts:       list[tuple[int, int]]     = []
         self._transform_start_mouse: Optional[tuple[float, float]] = None
         self._transform_orig_mask:   Optional[np.ndarray]          = None
+        self._transform_center: Optional[tuple[float, float]] = None
+        self._transform_modifiers = Qt.KeyboardModifier.NoModifier
 
         # ── zoom / pan ────────────────────────────────────────────────
         self._zoom:  float = 1.0
@@ -905,6 +907,11 @@ class SelectiveAlphaCanvas(QWidget):
             self._push_history()
             self._transform_start_mouse = (wx, wy)
             self._transform_orig_mask   = mask.copy()
+            self._transform_modifiers = mods
+            ys, xs = np.nonzero(mask)
+            self._transform_center = (
+                (float(xs.mean()), float(ys.mean())) if xs.size else None
+            )
             return
 
         # freehand / eraser / fill
@@ -983,8 +990,17 @@ class SelectiveAlphaCanvas(QWidget):
             dx = int((wx - self._transform_start_mouse[0]) / self._zoom)
             dy = int((wy - self._transform_start_mouse[1]) / self._zoom)
             if self._transform_orig_mask is not None:
-                self._masks[self._active_zone] = shift_mask(
-                    self._transform_orig_mask, dx, dy)
+                center = self._transform_center
+                if center is not None and self._transform_modifiers & Qt.KeyboardModifier.ShiftModifier:
+                    self._masks[self._active_zone] = rotate_mask(
+                        self._transform_orig_mask, dx, (center[0] + 0.5, center[1] + 0.5))
+                elif center is not None and self._transform_modifiers & Qt.KeyboardModifier.ControlModifier:
+                    factor = 2 ** max(-4.0, min(4.0, dx / 100.0))
+                    self._masks[self._active_zone] = scale_mask(
+                        self._transform_orig_mask, factor, center)
+                else:
+                    self._masks[self._active_zone] = shift_mask(
+                        self._transform_orig_mask, dx, dy)
                 self._composite_dirty = True
                 self.mask_changed.emit(self._active_zone)
                 self.update()

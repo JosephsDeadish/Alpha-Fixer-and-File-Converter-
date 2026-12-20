@@ -202,7 +202,13 @@ class GifFramePickerDialog(QDialog):
                     if paste_img is not curr:
                         paste_img.close()
                     curr.close()
-                frames.append(composite.copy())
+                thumbnail = composite.copy()
+                try:
+                    thumbnail.thumbnail((_THUMB_W, _THUMB_H), Image.Resampling.LANCZOS)
+                    frames.append(thumbnail)
+                except Exception:
+                    thumbnail.close()
+                    raise
 
                 disposal = getattr(gif, "disposal_method", gif.info.get('disposal', 0))
                 canvas.close()
@@ -241,8 +247,6 @@ class GifFramePickerDialog(QDialog):
         )
 
         for idx, frame in enumerate(frames):
-            # frame is already RGBA; thumbnail in-place then build pixmap.
-            frame.thumbnail((_THUMB_W, _THUMB_H), Image.Resampling.LANCZOS)
             pixmap = _pil_to_qpixmap(frame)
             frame.close()
 
@@ -291,8 +295,11 @@ class GifFramePickerDialog(QDialog):
         elif (watched is self._grid_widget
               and event.type() == QEvent.Type.LayoutRequest):
             self._layout_timer.start(0)
-        elif isinstance(watched, QCheckBox) and event.type() == QEvent.Type.FocusIn:
-            self._reveal_frame(watched)
+        elif isinstance(watched, QCheckBox):
+            if event.type() == QEvent.Type.FocusIn:
+                self._reveal_frame(watched)
+            elif event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+                self._layout_timer.start(0)
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):

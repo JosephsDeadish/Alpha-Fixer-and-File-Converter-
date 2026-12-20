@@ -529,8 +529,9 @@ def shift_mask(mask: np.ndarray, dx: int, dy: int) -> np.ndarray:
     return result
 
 
-def rotate_mask(mask: np.ndarray, angle_degrees: float) -> np.ndarray:
-    """Rotate a uint8 or bool mask around the image centre.
+def rotate_mask(mask: np.ndarray, angle_degrees: float,
+                center: tuple[float, float] | None = None) -> np.ndarray:
+    """Rotate a uint8 or bool mask around *center*, or the image centre.
 
     Uses PIL nearest-neighbour resampling so the mask stays binary.  Positive
     *angle_degrees* rotates **counter-clockwise** (PIL convention).  The image
@@ -553,6 +554,7 @@ def rotate_mask(mask: np.ndarray, angle_degrees: float) -> np.ndarray:
             resample=Image.Resampling.NEAREST,
             expand=False,
             fillcolor=0,
+            center=center,
         )
         result = np.array(rotated, dtype=np.uint8)
         rotated.close()
@@ -563,8 +565,9 @@ def rotate_mask(mask: np.ndarray, angle_degrees: float) -> np.ndarray:
     return result
 
 
-def scale_mask(mask: np.ndarray, factor: float) -> np.ndarray:
-    """Scale a uint8 or bool mask about the image centre by *factor*.
+def scale_mask(mask: np.ndarray, factor: float,
+               center: tuple[float, float] | None = None) -> np.ndarray:
+    """Scale a uint8 or bool mask about *center*, or the image centre, by *factor*.
 
     Uses a PIL affine transform with nearest-neighbour resampling so the mask
     stays binary.  *factor* > 1 enlarges the masked region; 0 < *factor* < 1
@@ -589,8 +592,7 @@ def scale_mask(mask: np.ndarray, factor: float) -> np.ndarray:
     original_dtype = mask.dtype
     h, w = mask.shape[:2]
     inv_f = 1.0 / factor
-    cx = (w - 1) / 2.0
-    cy = (h - 1) / 2.0
+    cx, cy = center if center is not None else ((w - 1) / 2.0, (h - 1) / 2.0)
     tx = cx * (1.0 - inv_f)
     ty = cy * (1.0 - inv_f)
     pil_src = Image.fromarray(mask.astype(np.uint8), mode="L")

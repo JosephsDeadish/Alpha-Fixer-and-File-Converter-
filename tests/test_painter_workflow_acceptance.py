@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
@@ -216,6 +216,40 @@ def test_drawing_tools_are_single_mask_history_steps(painter, app, tmp_path, too
     assert_masks_equal(canvas.get_all_masks(), before)
     canvas.redo_mask()
     assert_masks_equal(canvas.get_all_masks(), after)
+
+
+@pytest.mark.parametrize("modifier,distance", [
+    (Qt.KeyboardModifier.ShiftModifier, 90),
+    (Qt.KeyboardModifier.ControlModifier, 100),
+])
+def test_transform_modifier_drags_rotate_or_scale_with_undo(painter, app, tmp_path, modifier, distance):
+    open_image(painter, tmp_path)
+    painter.resize(1100, 800)
+    painter.show()
+    app.processEvents()
+    canvas = painter._canvas
+    mask = np.zeros((24, 32), dtype=np.uint8)
+    mask[6:9, 6:15] = 255
+    mask[9:13, 6:9] = 255
+    canvas.set_mask_from_array(0, mask)
+    painter._tool_btns["transform"].click()
+    start = QPoint(round(canvas._pan_x + 8 * canvas._zoom),
+                   round(canvas._pan_y + 8 * canvas._zoom))
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, modifier, start)
+    event = Mock()
+    event.position.return_value = QPointF(start.x() + distance * canvas._zoom, start.y())
+    canvas.mouseMoveEvent(event)
+    after = canvas.get_mask_as_array(0).copy()
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, modifier, start)
+    assert after.any()
+    assert not np.array_equal(after, mask)
+    assert np.argwhere(after).mean(axis=0) == pytest.approx(
+        np.argwhere(mask).mean(axis=0), abs=1.5
+    )
+    canvas.undo_mask()
+    np.testing.assert_array_equal(canvas.get_mask_as_array(0), mask)
+    canvas.redo_mask()
+    np.testing.assert_array_equal(canvas.get_mask_as_array(0), after)
 
 
 def test_shared_full_layout_clears_unrepresented_zones_and_resizes_atomically(painter, tmp_path):
