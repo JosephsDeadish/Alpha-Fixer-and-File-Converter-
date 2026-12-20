@@ -756,6 +756,82 @@ class TestCorpusHelperInputs(unittest.TestCase):
             with mock.patch("src.core.runtime_validation.urlopen", return_value=_FakeResponse(sample_bytes)):
                 with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
                     materialize_manifest_entries(entries, cache_dir=tmpdir, allow_download=True)
+            self.assertEqual(os.listdir(tmpdir), [])
+
+    def test_interrupted_download_without_checksum_is_retried(self):
+        class _InterruptedResponse(io.BytesIO):
+            def read(self, size=-1):
+                chunk = super().read(size)
+                if not chunk:
+                    raise OSError("connection interrupted")
+                return chunk
+
+        entry = {"url": "https://example.invalid/sample.dds"}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch("src.core.runtime_validation.urlopen", return_value=_InterruptedResponse(b"partial")):
+                with self.assertRaisesRegex(OSError, "connection interrupted"):
+                    materialize_manifest_entries([entry], cache_dir=tmpdir, allow_download=True)
+            self.assertEqual(os.listdir(tmpdir), [])
+            with mock.patch("src.core.runtime_validation.urlopen", return_value=io.BytesIO(b"complete")):
+                result = materialize_manifest_entries([entry], cache_dir=tmpdir, allow_download=True)
+            with open(result[0]["path"], "rb") as handle:
+                self.assertEqual(handle.read(), b"complete")
+            self.assertEqual(os.listdir(tmpdir), ["sample.dds"])
+
+    def test_failed_replacement_preserves_existing_cache(self):
+        entry = {
+            "url": "https://example.invalid/sample.dds",
+            "sha256": hashlib.sha256(b"new").hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cached_path = os.path.join(tmpdir, "sample.dds")
+            with open(cached_path, "wb") as handle:
+                handle.write(b"old")
+            with mock.patch("src.core.runtime_validation.urlopen", return_value=io.BytesIO(b"bad")):
+                with self.assertLogs("src.core.runtime_validation", level="WARNING"):
+                    with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                        materialize_manifest_entries([entry], cache_dir=tmpdir, allow_download=True)
+            with open(cached_path, "rb") as handle:
+                self.assertEqual(handle.read(), b"old")
+            self.assertEqual(os.listdir(tmpdir), ["sample.dds"])
+
+            def interrupt(_response, handle):
+                handle.write(b"partial")
+                raise OSError("connection interrupted")
+
+            with mock.patch("src.core.runtime_validation.urlopen", return_value=io.BytesIO(b"new")):
+                with mock.patch("src.core.runtime_validation.shutil.copyfileobj", side_effect=interrupt):
+                    with self.assertLogs("src.core.runtime_validation", level="WARNING"):
+                        with self.assertRaisesRegex(OSError, "connection interrupted"):
+                            materialize_manifest_entries([entry], cache_dir=tmpdir, allow_download=True)
+            with open(cached_path, "rb") as handle:
+                self.assertEqual(handle.read(), b"old")
+            self.assertEqual(os.listdir(tmpdir), ["sample.dds"])
+
+            with mock.patch("src.core.runtime_validation.urlopen", return_value=io.BytesIO(b"new")):
+                with mock.patch("src.core.runtime_validation.os.replace", side_effect=OSError("replace failed")):
+                    with self.assertLogs("src.core.runtime_validation", level="WARNING"):
+                        with self.assertRaisesRegex(OSError, "replace failed"):
+                            materialize_manifest_entries([entry], cache_dir=tmpdir, allow_download=True)
+            with open(cached_path, "rb") as handle:
+                self.assertEqual(handle.read(), b"old")
+            self.assertEqual(os.listdir(tmpdir), ["sample.dds"])
+
+    def test_valid_cached_download_is_reused(self):
+        entry = {
+            "url": "https://example.invalid/sample.dds",
+            "checksum": hashlib.sha256(b"cached").hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cached_path = os.path.join(tmpdir, "sample.dds")
+            with open(cached_path, "wb") as handle:
+                handle.write(b"cached")
+            with mock.patch("src.core.runtime_validation.urlopen") as urlopen:
+                result = materialize_manifest_entries([entry], cache_dir=tmpdir, allow_download=True)
+            urlopen.assert_not_called()
+            self.assertEqual(result[0]["path"], cached_path)
+            with open(cached_path, "rb") as handle:
+                self.assertEqual(handle.read(), b"cached")
 
     def test_materialize_manifest_entries_logs_when_stale_cache_checksum_fails(self):
         sample_bytes = b"sample"
@@ -787,7 +863,7 @@ class TestCorpusHelperInputs(unittest.TestCase):
             self.assertTrue(os.path.isfile(materialized[0]["path"]))
             with open(materialized[0]["path"], "rb") as handle:
                 self.assertEqual(handle.read(), sample_bytes)
-            self.assertTrue(any("Removing stale cached manifest file after checksum failure" in entry for entry in logs.output))
+            self.assertTrue(any("Replacing stale cached manifest file after checksum failure" in entry for entry in logs.output))
 
     def test_execute_disc_video_manifest_enforces_required_missing_samples(self):
         entries = [{"path": "/tmp/missing-disc.iso", "required": True, "platform": "PSP"}]

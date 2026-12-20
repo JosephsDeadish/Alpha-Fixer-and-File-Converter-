@@ -421,6 +421,8 @@ Painter workflow checks use generated images to exercise drawing, fill,
 autocorrect, clipboard and mask/layout slots, undo/redo, and save/reopen.
 New images keep painted zones visible. Invalid masks are rejected before changing
 editing history; full-layout paste clears absent zones and resizes valid masks.
+Full-layout slots retain saved zone alpha values; pasting and undo/redo restore
+the corresponding masks and alpha values together.
 Mask and zone-alpha edits discard stale applied results. These checks do not
 replace native mouse/tablet, screen-reader or large-canvas resource acceptance.
 

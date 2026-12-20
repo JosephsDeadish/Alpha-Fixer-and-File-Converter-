@@ -836,30 +836,35 @@ def materialize_manifest_entry(
         cache_dir=cache_dir or manifest_cache_dir_from_env(),
     )
     os.makedirs(os.path.dirname(target_path), exist_ok=True)
+    needs_download = True
     if os.path.isfile(target_path):
         try:
             _verify_entry_checksum(target_path, normalized)
         except Exception as exc:
             logger.warning(
-                "Removing stale cached manifest file after checksum failure for %s: %s",
+                "Replacing stale cached manifest file after checksum failure for %s: %s",
                 target_path,
                 exc,
             )
-            try:
-                os.remove(target_path)
-            except OSError as remove_exc:
-                logger.warning(
-                    "Failed to remove stale cached manifest file %s: %s",
-                    target_path,
-                    remove_exc,
-                )
-    if not os.path.isfile(target_path):
+        else:
+            needs_download = False
+    if needs_download:
         request = Request(
             download_url,
             headers={"User-Agent": "AlphaFixerConverter/manifest-fetch"},
         )
-        with urlopen(request, timeout=max(5, int(timeout))) as response, open(target_path, "wb") as handle:
-            shutil.copyfileobj(response, handle)
+        temp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(dir=os.path.dirname(target_path), delete=False) as handle:
+                temp_path = handle.name
+                with urlopen(request, timeout=max(5, int(timeout))) as response:
+                    shutil.copyfileobj(response, handle)
+            _verify_entry_checksum(temp_path, normalized)
+            os.replace(temp_path, target_path)
+            temp_path = ""
+        finally:
+            if temp_path:
+                os.remove(temp_path)
     _verify_entry_checksum(target_path, normalized)
     normalized[source_key] = target_path
     _materialize_related_entries(os.path.dirname(target_path))

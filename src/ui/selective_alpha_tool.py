@@ -1882,6 +1882,7 @@ class SelectiveAlphaTool(QWidget):
         # Each slot holds a snapshot of every zone mask.
         _AZ_SLOT_INIT = self._AZ_SLOT_INIT
         self._az_slots: list["list | None"] = [None] * _AZ_SLOT_INIT
+        self._az_slot_alphas: list[dict[int, int]] = [{} for _ in range(_AZ_SLOT_INIT)]
         self._az_slot_info: list[str] = ["(empty)"] * _AZ_SLOT_INIT
         self._az_slot_names: list[str] = [""] * _AZ_SLOT_INIT
         # Per-zone display names: start from the static defaults but update
@@ -2517,7 +2518,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_copy_all_zones.setMinimumHeight(26)
         self._btn_copy_all_zones.setToolTip(
             "Copy ALL painted zones into the selected slot.\n"
-            "Save the whole zone layout at once so you can restore it later,\n"
+            "Save the masks and their alpha values so you can restore them later,\n"
             "even on a different image."
         )
         self._btn_copy_all_zones.clicked.connect(self._on_copy_all_zones)
@@ -2528,7 +2529,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_paste_all_zones.setEnabled(False)
         self._btn_paste_all_zones.setToolTip(
             "Paste all zones from the selected slot back onto the current image.\n"
-            "They are scaled automatically if the image size changed."
+            "Masks are scaled automatically if the image size changed; saved alpha values are restored."
         )
         self._btn_paste_all_zones.clicked.connect(self._on_paste_all_zones)
         az_act_row.addWidget(self._btn_paste_all_zones)
@@ -3386,6 +3387,7 @@ class SelectiveAlphaTool(QWidget):
         snapshot = self._canvas.get_all_masks()
         idx = self._az_slot_combo.currentIndex()
         self._az_slots[idx] = snapshot
+        self._az_slot_alphas[idx] = dict(enumerate(self._canvas._zone_alphas))
         self._az_slot_info[idx] = "all zones"
         self._update_az_slot_combo_item(idx)
         self._on_az_slot_selected(idx)
@@ -3405,9 +3407,15 @@ class SelectiveAlphaTool(QWidget):
                 "Please open an image before pasting zones."
             )
             return
-        if not self._canvas.set_all_masks(self._az_slots[idx]):
+        alphas = self._az_slot_alphas[idx]
+        if not self._canvas.set_all_masks(self._az_slots[idx], alpha_zones=alphas):
             QMessageBox.warning(self, "Invalid Zone Layout", "The saved layout contains invalid zone data.")
             return
+        for zone, alpha in alphas.items():
+            self._canvas.set_zone_alpha_label(zone, alpha)
+        if alphas:
+            self._refresh_zone_editor(self._ze_cur_idx)
+            self._save_settings()
         if self._sound is not None:
             self._sound.play_mask_paste()
 
@@ -3468,6 +3476,7 @@ class SelectiveAlphaTool(QWidget):
         if idx < 0 or idx >= len(self._az_slots):
             return
         self._az_slots[idx] = None
+        self._az_slot_alphas[idx] = {}
         self._az_slot_info[idx] = "(empty)"
         self._update_az_slot_combo_item(idx)
         self._on_az_slot_selected(idx)
@@ -3478,6 +3487,7 @@ class SelectiveAlphaTool(QWidget):
             return
         idx = len(self._az_slots)
         self._az_slots.append(None)
+        self._az_slot_alphas.append({})
         self._az_slot_info.append("(empty)")
         self._az_slot_names.append("")
         self._az_slot_combo.addItem(f"Slot {idx + 1}  —  (empty)")
@@ -3493,6 +3503,7 @@ class SelectiveAlphaTool(QWidget):
         if idx < 0 or idx >= len(self._az_slots):
             return
         self._az_slots.pop(idx)
+        self._az_slot_alphas.pop(idx)
         self._az_slot_info.pop(idx)
         self._az_slot_names.pop(idx)
         self._az_slot_combo.removeItem(idx)
@@ -3661,6 +3672,9 @@ class SelectiveAlphaTool(QWidget):
             mask_u8 = (bool_mask.astype(np_imp.uint8) * 255)
             snapshot[i] = mask_u8
         self._az_slots[idx] = snapshot
+        self._az_slot_alphas[idx] = {
+            i: alpha for i, (alpha, _) in enumerate(self._shared_zones[:NUM_ZONES])
+        }
         self._az_slot_info[idx] = f"{num_z} zone(s) from Alpha tool"
         self._update_az_slot_combo_item(idx)
         self._on_az_slot_selected(idx)

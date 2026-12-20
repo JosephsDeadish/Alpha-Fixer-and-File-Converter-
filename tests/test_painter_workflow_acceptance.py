@@ -272,6 +272,67 @@ def test_shared_full_layout_clears_unrepresented_zones_and_resizes_atomically(pa
     assert not canvas._masks[3].any()
 
 
+@pytest.mark.parametrize("source", ["canvas", "shared"])
+def test_full_layout_slot_restores_alpha_and_supports_undo(painter, tmp_path, source):
+    open_image(painter, tmp_path, (8, 6))
+    canvas = painter._canvas
+    left = np.zeros((6, 8), dtype=bool)
+    left[:, :4] = True
+    if source == "canvas":
+        canvas.set_mask_from_array(0, left)
+        canvas.set_mask_from_array(1, ~left)
+        canvas.set_zone_alpha_label(0, 73)
+        canvas.set_zone_alpha_label(1, 196)
+        painter._btn_copy_all_zones.click()
+    else:
+        before = canvas.get_all_masks()
+        painter.receive_shared_zones([(73, left), (196, ~left)])
+        painter._on_import_to_az_slot()
+        assert_masks_equal(canvas.get_all_masks(), before)
+    canvas.set_zone_alpha_label(0, 12)
+    canvas.set_zone_alpha_label(1, 34)
+    before = canvas.get_all_masks()
+    painter._active_zone_combo.setCurrentIndex(1)
+    painter._btn_paste_all_zones.click()
+    assert canvas._zone_alphas[:2] == [73, 196]
+    assert painter._ze_alpha_spin.value() == 196
+    assert painter._settings.get_sa_zone_alphas()[:2] == [73, 196]
+    assert painter._on_apply()
+    np.testing.assert_array_equal(
+        np.array(painter._result_img)[:, :, 3],
+        np.where(left, 73, 196).astype(np.uint8),
+    )
+    canvas.undo_mask()
+    assert_masks_equal(canvas.get_all_masks(), before)
+    assert canvas._zone_alphas[:2] == [12, 34]
+    canvas.redo_mask()
+    assert canvas._zone_alphas[:2] == [73, 196]
+
+
+def test_full_layout_slot_alpha_metadata_follows_slot_lifecycle(painter, tmp_path):
+    open_image(painter, tmp_path, (8, 6))
+    canvas = painter._canvas
+    canvas.set_zone_alpha_label(0, 10)
+    painter._on_copy_all_zones()
+    painter._on_az_slot_add()
+    added_index = painter._az_slot_combo.currentIndex()
+    canvas.set_zone_alpha_label(0, 20)
+    painter._on_copy_all_zones()
+    painter._az_slot_combo.setCurrentIndex(0)
+    painter._on_az_slot_del()
+    painter._az_slot_combo.setCurrentIndex(added_index - 1)
+    canvas.set_zone_alpha_label(0, 30)
+    painter._on_paste_all_zones()
+    assert canvas._zone_alphas[0] == 20
+    painter._on_az_slot_clear()
+    assert painter._az_slot_alphas[added_index - 1] == {}
+    painter.receive_shared_zones([(73, np.ones((6, 8), dtype=bool))])
+    painter._on_import_to_az_slot()
+    canvas.set_zone_alpha_label(1, 41)
+    painter._on_paste_all_zones()
+    assert canvas._zone_alphas[:2] == [73, 41]
+
+
 @pytest.mark.parametrize("edit", ["paint", "alpha", "undo", "redo", "clear"])
 def test_edits_invalidate_applied_result_and_guidance(painter, tmp_path, edit):
     open_image(painter, tmp_path)
