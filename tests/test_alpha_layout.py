@@ -81,6 +81,7 @@ def controls(widget):
         widget._suffix_edit, widget._file_list, widget._alpha_vis_check,
         widget._atlas_detect_check, widget._compare, widget._btn_run,
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
+        widget._quick_range_combo,
         widget._invert_check, widget._advanced_toggle,
         widget._binary_cut_check, widget._threshold_spin,
         widget._red_spin, widget._green_spin, widget._blue_spin,

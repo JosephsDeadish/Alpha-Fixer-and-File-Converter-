@@ -191,6 +191,24 @@ def test_live_binary_and_rgba_controls(alpha, app, tmp_path):
     wait_for_preview(widget, app, pixels())
 
 
+def test_quick_alpha_ranges_update_min_max_and_manual_edits_restore_custom(alpha):
+    widget, _ = alpha
+
+    widget._quick_range_combo.setCurrentIndex(1)
+    assert (widget._clamp_min_spin.value(), widget._clamp_max_spin.value()) == (0, 128)
+    assert widget._build_manual_params()["clamp_max"] == 128
+
+    widget._quick_range_combo.setCurrentIndex(2)
+    assert (widget._clamp_min_spin.value(), widget._clamp_max_spin.value()) == (128, 128)
+
+    widget._quick_range_combo.setCurrentIndex(3)
+    assert (widget._clamp_min_spin.value(), widget._clamp_max_spin.value()) == (0, 64)
+
+    widget._clamp_min_spin.setValue(24)
+    assert widget._quick_range_combo.currentIndex() == 0
+    assert widget._clamp_min_spin.value() == 24
+
+
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):
     widget, manager = alpha
     widget._alpha_vis_check.setChecked(True)

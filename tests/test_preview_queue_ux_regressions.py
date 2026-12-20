@@ -575,6 +575,42 @@ def test_queue_clear_has_identical_notifications_and_cancellation(queue, method)
     cleared.assert_called_once_with()
 
 
+def test_removing_multiple_selected_rows_keeps_remaining_queue_and_cancels_stale_work(queue):
+    queue.addItems(["/tmp/first.png", "/tmp/keep.png", "/tmp/last.png"])
+    queue.item(0).setSelected(True)
+    queue.item(2).setSelected(True)
+    old_cancel = queue._cancel_event
+    queue._pending.update({"/tmp/first.png", "/tmp/keep.png", "/tmp/last.png"})
+    counts = Mock()
+    queue.count_changed.connect(counts)
+
+    queue._remove_selected()
+
+    assert [queue.item(row).text() for row in range(queue.count())] == ["/tmp/keep.png"]
+    assert old_cancel.is_set()
+    assert not queue._cancel_event.is_set()
+    assert not queue._pending
+    counts.assert_called_once_with(1)
+    queue._on_thumb_loaded("/tmp/first.png", sample_image())
+    queue._on_thumb_failed("/tmp/last.png", "stale failure")
+    assert "/tmp/first.png" not in queue._thumb_cache
+    assert "/tmp/last.png" not in queue._reported_thumb_failures
+
+
+def test_clear_empty_queue_still_cancels_thumbnail_work_without_duplicate_signals(queue):
+    old_cancel = queue._cancel_event
+    queue._pending.add("/tmp/removed.png")
+    cleared = Mock()
+    queue.list_cleared.connect(cleared)
+
+    queue.clear()
+
+    assert old_cancel.is_set()
+    assert not queue._cancel_event.is_set()
+    assert not queue._pending
+    cleared.assert_not_called()
+
+
 def test_context_menu_actions_are_released_between_openings(queue):
     queue.addItem("/tmp/source.png")
     queue.setCurrentRow(0)

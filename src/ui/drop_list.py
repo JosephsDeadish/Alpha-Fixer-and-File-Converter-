@@ -439,6 +439,8 @@ class DropFileList(QListWidget):
         and QIcon here on the main thread where QPixmap construction is safe.
         """
         self._pending.discard(path)
+        if self._find_item_by_path(path) is None:
+            return
 
         # Convert QImage → QIcon on the main thread (QPixmap is GUI-thread only)
         pixmap = QPixmap.fromImage(qimg)
@@ -470,7 +472,7 @@ class DropFileList(QListWidget):
     @pyqtSlot(str, str)
     def _on_thumb_failed(self, path: str, reason: str) -> None:
         self._pending.discard(path)
-        if not path or path in self._reported_thumb_failures:
+        if not path or self._find_item_by_path(path) is None or path in self._reported_thumb_failures:
             return
         self._reported_thumb_failures.add(path)
         short_reason = reason.splitlines()[0].strip() if reason else "thumbnail generation failed"
@@ -776,37 +778,50 @@ class DropFileList(QListWidget):
             pass
 
     def _remove_selected(self):
-        items = self.selectedItems()
-        if not items:
+        rows = sorted(
+            (self.row(item) for item in self.selectedItems()),
+            reverse=True,
+        )
+        if not rows:
             return
-        for item in items:
+        for row in rows:
+            item = self.item(row)
+            if item is None:
+                continue
             path = item.text()
             self._thumb_cache.pop(path, None)
             self._pending.discard(path)
             self._reported_thumb_failures.discard(path)
             self._thumb_failure_reasons.pop(path, None)
-            self.takeItem(self.row(item))
+            self.takeItem(row)
+        self._cancel_thumbnail_work()
         self._update_dynamic_tooltip()
         self._emit_thumbnail_status_changed()
         self.viewport().update()
         self.count_changed.emit(self.count())
         self.file_removed.emit()
+        if self.count():
+            self._load_tick.start(0)
 
     def _clear_all(self):
         self.clear()
 
-    # Keep external callers and the Clear All action on the same cleanup path.
-    def clear(self):
-        if self.count() == 0:
-            return
-        self._thumb_cache.clear()
-        self._pending.clear()
-        self._reported_thumb_failures.clear()
-        self._thumb_failure_reasons.clear()
+    def _cancel_thumbnail_work(self) -> None:
         self._load_tick.stop()
-        # Cancel outstanding thumbnail work before accepting another batch.
         self._cancel_event.set()
         self._cancel_event = threading.Event()
+        self._pending.clear()
+
+    # Keep external callers and the Clear All action on the same cleanup path.
+    def clear(self):
+        had_items = self.count() > 0
+        self._thumb_cache.clear()
+        self._reported_thumb_failures.clear()
+        self._thumb_failure_reasons.clear()
+        # Cancel outstanding thumbnail work before accepting another batch.
+        self._cancel_thumbnail_work()
+        if not had_items:
+            return
         super().clear()
         self._update_dynamic_tooltip()
         self._emit_thumbnail_status_changed()

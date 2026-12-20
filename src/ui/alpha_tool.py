@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QProgressBar, QGroupBox, QScrollArea,
     QGridLayout, QLineEdit, QSplitter,
     QMessageBox, QTextEdit, QMenu,
-    QAbstractSpinBox, QApplication, QBoxLayout, QSizePolicy,
+    QAbstractSpinBox, QApplication, QBoxLayout, QSizePolicy, QComboBox,
 )
 
 from ..core.presets import PresetManager
@@ -757,6 +757,35 @@ class AlphaFixerTab(QWidget):
         )
         gt_layout.addWidget(self._clamp_max_spin, 2, 1)
 
+        lbl_quick_range = QLabel("Quick range:")
+        lbl_quick_range.setMinimumHeight(24)
+        self._quick_range_combo = QComboBox()
+        self._quick_range_combo.addItem("Custom range", None)
+        self._quick_range_combo.addItem("PS2 0–128", (0, 128))
+        self._quick_range_combo.addItem("PS2 opaque 128", (128, 128))
+        self._quick_range_combo.addItem("PS2 semi 0–64", (0, 64))
+        self._quick_range_combo.addItem("PC 0–255", (0, 255))
+        self._quick_range_combo.addItem("Floor 128–255", (128, 255))
+        self._quick_range_combo.setMinimumHeight(28)
+        self._quick_range_combo.setMinimumWidth(0)
+        self._quick_range_combo.setMinimumContentsLength(8)
+        self._quick_range_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._quick_range_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._quick_range_combo.setToolTip(
+            "Quickly set the output alpha range. Manual Min/Max edits switch this back "
+            "to Custom range; advanced options remain unchanged."
+        )
+        self._quick_range_combo.setAccessibleName("Quick alpha range preset")
+        self._quick_range_combo.setAccessibleDescription(self._quick_range_combo.toolTip())
+        lbl_quick_range.setBuddy(self._quick_range_combo)
+        gt_layout.addWidget(lbl_quick_range, 3, 0)
+        gt_layout.addWidget(self._quick_range_combo, 3, 1)
+        self._updating_quick_range = False
+
         # ── Simple checkboxes ───────────────────────────────────────────────────
         self._invert_check = QCheckBox("Invert alpha (swap transparent ↔ opaque)")
         self._invert_check.setToolTip(
@@ -764,7 +793,7 @@ class AlphaFixerTab(QWidget):
             "Use this when a texture's transparency is inside-out —\n"
             "e.g. the opaque area should be transparent and vice versa."
         )
-        gt_layout.addWidget(self._invert_check, 3, 0, 1, 2)
+        gt_layout.addWidget(self._invert_check, 4, 0, 1, 2)
 
         self._binary_cut_check = QCheckBox("Binary cut (hard transparent / opaque split)")
         self._binary_cut_check.setToolTip(
@@ -773,7 +802,7 @@ class AlphaFixerTab(QWidget):
             "At threshold 0, every pixel becomes opaque before the final range clamp.\n"
             "Used by N64 1-bit alpha textures and similar hard-edge formats."
         )
-        gt_layout.addWidget(self._binary_cut_check, 4, 0, 1, 2)
+        gt_layout.addWidget(self._binary_cut_check, 5, 0, 1, 2)
 
         # ── Advanced disclosure ─────────────────────────────────────────────────
         adv_sep = QPushButton("▶  Advanced")
@@ -785,17 +814,17 @@ class AlphaFixerTab(QWidget):
             "Expand or collapse binary cut, threshold and channel adjustments. "
             "Collapsing keeps all values and enabled processing settings."
         )
-        gt_layout.addWidget(adv_sep, 5, 0, 1, 2)
+        gt_layout.addWidget(adv_sep, 6, 0, 1, 2)
         self._advanced_hint = QLabel(
             "Collapsing only hides controls; enabled settings still apply."
         )
         self._advanced_hint.setWordWrap(True)
         self._advanced_hint.setProperty("toolGuidance", True)
-        gt_layout.addWidget(self._advanced_hint, 8, 0, 1, 2)
+        gt_layout.addWidget(self._advanced_hint, 9, 0, 1, 2)
         self._advanced_status = QLabel()
         self._advanced_status.setWordWrap(True)
         self._advanced_status.setProperty("toolGuidance", True)
-        gt_layout.addWidget(self._advanced_status, 9, 0, 1, 2)
+        gt_layout.addWidget(self._advanced_status, 10, 0, 1, 2)
 
         # ── Threshold (advanced) ────────────────────────────────────────────────
         lbl_thresh = QLabel("Selective threshold (0–255):")
@@ -810,20 +839,20 @@ class AlphaFixerTab(QWidget):
             "When Binary cut is ON: cuts after inversion and range normalization,\n"
             "then clamps to Min/Max. Enabled RGBA deltas apply afterwards to all pixels."
         )
-        gt_layout.addWidget(lbl_thresh, 6, 0)
+        gt_layout.addWidget(lbl_thresh, 7, 0)
         self._threshold_spin = QSpinBox()
         self._threshold_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._threshold_spin.setRange(0, 255)
         self._threshold_spin.setValue(0)
         self._threshold_spin.setMinimumHeight(26)
-        gt_layout.addWidget(self._threshold_spin, 6, 1)
+        gt_layout.addWidget(self._threshold_spin, 7, 1)
 
         # ── Live params summary ─────────────────────────────────────────────────
         self._finetune_params_lbl = QLabel("")
         self._finetune_params_lbl.setObjectName("subheader")
         self._finetune_params_lbl.setWordWrap(True)
         self._finetune_params_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        gt_layout.addWidget(self._finetune_params_lbl, 7, 0, 1, 2)
+        gt_layout.addWidget(self._finetune_params_lbl, 8, 0, 1, 2)
 
         # ── RGBA channel adjustments ────────────────────────────────────────────
         rgb_sep = QLabel("─── RGBA Channel Adjust (delta \u2013255 to +255) ───")
@@ -900,6 +929,8 @@ class AlphaFixerTab(QWidget):
         )
         for control in self._advanced_controls:
             control.hide()
+        QWidget.setTabOrder(self._clamp_max_spin, self._quick_range_combo)
+        QWidget.setTabOrder(self._quick_range_combo, self._invert_check)
         QWidget.setTabOrder(self._invert_check, self._advanced_toggle)
         QWidget.setTabOrder(self._advanced_toggle, self._binary_cut_check)
         QWidget.setTabOrder(self._binary_cut_check, self._threshold_spin)
@@ -933,7 +964,8 @@ class AlphaFixerTab(QWidget):
             (go_layout, ((lbl_out_folder, self._out_dir_edit, self._btn_out_dir),
                          (lbl_suffix, self._suffix_edit))),
             (gt_layout, ((hint_lbl,), (lbl_cmin, self._clamp_min_spin),
-                         (lbl_cmax, self._clamp_max_spin), (self._invert_check,),
+                         (lbl_cmax, self._clamp_max_spin),
+                         (lbl_quick_range, self._quick_range_combo), (self._invert_check,),
                          (adv_sep,), (self._advanced_hint,), (self._advanced_status,),
                          (self._binary_cut_check,), (lbl_thresh, self._threshold_spin),
                          (rgb_sep,), (lbl_red, self._red_spin),
@@ -984,8 +1016,9 @@ class AlphaFixerTab(QWidget):
         self._file_list.currentRowChanged.connect(self._on_selection_changed)
         # Fine-tune controls → refresh compare preview AND live params label
         self._threshold_spin.valueChanged.connect(self._on_finetune_changed)
-        self._clamp_min_spin.valueChanged.connect(self._on_finetune_changed)
-        self._clamp_max_spin.valueChanged.connect(self._on_finetune_changed)
+        self._clamp_min_spin.valueChanged.connect(self._on_clamp_changed)
+        self._clamp_max_spin.valueChanged.connect(self._on_clamp_changed)
+        self._quick_range_combo.currentIndexChanged.connect(self._apply_quick_range)
         self._invert_check.toggled.connect(self._on_finetune_changed)
         self._binary_cut_check.toggled.connect(self._on_finetune_changed)
         self._red_spin.valueChanged.connect(self._on_finetune_changed)
@@ -1521,6 +1554,29 @@ class AlphaFixerTab(QWidget):
         """Refresh live params label and debounce the compare preview update."""
         self._refresh_finetune_label()
         self._preview_debounce.start()
+
+    def _on_clamp_changed(self, *_args):
+        if not self._updating_quick_range and self._quick_range_combo.currentIndex() != 0:
+            self._quick_range_combo.blockSignals(True)
+            self._quick_range_combo.setCurrentIndex(0)
+            self._quick_range_combo.blockSignals(False)
+        self._on_finetune_changed()
+
+    def _apply_quick_range(self, index: int):
+        value = self._quick_range_combo.itemData(index)
+        if value is None:
+            return
+        self._updating_quick_range = True
+        try:
+            self._clamp_min_spin.blockSignals(True)
+            self._clamp_max_spin.blockSignals(True)
+            self._clamp_min_spin.setValue(value[0])
+            self._clamp_max_spin.setValue(value[1])
+        finally:
+            self._clamp_min_spin.blockSignals(False)
+            self._clamp_max_spin.blockSignals(False)
+            self._updating_quick_range = False
+        self._on_finetune_changed()
 
     # ------------------------------------------------------------------
     # Compare preview
