@@ -204,7 +204,7 @@ class DropFileList(QListWidget):
         self._reported_thumb_failures: set[str] = set()
         self._thumb_failure_reasons: OrderedDict[str, str] = OrderedDict()
         self._pool = QThreadPool.globalInstance()
-        self._pool.setMaxThreadCount(max(2, self._pool.maxThreadCount() // 2))
+        self._import_generation = 0
 
         # Shared signals object (must live on the main thread)
         self._signals = _ThumbSignals()
@@ -498,6 +498,8 @@ class DropFileList(QListWidget):
         if count <= 0:
             return ""
         noun = "thumbnail" if count == 1 else "thumbnails"
+        if not self._thumb_failure_reasons:
+            return f"⚠ {count} {noun} unavailable"
         latest_path, latest_reason = next(reversed(self._thumb_failure_reasons.items()))
         latest_name = os.path.basename(latest_path) or latest_path
         if count == 1:
@@ -587,6 +589,7 @@ class DropFileList(QListWidget):
         # Scale chunk size with import size so we don't call processEvents()
         # every 500 items when importing 500 000 files (item 25).
         total = len(new_paths)
+        generation = self._import_generation
         if total > 100_000:
             CHUNK = 5_000
         elif total > 10_000:
@@ -607,6 +610,8 @@ class DropFileList(QListWidget):
             # Process events every chunk so the UI stays alive and the
             # Stop button remains responsive on very large imports.
             QApplication.processEvents()
+            if generation != self._import_generation:
+                return 0
         if added:
             self.count_changed.emit(self.count())
             if self._thumb_enabled and self.count() <= _THUMB_AUTO_DISABLE:
@@ -814,6 +819,7 @@ class DropFileList(QListWidget):
 
     # Keep external callers and the Clear All action on the same cleanup path.
     def clear(self):
+        self._import_generation += 1
         had_items = self.count() > 0
         self._thumb_cache.clear()
         self._reported_thumb_failures.clear()

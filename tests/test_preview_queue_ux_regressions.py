@@ -5,7 +5,7 @@ import pytest
 import numpy as np
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt6.QtTest import QTest
 from PyQt6.QtGui import QAction, QImage, QColor, QPalette
 from PyQt6.QtWidgets import QApplication, QMenu, QLabel, QWidget
@@ -609,6 +609,48 @@ def test_clear_empty_queue_still_cancels_thumbnail_work_without_duplicate_signal
     assert not queue._cancel_event.is_set()
     assert not queue._pending
     cleared.assert_not_called()
+
+
+def test_removing_recent_failed_thumbnails_keeps_older_failure_summary(queue):
+    paths = [f"/tmp/failure-{i}.png" for i in range(6)]
+    queue.addItems(paths)
+    for path in paths:
+        queue._on_thumb_failed(path, "unreadable image")
+    assert len(queue.get_thumbnail_failures()) == 5
+    for row in range(1, 6):
+        queue.item(row).setSelected(True)
+
+    queue._remove_selected()
+
+    assert queue.count() == 1
+    assert queue.get_thumbnail_summary()["failure_count"] == 1
+    assert "1 thumbnail unavailable" in queue.toolTip()
+
+
+def test_clearing_during_large_import_cancels_remaining_chunks(queue):
+    counts = Mock()
+    completed = Mock()
+    queue.count_changed.connect(counts)
+    queue.batch_import_completed.connect(completed)
+    QTimer.singleShot(0, queue.clear)
+
+    added = queue.add_paths_batch([f"/tmp/{i}.png" for i in range(1200)])
+
+    assert added == 0
+    assert queue.count() == 0
+    counts.assert_called_once_with(0)
+    completed.assert_not_called()
+
+
+def test_constructing_file_lists_does_not_change_global_thread_pool(app):
+    pool = QThreadPool.globalInstance()
+    previous = pool.maxThreadCount()
+    widgets = [DropFileList() for _ in range(4)]
+    try:
+        assert pool.maxThreadCount() == previous
+    finally:
+        for widget in widgets:
+            sip.delete(widget)
 
 
 def test_context_menu_actions_are_released_between_openings(queue):
