@@ -83,6 +83,52 @@ def _run_main_window_settings(window, action):
     return result
 
 
+def test_settings_modal_keeps_hold_effects_on_dialog_only(settings_session):
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from src.ui.click_effects import ClickEffectsOverlay
+    from src.ui.main_window import MainWindow
+
+    app, launch, _, widgets = settings_session
+    manager = launch()
+    manager.set("click_effects_enabled", False)
+    manager.set("hold_effects_enabled", True)
+    manager.set("hold_effects_key", "bubble")
+    window = MainWindow(manager)
+    widgets.append(window)
+    window.show()
+    app.processEvents()
+
+    def check_overlay(dialog):
+        main_overlay = window._click_effects
+        dialog_overlay = next(
+            child for child in dialog.children()
+            if isinstance(child, ClickEffectsOverlay)
+        )
+        assert not main_overlay._hold_effects_enabled
+        assert not main_overlay._event_filter_installed
+        assert dialog_overlay._hold_effects_enabled
+        event = QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        main_overlay.eventFilter(dialog, event)
+        dialog_overlay.eventFilter(dialog, event)
+        assert not main_overlay._hold_active
+        assert dialog_overlay._hold_active
+        assert main_overlay.click_count == 0
+        dialog._hold_effects_check.setChecked(False)
+        assert not dialog_overlay._hold_effects_enabled
+        dialog._hold_effects_check.setChecked(True)
+        assert dialog_overlay._hold_effects_enabled
+        assert not main_overlay._hold_effects_enabled
+
+    _run_main_window_settings(window, check_overlay)
+    assert window._click_effects._hold_effects_enabled
+    assert not window._click_effects._enabled
+
+
 def test_settings_minimum_fits_small_available_screen(app, tmp_path):
     with patch("src.core.settings_manager._settings_ini_path",
                return_value=str(tmp_path / "settings.ini")):

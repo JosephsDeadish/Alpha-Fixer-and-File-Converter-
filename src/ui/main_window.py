@@ -1150,6 +1150,7 @@ class MainWindow(QMainWindow):
         # Settings-dialog open guard to prevent re-entrant opens/crashy double-init.
         self._settings_dialog = None
         self._opening_settings_dialog: bool = False
+        self._settings_dialog_active: bool = False
         # Custom background overlay (item 81)
         self._bg_overlay: "QLabel | None" = None
         self._bg_movie: "QMovie | None" = None
@@ -1636,9 +1637,16 @@ class MainWindow(QMainWindow):
         """Apply hold-click effect settings (item 48/49)."""
         if self._click_effects is None:
             return
+        if self._settings_dialog_active:
+            self._click_effects.set_hold_effects(False)
+            return
+        self._apply_hold_effects_to(self._click_effects)
+
+    def _apply_hold_effects_to(self, overlay) -> None:
+        """Apply current hold-click settings to a specific click-effects overlay."""
         enabled = self._settings.get("hold_effects_enabled", False)
         if not enabled:
-            self._click_effects.set_hold_effects(False)
+            overlay.set_hold_effects(False)
             return
         if self._settings.get("use_theme_hold_effects", False):
             from .theme_engine import get_theme_hold_effect
@@ -1646,7 +1654,7 @@ class MainWindow(QMainWindow):
             key = get_theme_hold_effect(self._settings.get_theme())
         else:
             key = self._settings.get("hold_effects_key", "bubble")
-        self._click_effects.set_hold_effects(True, key)
+        overlay.set_hold_effects(True, key)
 
     def _apply_bg_drip(self) -> None:
         """Apply the background drip effect based on current settings."""
@@ -3313,7 +3321,6 @@ class MainWindow(QMainWindow):
         # visible while the settings window is open (the main overlay is behind
         # the modal and therefore not visible).
         dlg_overlay = None
-        _main_effects_were_enabled = False  # remember so we can restore on close
         if self._click_effects is not None:
             try:
                 from .click_effects import ClickEffectsOverlay
@@ -3332,17 +3339,10 @@ class MainWindow(QMainWindow):
                 dlg_overlay.set_effect(effect_key)
                 custom_emoji = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
                 dlg_overlay.set_custom_emoji(custom_emoji.split() if custom_emoji.strip() else [])
-                if self._settings.get("click_effects_enabled", False):
-                    dlg_overlay.set_enabled(True)
-                    # Pause the main-window overlay so only the dialog overlay
-                    # responds to clicks while the modal is open.  Without this,
-                    # both event filters are active and click effects appear on
-                    # both windows simultaneously (item 2).
-                    try:
-                        _main_effects_were_enabled = True
-                        self._click_effects.set_enabled(False)
-                    except Exception:
-                        _main_effects_were_enabled = False
+                dlg_overlay.set_enabled(
+                    self._settings.get("click_effects_enabled", False)
+                )
+                self._apply_hold_effects_to(dlg_overlay)
                 # Mirror bg drip / flock / ambient so all effects show in the dialog too.
                 if self._settings.get("bg_drip_enabled", False):
                     use_theme_drip = self._settings.get("use_theme_drip", False)
@@ -3439,6 +3439,9 @@ class MainWindow(QMainWindow):
                 _custom = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
                 _ov.set_custom_emoji(_custom.split() if _custom.strip() else [])
                 _ov.set_enabled(self._settings.get("click_effects_enabled", False))
+                self._apply_hold_effects_to(_ov)
+                if self._click_effects is not None:
+                    self._click_effects.set_hold_effects(False)
                 # Drip
                 if self._settings.get("bg_drip_enabled", False):
                     _use_drip = self._settings.get("use_theme_drip", False)
@@ -3535,6 +3538,10 @@ class MainWindow(QMainWindow):
         _resize_filter = _DlgResizeFilter(dlg)
         dlg.installEventFilter(_resize_filter)
 
+        self._settings_dialog_active = True
+        if self._click_effects is not None:
+            self._click_effects.set_enabled(False)
+            self._click_effects.set_hold_effects(False)
         try:
             dlg.exec()
         except Exception as _dlg_exc:
@@ -3551,13 +3558,14 @@ class MainWindow(QMainWindow):
                 dlg_trail.set_enabled(False)
             except Exception:
                 pass
-        # Restore the main-window click-effects overlay that was paused while
-        # the modal settings dialog was open (item 2).
-        if _main_effects_were_enabled and self._click_effects is not None:
+        self._settings_dialog_active = False
+        # Restore from current preferences, including edits made in Settings.
+        if self._click_effects is not None:
             try:
                 self._click_effects.set_enabled(
                     self._settings.get("click_effects_enabled", False)
                 )
+                self._apply_hold_effects()
             except Exception:
                 pass
         # Restore the main-window trail overlay that was paused while the
@@ -3761,6 +3769,7 @@ class MainWindow(QMainWindow):
         if "click_effects_enabled" in changed and self._click_effects is not None:
             _apply(lambda: self._click_effects.set_enabled(
                 self._settings.get("click_effects_enabled", False)
+                and not self._settings_dialog_active
             ))
 
         if "shortcuts" in changed:
