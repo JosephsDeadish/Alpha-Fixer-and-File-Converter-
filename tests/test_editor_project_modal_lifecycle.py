@@ -6,7 +6,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDialogButtonBox, QFileDialog, QInputDialog, QMessageBox,
+    QApplication, QComboBox, QDialogButtonBox, QFileDialog, QInputDialog, QLineEdit, QMessageBox,
 )
 
 from src.ui.editor_project import _ProjectJob, prepare_entries
@@ -35,7 +35,13 @@ def drive_modals(operation, actions):
                     QTest.keyClick(modal, Qt.Key.Key_Escape)
                 else:
                     modal.setDirectory(str(action.parent))
-                    modal.selectFile(action.name)
+                    if modal.acceptMode() == QFileDialog.AcceptMode.AcceptSave:
+                        filename = modal.findChild(QLineEdit, "fileNameEdit")
+                        assert filename is not None
+                        filename.selectAll()
+                        QTest.keyClicks(filename, action.name)
+                    else:
+                        modal.selectFile(action.name)
                     buttons = modal.findChild(QDialogButtonBox)
                     buttons.button(QDialogButtonBox.StandardButton.Save if
                                    modal.acceptMode() == QFileDialog.AcceptMode.AcceptSave else
