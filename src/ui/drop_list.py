@@ -598,12 +598,14 @@ class DropFileList(QListWidget):
         else:
             CHUNK = 500
         added = 0
+        was_auto_paused = self.count() > _THUMB_AUTO_DISABLE
         for start in range(0, total, CHUNK):
             chunk = new_paths[start:start + CHUNK]
             self.setUpdatesEnabled(False)
             try:
                 for p in chunk:
                     self.addItem(p)
+                    self.item(self.count() - 1).setToolTip(self._build_item_tooltip(p))
                     added += 1
             finally:
                 self.setUpdatesEnabled(True)
@@ -617,7 +619,8 @@ class DropFileList(QListWidget):
             self.count_changed.emit(self.count())
             if self._thumb_enabled and self.count() <= _THUMB_AUTO_DISABLE:
                 self._scroll_timer.start()
-        self._refresh_item_tooltips()
+        if was_auto_paused != (self.count() > _THUMB_AUTO_DISABLE):
+            self._refresh_item_tooltips()
         self._emit_thumbnail_status_changed()
         try:
             self.batch_import_completed.emit(added, max(0, len(paths) - added), len(paths))

@@ -290,6 +290,9 @@ class TutorialDialog(QDialog):
         self._nav_update_timer = QTimer(self)
         self._nav_update_timer.setSingleShot(True)
         self._nav_update_timer.timeout.connect(self._update_navigation_layout)
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(lambda: fit_dialog_to_screen(self))
 
     # ------------------------------------------------------------------
     # Navigation
@@ -371,4 +374,4 @@ class TutorialDialog(QDialog):
         super().showEvent(event)
         self._update_navigation_layout()
         fit_dialog_to_screen(self)
-        QTimer.singleShot(0, lambda: fit_dialog_to_screen(self))
+        self._fit_timer.start(0)

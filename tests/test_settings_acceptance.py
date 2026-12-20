@@ -1,12 +1,12 @@
 """Disk-backed settings lifecycle acceptance, independent of user preferences."""
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QSettings, QTimer
+from PyQt6.QtCore import QRect, QSettings, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
@@ -81,6 +81,25 @@ def _run_main_window_settings(window, action):
     if not succeeded:
         raise result
     return result
+
+
+def test_settings_minimum_fits_small_available_screen(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        manager = SettingsManager()
+        screen = Mock()
+        screen.availableGeometry.return_value = QRect(0, 0, 400, 300)
+        with patch("src.ui.settings_dialog.QApplication.primaryScreen", return_value=screen):
+            widget = SettingsDialog(manager)
+        try:
+            assert widget.minimumWidth() <= 400
+            assert widget.minimumHeight() <= 300
+        finally:
+            widget.close()
+            sip.delete(widget)
+            manager.sync()
+            sip.delete(manager._qs)
+            app.processEvents()
 
 
 _HISTORY_CONTROLS = [

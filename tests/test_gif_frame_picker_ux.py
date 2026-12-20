@@ -1,6 +1,7 @@
 """Offscreen geometry and keyboard regressions for the GIF frame picker."""
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
@@ -10,6 +11,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QBoxLayout, QDialog, QDialogButtonBox, QLabel
 
 from src.ui.gif_frame_picker import GifFramePickerDialog
+from src.ui.gif_frame_picker import _pil_to_qpixmap
 
 
 @pytest.fixture(scope="module")
@@ -103,6 +105,32 @@ def test_live_font_change_reflows_toolbar_and_grid(app, picker):
     assert picker._columns < columns
     assert picker._tool_row.direction() == QBoxLayout.Direction.TopToBottom
     assert picker._scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_frame_picker_reduces_frames_before_building_widgets(app, tmp_path):
+    source = tmp_path / "large.gif"
+    frames = [Image.new("RGB", (240, 180), (idx * 50, 20, 100)) for idx in range(4)]
+    try:
+        frames[0].save(source, save_all=True, append_images=frames[1:], duration=40)
+    finally:
+        for frame in frames:
+            frame.close()
+    sizes = []
+
+    def convert(frame):
+        sizes.append(frame.size)
+        return _pil_to_qpixmap(frame)
+
+    with patch("src.ui.gif_frame_picker._pil_to_qpixmap", side_effect=convert):
+        dialog = GifFramePickerDialog(str(source))
+    try:
+        assert len(sizes) == 4
+        assert all(width <= 96 and height <= 96 for width, height in sizes)
+        assert dialog.selected_indices() == list(range(4))
+    finally:
+        dialog.close()
+        sip.delete(dialog)
+        app.processEvents()
 
 
 def test_keyboard_focus_scroll_selection_and_accept(app, picker):

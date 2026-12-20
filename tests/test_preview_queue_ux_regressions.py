@@ -637,6 +637,21 @@ def test_clear_empty_queue_still_cancels_thumbnail_work_without_duplicate_signal
     cleared.assert_not_called()
 
 
+def test_incremental_import_only_refreshes_existing_tooltips_at_pause_boundary(queue):
+    with patch("src.ui.drop_list._THUMB_AUTO_DISABLE", 3), \
+            patch.object(queue, "_refresh_item_tooltips", wraps=queue._refresh_item_tooltips) as refresh:
+        queue.add_paths_batch(["first.png", "second.png"])
+        queue.add_paths_batch(["third.png"])
+        refresh.assert_not_called()
+        assert queue.item(0).toolTip() == "first.png"
+        queue.add_paths_batch(["fourth.png"])
+        refresh.assert_called_once()
+        assert "preview paused" in queue.item(0).toolTip().lower()
+        queue.add_paths_batch(["fifth.png"])
+        refresh.assert_called_once()
+        assert "preview paused" in queue.item(4).toolTip().lower()
+
+
 def test_removing_recent_failed_thumbnails_keeps_older_failure_summary(queue):
     paths = [f"/tmp/failure-{i}.png" for i in range(6)]
     queue.addItems(paths)

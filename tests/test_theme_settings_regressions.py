@@ -334,6 +334,19 @@ def test_tutorial_guidance_tracks_live_theme_and_font_without_changing_steps(app
         sip.delete(widget)
 
 
+def test_tutorial_destroyed_before_deferred_screen_fit(app):
+    from src.ui.tutorial_dialog import TutorialDialog
+
+    widget = TutorialDialog()
+    with patch("src.ui.tutorial_dialog.fit_dialog_to_screen") as fit:
+        widget.show()
+        assert widget._fit_timer.isActive()
+        fit.assert_called_once_with(widget)
+        sip.delete(widget)
+        app.processEvents()
+        assert fit.call_count == 1
+
+
 @pytest.mark.parametrize("name", ["Panda Dark", "Panda Light"])
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 def test_tutorial_navigation_fits_compact_screen_and_live_font_changes(app, name, pixels):
