@@ -3798,7 +3798,28 @@ class TestClickEffectsOverlay(unittest.TestCase):
         self.assertFalse(overlay._hold_active)
         self.assertIsNone(overlay._hold_shake_origin)
 
-    def test_disabling_click_overlay_cancels_active_shake(self):
+    def test_hold_effects_work_without_click_effects(self):
+        from PyQt6.QtCore import QPointF, QEvent, Qt
+        from PyQt6.QtGui import QMouseEvent
+        from src.ui.click_effects import ClickEffectsOverlay
+        overlay = ClickEffectsOverlay(self._parent)
+        overlay.set_hold_effects(True, "bubble")
+        event = QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+        overlay.eventFilter(self._parent, event)
+
+        self.assertTrue(overlay._event_filter_installed)
+        self.assertTrue(overlay._hold_active)
+        self.assertEqual(overlay.click_count, 0)
+        self.assertEqual(overlay._particles, [])
+        overlay.set_hold_effects(False)
+        overlay.set_enabled(False)
+
+    def test_disabling_click_overlay_keeps_independent_hold_active(self):
         from PyQt6.QtCore import QPoint
         from src.ui.click_effects import ClickEffectsOverlay
         overlay = ClickEffectsOverlay(self._parent)
@@ -3810,6 +3831,10 @@ class TestClickEffectsOverlay(unittest.TestCase):
 
         overlay.set_enabled(False)
 
+        self.assertNotEqual(self._parent.pos(), original_position)
+        self.assertTrue(overlay._hold_active)
+        self.assertTrue(overlay._event_filter_installed)
+        overlay.set_hold_effects(False)
         self.assertEqual(self._parent.pos(), original_position)
         self.assertFalse(overlay._hold_active)
 

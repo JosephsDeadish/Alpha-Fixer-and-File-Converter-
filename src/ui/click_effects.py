@@ -2276,6 +2276,7 @@ class ClickEffectsOverlay(QWidget):
         self._effect_key = "default"
         self._particles: list[_Particle] = []
         self._enabled = False
+        self._event_filter_installed = False
         self._click_count = 0
         self._bat_flock: _BatFlock | None = None
         self._fairy_flock: _FairyFlock | None = None
@@ -2361,12 +2362,11 @@ class ClickEffectsOverlay(QWidget):
 
     def set_enabled(self, enabled: bool) -> None:
         if self._enabled == enabled:
+            self._sync_event_filter()
             return
         self._enabled = enabled
-        app = QApplication.instance()
         if enabled:
-            if app is not None:
-                app.installEventFilter(self)
+            self._sync_event_filter()
             self._timer.start()
             self.raise_()
             self.show()
@@ -2396,12 +2396,14 @@ class ClickEffectsOverlay(QWidget):
                     self._slime_drip = _SlimeDrip(self)
                 self._slime_drip.start()
         else:
-            if self._hold_active:
-                self._end_hold(pop=False)
-            if app is not None:
-                app.removeEventFilter(self)
-            self._timer.stop()
+            self._sync_event_filter()
             self._particles.clear()
+            if self._hold_active:
+                self._timer.start()
+                self.raise_()
+                self.show()
+            else:
+                self._timer.stop()
             if self._bat_flock:
                 self._bat_flock.stop()
             if self._fairy_flock:
@@ -2440,13 +2442,27 @@ class ClickEffectsOverlay(QWidget):
                 self._bamboo_leaf.stop()
             # Only hide the overlay if every background effect is also inactive.
             if (not self._banner_flock_active and not self._bg_drip_enabled
-                    and not self._bg_ambient_enabled and not self._bg_flock_enabled):
+                    and not self._bg_ambient_enabled and not self._bg_flock_enabled
+                    and not self._hold_active):
                 self.hide()
             else:
                 # Ensure the banner-flock timer keeps running even though
                 # the click-effect timer was stopped above.
                 if not self._timer.isActive():
                     self._timer.start()
+
+    def _sync_event_filter(self) -> None:
+        """Monitor input while click particles or hold effects are enabled."""
+        app = QApplication.instance()
+        if app is None:
+            return
+        should_install = self._enabled or self._hold_effects_enabled
+        if should_install and not self._event_filter_installed:
+            app.installEventFilter(self)
+            self._event_filter_installed = True
+        elif not should_install and self._event_filter_installed:
+            app.removeEventFilter(self)
+            self._event_filter_installed = False
 
     def pause_for_minimize(self) -> None:
         """Stop ALL animation timers and clear particles when the window is minimised.
@@ -2459,11 +2475,14 @@ class ClickEffectsOverlay(QWidget):
         particle-buildup crash that used to occur on restore.
         """
         app = QApplication.instance()
+        if self._hold_active:
+            self._end_hold(pop=False)
         if app is not None:
             try:
                 app.removeEventFilter(self)
             except Exception:
                 pass
+        self._event_filter_installed = False
         # Stop ALL timers unconditionally.
         self._timer.stop()
         self._particles.clear()
@@ -2894,28 +2913,37 @@ class ClickEffectsOverlay(QWidget):
             self._end_hold(False)
         self._hold_effects_enabled = enabled
         self._hold_effect_key = hold_key
+        self._sync_event_filter()
+        if not enabled and not self._enabled and not self._hold_active and not self._particles:
+            self._timer.stop()
+            if (not self._banner_flock_active and not self._bg_drip_enabled
+                    and not self._bg_ambient_enabled and not self._bg_flock_enabled):
+                self.hide()
 
     # ------------------------------------------------------------------
     # Event filter
     # ------------------------------------------------------------------
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if not self._enabled:
+        if not self._enabled and not self._hold_effects_enabled:
             return False
         if (
             event.type() == QEvent.Type.MouseButtonPress
             and event.button() == Qt.MouseButton.LeftButton
         ):
             try:
-                gp = event.globalPosition().toPoint()
-                lp = self._main_window.mapFromGlobal(gp)
-                spawner = _SPAWNERS.get(self._effect_key, _spawn_default)
-                for p in spawner(lp.x(), lp.y()):
-                    self._add_particle(p)
-                self._click_count += 1
-                self.click_registered.emit(self._click_count)
-                # Start hold effect (item 48)
+                lp = self._main_window.mapFromGlobal(
+                    event.globalPosition().toPoint()
+                )
+                if self._enabled:
+                    spawner = _SPAWNERS.get(self._effect_key, _spawn_default)
+                    for p in spawner(lp.x(), lp.y()):
+                        self._add_particle(p)
+                    self._click_count += 1
+                    self.click_registered.emit(self._click_count)
                 if self._hold_effects_enabled:
+                    self.raise_()
+                    self.show()
                     self._start_hold(lp.x(), lp.y())
             except AttributeError:
                 pass
@@ -3163,6 +3191,10 @@ class ClickEffectsOverlay(QWidget):
             self.update(dirty)
         else:
             self._timer.stop()
+            if (not self._enabled and not self._banner_flock_active
+                    and not self._bg_drip_enabled and not self._bg_ambient_enabled
+                    and not self._bg_flock_enabled):
+                self.hide()
             # Full repaint to clear every stale pixel left by the last frame.
             # update(dirty) alone is not enough because WA_NoSystemBackground
             # means Qt never pre-fills the surface, so old pixels linger.
