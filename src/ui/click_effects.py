@@ -19,7 +19,7 @@ import math
 import random
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter,
                          QPainterPath, QPen, QPixmap)
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -2325,6 +2325,7 @@ class ClickEffectsOverlay(QWidget):
         self._hold_drip_tick: int = 0           # counter for blood-drip throttle
         self._hold_shake_offset_x: float = 0.0 # current shake displacement
         self._hold_shake_offset_y: float = 0.0
+        self._hold_shake_origin: QPoint | None = None
         self._hold_shake_intensity: float = 0.0  # grows with hold duration
         self._hold_shake_tick: int = 0
         self._font = QFont()
@@ -2395,6 +2396,8 @@ class ClickEffectsOverlay(QWidget):
                     self._slime_drip = _SlimeDrip(self)
                 self._slime_drip.start()
         else:
+            if self._hold_active:
+                self._end_hold(pop=False)
             if app is not None:
                 app.removeEventFilter(self)
             self._timer.stop()
@@ -2930,6 +2933,15 @@ class ClickEffectsOverlay(QWidget):
                 self._hold_y = float(lp.y())
             except AttributeError:
                 pass
+        elif (
+            self._hold_active
+            and event.type() in (
+                QEvent.Type.ApplicationDeactivate,
+                QEvent.Type.WindowDeactivate,
+            )
+            and (event.type() == QEvent.Type.ApplicationDeactivate or obj is self._main_window)
+        ):
+            self._end_hold(pop=False)
         elif event.type() == QEvent.Type.Resize and obj is self._main_window:
             self.setGeometry(self._main_window.rect())
             self.raise_()
@@ -2946,6 +2958,9 @@ class ClickEffectsOverlay(QWidget):
         self._hold_shake_intensity = 0.0
         self._hold_shake_tick = 0
         self._hold_drip_tick = 0
+        self._hold_shake_origin = (
+            self._main_window.pos() if self._hold_effect_key == "shake" else None
+        )
         # Assign bubble color based on current click-effect theme
         _BUBBLE_COLORS = {
             "default":  "#e94560", "gore":   "#cc0000", "bat":    "#7b2dff",
@@ -2987,18 +3002,12 @@ class ClickEffectsOverlay(QWidget):
                 )
                 pop_p.max_life = life
                 self._particles.append(pop_p)
-        elif pop and hk == "shake" and self._hold_shake_intensity > 0:
-            # Restore window position after shake (snap back)
-            self._hold_shake_intensity = 0.0
-            self._hold_shake_offset_x = 0.0
-            self._hold_shake_offset_y = 0.0
+        elif hk == "shake" and self._hold_shake_origin is not None:
             try:
-                self._main_window.move(
-                    self._main_window.x() - int(self._hold_shake_offset_x),
-                    self._main_window.y() - int(self._hold_shake_offset_y),
-                )
+                self._main_window.move(self._hold_shake_origin)
             except Exception:
                 pass
+            self._hold_shake_origin = None
         self._hold_bubble_radius = 0.0
         self._hold_shake_intensity = 0.0
         self._hold_shake_offset_x = 0.0

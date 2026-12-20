@@ -3783,6 +3783,49 @@ class TestClickEffectsOverlay(unittest.TestCase):
         overlay.set_enabled(True)
         overlay.set_enabled(False)
 
+    def test_cancelled_shake_hold_restores_original_window_position(self):
+        from PyQt6.QtCore import QPoint
+        from src.ui.click_effects import ClickEffectsOverlay
+        overlay = ClickEffectsOverlay(self._parent)
+        original_position = self._parent.pos()
+        overlay.set_hold_effects(True, "shake")
+        overlay._start_hold(10, 10)
+        self._parent.move(original_position + QPoint(8, -5))
+
+        overlay._end_hold(pop=False)
+
+        self.assertEqual(self._parent.pos(), original_position)
+        self.assertFalse(overlay._hold_active)
+        self.assertIsNone(overlay._hold_shake_origin)
+
+    def test_disabling_click_overlay_cancels_active_shake(self):
+        from PyQt6.QtCore import QPoint
+        from src.ui.click_effects import ClickEffectsOverlay
+        overlay = ClickEffectsOverlay(self._parent)
+        original_position = self._parent.pos()
+        overlay.set_hold_effects(True, "shake")
+        overlay._start_hold(10, 10)
+        self._parent.move(original_position + QPoint(-6, 4))
+        overlay.set_enabled(True)
+
+        overlay.set_enabled(False)
+
+        self.assertEqual(self._parent.pos(), original_position)
+        self.assertFalse(overlay._hold_active)
+
+    def test_app_deactivation_cancels_active_hold(self):
+        from PyQt6.QtCore import QEvent
+        from src.ui.click_effects import ClickEffectsOverlay
+        overlay = ClickEffectsOverlay(self._parent)
+        overlay.set_enabled(True)
+        overlay.set_hold_effects(True, "bubble")
+        overlay._start_hold(10, 10)
+
+        overlay.eventFilter(self._app, QEvent(QEvent.Type.ApplicationDeactivate))
+
+        self.assertFalse(overlay._hold_active)
+        overlay.set_enabled(False)
+
 
 # ---------------------------------------------------------------------------
 # TooltipManager
