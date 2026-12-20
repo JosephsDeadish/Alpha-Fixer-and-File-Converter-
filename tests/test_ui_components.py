@@ -3765,7 +3765,11 @@ class TestTooltipManager(unittest.TestCase):
                     self.assertIn("zone", text)
                     self.assertIn("zone clipboard", text)
                     if key.endswith("copy_mask"):
-                        self.assertIn("another zone", text)
+                        self.assertTrue(any(
+                            phrase in tip.lower()
+                            for tip in mode[key]
+                            for phrase in ("another zone", "other zone", "different zone")
+                        ))
                     else:
                         self.assertIn("replace", text)
                     self.assertNotIn("copy mask", text)

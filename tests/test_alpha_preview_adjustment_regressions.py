@@ -210,6 +210,44 @@ def test_quick_alpha_ranges_update_min_max_and_manual_edits_restore_custom(alpha
     assert widget._clamp_min_spin.value() == 24
 
 
+def test_alpha_profile_selector_updates_controls_preview_and_batch(alpha, app, tmp_path):
+    widget, _ = alpha
+    source = tmp_path / "profile.png"
+    with Image.fromarray(pixels(), "RGBA") as image:
+        image.save(source)
+    widget._file_list.addItem(str(source))
+    widget._file_list.setCurrentRow(0)
+    profile_name = "N64 Binary Alpha  (0 / 255 cut at 128)"
+    profile_index = widget._alpha_profile_combo.findData(profile_name)
+    assert profile_index > 0
+    widget._alpha_profile_combo.setCurrentIndex(profile_index)
+    assert widget._selected_alpha_preset().name == profile_name
+    assert widget._binary_cut_check.isChecked()
+    assert widget._threshold_spin.value() == 128
+    expected = pixels()
+    expected[:, :, 3] = [0, 0, 255, 255]
+    wait_for_preview(widget, app, expected)
+
+    widget._suffix_edit.setText("_fixed")
+    captured = {}
+
+    class WorkerStub:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def start(self):
+            pass
+
+    with patch("src.ui.alpha_tool.AlphaWorker", WorkerStub):
+        widget._run()
+    assert captured["preset"].name == profile_name
+    assert widget._last_run_preset == profile_name
+
+    widget._threshold_spin.setValue(100)
+    assert widget._alpha_profile_combo.currentIndex() == 0
+    assert widget._selected_alpha_preset() is None
+
+
 def test_alpha_heatmap_displays_transparent_pixels_without_changing_raw_preview(alpha):
     widget, _ = alpha
     with Image.fromarray(pixels()) as image:
@@ -445,6 +483,17 @@ def test_suppressing_all_detected_atlas_rectangles_is_not_reported_as_inconclusi
     with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
         widget._rescan_atlas()
     assert "all detected rectangles are currently removed" in widget._status_lbl.text()
+    for key, value in (("x", 5), ("y", 5), ("width", 4), ("height", 4)):
+        widget._atlas_cell_spins[key].setValue(value)
+    widget._btn_atlas_add.click()
+    assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._btn_atlas_restore.click()
+    assert widget._atlas_auto_cells == detected
+    assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
+    assert widget._atlas_path_key(str(source)) not in widget._atlas_auto_removed_by_path
+    assert not widget._btn_atlas_restore.isEnabled()
+    assert "restored 2 removed automatic detections" in widget._status_lbl.text().lower()
 
 
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):

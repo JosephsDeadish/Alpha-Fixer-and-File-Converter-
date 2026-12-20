@@ -658,6 +658,7 @@ class AlphaFixerTab(QWidget):
         self._btn_atlas_remove = QPushButton("Remove selected")
         self._btn_atlas_clear = QPushButton("Clear manual")
         self._btn_atlas_rescan = QPushButton("Rescan automatic")
+        self._btn_atlas_restore = QPushButton("Restore removed")
         for button, name, tip in (
             (self._btn_atlas_add, "Add manual atlas cell",
              "Create a cell using the X, Y, width, and height pixel values."),
@@ -669,6 +670,8 @@ class AlphaFixerTab(QWidget):
              "Remove all manual cells for this image. Automatic detections are unchanged."),
             (self._btn_atlas_rescan, "Rescan atlas automatically",
              "Replace automatic results with a fresh scan. Matching automatic edits/removals and all manual cells are retained."),
+            (self._btn_atlas_restore, "Restore removed atlas detections",
+             "Restore automatic rectangles previously removed for this image. Manual cells and edits are retained."),
         ):
             button.setAccessibleName(name)
             button.setToolTip(tip)
@@ -677,6 +680,7 @@ class AlphaFixerTab(QWidget):
         atlas_edit_layout.addWidget(self._btn_atlas_remove, 4, 0)
         atlas_edit_layout.addWidget(self._btn_atlas_clear, 4, 1)
         atlas_edit_layout.addWidget(self._btn_atlas_rescan, 5, 0, 1, 2)
+        atlas_edit_layout.addWidget(self._btn_atlas_restore, 6, 0, 1, 2)
         ca_layout.addWidget(self._atlas_manual_widget)
 
         # Automatic and manual cells are kept separately so rescans never
@@ -881,6 +885,40 @@ class AlphaFixerTab(QWidget):
         )
         gt_layout.addWidget(self._clamp_max_spin, 2, 1)
 
+        lbl_alpha_profile = QLabel("Alpha profile:")
+        lbl_alpha_profile.setMinimumHeight(24)
+        self._alpha_profile_combo = QComboBox()
+        self._alpha_profile_combo.addItem("Manual settings", None)
+        for preset in self._presets.all_presets():
+            self._alpha_profile_combo.addItem(preset.name, preset.name)
+            self._alpha_profile_combo.setItemData(
+                self._alpha_profile_combo.count() - 1,
+                preset.description,
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        self._alpha_profile_combo.setMinimumHeight(28)
+        self._alpha_profile_combo.setMinimumWidth(0)
+        self._alpha_profile_combo.setMinimumContentsLength(8)
+        self._alpha_profile_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._alpha_profile_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        profile_help = (
+            "Apply a documented built-in alpha operation to both preview and output. "
+            "N64 binary alpha and PS2 0–128 profiles are included. PSP, PS1, and "
+            "Bethesda pipelines vary by format/game; use a profile only when its "
+            "description matches your target. Manual settings preserves direct control."
+        )
+        self._alpha_profile_combo.setToolTip(profile_help)
+        self._alpha_profile_combo.setAccessibleName("Alpha processing profile")
+        self._alpha_profile_combo.setAccessibleDescription(profile_help)
+        lbl_alpha_profile.setBuddy(self._alpha_profile_combo)
+        gt_layout.addWidget(lbl_alpha_profile, 3, 0)
+        gt_layout.addWidget(self._alpha_profile_combo, 3, 1)
+        self._updating_alpha_profile = False
+
         lbl_quick_range = QLabel("Quick range:")
         lbl_quick_range.setMinimumHeight(24)
         self._quick_range_combo = QComboBox()
@@ -906,8 +944,8 @@ class AlphaFixerTab(QWidget):
         self._quick_range_combo.setAccessibleName("Quick alpha range preset")
         self._quick_range_combo.setAccessibleDescription(self._quick_range_combo.toolTip())
         lbl_quick_range.setBuddy(self._quick_range_combo)
-        gt_layout.addWidget(lbl_quick_range, 3, 0)
-        gt_layout.addWidget(self._quick_range_combo, 3, 1)
+        gt_layout.addWidget(lbl_quick_range, 4, 0)
+        gt_layout.addWidget(self._quick_range_combo, 4, 1)
         self._updating_quick_range = False
 
         # ── Simple checkboxes ───────────────────────────────────────────────────
@@ -917,7 +955,7 @@ class AlphaFixerTab(QWidget):
             "Use this when a texture's transparency is inside-out —\n"
             "e.g. the opaque area should be transparent and vice versa."
         )
-        gt_layout.addWidget(self._invert_check, 4, 0, 1, 2)
+        gt_layout.addWidget(self._invert_check, 5, 0, 1, 2)
 
         self._binary_cut_check = QCheckBox("Binary cut (hard transparent / opaque split)")
         self._binary_cut_check.setToolTip(
@@ -926,7 +964,7 @@ class AlphaFixerTab(QWidget):
             "At threshold 0, every pixel becomes opaque before the final range clamp.\n"
             "Used by N64 1-bit alpha textures and similar hard-edge formats."
         )
-        gt_layout.addWidget(self._binary_cut_check, 5, 0, 1, 2)
+        gt_layout.addWidget(self._binary_cut_check, 6, 0, 1, 2)
 
         # ── Advanced disclosure ─────────────────────────────────────────────────
         adv_sep = QPushButton("▶  Advanced")
@@ -938,17 +976,17 @@ class AlphaFixerTab(QWidget):
             "Expand or collapse binary cut, threshold and channel adjustments. "
             "Collapsing keeps all values and enabled processing settings."
         )
-        gt_layout.addWidget(adv_sep, 6, 0, 1, 2)
+        gt_layout.addWidget(adv_sep, 7, 0, 1, 2)
         self._advanced_hint = QLabel(
             "Collapsing only hides controls; enabled settings still apply."
         )
         self._advanced_hint.setWordWrap(True)
         self._advanced_hint.setProperty("toolGuidance", True)
-        gt_layout.addWidget(self._advanced_hint, 9, 0, 1, 2)
+        gt_layout.addWidget(self._advanced_hint, 10, 0, 1, 2)
         self._advanced_status = QLabel()
         self._advanced_status.setWordWrap(True)
         self._advanced_status.setProperty("toolGuidance", True)
-        gt_layout.addWidget(self._advanced_status, 10, 0, 1, 2)
+        gt_layout.addWidget(self._advanced_status, 11, 0, 1, 2)
 
         # ── Threshold (advanced) ────────────────────────────────────────────────
         lbl_thresh = QLabel("Selective threshold (0–255):")
@@ -963,70 +1001,70 @@ class AlphaFixerTab(QWidget):
             "When Binary cut is ON: cuts after inversion and range normalization,\n"
             "then clamps to Min/Max. Enabled RGBA deltas apply afterwards to all pixels."
         )
-        gt_layout.addWidget(lbl_thresh, 7, 0)
+        gt_layout.addWidget(lbl_thresh, 8, 0)
         self._threshold_spin = QSpinBox()
         self._threshold_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._threshold_spin.setRange(0, 255)
         self._threshold_spin.setValue(0)
         self._threshold_spin.setMinimumHeight(26)
-        gt_layout.addWidget(self._threshold_spin, 7, 1)
+        gt_layout.addWidget(self._threshold_spin, 8, 1)
 
         # ── Live params summary ─────────────────────────────────────────────────
         self._finetune_params_lbl = QLabel("")
         self._finetune_params_lbl.setObjectName("subheader")
         self._finetune_params_lbl.setWordWrap(True)
         self._finetune_params_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        gt_layout.addWidget(self._finetune_params_lbl, 8, 0, 1, 2)
+        gt_layout.addWidget(self._finetune_params_lbl, 9, 0, 1, 2)
 
         # ── RGBA channel adjustments ────────────────────────────────────────────
         rgb_sep = QLabel("─── RGBA Channel Adjust (delta \u2013255 to +255) ───")
         rgb_sep.setObjectName("subheader")
         rgb_sep.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        gt_layout.addWidget(rgb_sep, 11, 0, 1, 2)
+        gt_layout.addWidget(rgb_sep, 12, 0, 1, 2)
 
         lbl_red = QLabel("Red adjust:")
         lbl_red.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_red, 12, 0)
+        gt_layout.addWidget(lbl_red, 13, 0)
         self._red_spin = QSpinBox()
         self._red_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._red_spin.setRange(-255, 255)
         self._red_spin.setValue(0)
         self._red_spin.setPrefix("R ")
         self._red_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._red_spin, 12, 1)
+        gt_layout.addWidget(self._red_spin, 13, 1)
 
         lbl_green = QLabel("Green adjust:")
         lbl_green.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_green, 13, 0)
+        gt_layout.addWidget(lbl_green, 14, 0)
         self._green_spin = QSpinBox()
         self._green_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._green_spin.setRange(-255, 255)
         self._green_spin.setValue(0)
         self._green_spin.setPrefix("G ")
         self._green_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._green_spin, 13, 1)
+        gt_layout.addWidget(self._green_spin, 14, 1)
 
         lbl_blue = QLabel("Blue adjust:")
         lbl_blue.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_blue, 14, 0)
+        gt_layout.addWidget(lbl_blue, 15, 0)
         self._blue_spin = QSpinBox()
         self._blue_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._blue_spin.setRange(-255, 255)
         self._blue_spin.setValue(0)
         self._blue_spin.setPrefix("B ")
         self._blue_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._blue_spin, 14, 1)
+        gt_layout.addWidget(self._blue_spin, 15, 1)
 
         lbl_alpha_adj = QLabel("Alpha adjust:")
         lbl_alpha_adj.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_alpha_adj, 15, 0)
+        gt_layout.addWidget(lbl_alpha_adj, 16, 0)
         self._alpha_delta_spin = QSpinBox()
         self._alpha_delta_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._alpha_delta_spin.setRange(-255, 255)
         self._alpha_delta_spin.setValue(0)
         self._alpha_delta_spin.setPrefix("A\u25b3 ")
         self._alpha_delta_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._alpha_delta_spin, 15, 1)
+        gt_layout.addWidget(self._alpha_delta_spin, 16, 1)
 
         self._apply_rgb_check = QCheckBox("Apply RGBA adjustments")
         self._apply_rgb_check.setChecked(False)
@@ -1034,7 +1072,7 @@ class AlphaFixerTab(QWidget):
             "When checked, the Red/Green/Blue/Alpha deltas above are applied on top of\n"
             "the alpha fix. Useful for colour-correcting game textures."
         )
-        gt_layout.addWidget(self._apply_rgb_check, 16, 0, 1, 2)
+        gt_layout.addWidget(self._apply_rgb_check, 17, 0, 1, 2)
 
         for label, control in (
             (lbl_cmin, self._clamp_min_spin), (lbl_cmax, self._clamp_max_spin),
@@ -1053,7 +1091,8 @@ class AlphaFixerTab(QWidget):
         )
         for control in self._advanced_controls:
             control.hide()
-        QWidget.setTabOrder(self._clamp_max_spin, self._quick_range_combo)
+        QWidget.setTabOrder(self._clamp_max_spin, self._alpha_profile_combo)
+        QWidget.setTabOrder(self._alpha_profile_combo, self._quick_range_combo)
         QWidget.setTabOrder(self._quick_range_combo, self._invert_check)
         QWidget.setTabOrder(self._invert_check, self._advanced_toggle)
         QWidget.setTabOrder(self._advanced_toggle, self._binary_cut_check)
@@ -1089,6 +1128,7 @@ class AlphaFixerTab(QWidget):
                          (lbl_suffix, self._suffix_edit))),
             (gt_layout, ((hint_lbl,), (lbl_cmin, self._clamp_min_spin),
                          (lbl_cmax, self._clamp_max_spin),
+                         (lbl_alpha_profile, self._alpha_profile_combo),
                          (lbl_quick_range, self._quick_range_combo), (self._invert_check,),
                          (adv_sep,), (self._advanced_hint,), (self._advanced_status,),
                          (self._binary_cut_check,), (lbl_thresh, self._threshold_spin),
@@ -1107,6 +1147,7 @@ class AlphaFixerTab(QWidget):
             (self._btn_atlas_remove, "Remove"),
             (self._btn_atlas_clear, "Clear"),
             (self._btn_atlas_rescan, "Rescan"),
+            (self._btn_atlas_restore, "Restore"),
         )
         self._full_control_texts = {control: control.text() for control, _ in self._compact_texts}
         self._layout_timer = QTimer(self)
@@ -1147,12 +1188,13 @@ class AlphaFixerTab(QWidget):
         # Selection → compare preview
         self._file_list.currentRowChanged.connect(self._on_selection_changed)
         # Fine-tune controls → refresh compare preview AND live params label
-        self._threshold_spin.valueChanged.connect(self._on_finetune_changed)
+        self._threshold_spin.valueChanged.connect(self._on_alpha_parameter_changed)
         self._clamp_min_spin.valueChanged.connect(self._on_clamp_changed)
         self._clamp_max_spin.valueChanged.connect(self._on_clamp_changed)
         self._quick_range_combo.currentIndexChanged.connect(self._apply_quick_range)
-        self._invert_check.toggled.connect(self._on_finetune_changed)
-        self._binary_cut_check.toggled.connect(self._on_finetune_changed)
+        self._alpha_profile_combo.currentIndexChanged.connect(self._apply_alpha_profile)
+        self._invert_check.toggled.connect(self._on_alpha_parameter_changed)
+        self._binary_cut_check.toggled.connect(self._on_alpha_parameter_changed)
         self._red_spin.valueChanged.connect(self._on_finetune_changed)
         self._green_spin.valueChanged.connect(self._on_finetune_changed)
         self._blue_spin.valueChanged.connect(self._on_finetune_changed)
@@ -1173,6 +1215,7 @@ class AlphaFixerTab(QWidget):
         self._btn_atlas_remove.clicked.connect(self._remove_manual_atlas_cell)
         self._btn_atlas_clear.clicked.connect(self._clear_current_manual_atlas_cells)
         self._btn_atlas_rescan.clicked.connect(self._rescan_atlas)
+        self._btn_atlas_restore.clicked.connect(self._restore_removed_atlas_cells)
         self._alpha_vis_check.toggled.connect(
             lambda checked: self._settings.set("alpha_preview_highlight", checked)
         )
@@ -1261,7 +1304,7 @@ class AlphaFixerTab(QWidget):
                 layout.addWidget(self._atlas_field_widgets[key], row, 0)
             for row, button in enumerate((
                 self._btn_atlas_add, self._btn_atlas_update, self._btn_atlas_remove,
-                self._btn_atlas_clear, self._btn_atlas_rescan,
+                self._btn_atlas_clear, self._btn_atlas_rescan, self._btn_atlas_restore,
             ), start=6):
                 layout.addWidget(button, row, 0)
             layout.setColumnStretch(0, 1)
@@ -1278,6 +1321,7 @@ class AlphaFixerTab(QWidget):
         layout.addWidget(self._btn_atlas_remove, 4, 0)
         layout.addWidget(self._btn_atlas_clear, 4, 1)
         layout.addWidget(self._btn_atlas_rescan, 5, 0, 1, 2)
+        layout.addWidget(self._btn_atlas_restore, 6, 0, 1, 2)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
 
@@ -1758,6 +1802,10 @@ class AlphaFixerTab(QWidget):
         for spin in self._atlas_cell_spins.values():
             spin.setEnabled(has_image)
         has_cells = bool(self._atlas_auto_cells or self._atlas_manual_cells)
+        path_key = self._atlas_path_key(self._preview_path) if self._preview_path else None
+        has_removed = bool(
+            path_key and self._atlas_auto_removed_by_path.get(path_key)
+        )
         combo.setEnabled(has_image and has_cells)
         self._btn_atlas_add.setEnabled(has_image)
         has_selection = has_image and 0 <= combo.currentIndex() < combo.count()
@@ -1765,6 +1813,7 @@ class AlphaFixerTab(QWidget):
         self._btn_atlas_remove.setEnabled(has_selection)
         self._btn_atlas_clear.setEnabled(has_image and bool(self._atlas_manual_cells))
         self._btn_atlas_rescan.setEnabled(has_image)
+        self._btn_atlas_restore.setEnabled(has_image and has_removed)
 
         if combo.currentIndex() >= 0:
             cell = self._selected_atlas_cell()
@@ -1962,16 +2011,65 @@ class AlphaFixerTab(QWidget):
         self._preview_debounce.start()
 
     def _on_clamp_changed(self, *_args):
+        self._set_alpha_profile_manual()
         if not self._updating_quick_range and self._quick_range_combo.currentIndex() != 0:
             self._quick_range_combo.blockSignals(True)
             self._quick_range_combo.setCurrentIndex(0)
             self._quick_range_combo.blockSignals(False)
         self._on_finetune_changed()
 
+    def _on_alpha_parameter_changed(self, *_args):
+        self._set_alpha_profile_manual()
+        self._on_finetune_changed()
+
+    def _selected_alpha_preset(self):
+        name = self._alpha_profile_combo.currentData()
+        return self._presets.get_preset(name) if name else None
+
+    def _set_alpha_profile_manual(self):
+        if self._alpha_profile_combo.currentIndex() > 0:
+            self._alpha_profile_combo.blockSignals(True)
+            self._alpha_profile_combo.setCurrentIndex(0)
+            self._alpha_profile_combo.blockSignals(False)
+
+    def _apply_alpha_profile(self, index: int):
+        if index <= 0:
+            return
+        preset = self._selected_alpha_preset()
+        if preset is None:
+            self._set_alpha_profile_manual()
+            return
+        self._updating_alpha_profile = True
+        try:
+            for control, value in (
+                (self._threshold_spin, preset.threshold),
+                (self._clamp_min_spin, preset.clamp_min),
+                (self._clamp_max_spin, preset.clamp_max),
+            ):
+                control.blockSignals(True)
+                control.setValue(value)
+                control.blockSignals(False)
+            for control, value in (
+                (self._invert_check, preset.invert),
+                (self._binary_cut_check, preset.binary_cut),
+            ):
+                control.blockSignals(True)
+                control.setChecked(value)
+                control.blockSignals(False)
+            self._quick_range_combo.blockSignals(True)
+            self._quick_range_combo.setCurrentIndex(0)
+            self._quick_range_combo.blockSignals(False)
+        finally:
+            self._updating_alpha_profile = False
+        self._refresh_finetune_label()
+        self._preview_debounce.start()
+
     def _apply_quick_range(self, index: int):
         value = self._quick_range_combo.itemData(index)
         if value is None:
+            self._set_alpha_profile_manual()
             return
+        self._set_alpha_profile_manual()
         self._updating_quick_range = True
         try:
             self._clamp_min_spin.blockSignals(True)
@@ -2024,7 +2122,7 @@ class AlphaFixerTab(QWidget):
 
         self._compare.set_loading()
         self._preview_loader = _AlphaPreviewLoader(
-            self._preview_path, preset=None, manual_params=manual
+            self._preview_path, preset=self._selected_alpha_preset(), manual_params=manual
         )
         self._preview_loader.preview_ready.connect(
             lambda before, after: self._apply_preview_result(
@@ -2592,6 +2690,22 @@ class AlphaFixerTab(QWidget):
                 + "matching edits/removals and all manual cells for this image are retained."
             )
 
+    def _restore_removed_atlas_cells(self) -> None:
+        """Restore automatically detected cells suppressed for the current image."""
+        key = self._atlas_path_key(self._preview_path) if self._preview_path else None
+        removed = self._atlas_auto_removed_by_path.get(key, set()) if key else set()
+        if not removed:
+            return
+        restored_count = len(removed)
+        self._atlas_auto_removed_by_path.pop(key, None)
+        self._rescan_atlas()
+        if not self._atlas_error:
+            self._status_lbl.setText(
+                f"Restored {restored_count} removed automatic detection"
+                f"{'' if restored_count == 1 else 's'} for this image; manual cells and edits were retained."
+            )
+        self._refresh_atlas_editor()
+
     def _on_compare_context_menu(self, pos) -> None:
         """Right-click on the compare preview: offer to copy detected alpha zones
         to the Selective Alpha tool via the ``zone_masks_shared`` signal.
@@ -2754,6 +2868,7 @@ class AlphaFixerTab(QWidget):
             pass
 
         manual = self._build_manual_params()
+        preset = self._selected_alpha_preset()
         if self._apply_rgb_check.isChecked():
             manual["rgb"] = {
                 "r": self._red_spin.value(),
@@ -2779,7 +2894,7 @@ class AlphaFixerTab(QWidget):
 
         # Remember for history recording in _on_finished
         self._last_run_files = expanded
-        self._last_run_preset = "manual"
+        self._last_run_preset = preset.name if preset else "manual"
 
         self._log.clear()
         self._progress.setValue(0)
@@ -2829,6 +2944,7 @@ class AlphaFixerTab(QWidget):
 
         self._worker = AlphaWorker(
             files=expanded,
+            preset=preset,
             manual_params=manual,
             output_dir=out_dir,
             input_root=input_root,
