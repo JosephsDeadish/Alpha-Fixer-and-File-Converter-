@@ -89,6 +89,7 @@ def test_compact_geometry_focus_and_resize_preserves_media(app, video, theme, pi
     video.resize(*size)
     video.show()
     settle(app)
+    assert "drag clips to reorder" in video._clip_order_hint.text().lower()
     clips = list(video._clips)
     snapshots = [video._snapshot_clip_render_state(clip, 25) for clip in clips]
     cached = video._preview_pixmap.cacheKey()

@@ -862,6 +862,13 @@ class GifBuilderDialog(QDialog):
         self._frame_list.order_changed.connect(self._sync_frames_from_list)
         self._frame_list.currentRowChanged.connect(self._on_selection_changed)
         self._frame_list.frame_context_requested.connect(self._show_frame_context_menu)
+        self._frame_order_hint = QLabel(
+            "Drag frames to reorder, or select one and use ↑ / ↓."
+        )
+        self._frame_order_hint.setWordWrap(True)
+        self._frame_order_hint.setProperty("toolGuidance", True)
+        self._frame_order_hint.setAccessibleName("Frame reorder instructions")
+        left_layout.addWidget(self._frame_order_hint)
         left_layout.addWidget(self._frame_list, 1)
 
         # Per-frame delay override  (slider-based)

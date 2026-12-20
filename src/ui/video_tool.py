@@ -3314,6 +3314,13 @@ class VideoToolDialog(QDialog):
         self._btn_move_clip_down.clicked.connect(lambda: self._move_selected_clip(1))
         timeline_summary_row.addWidget(self._btn_move_clip_down)
         left_layout.addLayout(timeline_summary_row)
+        self._clip_order_hint = QLabel(
+            "Drag clips to reorder, or select one and use ↑ / ↓."
+        )
+        self._clip_order_hint.setWordWrap(True)
+        self._clip_order_hint.setProperty("toolGuidance", True)
+        self._clip_order_hint.setAccessibleName("Clip reorder instructions")
+        left_layout.addWidget(self._clip_order_hint)
 
         self._clip_list = _ClipListWidget()
         self._clip_list.files_dropped.connect(self._on_files_dropped)
