@@ -348,6 +348,105 @@ def test_atlas_rescan_is_explicit_and_no_detection_is_reported_as_uncertain(alph
     assert "1 manual cell retained" in status
 
 
+def test_automatic_atlas_rectangles_edit_remove_rescan_and_follow_image(alpha, tmp_path):
+    widget, _ = alpha
+    sources = [tmp_path / "auto-one.png", tmp_path / "auto-two.png"]
+    for source in sources:
+        with Image.new("RGBA", (24, 24), (0, 0, 0, 0)) as image:
+            image.save(source)
+        widget._file_list.addItem(str(source))
+    widget._file_list.setCurrentRow(0)
+    widget._preview_debounce.stop()
+    with Image.new("RGBA", (24, 24), (0, 0, 0, 0)) as image:
+        raw = _pil_to_qimage(image)
+    widget._on_compare_ready(raw, raw)
+
+    detected = [(1, 1, 6, 6), (12, 12, 6, 6)]
+    widget._atlas_detect_check.setChecked(True)
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._rescan_atlas()
+    assert widget._atlas_cells == detected
+    assert widget._atlas_cell_combo.itemText(0).startswith("Detected 1:")
+
+    for key, value in (("x", 2), ("y", 3), ("width", 8), ("height", 7)):
+        widget._atlas_cell_spins[key].setValue(value)
+    assert widget._preview_path == str(sources[0])
+    assert widget._atlas_cell_combo.currentIndex() == 0
+    assert widget._btn_atlas_update.isEnabled()
+    assert widget._manual_atlas_cell_from_controls() == (2, 3, 8, 7)
+    widget._btn_atlas_update.click()
+    assert widget._atlas_auto_cells == [(2, 3, 8, 7), detected[1]]
+    widget._atlas_cell_combo.setCurrentIndex(1)
+    widget._btn_atlas_remove.click()
+    assert widget._atlas_auto_cells == [(2, 3, 8, 7)]
+
+    for key, value in (("x", 5), ("y", 5), ("width", 4), ("height", 4)):
+        widget._atlas_cell_spins[key].setValue(value)
+    widget._btn_atlas_add.click()
+    assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._rescan_atlas()
+    assert widget._atlas_auto_cells == [(2, 3, 8, 7)]
+    assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
+    assert "matching edits/removals" in widget._status_lbl.text()
+    assert "1 manual cell retained" in widget._preview_helper_lbl.text()
+
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._on_compare_ready(raw, raw)
+    assert widget._atlas_auto_cells == [(2, 3, 8, 7)]
+    assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
+
+    old_request, old_path = widget._preview_request_id, widget._preview_path
+    widget._file_list.setCurrentRow(1)
+    widget._preview_debounce.stop()
+    widget._apply_preview_result(old_request, old_path, widget._on_compare_ready, raw, raw)
+    assert widget._compare.before_image() is None
+    assert widget._atlas_auto_cells == []
+    assert widget._atlas_manual_cells == []
+
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._on_compare_ready(raw, raw)
+    assert widget._atlas_auto_cells == detected
+    assert widget._atlas_manual_cells == []
+
+    widget._file_list.setCurrentRow(0)
+    widget._preview_debounce.stop()
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._on_compare_ready(raw, raw)
+    assert widget._atlas_auto_cells == [(2, 3, 8, 7)]
+    assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
+    assert widget._atlas_cells == [(2, 3, 8, 7), (5, 5, 4, 4)]
+
+
+def test_suppressing_all_detected_atlas_rectangles_is_not_reported_as_inconclusive(
+        alpha, tmp_path):
+    widget, _ = alpha
+    source = tmp_path / "all-removed.png"
+    with Image.new("RGBA", (24, 24), (0, 0, 0, 0)) as image:
+        image.save(source)
+    widget._file_list.addItem(str(source))
+    widget._file_list.setCurrentRow(0)
+    widget._preview_debounce.stop()
+    with Image.new("RGBA", (24, 24), (0, 0, 0, 0)) as image:
+        raw = _pil_to_qimage(image)
+    widget._on_compare_ready(raw, raw)
+
+    detected = [(1, 1, 6, 6), (12, 12, 6, 6)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._atlas_detect_check.setChecked(True)
+    widget._btn_atlas_remove.click()
+    widget._btn_atlas_remove.click()
+    assert widget._atlas_auto_cells == []
+    assert widget._atlas_scan_detected_count == 2
+    helper = widget._preview_helper_lbl.text().lower()
+    assert "all 2 automatic detections removed" in helper
+    assert "inconclusive" not in helper
+
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._rescan_atlas()
+    assert "all detected rectangles are currently removed" in widget._status_lbl.text()
+
+
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):
     widget, manager = alpha
     widget._alpha_vis_check.setChecked(True)

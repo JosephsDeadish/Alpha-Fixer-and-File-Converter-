@@ -23,10 +23,12 @@ SVG, XNB, and TIM can be saved after processing.
 - **Detect Atlas** draws preview-only cell outlines. The optional opaque fallback
   can help with solid gutters or strong grid boundaries, but automatic results
   are estimates and may miss or misidentify cells.
-- With atlas detection enabled, use the manual cell controls to add a rectangle
-  by its image-pixel X, Y, width and height; select it and choose **Update
-  selected** to move or resize it. **Rescan automatic** keeps manual cells.
-  These outlines do not change output files.
+- Select any detected or manually added atlas rectangle to edit its image-pixel
+  X, Y, width and height, or remove only that rectangle. **Rescan automatic** replaces
+  automatic scan results, reapplies edits/removals when the same detected
+  rectangle appears again, and keeps manual rectangles for that image. A rescan
+  with no clear detections is inconclusive, not proof there is no atlas. These
+  preview-only outlines do not change output files.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

@@ -869,8 +869,10 @@ def test_real_main_window_shutdown_defers_parented_video_encoder_cleanup(parente
 
 @pytest.mark.parametrize("action", ["close", "reject", "accept"])
 @pytest.mark.parametrize("deferred", [False, True])
-def test_reused_video_dialog_reopens_without_released_clip_rows(parented_video, tmp_path, action, deferred):
+def test_reused_video_dialog_reopens_without_released_clip_rows(parented_video, tmp_path, action, deferred, monkeypatch):
     window, widget, settings, info, error = parented_video
+    close_question = Mock(return_value=vt.QMessageBox.StandardButton.Discard)
+    monkeypatch.setattr(vt.QMessageBox, "question", close_question)
     original_clip = widget._clips[0]
     original_image = original_clip._get_frame._img
     item = vt.QListWidgetItem("source")
@@ -910,6 +912,10 @@ def test_reused_video_dialog_reopens_without_released_clip_rows(parented_video, 
     else:
         getattr(widget, action)()
 
+    if action == "close":
+        close_question.assert_not_called()
+    else:
+        close_question.assert_called_once()
     assert not widget.isVisible()
     assert window.isVisible()
     assert not widget._clips
