@@ -1537,8 +1537,8 @@ class TestAtlasDetection(unittest.TestCase):
 
     def test_detect_atlas_cells_opt_in_detects_opaque_color_gutters(self):
         rng = np.random.default_rng(42)
-        rgb = np.empty((24, 24, 3), dtype=np.uint8)
-        rgb[:] = (20, 110, 220)
+        gutter_noise = rng.integers(-1, 2, size=(24, 24, 3), dtype=np.int16)
+        rgb = (np.array((20, 110, 220), dtype=np.int16) + gutter_noise).astype(np.uint8)
         for y in (2, 14):
             for x in (2, 14):
                 rgb[y:y + 8, x:x + 8] = rng.integers(

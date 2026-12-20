@@ -8,7 +8,7 @@ from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.ui.gif_builder import GifBuilderDialog
 from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
@@ -35,7 +35,17 @@ def builder(app):
     try:
         yield dialog
     finally:
-        dialog.close()
+        expects_prompt = dialog._project.dirty and dialog._has_closeable_project_content()
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Discard,
+        ) as close_prompt:
+            dialog.close()
+            if expects_prompt:
+                close_prompt.assert_called_once()
+            else:
+                close_prompt.assert_not_called()
         sip.delete(dialog)
         app.processEvents()
         shutil.rmtree(directory)

@@ -700,12 +700,11 @@ def detect_atlas_cells(
     colors = np.asarray(rgb)
     if colors.shape != (h, w, 3):
         return []
-    colors = colors.astype(np.float32, copy=False)
 
     # First try solid opaque gutters: full-width/height lines with very little
     # color variation make reliable separators even when alpha is always 255.
-    row_gutters = np.max(np.std(colors, axis=1), axis=1) <= 1.5
-    col_gutters = np.max(np.std(colors, axis=0), axis=1) <= 1.5
+    row_gutters = np.max(np.max(colors, axis=1) - np.min(colors, axis=1), axis=1) <= 3
+    col_gutters = np.max(np.max(colors, axis=0) - np.min(colors, axis=0), axis=1) <= 3
     opaque_rows = _spans(row_gutters)
     opaque_cols = _spans(col_gutters)
     if opaque_rows and opaque_cols and (len(opaque_rows) > 1 or len(opaque_cols) > 1):
@@ -716,11 +715,20 @@ def detect_atlas_cells(
     # For tightly packed, regular grids, require unusually strong color
     # changes along both complete axes. Group adjacent boundary candidates so
     # one multi-pixel edge does not create several thin false cells.
-    row_diffs = np.diff(colors, axis=0)
+    if colors.dtype == np.uint8:
+        row_diffs = np.empty((h - 1, w, 3), dtype=np.int16)
+        np.subtract(colors[1:], colors[:-1], out=row_diffs, dtype=np.int16)
+    else:
+        colors = colors.astype(np.float32, copy=False)
+        row_diffs = np.diff(colors, axis=0)
     np.abs(row_diffs, out=row_diffs)
     row_edges = np.mean(row_diffs, axis=(1, 2))
     del row_diffs
-    col_diffs = np.diff(colors, axis=1)
+    if colors.dtype == np.uint8:
+        col_diffs = np.empty((h, w - 1, 3), dtype=np.int16)
+        np.subtract(colors[:, 1:], colors[:, :-1], out=col_diffs, dtype=np.int16)
+    else:
+        col_diffs = np.diff(colors, axis=1)
     np.abs(col_diffs, out=col_diffs)
     col_edges = np.mean(col_diffs, axis=(0, 2))
     del col_diffs
