@@ -1095,7 +1095,7 @@ class AlphaFixerTab(QWidget):
         self._rgba_wheel_hint.setProperty("toolGuidance", True)
         rgba_wheel_layout.addWidget(self._rgba_wheel_hint)
         self._rgba_wheel_color = QColor(128, 128, 128, 128)
-        self._rgba_wheel_button = QPushButton("Choose RGBA color…")
+        self._rgba_wheel_button = QPushButton("Pick color…")
         self._rgba_wheel_button.setAccessibleName("Choose RGBA adjustment color")
         self._rgba_wheel_button.setToolTip(self._rgba_mode_toggle.toolTip())
         self._update_rgba_wheel_button()
@@ -1174,6 +1174,10 @@ class AlphaFixerTab(QWidget):
                          (rgb_sep,), (self._rgba_mode_toggle,),
                          (self._rgba_controls_stack,), (self._apply_rgb_check,),
                          (self._finetune_params_lbl,))),
+            (rgba_individual_layout, ((lbl_red, self._red_spin),
+                                      (lbl_green, self._green_spin),
+                                      (lbl_blue, self._blue_spin),
+                                      (lbl_alpha_adj, self._alpha_delta_spin))),
         )
         self._compact_texts = (
             (self._invert_check, "Invert alpha"),
