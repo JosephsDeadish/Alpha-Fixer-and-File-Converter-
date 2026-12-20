@@ -11,6 +11,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QImage, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -204,8 +205,10 @@ class _FileCollectThread(QThread):
     files_found = pyqtSignal(list)
     #: Total number of files found (emitted once on completion).
     scan_done = pyqtSignal(int)
+    scan_failed = pyqtSignal(str)
 
     _CHUNK = 500  # emit a signal every N files so the UI can add them progressively
+    _live_threads: set = set()
 
     def __init__(self, paths: list[str], extensions: set, recursive: bool):
         super().__init__()
@@ -214,11 +217,34 @@ class _FileCollectThread(QThread):
         self._recursive = recursive
         self._stop = False
 
+    def start(self, priority=QThread.Priority.InheritPriority) -> None:
+        self._live_threads.add(self)
+        self.finished.connect(self._release)
+        try:
+            super().start(priority)
+        except Exception:
+            self._live_threads.discard(self)
+            raise
+
+    def _release(self) -> None:
+        self._live_threads.discard(self)
+        self.deleteLater()
+
     def stop(self) -> None:
         """Request early termination (e.g. when the user adds another batch)."""
         self._stop = True
 
     def run(self) -> None:
+        try:
+            self._scan()
+        except Exception as exc:
+            logger.exception("Folder scan failed")
+            try:
+                self.scan_failed.emit(str(exc).strip() or "Folder scan failed.")
+            except RuntimeError:
+                pass
+
+    def _scan(self) -> None:
         buffer: list[str] = []
         total = 0
         for p in self._paths:
@@ -241,6 +267,8 @@ class _FileCollectThread(QThread):
                         if self._stop:
                             break
                         for f in files:
+                            if self._stop:
+                                break
                             if Path(f).suffix.lower() in self._extensions:
                                 buffer.append(os.path.join(root, f))
                                 total += 1
@@ -264,7 +292,7 @@ class _FileCollectThread(QThread):
                                 except RuntimeError:
                                     return
                                 buffer.clear()
-        if buffer:
+        if buffer and not self._stop:
             try:
                 self.files_found.emit(buffer)
             except RuntimeError:
@@ -999,7 +1027,7 @@ class AlphaFixerTab(QWidget):
         # ==============================================================
         self._btn_add_files.clicked.connect(self._add_files)
         self._btn_add_folder.clicked.connect(self._add_folder)
-        self._btn_clear.clicked.connect(self._file_list._clear_all)
+        self._btn_clear.clicked.connect(self._clear_files)
         self._btn_run.clicked.connect(self._run)
         self._btn_stop.clicked.connect(self._stop)
         self._btn_out_dir.clicked.connect(self._browse_out_dir)
@@ -1008,6 +1036,7 @@ class AlphaFixerTab(QWidget):
         self._file_list.count_changed.connect(self._update_file_count)
         self._file_list.file_removed.connect(self.files_removed)
         self._file_list.list_cleared.connect(self.list_cleared)
+        self._file_list.list_cleared.connect(self._stop_collect_thread)
         self._file_list.drag_entered.connect(self.drag_entered)
         self._file_list.thumbnail_failed.connect(self._on_thumbnail_failed)
         self._file_list.thumbnail_status_changed.connect(self._on_thumbnail_status_changed)
@@ -1335,10 +1364,13 @@ class AlphaFixerTab(QWidget):
 
         was_empty = self._file_list.count() == 0
         if valid_files:
-            self._file_list.add_paths_batch(valid_files)
-            if was_empty and self._file_list.count() > 0:
+            added = self._file_list.add_paths_batch(valid_files)
+            if sip.isdeleted(self) or sip.isdeleted(self._file_list):
+                return
+            if was_empty and added:
                 self._file_list.setCurrentRow(0)
-            self.files_added.emit()
+            if added:
+                self.files_added.emit()
         if unsupported_count:
             self._log_msg(
                 f"⚠ {unsupported_count} file(s) skipped — format not supported "
@@ -1346,36 +1378,61 @@ class AlphaFixerTab(QWidget):
             )
 
         if dirs:
-            # Stop any previous collection thread before starting a new one
-            if self._collect_thread is not None and self._collect_thread.isRunning():
-                self._collect_thread.stop()
-
+            self._stop_collect_thread()
             recursive = self._recursive_check.isChecked()
             thread = _FileCollectThread(dirs, SUPPORTED_READ, recursive)
 
             def _on_files_found(batch: list[str], current_thread=thread) -> None:
-                if self._collect_thread is not current_thread:
+                if sip.isdeleted(self) or self._collect_thread is not current_thread:
                     return
                 pre = self._file_list.count() == 0
-                self._file_list.add_paths_batch(batch)
+                added = self._file_list.add_paths_batch(batch)
+                if (sip.isdeleted(self) or sip.isdeleted(self._file_list)
+                        or current_thread._stop or not added):
+                    return
                 if pre and self._file_list.count() > 0:
                     self._file_list.setCurrentRow(0)
                 self.files_added.emit()
 
             def _on_scan_done(total: int, current_thread=thread) -> None:
-                if self._collect_thread is current_thread:
-                    self._collect_thread = None
+                if sip.isdeleted(self) or self._collect_thread is not current_thread:
+                    return
+                self._collect_thread = None
                 if total:
                     self._log_msg(f"📁 Folder scan complete — {total} image(s) found.")
 
+            def _on_scan_failed(error: str, current_thread=thread) -> None:
+                if not sip.isdeleted(self) and self._collect_thread is current_thread:
+                    self._log_msg(f"⚠ Folder scan failed: {error}")
+                    self.status_notice.emit(f"Alpha folder scan failed: {error}", 10000)
+
+            def _on_scan_finished(current_thread=thread) -> None:
+                if not sip.isdeleted(self) and self._collect_thread is current_thread:
+                    self._collect_thread = None
+
             thread.files_found.connect(_on_files_found)
             thread.scan_done.connect(_on_scan_done)
-            thread.finished.connect(thread.deleteLater)
+            thread.scan_failed.connect(_on_scan_failed)
+            thread.finished.connect(_on_scan_finished)
             self._collect_thread = thread
             thread.start()
 
         # Trigger game/ROM folder detection for the added paths
         self._detect_rom(paths)
+
+    def _stop_collect_thread(self) -> None:
+        thread = self._collect_thread
+        self._collect_thread = None
+        if thread is not None and thread.isRunning():
+            thread.stop()
+
+    def _clear_files(self) -> None:
+        self._stop_collect_thread()
+        self._file_list._clear_all()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._stop_collect_thread()
+        super().closeEvent(event)
 
     @pyqtSlot(int)
     def _update_file_count(self, n: int):

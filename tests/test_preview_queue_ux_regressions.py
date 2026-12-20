@@ -642,6 +642,14 @@ def test_clearing_during_large_import_cancels_remaining_chunks(queue):
     completed.assert_not_called()
 
 
+def test_destroying_queue_during_import_does_not_access_deleted_widget(app):
+    queue = DropFileList()
+    QTimer.singleShot(0, lambda: sip.delete(queue))
+    added = queue.add_paths_batch([f"/tmp/{i}.png" for i in range(1200)])
+    assert sip.isdeleted(queue)
+    assert added == 0
+
+
 def test_constructing_file_lists_does_not_change_global_thread_pool(app):
     pool = QThreadPool.globalInstance()
     previous = pool.maxThreadCount()

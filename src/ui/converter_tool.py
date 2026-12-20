@@ -9,6 +9,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal, pyqtSlot
 from .alpha_tool import _FileCollectThread
 from PyQt6.QtGui import QImage, QKeySequence, QShortcut
@@ -756,7 +757,7 @@ class ConverterTab(QWidget):
         # ---- Connections ----
         self._btn_add_files.clicked.connect(self._add_files)
         self._btn_add_folder.clicked.connect(self._add_folder)
-        self._btn_clear.clicked.connect(self._file_list._clear_all)
+        self._btn_clear.clicked.connect(self._clear_files)
         self._btn_run.clicked.connect(self._run)
         self._btn_stop.clicked.connect(self._stop)
         self._btn_retry_failed.clicked.connect(self._retry_failed_batch)
@@ -780,6 +781,7 @@ class ConverterTab(QWidget):
         self._file_list.count_changed.connect(self._update_count)
         self._file_list.file_removed.connect(self.files_removed)
         self._file_list.list_cleared.connect(self.list_cleared)
+        self._file_list.list_cleared.connect(self._stop_collect_thread)
         self._file_list.drag_entered.connect(self.drag_entered)
         self._file_list.thumbnail_failed.connect(self._on_thumbnail_failed)
         self._file_list.thumbnail_status_changed.connect(self._on_thumbnail_status_changed)
@@ -1127,10 +1129,13 @@ class ConverterTab(QWidget):
 
         was_empty = self._file_list.count() == 0
         if valid_files:
-            self._file_list.add_paths_batch(valid_files)
-            if was_empty and self._file_list.count() > 0:
+            added = self._file_list.add_paths_batch(valid_files)
+            if sip.isdeleted(self) or sip.isdeleted(self._file_list):
+                return
+            if was_empty and added:
                 self._file_list.setCurrentRow(0)
-            self.files_added.emit()
+            if added:
+                self.files_added.emit()
         if unsupported_count:
             self._log_msg(
                 f"⚠ {unsupported_count} file(s) skipped — format not supported "
@@ -1138,27 +1143,43 @@ class ConverterTab(QWidget):
             )
 
         if dirs:
-            # Stop any previous collection thread before starting a new one
-            if self._collect_thread is not None and self._collect_thread.isRunning():
-                self._collect_thread.stop()
-                self._collect_thread.wait(200)
+            self._stop_collect_thread()
 
             recursive = self._recursive_check.isChecked()
             thread = _FileCollectThread(dirs, supported_exts, recursive)
 
-            def _on_files_found(batch: list[str]) -> None:
+            def _on_files_found(batch: list[str], current_thread=thread) -> None:
+                if sip.isdeleted(self) or self._collect_thread is not current_thread:
+                    return
                 pre = self._file_list.count() == 0
-                self._file_list.add_paths_batch(batch)
+                added = self._file_list.add_paths_batch(batch)
+                if (sip.isdeleted(self) or sip.isdeleted(self._file_list)
+                        or current_thread._stop or not added):
+                    return
                 if pre and self._file_list.count() > 0:
                     self._file_list.setCurrentRow(0)
                 self.files_added.emit()
 
-            def _on_scan_done(total: int) -> None:
+            def _on_scan_done(total: int, current_thread=thread) -> None:
+                if sip.isdeleted(self) or self._collect_thread is not current_thread:
+                    return
+                self._collect_thread = None
                 if total:
                     self._log_msg(f"📁 Folder scan complete — {total} image(s) found.")
 
+            def _on_scan_failed(error: str, current_thread=thread) -> None:
+                if not sip.isdeleted(self) and self._collect_thread is current_thread:
+                    self._log_msg(f"⚠ Folder scan failed: {error}")
+                    self.status_notice.emit(f"Converter folder scan failed: {error}", 10000)
+
+            def _on_scan_finished(current_thread=thread) -> None:
+                if not sip.isdeleted(self) and self._collect_thread is current_thread:
+                    self._collect_thread = None
+
             thread.files_found.connect(_on_files_found)
             thread.scan_done.connect(_on_scan_done)
+            thread.scan_failed.connect(_on_scan_failed)
+            thread.finished.connect(_on_scan_finished)
             self._collect_thread = thread
             thread.start()
 
@@ -2056,6 +2077,10 @@ class ConverterTab(QWidget):
         if thread.isRunning():
             thread.stop()
             thread.wait(200)
+
+    def _clear_files(self) -> None:
+        self._stop_collect_thread()
+        self._file_list._clear_all()
 
     def _cleanup_gif_temp_dir(self) -> None:
         temp_dir = self._gif_temp_dir

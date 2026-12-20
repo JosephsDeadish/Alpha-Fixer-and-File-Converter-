@@ -170,6 +170,7 @@ class TestDropFileList(unittest.TestCase):
         self.assertEqual(received, ["/tmp/fake.png"])
 
     def test_thumbnail_failed_signal_emits_once_per_path(self):
+        self._widget.addItem("/tmp/bad.png")
         received = []
         self._widget.thumbnail_failed.connect(lambda path, reason: received.append((path, reason)))
         self._widget._on_thumb_failed("/tmp/bad.png", "decode failed")
@@ -177,6 +178,7 @@ class TestDropFileList(unittest.TestCase):
         self.assertEqual(received, [("/tmp/bad.png", "decode failed")])
 
     def test_thumbnail_failure_summary_tracks_unique_paths(self):
+        self._widget.addItems(["/tmp/a.png", "/tmp/b.png"])
         self.assertEqual(self._widget._thumbnail_failure_summary(), "")
         self._widget._on_thumb_failed("/tmp/a.png", "decode failed")
         self.assertEqual(
@@ -190,6 +192,7 @@ class TestDropFileList(unittest.TestCase):
         )
 
     def test_thumbnail_status_summary_includes_mode_and_failures(self):
+        self._widget.addItem("/tmp/a.png")
         self._widget.set_thumbnails_enabled(False)
         self._widget._on_thumb_failed("/tmp/a.png", "decode failed")
         self.assertEqual(
@@ -206,6 +209,7 @@ class TestDropFileList(unittest.TestCase):
         self.assertIn("decode failed", item.toolTip())
 
     def test_dynamic_tooltip_includes_thumbnail_summary(self):
+        self._widget.addItem("/tmp/a.png")
         self._widget._on_thumb_failed("/tmp/a.png", "decode failed")
         self.assertIn("⚠ 1 thumbnail unavailable", self._widget.toolTip())
 
@@ -233,6 +237,7 @@ class TestDropFileList(unittest.TestCase):
         self.assertEqual(received[-1], (2, 1, 3))
 
     def test_thumbnail_status_signal_reports_failures(self):
+        self._widget.addItem("/tmp/a.png")
         received = []
         self._widget.thumbnail_status_changed.connect(lambda paused, pending, failed, loaded: received.append((paused, pending, failed, loaded)))
         self._widget._on_thumb_failed("/tmp/a.png", "decode failed")

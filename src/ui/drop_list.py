@@ -12,6 +12,7 @@ import threading
 import logging
 from collections import OrderedDict
 
+from PyQt6 import sip
 from PyQt6.QtCore import (
     Qt, QEvent, pyqtSignal, QTimer, QSize, QRunnable, QThreadPool,
     QObject, pyqtSlot,
@@ -610,7 +611,7 @@ class DropFileList(QListWidget):
             # Process events every chunk so the UI stays alive and the
             # Stop button remains responsive on very large imports.
             QApplication.processEvents()
-            if generation != self._import_generation:
+            if sip.isdeleted(self) or generation != self._import_generation:
                 return 0
         if added:
             self.count_changed.emit(self.count())

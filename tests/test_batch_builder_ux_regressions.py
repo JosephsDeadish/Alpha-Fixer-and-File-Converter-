@@ -1,4 +1,5 @@
 from pathlib import Path
+import threading
 from unittest.mock import Mock, patch
 
 import pytest
@@ -13,7 +14,7 @@ from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
 from src.core.worker import AlphaWorker, ConverterWorker
 from src.ui._ui_utils import batch_completion_summary, verified_originals
-from src.ui.alpha_tool import AlphaFixerTab
+from src.ui.alpha_tool import AlphaFixerTab, _FileCollectThread
 from src.ui.converter_tool import ConverterTab
 from src.ui.gif_builder import GifBuilderDialog
 from src.ui.video_tool import VideoToolDialog
@@ -44,6 +45,60 @@ def tool(request, app, tmp_path):
         sip.delete(widget)
         manager.sync()
         sip.delete(manager._qs)
+
+
+def test_clear_cancels_pending_folder_scan_and_ignores_late_batches(tool, app, tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_walk(path):
+        entered.set()
+        assert release.wait(5)
+        yield path, [], ["late.png"]
+
+    tool._recursive_check.setChecked(True)
+    with patch("src.ui.alpha_tool.os.walk", blocked_walk):
+        tool._add_to_list([str(tmp_path)])
+        thread = tool._collect_thread
+        try:
+            assert entered.wait(5)
+            tool._btn_clear.click()
+            assert tool._collect_thread is None
+            assert thread in _FileCollectThread._live_threads
+            thread.files_found.emit([str(tmp_path / "late.png")])
+            app.processEvents()
+            assert tool._file_list.count() == 0
+        finally:
+            release.set()
+            assert thread.wait(5000)
+        app.processEvents()
+    assert tool._file_list.count() == 0
+    assert thread not in _FileCollectThread._live_threads
+
+
+def test_folder_scan_errors_are_reported_without_crashing(tool, app, tmp_path):
+    tool._recursive_check.setChecked(True)
+    with patch("src.ui.alpha_tool.os.walk", side_effect=PermissionError("access denied")):
+        tool._add_to_list([str(tmp_path)])
+        thread = tool._collect_thread
+        assert thread.wait(5000)
+        app.processEvents()
+    assert tool._collect_thread is None
+    assert "Folder scan failed: access denied" in tool._log.toPlainText()
+
+
+def test_completed_folder_scan_selects_discovered_file(tool, app, tmp_path):
+    source = tmp_path / "source.png"
+    with Image.new("RGBA", (8, 8), "red") as image:
+        image.save(source)
+    tool._add_to_list([str(tmp_path)])
+    thread = tool._collect_thread
+    assert thread.wait(5000)
+    for _ in range(10):
+        app.processEvents()
+    assert tool._file_list.count() == 1
+    assert tool._file_list.currentItem().text() == str(source)
+    assert tool._collect_thread is None
 
 
 @pytest.mark.parametrize("success,errors,total,stopped,pct,prefix,remaining", [

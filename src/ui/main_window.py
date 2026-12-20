@@ -4977,6 +4977,7 @@ class MainWindow(QMainWindow):
         self._stop_custom_background_media()
         # Stop any running workers gracefully
         for tab in (self._alpha_tab, self._converter_tab):
+            tab._stop_collect_thread()
             if hasattr(tab, "_worker") and tab._worker and tab._worker.isRunning():
                 tab._worker.stop()
                 # Allow up to 15 seconds for an in-flight batch to finish its

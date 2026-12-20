@@ -2793,8 +2793,13 @@ class TestRound3Hardening(unittest.TestCase):
         clear_pos = src.find("def clear(")
         next_method2 = src.find("\n    def ", clear_pos + 1)
         clear_src = src[clear_pos:next_method2]
-        self.assertIn("_cancel_event.set()", clear_src,
-                      "clear() must call self._cancel_event.set() to retire old event")
+        self.assertIn("self._cancel_thumbnail_work()", clear_src,
+                      "clear() must cancel outstanding thumbnail work")
+        cancel_pos = src.find("def _cancel_thumbnail_work(")
+        next_cancel_method = src.find("\n    def ", cancel_pos + 1)
+        cancel_src = src[cancel_pos:next_cancel_method]
+        self.assertIn("_cancel_event.set()", cancel_src,
+                      "thumbnail cancellation must retire the old event")
 
     def test_drop_list_reports_thumbnail_failures_once(self):
         src = self._drop_list_source()
