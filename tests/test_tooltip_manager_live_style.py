@@ -1,9 +1,9 @@
 from unittest.mock import Mock, patch
 
 import pytest
-from PyQt6.QtCore import QEvent, QObject
-from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QApplication, QToolTip, QWidget
+from PyQt6.QtCore import QEvent, QObject, QPoint
+from PyQt6.QtGui import QFont, QHelpEvent
+from PyQt6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QPushButton, QToolTip, QWidget
 
 from src.ui.tooltip_manager import TooltipManager
 
@@ -90,3 +90,80 @@ def test_theme_change_dismisses_current_tooltip_once(app):
         manager.set_active_theme("Panda Dark")
 
     hide.assert_called_once_with()
+
+
+@pytest.mark.parametrize("kind", ["registered", "native", "list_item"])
+def test_off_mode_suppresses_managed_native_and_item_tooltips(app, kind):
+    settings = Mock()
+    settings.get.return_value = "Off"
+    manager = TooltipManager(settings)
+    manager.install_on_app(app)
+    widget = QListWidget() if kind == "list_item" else QPushButton()
+    try:
+        if kind == "registered":
+            manager.register(widget, "add_files")
+        elif kind == "native":
+            widget.setToolTip("Native button help")
+        else:
+            item = QListWidgetItem("Frame")
+            item.setToolTip("Frame details")
+            widget.addItem(item)
+        widget.show()
+        app.processEvents()
+        target = widget.viewport() if kind == "list_item" else widget
+        position = (widget.visualItemRect(widget.item(0)).center()
+                    if kind == "list_item" else target.rect().center())
+        event = QHelpEvent(
+            QEvent.Type.ToolTip, position, target.mapToGlobal(position)
+        )
+        with patch.object(QToolTip, "showText") as show, \
+                patch.object(QToolTip, "hideText") as hide:
+            assert QApplication.sendEvent(target, event)
+            show.assert_not_called()
+            hide.assert_called()
+    finally:
+        app.removeEventFilter(manager)
+        widget.close()
+        widget.deleteLater()
+
+
+@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+def test_registered_tooltips_use_selected_mode(app, mode):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    settings = Mock()
+    settings.get.return_value = mode
+    manager = TooltipManager(settings)
+    widget = QPushButton()
+    manager.register(widget, "add_files")
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show:
+        assert manager.eventFilter(widget, event)
+    assert show.call_args.args[1] == _MODE_TIPS[mode][0]["add_files"][0]
+    widget.deleteLater()
+
+
+def test_switching_modes_with_current_tooltip_clamps_cycle_index(app):
+    settings = Mock()
+    manager = TooltipManager(settings)
+    widget = QPushButton()
+    manager.register(widget, "add_files")
+    manager._last_shown_key = "add_files"
+    manager._shown_idx["add_files"] = 100
+    settings.get.return_value = "Dumbed Down"
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show:
+        assert manager.eventFilter(widget, event)
+    assert show.call_args.args[1]
+    widget.deleteLater()
+
+
+@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+@pytest.mark.parametrize("key", ["timeline_move_earlier", "timeline_move_later"])
+def test_reorder_tooltips_are_present_for_each_wording_mode(app, mode, key):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    variants = _MODE_TIPS[mode][0][key]
+    assert len(variants) >= 2
+    assert all(variant.strip() for variant in variants)
+    assert ("earlier" if key.endswith("earlier") else "later") in variants[0].lower()

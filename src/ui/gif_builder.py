@@ -1522,6 +1522,8 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._btn_remove, "gif_frame_list")
         mgr.register(self._btn_clear, "gif_frame_list")
         mgr.register(self._frame_list, "gif_frame_list")
+        mgr.register(self._btn_move_frame_up, "timeline_move_earlier")
+        mgr.register(self._btn_move_frame_down, "timeline_move_later")
         mgr.register(self._pf_check, "gif_frame_delay")
         mgr.register(self._pf_slider, "gif_frame_delay")
         mgr.register(self._delay_slider, "gif_frame_delay")

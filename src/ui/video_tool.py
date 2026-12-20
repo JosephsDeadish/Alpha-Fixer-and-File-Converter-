@@ -4209,6 +4209,8 @@ class VideoToolDialog(QDialog):
         mgr.register(self._btn_split, "video_timeline")
         mgr.register(self._insert_mode_combo, "video_timeline")
         mgr.register(self._clip_list, "video_timeline")
+        mgr.register(self._btn_move_clip_up, "timeline_move_earlier")
+        mgr.register(self._btn_move_clip_down, "timeline_move_later")
         mgr.register(self._trim_start_slider, "video_trim")
         mgr.register(self._trim_end_slider, "video_trim")
         mgr.register(self._trim_start_spin, "video_trim")

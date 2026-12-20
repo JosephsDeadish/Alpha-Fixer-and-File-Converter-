@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 from PIL import Image
@@ -49,6 +49,17 @@ def source():
 
 def pixels(builder):
     return [entry._pil.getpixel((0, 0)) for entry in builder._frames]
+
+
+def test_reorder_buttons_register_distinct_mode_aware_tooltips(builder):
+    manager = Mock()
+    builder.register_tooltips(manager)
+    manager.register.assert_has_calls([
+        call(builder._btn_move_frame_up, "timeline_move_earlier"),
+        call(builder._btn_move_frame_down, "timeline_move_later"),
+    ], any_order=True)
+    assert builder._btn_move_frame_up.accessibleName()
+    assert builder._btn_move_frame_down.accessibleName()
 
 
 def test_import_remove_clear_roundtrip_identity_selection(builder, source):

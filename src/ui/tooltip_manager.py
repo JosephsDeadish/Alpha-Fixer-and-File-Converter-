@@ -37,7 +37,7 @@ _NORMAL: dict[str, list[str]] = {
         "You can also drag and drop files directly into the list below.",
         "Hold Ctrl in the file dialog to select multiple files at once.",
         "Shortcut: Ctrl+O opens the Add Files dialog.",
-        "Tip: you can add the same file multiple times for batch preset testing.",
+        "Files already in the queue are skipped to avoid duplicate processing.",
         "SVG files are now supported — they are rendered to raster on import.",
         "Files already in the list are automatically deduplicated — adding the same file twice is safe.",
         "Add. Files. That's the button's name. That's its function. Revolutionary overlap.",
@@ -2621,6 +2621,14 @@ _NORMAL: dict[str, list[str]] = {
         "Mixed-size clips are resized to a shared canvas automatically before export.",
         "Use Ctrl+S as a shortcut for the export button.",
     ],
+    "timeline_move_earlier": [
+        "Move the selected frame or clip one position earlier in the timeline.",
+        "Use this button for precise reordering without dragging.",
+    ],
+    "timeline_move_later": [
+        "Move the selected frame or clip one position later in the timeline.",
+        "Use this button for precise reordering without dragging.",
+    ],
     "gif_media_add": [
         "Add image files or video files to the GIF Builder.",
         "Animated GIF sources contribute all frames; videos are decoded into GIF frames automatically.",
@@ -4741,6 +4749,14 @@ _DUMBED: dict[str, list[str]] = {
         "Mixed-size clips are resized to a shared canvas before export so MP4 can survive the experience.",
         "Ctrl+S still saves you from moving the mouse all the way over here.",
         "If the preview looks wrong, exporting it wrong will not magically fix it.",
+    ],
+    "timeline_move_earlier": [
+        "Move the selected frame or clip one place earlier. No dragging required.",
+        "One click moves your selection towards the start of the timeline.",
+    ],
+    "timeline_move_later": [
+        "Move the selected frame or clip one place later. No dragging required.",
+        "One click moves your selection towards the end of the timeline.",
     ],
     "gif_media_add": [
         "Add images or videos to the GIF Builder. Yes, videos too now.",
@@ -6968,6 +6984,20 @@ _VULGAR: dict[str, list[str]] = {
         "Preview it first unless you enjoy wasting time rendering something obviously wrong.",
         "If you picked GIF, expect big files fast when you dump in a full video and refuse to resize it.",
     ],
+    "timeline_move_earlier": [
+        "Move the selected frame or clip one damn position earlier.",
+        "One click moves the selection towards the start of the timeline.",
+        "Reorder precisely without dragging the frame or clip.",
+        "Move the selected item earlier; the other items keep their order.",
+        "The button is unavailable when the selection is already first.",
+    ],
+    "timeline_move_later": [
+        "Move the selected frame or clip one damn position later.",
+        "One click moves the selection towards the end of the timeline.",
+        "Reorder precisely without dragging the frame or clip.",
+        "Move the selected item later; the other items keep their order.",
+        "The button is unavailable when the selection is already last.",
+    ],
     "gif_media_add": [
         "Add images or videos to the GIF Builder. Yes, videos too. Finally.",
         "Drop in an MP4 and this thing rips it into frames for your looping abomination.",
@@ -7349,6 +7379,10 @@ class TooltipManager(QObject):
         if event_type != QEvent.Type.ToolTip:
             return False
 
+        if self.mode() == "Off":
+            self._hide_active_tooltip()
+            return True
+
         obj_id = id(obj)
 
         # Check if this is a registered QTabBar with per-tab keys
@@ -7454,7 +7488,7 @@ class TooltipManager(QObject):
             self._last_shown_key = key
         else:
             # Re-show the same tip that was last displayed for this widget.
-            idx = self._shown_idx.get(key, 0)
+            idx = self._shown_idx.get(key, 0) % n
 
         tip_text = variants[idx]
         # For theme-aware keys, append a per-theme personality line so the

@@ -1,7 +1,7 @@
 from pathlib import Path
 import tempfile
 from types import MethodType
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from PIL import Image
@@ -58,6 +58,17 @@ def samples(widget):
             result.append(image.getpixel((0, 0)))
             image.close()
     return result
+
+
+def test_reorder_buttons_register_distinct_mode_aware_tooltips(builder):
+    manager = MagicMock()
+    builder.register_tooltips(manager)
+    manager.register.assert_has_calls([
+        call(builder._btn_move_clip_up, "timeline_move_earlier"),
+        call(builder._btn_move_clip_down, "timeline_move_later"),
+    ], any_order=True)
+    assert builder._btn_move_clip_up.accessibleName()
+    assert builder._btn_move_clip_down.accessibleName()
 
 
 def test_import_remove_clear_identity_selection_playhead(builder, media):
