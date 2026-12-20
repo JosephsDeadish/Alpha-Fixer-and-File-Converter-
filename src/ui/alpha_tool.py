@@ -13,14 +13,15 @@ logger = logging.getLogger(__name__)
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QImage, QKeySequence, QShortcut
+from PyQt6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QSpinBox, QCheckBox, QFileDialog,
+    QSpinBox, QCheckBox, QFileDialog, QColorDialog,
     QProgressBar, QGroupBox, QScrollArea,
     QGridLayout, QLineEdit, QSplitter,
     QMessageBox, QTextEdit, QMenu,
     QAbstractSpinBox, QApplication, QBoxLayout, QSizePolicy, QComboBox,
+    QStackedWidget,
 )
 
 from ..core.presets import PresetManager
@@ -1017,62 +1018,100 @@ class AlphaFixerTab(QWidget):
         gt_layout.addWidget(self._finetune_params_lbl, 9, 0, 1, 2)
 
         # ── RGBA channel adjustments ────────────────────────────────────────────
-        rgb_sep = QLabel("─── RGBA Channel Adjust (delta \u2013255 to +255) ───")
+        rgb_sep = QLabel("─── RGBA Channel Adjust (delta −255 to +255) ───")
         rgb_sep.setObjectName("subheader")
         rgb_sep.setAlignment(Qt.AlignmentFlag.AlignCenter)
         gt_layout.addWidget(rgb_sep, 12, 0, 1, 2)
 
+        self._rgba_mode_toggle = QCheckBox("Use color wheel")
+        self._rgba_mode_toggle.setToolTip(
+            "Switch between individual RGBA delta inputs and a color-wheel picker. "
+            "In wheel mode, channel value 128 is neutral; lower/higher values decrease/increase "
+            "that channel, including alpha."
+        )
+        self._rgba_mode_toggle.setAccessibleName("Use RGBA color wheel")
+        self._rgba_mode_toggle.setAccessibleDescription(self._rgba_mode_toggle.toolTip())
+        gt_layout.addWidget(self._rgba_mode_toggle, 13, 0, 1, 2)
+
+        self._rgba_controls_stack = QStackedWidget()
+        self._rgba_controls_stack.setAccessibleName("RGBA adjustment controls")
+
+        self._rgba_individual_widget = QWidget()
+        rgba_individual_layout = QGridLayout(self._rgba_individual_widget)
+        rgba_individual_layout.setContentsMargins(0, 0, 0, 0)
+
         lbl_red = QLabel("Red adjust:")
         lbl_red.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_red, 13, 0)
+        rgba_individual_layout.addWidget(lbl_red, 0, 0)
         self._red_spin = QSpinBox()
         self._red_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._red_spin.setRange(-255, 255)
         self._red_spin.setValue(0)
         self._red_spin.setPrefix("R ")
         self._red_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._red_spin, 13, 1)
+        rgba_individual_layout.addWidget(self._red_spin, 0, 1)
 
         lbl_green = QLabel("Green adjust:")
         lbl_green.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_green, 14, 0)
+        rgba_individual_layout.addWidget(lbl_green, 1, 0)
         self._green_spin = QSpinBox()
         self._green_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._green_spin.setRange(-255, 255)
         self._green_spin.setValue(0)
         self._green_spin.setPrefix("G ")
         self._green_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._green_spin, 14, 1)
+        rgba_individual_layout.addWidget(self._green_spin, 1, 1)
 
         lbl_blue = QLabel("Blue adjust:")
         lbl_blue.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_blue, 15, 0)
+        rgba_individual_layout.addWidget(lbl_blue, 2, 0)
         self._blue_spin = QSpinBox()
         self._blue_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._blue_spin.setRange(-255, 255)
         self._blue_spin.setValue(0)
         self._blue_spin.setPrefix("B ")
         self._blue_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._blue_spin, 15, 1)
+        rgba_individual_layout.addWidget(self._blue_spin, 2, 1)
 
         lbl_alpha_adj = QLabel("Alpha adjust:")
         lbl_alpha_adj.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_alpha_adj, 16, 0)
+        rgba_individual_layout.addWidget(lbl_alpha_adj, 3, 0)
         self._alpha_delta_spin = QSpinBox()
         self._alpha_delta_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._alpha_delta_spin.setRange(-255, 255)
         self._alpha_delta_spin.setValue(0)
         self._alpha_delta_spin.setPrefix("A\u25b3 ")
         self._alpha_delta_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._alpha_delta_spin, 16, 1)
+        rgba_individual_layout.addWidget(self._alpha_delta_spin, 3, 1)
+
+        self._rgba_wheel_widget = QWidget()
+        rgba_wheel_layout = QVBoxLayout(self._rgba_wheel_widget)
+        rgba_wheel_layout.setContentsMargins(0, 0, 0, 0)
+        self._rgba_wheel_hint = QLabel(
+            "Choose an RGBA color. Each channel at 128 is neutral; values toward 0 or 255 "
+            "apply negative or positive adjustments."
+        )
+        self._rgba_wheel_hint.setWordWrap(True)
+        self._rgba_wheel_hint.setProperty("toolGuidance", True)
+        rgba_wheel_layout.addWidget(self._rgba_wheel_hint)
+        self._rgba_wheel_color = QColor(128, 128, 128, 128)
+        self._rgba_wheel_button = QPushButton("Choose RGBA color…")
+        self._rgba_wheel_button.setAccessibleName("Choose RGBA adjustment color")
+        self._rgba_wheel_button.setToolTip(self._rgba_mode_toggle.toolTip())
+        self._update_rgba_wheel_button()
+        rgba_wheel_layout.addWidget(self._rgba_wheel_button)
+
+        self._rgba_controls_stack.addWidget(self._rgba_individual_widget)
+        self._rgba_controls_stack.addWidget(self._rgba_wheel_widget)
+        gt_layout.addWidget(self._rgba_controls_stack, 14, 0, 1, 2)
 
         self._apply_rgb_check = QCheckBox("Apply RGBA adjustments")
         self._apply_rgb_check.setChecked(False)
         self._apply_rgb_check.setToolTip(
-            "When checked, the Red/Green/Blue/Alpha deltas above are applied on top of\n"
-            "the alpha fix. Useful for colour-correcting game textures."
+            "When checked, the RGBA deltas selected above are applied on top of the alpha fix. "
+            "In color-wheel mode, channel value 128 means no change."
         )
-        gt_layout.addWidget(self._apply_rgb_check, 17, 0, 1, 2)
+        gt_layout.addWidget(self._apply_rgb_check, 15, 0, 1, 2)
 
         for label, control in (
             (lbl_cmin, self._clamp_min_spin), (lbl_cmax, self._clamp_max_spin),
@@ -1085,9 +1124,7 @@ class AlphaFixerTab(QWidget):
         self._threshold_spin.setAccessibleDescription(lbl_thresh.toolTip())
         self._advanced_controls = (
             self._binary_cut_check, lbl_thresh, self._threshold_spin, rgb_sep,
-            lbl_red, self._red_spin, lbl_green, self._green_spin,
-            lbl_blue, self._blue_spin, lbl_alpha_adj, self._alpha_delta_spin,
-            self._apply_rgb_check,
+            self._rgba_mode_toggle, self._rgba_controls_stack, self._apply_rgb_check,
         )
         for control in self._advanced_controls:
             control.hide()
@@ -1097,6 +1134,8 @@ class AlphaFixerTab(QWidget):
         QWidget.setTabOrder(self._invert_check, self._advanced_toggle)
         QWidget.setTabOrder(self._advanced_toggle, self._binary_cut_check)
         QWidget.setTabOrder(self._binary_cut_check, self._threshold_spin)
+        QWidget.setTabOrder(self._threshold_spin, self._rgba_mode_toggle)
+        QWidget.setTabOrder(self._rgba_mode_toggle, self._red_spin)
         self._advanced_toggle.toggled.connect(self._set_advanced_expanded)
 
         rv.addWidget(grp_tune)
@@ -1132,9 +1171,8 @@ class AlphaFixerTab(QWidget):
                          (lbl_quick_range, self._quick_range_combo), (self._invert_check,),
                          (adv_sep,), (self._advanced_hint,), (self._advanced_status,),
                          (self._binary_cut_check,), (lbl_thresh, self._threshold_spin),
-                         (rgb_sep,), (lbl_red, self._red_spin),
-                         (lbl_green, self._green_spin), (lbl_blue, self._blue_spin),
-                         (lbl_alpha_adj, self._alpha_delta_spin), (self._apply_rgb_check,),
+                         (rgb_sep,), (self._rgba_mode_toggle,),
+                         (self._rgba_controls_stack,), (self._apply_rgb_check,),
                          (self._finetune_params_lbl,))),
         )
         self._compact_texts = (
@@ -1199,6 +1237,8 @@ class AlphaFixerTab(QWidget):
         self._green_spin.valueChanged.connect(self._on_finetune_changed)
         self._blue_spin.valueChanged.connect(self._on_finetune_changed)
         self._alpha_delta_spin.valueChanged.connect(self._on_finetune_changed)
+        self._rgba_mode_toggle.toggled.connect(self._on_rgba_mode_changed)
+        self._rgba_wheel_button.clicked.connect(self._choose_rgba_wheel_color)
         self._apply_rgb_check.toggled.connect(self._on_finetune_changed)
         # Alpha visualization toggle → re-apply overlay without re-processing
         self._alpha_vis_check.toggled.connect(self._on_alpha_vis_toggled)
@@ -1361,12 +1401,14 @@ class AlphaFixerTab(QWidget):
             active.append(f"binary cut at {threshold}")
         elif threshold:
             active.append(f"selective threshold {threshold}")
+        current_deltas = self._rgba_adjustment_deltas()
         deltas = ", ".join(
-            f"{name} {spin.value():+d}"
-            for name, spin in (("R", self._red_spin), ("G", self._green_spin),
-                               ("B", self._blue_spin), ("A", self._alpha_delta_spin))
-            if spin.value()
+            f"{name} {current_deltas[channel]:+d}"
+            for name, channel in (("R", "r"), ("G", "g"), ("B", "b"), ("A", "a"))
+            if current_deltas[channel]
         )
+        if self._rgba_mode_toggle.isChecked() and deltas:
+            deltas = "wheel " + deltas
         if self._apply_rgb_check.isChecked() and deltas:
             active.append(f"RGBA {deltas}")
         retained = (
@@ -1394,6 +1436,64 @@ class AlphaFixerTab(QWidget):
             "Collapsing only hides controls; enabled settings still apply. "
             + self._advanced_status.toolTip()
         )
+
+    @staticmethod
+    def _rgba_channel_to_delta(value: int) -> int:
+        """Map a 0–255 wheel channel to the existing signed RGBA delta range."""
+        if value == 128:
+            return 0
+        scale = 128 if value < 128 else 127
+        return max(-255, min(255, round((value - 128) * 255 / scale)))
+
+    def _rgba_adjustment_deltas(self) -> dict[str, int]:
+        if self._rgba_mode_toggle.isChecked():
+            return {
+                channel: self._rgba_channel_to_delta(value)
+                for channel, value in zip(
+                    ("r", "g", "b", "a"),
+                    (self._rgba_wheel_color.red(), self._rgba_wheel_color.green(),
+                     self._rgba_wheel_color.blue(), self._rgba_wheel_color.alpha()),
+                )
+            }
+        return {
+            "r": self._red_spin.value(),
+            "g": self._green_spin.value(),
+            "b": self._blue_spin.value(),
+            "a": self._alpha_delta_spin.value(),
+        }
+
+    def _on_rgba_mode_changed(self, use_wheel: bool) -> None:
+        self._rgba_controls_stack.setCurrentWidget(
+            self._rgba_wheel_widget if use_wheel else self._rgba_individual_widget
+        )
+        self._on_finetune_changed()
+
+    def _update_rgba_wheel_button(self) -> None:
+        pixmap = QPixmap(20, 20)
+        pixmap.fill(self._rgba_wheel_color)
+        self._rgba_wheel_button.setIcon(QIcon(pixmap))
+        description = (
+            f"Selected RGBA color: red {self._rgba_wheel_color.red()}, "
+            f"green {self._rgba_wheel_color.green()}, blue {self._rgba_wheel_color.blue()}, "
+            f"alpha {self._rgba_wheel_color.alpha()}."
+        )
+        self._rgba_wheel_button.setAccessibleDescription(description)
+        self._rgba_wheel_button.setToolTip(
+            self._rgba_mode_toggle.toolTip() + "\n" + description
+        )
+
+    def _choose_rgba_wheel_color(self) -> None:
+        chosen = QColorDialog.getColor(
+            self._rgba_wheel_color,
+            self,
+            "Choose RGBA adjustment color",
+            QColorDialog.ColorDialogOption.ShowAlphaChannel,
+        )
+        if not chosen.isValid():
+            return
+        self._rgba_wheel_color = QColor(chosen)
+        self._update_rgba_wheel_button()
+        self._on_finetune_changed()
 
     def _schedule_focus_reveal(self, _previous, current):
         if current is not None and self._content.isAncestorOf(current):
@@ -1486,6 +1586,8 @@ class AlphaFixerTab(QWidget):
         mgr.register(self._green_spin, "green_spin")
         mgr.register(self._blue_spin, "blue_spin")
         mgr.register(self._alpha_delta_spin, "alpha_delta_spin")
+        mgr.register(self._rgba_mode_toggle, "rgba_mode_toggle")
+        mgr.register(self._rgba_wheel_button, "rgba_wheel_button")
         mgr.register(self._apply_rgb_check, "apply_rgb_check")
         mgr.register(self._before_stats_lbl, "before_stats_panel")
         mgr.register(self._after_stats_lbl, "after_stats_panel")
@@ -2115,12 +2217,7 @@ class AlphaFixerTab(QWidget):
 
         # Attach RGBA adjustments when enabled
         if self._apply_rgb_check.isChecked():
-            manual["rgb"] = {
-                "r": self._red_spin.value(),
-                "g": self._green_spin.value(),
-                "b": self._blue_spin.value(),
-                "a": self._alpha_delta_spin.value(),
-            }
+            manual["rgb"] = self._rgba_adjustment_deltas()
 
         self._compare.set_loading()
         self._preview_loader = _AlphaPreviewLoader(
@@ -2872,12 +2969,7 @@ class AlphaFixerTab(QWidget):
         manual = self._build_manual_params()
         preset = self._selected_alpha_preset()
         if self._apply_rgb_check.isChecked():
-            manual["rgb"] = {
-                "r": self._red_spin.value(),
-                "g": self._green_spin.value(),
-                "b": self._blue_spin.value(),
-                "a": self._alpha_delta_spin.value(),
-            }
+            manual["rgb"] = self._rgba_adjustment_deltas()
 
         out_dir = self._out_dir_edit.text().strip() or None
         suffix = self._suffix_edit.text().strip()

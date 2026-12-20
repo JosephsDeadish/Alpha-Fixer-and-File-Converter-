@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QTimer
+from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
@@ -172,6 +173,7 @@ def test_live_binary_and_rgba_controls(alpha, app, tmp_path):
         image.save(source)
     widget._file_list.addItem(str(source))
     widget._file_list.setCurrentRow(0)
+    widget._advanced_toggle.setChecked(True)
     wait_for_preview(widget, app, pixels())
     widget._binary_cut_check.setChecked(True)
     expected = pixels()
@@ -191,6 +193,78 @@ def test_live_binary_and_rgba_controls(alpha, app, tmp_path):
     wait_for_preview(widget, app, expected)
     widget._binary_cut_check.setChecked(False)
     wait_for_preview(widget, app, pixels())
+
+
+def test_color_wheel_rgba_adjustments_drive_preview_and_batch(alpha, app, tmp_path):
+    widget, _ = alpha
+    source = tmp_path / "wheel.png"
+    with Image.fromarray(pixels(), "RGBA") as image:
+        image.save(source)
+    widget._file_list.addItem(str(source))
+    widget._file_list.setCurrentRow(0)
+    widget._advanced_toggle.setChecked(True)
+    wait_for_preview(widget, app, pixels())
+
+    widget._rgba_mode_toggle.setChecked(True)
+    selected = QColor(255, 128, 0, 255)
+    with patch("src.ui.alpha_tool.QColorDialog.getColor", return_value=selected) as picker:
+        widget._rgba_wheel_button.click()
+    picker.assert_called_once()
+    assert widget._rgba_adjustment_deltas() == {"r": 255, "g": 0, "b": -255, "a": 255}
+    assert widget._rgba_wheel_button.accessibleDescription().endswith("alpha 255.")
+
+    widget._apply_rgb_check.setChecked(True)
+    expected = pixels()
+    expected[:, :, 0] = 255
+    expected[:, :, 2] = 0
+    expected[:, :, 3] = 255
+    wait_for_preview(widget, app, expected)
+
+    widget._out_dir_edit.setText(str(tmp_path / "out"))
+    widget._suffix_edit.setText("_wheel")
+    captured = {}
+
+    class Signal:
+        def connect(self, _callback):
+            pass
+
+        def disconnect(self):
+            pass
+
+    class SpyWorker:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.progress = Signal()
+            self.file_done = Signal()
+            self.finished = Signal()
+            self.backup_manifest = Signal()
+            self.output_manifest = Signal()
+
+        def start(self):
+            pass
+
+    with patch("src.ui.alpha_tool.AlphaWorker", SpyWorker):
+        widget._run()
+    assert captured["manual_params"]["rgb"] == {
+        "r": 255, "g": 0, "b": -255, "a": 255,
+    }
+    widget._spinner_timer.stop()
+
+    widget._rgba_mode_toggle.setChecked(False)
+    wait_for_preview(widget, app, pixels())
+    widget._apply_rgb_check.setChecked(False)
+    widget._rgba_mode_toggle.setChecked(True)
+    previous = QColor(widget._rgba_wheel_color)
+    with patch("src.ui.alpha_tool.QColorDialog.getColor", return_value=QColor()):
+        widget._rgba_wheel_button.click()
+    assert widget._rgba_wheel_color == previous
+
+
+@pytest.mark.parametrize(("channel", "expected"), [
+    (0, -255), (127, -2), (128, 0), (129, 2), (255, 255),
+])
+def test_color_wheel_channel_delta_mapping(channel, expected):
+    assert AlphaFixerTab._rgba_channel_to_delta(channel) == expected
 
 
 def test_quick_alpha_ranges_update_min_max_and_manual_edits_restore_custom(alpha):

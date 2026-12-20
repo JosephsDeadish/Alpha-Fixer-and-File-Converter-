@@ -345,6 +345,7 @@ Bundling a runtime does not make every variant of every file format supported.
 | XNB | Texture2D formats supported by the reader are converted to an 8-bit image; export writes RGBA8888 Color textures, not arbitrary XNA assets or original texture encodings. |
 | TIM | Export uses 16-bit direct colour and TIM's limited transparent/semi-transparent states; arbitrary alpha and original indexed palettes are not preserved. Mixed mode is unsupported. |
 | Alpha Painter | Seven visible editable zones. The interface does not expose 40 independently configurable zone controls. |
+| Alpha & RGBA Adjuster | RGBA deltas can be entered individually or selected with the color wheel. In wheel mode, channel value 128 is neutral; lower and higher values apply negative and positive deltas, including alpha. |
 | Audio | MP4 export can preserve supported source audio, mute it, or apply volume. Still images/GIFs contribute silence. Preview playback is intentionally silent; GIF output has no audio. |
 | Optional image codecs | AVIF/JPEG2000 availability is checked against the packaged Pillow build. Missing advertised codecs must block release qualification, not be hidden by a successful PNG fallback. |
 

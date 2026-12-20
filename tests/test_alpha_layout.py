@@ -86,7 +86,7 @@ def controls(widget):
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
         widget._alpha_profile_combo, widget._quick_range_combo,
         widget._invert_check, widget._advanced_toggle,
-        widget._binary_cut_check, widget._threshold_spin,
+        widget._binary_cut_check, widget._threshold_spin, widget._rgba_mode_toggle,
         widget._red_spin, widget._green_spin, widget._blue_spin,
         widget._alpha_delta_spin, widget._apply_rgb_check, widget._log,
     ]
