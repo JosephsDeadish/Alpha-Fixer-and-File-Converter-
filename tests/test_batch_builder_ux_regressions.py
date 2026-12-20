@@ -608,7 +608,14 @@ def test_builder_transport_names_scaling_and_keyboard_rewind(app, kind, tmp_path
         assert widget._btn_play.isChecked()
         widget._btn_play.setChecked(False)
     finally:
-        widget.close()
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Discard,
+        ) as close_prompt:
+            widget.close()
+            if kind == "gif":
+                close_prompt.assert_called_once()
         sip.delete(widget)
 
 
