@@ -177,7 +177,8 @@ def output_codec_selfcheck(directory: str) -> dict[str, dict[str, object]]:
             if Path(actual_path).resolve() != destination.resolve():
                 raise ValueError(f"{fmt} export redirected to {actual_path}")
             if fmt in {"TIM", "XNB"}:
-                signature = destination.read_bytes()[:4]
+                with destination.open("rb") as encoded:
+                    signature = encoded.read(4)
                 expected = b"\x10\x00\x00\x00" if fmt == "TIM" else b"XNB"
                 if not signature.startswith(expected):
                     raise ValueError(f"{fmt} output signature mismatch")

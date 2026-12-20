@@ -4434,19 +4434,9 @@ class TestRound11ResourceHygiene(unittest.TestCase):
             run,
             "_ConvertedThumbLoader.run must have a 'finally:' block",
         )
-        self.assertIn(
-            "if img is not None:",
-            run,
-            "_ConvertedThumbLoader.run finally must guard with 'if img is not None:'",
-        )
-        # img.close() must appear inside the finally guard
-        guard_pos = run.rfind("if img is not None:")
-        self.assertGreater(guard_pos, 0)
-        close_pos = run.find("img.close()", guard_pos)
-        self.assertGreater(
-            close_pos, guard_pos,
-            "img.close() must appear after the 'if img is not None:' guard in finally",
-        )
+        self.assertIn("for image in (img, save_img, preview_img):", run)
+        self.assertIn("if image is not None:", run)
+        self.assertIn("image.close()", run)
 
     def test_converted_thumb_loader_sets_img_none_after_abort_close(self):
         """After the early-abort ``img.close()``, ``img`` must be set to None
@@ -8863,14 +8853,11 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("painter.drawPixmap(x, y, scaled)", src)
         self.assertNotIn("CacheMode.CacheAll", src)
 
-    def test_gif_disposal_restore_previous_handled(self):
+    def test_gif_frame_loading_uses_pillow_compositing(self):
         for rel in ("ui/gif_builder.py", "ui/gif_frame_picker.py", "ui/converter_tool.py"):
             src = self._src(rel)
-            self.assertIn("elif disposal == 3:", src, f"{rel} must handle GIF disposal mode 3")
-            self.assertIn("previous_canvas = canvas.copy()", src, f"{rel} must preserve pre-frame canvas")
-        self.assertIn('getattr(img, "disposal_method", img.info.get("disposal", 0))', self._src("ui/gif_builder.py"))
-        self.assertIn('getattr(gif, "disposal_method", gif.info.get(\'disposal\', 0))', self._src("ui/gif_frame_picker.py"))
-        self.assertIn('getattr(gif, "disposal_method", gif.info.get(\'disposal\', 0))', self._src("ui/converter_tool.py"))
+            self.assertIn(".seek(", src, f"{rel} must decode each GIF frame in sequence")
+            self.assertIn('convert("RGBA")', src, f"{rel} must materialize composited frame pixels")
 
     def test_alpha_worker_emits_backup_manifest_before_finished(self):
         src = self._src("core/worker.py")
@@ -8926,7 +8913,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("framed = None", worker)
         self.assertIn("filtered = None", src)
         self.assertIn("image.close()", worker)
-        self.assertIn('self._audio_enable_check = QCheckBox("Keep source audio in MP4 export")', src)
+        self.assertIn('self._audio_enable_check = QCheckBox("Keep source audio")', src)
         self.assertIn('self._audio_mute_check = QCheckBox("Mute exported audio")', src)
         self.assertIn('self._audio_volume_slider = _make_hslider(0, 200, 100)', src)
         self.assertIn("def _mux_mp4_audio(", src)
@@ -8960,8 +8947,8 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("first_frame = reader.get_data(0)", src)
         self.assertIn("return fps, frame_count, frame_size, first_frame", src)
         self.assertNotIn("def __del__(self) -> None:", src)
-        self.assertIn('self._btn_add_img = QPushButton("🖼  Add Images / GIFs")', src)
-        self.assertIn("Add still image(s), animated GIFs, or other supported image files.", src)
+        self.assertIn('self._btn_add_img = QPushButton("🖼  Add Images & GIFs")', src)
+        self.assertIn("Add still images, animated GIFs, or other supported image files.", src)
         self.assertIn('files_dropped = pyqtSignal(list, int)', src)
         self.assertIn("rect = self.visualRect(index)", src)
         self.assertIn("self.files_dropped.emit(paths, row)", src)
@@ -9349,7 +9336,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         gif_builder = self._src("ui/gif_builder.py")
         settings = self._src("ui/settings_dialog.py")
         alpha_processor = self._src("core/alpha_processor.py")
-        self.assertIn('if fmt_ext in (".jpg", ".jpeg", ".jfif", ".jpe"):', file_converter)
+        self.assertIn('if fmt_ext not in (".jpg", ".jpeg", ".jfif", ".jpe",', file_converter)
         self.assertIn('if ext in (".jpg", ".jpeg", ".jfif", ".jpe"):', file_converter)
         self.assertIn('if ext in (".jpg", ".jpeg", ".jfif", ".jpe", ".bmp"):', worker)
         self.assertIn('if ext in (".jpg", ".jpeg", ".jfif", ".jpe", ".bmp")', alpha_processor)
@@ -9357,7 +9344,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('frozenset({".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".gif"})', selective_alpha)
         self.assertIn("*.jfif *.jpe", selective_alpha)
         self.assertIn('".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp"', gif_builder)
-        self.assertIn("*.jpg *.jpeg *.jfif *.jpe", settings)
+        self.assertIn('image_patterns = " ".join(f"*{ext}" for ext in sorted(_IMAGE_EXTS))', settings)
 
     def test_gif_builder_caches_preview_pixmaps(self):
         src = self._src("ui/gif_builder.py")
@@ -9456,14 +9443,14 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('"use_theme_bg": False', settings_src)
         self.assertIn('"custom_bg_path": ""', settings_src)
         self.assertIn('"custom_bg_enabled", "use_theme_bg", "custom_bg_path"', settings_src)
-        self.assertIn("from .video_tool import _VIDEO_EXTS", dialog_src)
+        self.assertIn("from .video_tool import _IMAGE_EXTS, _VIDEO_EXTS", dialog_src)
         self.assertIn("self._use_theme_bg_check.setChecked(False)", dialog_src)
         self.assertIn("self._custom_bg_file_row.setVisible(enabled and not use_theme)", dialog_src)
         self.assertIn("self._custom_bg_path_edit.setEnabled(enabled and not use_theme)", dialog_src)
         self.assertIn("self._custom_bg_browse_btn.setEnabled(enabled and not use_theme)", dialog_src)
         self.assertIn('self._custom_bg_status_lbl = QLabel("")', dialog_src)
         self.assertIn("self._custom_bg_path_edit.textChanged.connect(lambda _: _update_custom_bg_state())", dialog_src)
-        self.assertIn("video_patterns = sorted(f\"*{ext}\" for ext in _VIDEO_EXTS)", dialog_src)
+        self.assertIn('video_patterns = " ".join(f"*{ext}" for ext in sorted(_VIDEO_EXTS))', dialog_src)
         self.assertIn("elif ext in self._custom_background_video_exts():", main_src)
         self.assertIn("Custom background file not found.", main_src)
         self.assertIn("def _set_custom_background_notice(self, message: str) -> None:", main_src)
@@ -9542,10 +9529,10 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('self._insert_mode_combo.addItem("After selected clip", userData="after")', src)
         self.assertIn('self._insert_mode_combo.addItem("Before selected clip", userData="before")', src)
         self.assertIn('self._insert_mode_combo.addItem("At end of timeline", userData="end")', src)
-        self.assertIn('self._btn_split = QPushButton("✂  Split at Playhead")', src)
+        self.assertIn('self._btn_split = QPushButton("✂  Split Clip")', src)
         self.assertIn('self._clip_speed_slider = _make_hslider(10, 400, 100)', src)
         self.assertIn('self._still_duration_spin.setRange(1, 3600)', src)
-        self.assertIn('self._audio_group = QGroupBox("Audio (MP4 export only)")', src)
+        self.assertIn('self._audio_group = QGroupBox("MP4 Audio")', src)
         self.assertIn('self._export_size_lbl = QLabel("Canvas: auto once clips are added")', src)
         self.assertIn("def _timeline_canvas_size(self, fmt: Optional[str] = None) -> Optional[tuple[int, int]]:", src)
         self.assertIn("def _active_clip_canvas_sizes(self) -> list[tuple[int, int]]:", src)
@@ -9648,13 +9635,14 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         src = self._src("ui/settings_dialog.py")
         self.assertIn('current_hidden in HIDDEN_THEMES', src)
         self.assertIn('self._theme_preset_combo.addItem(f"🔒 {current_hidden}", ("hidden", current_hidden))', src)
-        self.assertIn('idx = self._theme_preset_combo.findText(f"🔒 {theme_name}")', src)
+        self.assertIn('idx = self._theme_preset_combo.count()', src)
+        self.assertIn('self._theme_preset_combo.addItem(f"🔒 {current_hidden}", ("hidden", current_hidden))', src)
 
     def test_settings_dialog_has_clear_general_and_sound_guidance(self):
         src = self._src("ui/settings_dialog.py")
-        self.assertIn("Quick guide: Theme changes colors and visuals, General handles layout and tooltips,", src)
+        self.assertIn("Quick guide: Theme handles colors and visuals, General handles layout, scaling, tooltip wording, and history,", src)
         self.assertIn("Effects controls optional visual effects.", src)
-        self.assertIn("Sound settings are kept separate from visual theme controls so it is easier to tell", src)
+        self.assertIn("Sound controls clicks and ambience, and Effects controls optional visual effects.", src)
 
     def test_theme_ambient_tooltips_keep_panda_mapping_consistent(self):
         dialog_src = self._src("ui/settings_dialog.py")

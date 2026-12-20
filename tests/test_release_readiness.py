@@ -219,6 +219,20 @@ class TestOfflineVerification(unittest.TestCase):
                 else:
                     self.assertTrue(result["ok"], result["detail"])
 
+    def test_tim_codec_signature_check_does_not_read_entire_output(self):
+        def encode(_source, destination, _fmt):
+            Path(destination).write_bytes(b"\x10\x00\x00\x00" + bytes(8 * 1024 * 1024))
+            return destination
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(converter.SUPPORTED_OUTPUT_FORMATS, {"TIM": ".tim"}, clear=True):
+                with patch.object(converter, "convert_file", side_effect=encode):
+                    with patch.object(converter, "_open_image", return_value=Image.new("RGB", (32, 32))):
+                        with patch.object(converter, "output_format_discards_alpha", return_value=True):
+                            with patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")):
+                                result = converter.output_codec_selfcheck(directory)["png_to_tim"]
+        self.assertTrue(result["ok"], result["detail"])
+
     def test_false_availability_cannot_disguise_encoder_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(converter.SUPPORTED_OUTPUT_FORMATS, {"AVIF": ".avif"}, clear=True):
