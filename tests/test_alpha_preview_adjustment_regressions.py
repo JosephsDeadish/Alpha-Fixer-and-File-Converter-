@@ -229,19 +229,16 @@ def test_alpha_profile_selector_updates_controls_preview_and_batch(alpha, app, t
     wait_for_preview(widget, app, expected)
 
     widget._suffix_edit.setText("_fixed")
-    captured = {}
-
-    class WorkerStub:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        def start(self):
-            pass
-
-    with patch("src.ui.alpha_tool.AlphaWorker", WorkerStub):
-        widget._run()
-    assert captured["preset"].name == profile_name
+    widget._run()
+    deadline = __import__("time").monotonic() + 10
+    while widget._worker.isRunning() and __import__("time").monotonic() < deadline:
+        app.processEvents()
+        QTest.qWait(10)
+    app.processEvents()
+    assert not widget._worker.isRunning()
     assert widget._last_run_preset == profile_name
+    with Image.open(tmp_path / "profile_fixed.png") as exported:
+        np.testing.assert_array_equal(np.array(exported), expected)
 
     widget._threshold_spin.setValue(100)
     assert widget._alpha_profile_combo.currentIndex() == 0
@@ -483,6 +480,8 @@ def test_suppressing_all_detected_atlas_rectangles_is_not_reported_as_inconclusi
     with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
         widget._rescan_atlas()
     assert "all detected rectangles are currently removed" in widget._status_lbl.text()
+    key = widget._atlas_path_key(str(source))
+    assert widget._atlas_auto_removed_by_path[key] == set(detected)
     for key, value in (("x", 5), ("y", 5), ("width", 4), ("height", 4)):
         widget._atlas_cell_spins[key].setValue(value)
     widget._btn_atlas_add.click()

@@ -82,8 +82,7 @@ def controls(widget):
         widget._atlas_detect_check, widget._atlas_opaque_check,
         widget._atlas_cell_combo, *widget._atlas_cell_spins.values(),
         widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_remove,
-        widget._btn_atlas_clear, widget._btn_atlas_rescan, widget._btn_atlas_restore,
-        widget._compare, widget._btn_run,
+        widget._btn_atlas_clear, widget._btn_atlas_rescan, widget._compare, widget._btn_run,
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
         widget._quick_range_combo,
         widget._invert_check, widget._advanced_toggle,
@@ -166,7 +165,7 @@ def test_manual_atlas_editor_is_keyboard_accessible_in_compact_layout(app, alpha
     controls = [
         alpha._atlas_cell_combo, *alpha._atlas_cell_spins.values(),
         alpha._btn_atlas_add, alpha._btn_atlas_update, alpha._btn_atlas_remove,
-        alpha._btn_atlas_clear, alpha._btn_atlas_rescan, alpha._btn_atlas_restore,
+        alpha._btn_atlas_clear, alpha._btn_atlas_rescan,
     ]
     for control in controls:
         assert control.isEnabled()

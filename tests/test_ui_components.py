@@ -7076,13 +7076,17 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             self.assertIn("Ready", dialog._capability_lbl.text())
             self.assertIn("audio is ignored", dialog._capability_lbl.text())
             self.assertIn("playable stream or salvageable still frame", dialog._capability_lbl.toolTip())
-            self.assertIn("manual multi-stream picker is not available yet", dialog._capability_lbl.toolTip())
+            capability = dialog._capability_lbl.toolTip()
+            if gb._get_ffprobe_exe():
+                self.assertIn("manual video/audio stream selection", capability)
+            else:
+                self.assertIn("manual stream selection are unavailable", capability)
         finally:
             dialog.close()
             dialog.deleteLater()
             self._app.processEvents()
 
-    def test_gif_builder_capability_details_surface_video_runtime_and_picker_gap(self):
+    def test_gif_builder_capability_details_surface_video_runtime_and_picker_support(self):
         try:
             from src.ui import gif_builder as gb
         except ImportError as exc:
@@ -7095,7 +7099,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
                         with patch.object(gb, "_video_io_diagnostics", return_value="All video dependencies are available."):
                             details = gb._gif_builder_capability_details()
         self.assertIn("All video dependencies are available.", details)
-        self.assertIn("manual multi-stream picker is not available yet", details)
+        self.assertIn("manual video/audio stream selection", details)
         self.assertIn("audio is ignored", details)
 
     def test_alpha_tab_shows_capability_summary(self):
