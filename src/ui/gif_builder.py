@@ -101,6 +101,9 @@ class _GifStreamPickerDialog(QDialog):
 
         self._video_combo = QComboBox()
         self._video_combo.setAccessibleName("GIF Builder video stream")
+        self._video_combo.setAccessibleDescription(
+            "Choose the detected video stream to expand into GIF frames."
+        )
         self._video_combo.setToolTip("Choose the visual stream to expand into GIF frames.")
         self._add_choices(
             self._video_combo,
@@ -114,6 +117,9 @@ class _GifStreamPickerDialog(QDialog):
 
         self._audio_combo = QComboBox()
         self._audio_combo.setAccessibleName("GIF Builder audio stream")
+        self._audio_combo.setAccessibleDescription(
+            "Choose a preferred source audio stream. GIF output is always silent."
+        )
         self._audio_combo.setToolTip("Select the preferred source audio stream. GIF output remains silent.")
         self._add_choices(
             self._audio_combo,
@@ -124,6 +130,11 @@ class _GifStreamPickerDialog(QDialog):
         audio_label.setBuddy(self._audio_combo)
         layout.addWidget(audio_label)
         layout.addWidget(self._audio_combo)
+
+        tooltip_mgr = getattr(parent, "_resolve_tooltip_mgr", lambda: None)()
+        if tooltip_mgr is not None:
+            tooltip_mgr.register(self._video_combo, "gif_stream_selection")
+            tooltip_mgr.register(self._audio_combo, "gif_stream_selection")
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -989,6 +1000,9 @@ class GifBuilderDialog(QDialog):
 
         self._optimize_check = QCheckBox("Optimize palette")
         self._optimize_check.setToolTip("Optimize palette (smaller file, slightly slower export)")
+        self._optimize_check.setAccessibleDescription(
+            "Use palette optimization to reduce exported GIF size at the cost of slower encoding."
+        )
         self._optimize_check.setChecked(True)
         gl.addWidget(self._optimize_check, 4, 0, 1, 2)
 
@@ -1524,6 +1538,7 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._frame_list, "gif_frame_list")
         mgr.register(self._btn_move_frame_up, "timeline_move_earlier")
         mgr.register(self._btn_move_frame_down, "timeline_move_later")
+        mgr.register(self._optimize_check, "gif_export_settings")
         mgr.register(self._pf_check, "gif_frame_delay")
         mgr.register(self._pf_slider, "gif_frame_delay")
         mgr.register(self._delay_slider, "gif_frame_delay")

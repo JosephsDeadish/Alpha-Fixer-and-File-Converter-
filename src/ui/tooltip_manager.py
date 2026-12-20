@@ -2604,6 +2604,16 @@ _NORMAL: dict[str, list[str]] = {
         "Current visual adjustments and filters are reflected in the live preview.",
         "Rewind jumps back to the first frame of the assembled timeline.",
     ],
+    "video_stream_selection": [
+        "Choose the detected video and audio streams for the selected clip.",
+        "Auto keeps the probe-preferred stream; use Reload Streams to apply explicit choices.",
+        "GIF sections remain silent; selected audio streams are used only for MP4 export.",
+    ],
+    "video_adjustment": [
+        "Adjust brightness, contrast, saturation, sharpness, and black/white levels.",
+        "These changes affect the assembled timeline and are reflected in preview and export.",
+        "Use Reset All to restore the default visual adjustment values.",
+    ],
     "video_filter": [
         "Choose a visual filter for the whole Video Builder timeline.",
         "Filters are previewed live before export so you can compare them quickly.",
@@ -2656,6 +2666,11 @@ _NORMAL: dict[str, list[str]] = {
         "Width and height keep aspect ratio when one dimension is left at 0/original.",
         "Resize happens during export, not to your original source files.",
         "Use these together to balance playback size and file size.",
+    ],
+    "gif_stream_selection": [
+        "Choose which detected video stream to expand into GIF frames.",
+        "Auto keeps ffprobe's preferred stream; explicit choices select a particular stream.",
+        "The audio choice is informational for source selection; GIF output is always silent.",
     ],
     "gif_preview": [
         "Preview the assembled GIF animation here.",
@@ -4733,6 +4748,16 @@ _DUMBED: dict[str, list[str]] = {
         "Split a clip right where the playhead sits if you need a hole in the middle for an image insert.",
         "Rewind goes back to frame one because that's what rewind has done for decades.",
     ],
+    "video_stream_selection": [
+        "Choose the video and audio streams for the selected clip.",
+        "Auto sticks with the probe's preferred streams; click Reload Streams to apply your picks.",
+        "GIF parts stay silent; audio selection matters only for MP4 export.",
+    ],
+    "video_adjustment": [
+        "These sliders change brightness, contrast, saturation, sharpness, and levels.",
+        "The changes show up in the preview and in the exported timeline.",
+        "Reset All puts the adjustment sliders back to their defaults.",
+    ],
     "video_filter": [
         "Pick a filter for the whole timeline if plain footage is too emotionally stable.",
         "None = just your manual slider tweaks. Everything else adds extra sauce.",
@@ -4785,6 +4810,11 @@ _DUMBED: dict[str, list[str]] = {
         "Resize here changes the exported GIF, not your original source files.",
         "Use width/height to control output size before you create a massive file by accident.",
         "This section is basically your anti-regret panel before export.",
+    ],
+    "gif_stream_selection": [
+        "Pick which detected video stream gets turned into GIF frames.",
+        "Auto uses the stream ffprobe thinks is best; explicit picks choose one yourself.",
+        "Audio selection doesn't put sound in a GIF. GIFs are silent. That's the format.",
     ],
     "gif_preview": [
         "Preview your GIF here instead of exporting blind like a maniac.",
@@ -6965,6 +6995,16 @@ _VULGAR: dict[str, list[str]] = {
         "Split a clip exactly where the playhead sits if you need space in the middle for another clip.",
         "Use the preview to catch bad trims, weird timing, and ugly filters before you waste minutes exporting garbage.",
     ],
+    "video_stream_selection": [
+        "Pick the video and audio streams for this clip, then use Reload Streams to apply them.",
+        "Auto uses the probe's preferred streams; manual choices override that preference.",
+        "GIF bits stay silent, so audio selection is for MP4 export only.",
+    ],
+    "video_adjustment": [
+        "Drag these to change brightness, contrast, saturation, sharpness, and image levels.",
+        "Your tweaks affect the preview and exported timeline, not the original media.",
+        "Reset All clears the visual tweaking and puts the sliders back to normal.",
+    ],
     "video_filter": [
         "Pick a filter for the whole timeline if the footage needs extra flavor or extra damage.",
         "None means only your manual slider adjustments apply. Everything else adds more processing on top.",
@@ -7005,6 +7045,11 @@ _VULGAR: dict[str, list[str]] = {
         "Drag files onto the frame grid if the button feels too ceremonial for you.",
         "Video imports start with frame timing based on fps so the result isn't instantly cursed.",
         "Long videos mean a shitload of frames, so maybe show a tiny bit of restraint before importing a whole movie.",
+    ],
+    "gif_stream_selection": [
+        "Choose which detected video stream gets ripped into GIF frames.",
+        "Auto uses the probe's preferred stream; manual picks force your choice.",
+        "Audio picks won't add sound. GIF is silent. Deal with it.",
     ],
     "gif_frame_list": [
         "This is the stack of frames your GIF is built from. Every weird decision lives here.",

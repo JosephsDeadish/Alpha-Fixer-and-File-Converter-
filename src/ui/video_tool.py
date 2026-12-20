@@ -3461,6 +3461,10 @@ class VideoToolDialog(QDialog):
         video_stream_row = QHBoxLayout()
         video_stream_row.addWidget(QLabel("Video stream:"))
         self._stream_picker_combo = QComboBox()
+        self._stream_picker_combo.setAccessibleName("Video stream selection")
+        self._stream_picker_combo.setAccessibleDescription(
+            "Choose the detected video stream for the selected clip. Reload Streams applies the choice."
+        )
         self._stream_picker_combo.setToolTip(
             "Choose which detected video stream to reload for the selected clip.\n"
             "Auto keeps the probe-preferred stream; explicit picks force a remux/transcode path when needed."
@@ -3471,6 +3475,10 @@ class VideoToolDialog(QDialog):
         audio_stream_row = QHBoxLayout()
         audio_stream_row.addWidget(QLabel("Audio stream:"))
         self._audio_stream_picker_combo = QComboBox()
+        self._audio_stream_picker_combo.setAccessibleName("Audio stream selection")
+        self._audio_stream_picker_combo.setAccessibleDescription(
+            "Choose the detected audio stream to use for MP4 export when available."
+        )
         self._audio_stream_picker_combo.setToolTip(
             "Choose which detected audio stream should stay attached to the selected clip.\n"
             "Auto keeps the probe-preferred audio stream; explicit picks are preserved through reload/export when possible."
@@ -3480,6 +3488,10 @@ class VideoToolDialog(QDialog):
         stream_row.addLayout(audio_stream_row)
         stream_vl.addLayout(stream_row)
         self._btn_apply_stream = QPushButton("Reload Streams")
+        self._btn_apply_stream.setAccessibleName("Reload selected clip streams")
+        self._btn_apply_stream.setAccessibleDescription(
+            "Reload the selected clip using the chosen video and audio streams."
+        )
         self._btn_apply_stream.setToolTip(
             "Reload the selected clip from the chosen video/audio stream combination while preserving trim and timing settings when possible."
         )
@@ -3726,10 +3738,13 @@ class VideoToolDialog(QDialog):
             tooltip="Input level mapped to white — pulls down highlights"
         )
 
-        btn_reset = QPushButton("↺  Reset All")
-        btn_reset.setAccessibleName("Reset all video adjustments")
-        btn_reset.clicked.connect(self._reset_adjustments)
-        adj_vl.addWidget(btn_reset)
+        self._btn_reset_adjustments = QPushButton("↺  Reset All")
+        self._btn_reset_adjustments.setAccessibleName("Reset all video adjustments")
+        self._btn_reset_adjustments.setAccessibleDescription(
+            "Restore all visual adjustment sliders to their defaults."
+        )
+        self._btn_reset_adjustments.clicked.connect(self._reset_adjustments)
+        adj_vl.addWidget(self._btn_reset_adjustments)
 
         right_layout.addWidget(grp_adj)
 
@@ -4211,6 +4226,9 @@ class VideoToolDialog(QDialog):
         mgr.register(self._clip_list, "video_timeline")
         mgr.register(self._btn_move_clip_up, "timeline_move_earlier")
         mgr.register(self._btn_move_clip_down, "timeline_move_later")
+        mgr.register(self._stream_picker_combo, "video_stream_selection")
+        mgr.register(self._audio_stream_picker_combo, "video_stream_selection")
+        mgr.register(self._btn_apply_stream, "video_stream_selection")
         mgr.register(self._trim_start_slider, "video_trim")
         mgr.register(self._trim_end_slider, "video_trim")
         mgr.register(self._trim_start_spin, "video_trim")
@@ -4232,6 +4250,12 @@ class VideoToolDialog(QDialog):
         mgr.register(self._btn_play, "video_preview")
         mgr.register(self._fps_slider, "video_preview")
         mgr.register(self._filter_combo, "video_filter")
+        for slider in (
+            self._brightness_slider, self._contrast_slider, self._saturation_slider,
+            self._sharpness_slider, self._black_slider, self._white_slider,
+            self._btn_reset_adjustments,
+        ):
+            mgr.register(slider, "video_adjustment")
         mgr.register(self._export_fmt_combo, "video_export")
         mgr.register(self._audio_enable_check, "video_export")
         mgr.register(self._audio_mute_check, "video_export")
