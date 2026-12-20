@@ -104,6 +104,28 @@ def test_reorder_failed_import_noop_redo_branch(builder, media):
     assert not builder._redo_stack
 
 
+def test_move_clip_buttons_refresh_selected_controls_and_history(builder, media):
+    builder._load_image_paths(list(map(str, media)))
+    entries = tuple(builder._clips)
+    entries[0].trim_start = 1
+    entries[0].trim_end = entries[0].total_frames - 1
+    entries[1].trim_start = 2
+    builder._clip_list.setCurrentRow(0)
+    assert builder._trim_start_slider.value() == 1
+
+    builder._btn_move_clip_down.click()
+
+    assert builder._clips == [entries[1], entries[0]]
+    assert builder._clip_list.currentRow() == 1
+    assert builder._trim_start_slider.value() == 1
+    assert builder._trim_end_slider.value() == entries[0].trim_end
+    assert not builder._btn_move_clip_down.isEnabled()
+    builder._undo()
+    assert tuple(builder._clips) == entries
+    builder._redo()
+    assert builder._clips == [entries[1], entries[0]]
+
+
 def test_split_phase_speed_trim_roundtrip(builder, media):
     builder._load_image_paths([str(media[0])])
     builder._clip_speed_slider.setValue(70)

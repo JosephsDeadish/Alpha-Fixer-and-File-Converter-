@@ -99,6 +99,25 @@ def test_reorder_noop_and_redo_branch(builder, source):
     assert builder._frame_list.entry_for_item(builder._frame_list.item(1)) is entries[1]
 
 
+def test_move_frame_buttons_keep_selection_preview_and_history_in_sync(builder, source):
+    builder.add_media_paths([str(source)])
+    entries = tuple(builder._frames)
+    builder._frame_list.setCurrentRow(1)
+    builder._scrubber.setValue(2)
+
+    builder._btn_move_frame_down.click()
+
+    assert builder._frames == [entries[0], entries[2], entries[1]]
+    assert builder._frame_list.currentRow() == 2
+    assert builder._frames[builder._preview_idx] is entries[2]
+    assert builder._btn_move_frame_up.isEnabled()
+    assert not builder._btn_move_frame_down.isEnabled()
+    builder._undo()
+    assert tuple(builder._frames) == entries
+    builder._redo()
+    assert builder._frames == [entries[0], entries[2], entries[1]]
+
+
 def test_delay_gesture_source_timing_and_playback(builder, source):
     builder.add_media_paths([str(source)])
     builder._frame_list.setCurrentRow(0)
