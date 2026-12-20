@@ -584,6 +584,14 @@ class AlphaFixerTab(QWidget):
             "Works with or independently of 'Highlight Alpha Values'."
         )
         ca_layout.addWidget(self._atlas_detect_check)
+        self._atlas_opaque_check = QCheckBox("Try opaque / tight-grid fallback")
+        self._atlas_opaque_check.setToolTip(
+            "Experimental fallback for opaque sheets: detects solid-color gutters "
+            "or strong, aligned color boundaries. Best for regular grids; it may "
+            "miss irregular or touching sprites and does not change file output."
+        )
+        self._atlas_opaque_check.setAccessibleName("Try opaque atlas grid detection")
+        ca_layout.addWidget(self._atlas_opaque_check)
         preview_hint = QLabel(
             "Preview helpers only change the viewer, not the processed file."
         )
@@ -1060,6 +1068,11 @@ class AlphaFixerTab(QWidget):
         self._alpha_vis_check.toggled.connect(self._on_alpha_vis_toggled)
         # Atlas detection toggle → re-detect atlas and update overlay (item 11)
         self._atlas_detect_check.toggled.connect(self._on_atlas_detect_toggled)
+        self._atlas_opaque_check.toggled.connect(
+            lambda _checked: self._on_atlas_detect_toggled(
+                self._atlas_detect_check.isChecked()
+            )
+        )
         self._alpha_vis_check.toggled.connect(
             lambda checked: self._settings.set("alpha_preview_highlight", checked)
         )
@@ -2152,7 +2165,12 @@ class AlphaFixerTab(QWidget):
             ptr.setsize(h * w * 4)
             bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
             alpha = bgra[:, :, 3].copy()
-            self._atlas_cells = detect_atlas_cells(alpha, alpha_threshold=12, seam_tolerance=0.98)
+            self._atlas_cells = detect_atlas_cells(
+                alpha,
+                alpha_threshold=12,
+                seam_tolerance=0.98,
+                rgb=bgra[:, :, [2, 1, 0]] if self._atlas_opaque_check.isChecked() else None,
+            )
         except Exception:
             logger.exception("Atlas detection failed")
             self._atlas_cells = []
@@ -2165,7 +2183,7 @@ class AlphaFixerTab(QWidget):
         if not self._atlas_cells:
             self._status_lbl.setText(
                 "🗺 No atlas cells detected. "
-                "Try sheets with transparent gutters between sprites; tightly packed or overlapping art may not separate cleanly."
+                "Try transparent gutters, or enable the experimental opaque-grid fallback for regular strong color boundaries."
             )
             self._apply_alpha_vis_to_compare()
             self._refresh_preview_helper_status()

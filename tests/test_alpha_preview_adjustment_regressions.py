@@ -262,6 +262,27 @@ def test_atlas_detection_and_heatmap_reapply_on_new_preview(alpha):
     assert widget._compare._pix_before.toImage().pixelColor(0, 0).alpha() == 255
 
 
+def test_opaque_atlas_fallback_detects_regular_tight_grid(alpha):
+    widget, _ = alpha
+    data = np.zeros((20, 20, 4), dtype=np.uint8)
+    data[:10, :10] = (255, 0, 0, 255)
+    data[:10, 10:] = (0, 255, 0, 255)
+    data[10:, :10] = (0, 0, 255, 255)
+    data[10:, 10:] = (255, 255, 0, 255)
+    with Image.fromarray(data) as image:
+        raw = _pil_to_qimage(image)
+    widget._on_compare_ready(raw, raw)
+    widget._atlas_detect_check.setChecked(True)
+    assert widget._atlas_cells == []
+    widget._atlas_opaque_check.setChecked(True)
+    assert widget._atlas_cells == [
+        (0, 0, 10, 10), (10, 0, 10, 10), (0, 10, 10, 10), (10, 10, 10, 10),
+    ]
+    assert "atlas boxes on (4 cells)" in widget._preview_helper_lbl.text()
+    widget._atlas_opaque_check.setChecked(False)
+    assert widget._atlas_cells == []
+
+
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):
     widget, manager = alpha
     widget._alpha_vis_check.setChecked(True)

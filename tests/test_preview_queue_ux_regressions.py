@@ -834,7 +834,7 @@ def test_shared_clipboard_enables_regular_paste_and_resizes_across_images(painte
     assert not any(menu_state(painter._canvas).values())
     open_painter_image(painter, tmp_path)
     assert painter._ze_paste_btn.isEnabled()
-    assert menu_state(painter._canvas)["Paste Zone Mask"]
+    assert menu_state(painter._canvas)["Paste Zone"]
     painter._on_ze_paste_mask()
     pasted = painter._canvas.get_mask_as_array(painter._ze_cur_idx)
     assert pasted.shape == (8, 8)
@@ -854,7 +854,7 @@ def test_full_layout_paste_availability_is_independent_of_single_clipboard(paint
     assert painter._mask_clipboard is None
     states = menu_state(painter._canvas)
     assert states["Paste All Zones"]
-    assert not states["Paste Zone Mask"]
+    assert not states["Paste Zone"]
     painter._canvas.clear_mask(0)
 
     def choose_paste(menu, *args):
@@ -867,7 +867,7 @@ def test_full_layout_paste_availability_is_independent_of_single_clipboard(paint
     assert not menu_state(painter._canvas)["Paste All Zones"]
     painter._on_copy_mask(0)
     states = menu_state(painter._canvas)
-    assert states["Paste Zone Mask"]
+    assert states["Paste Zone"]
     assert not states["Paste All Zones"]
 
 

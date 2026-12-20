@@ -603,6 +603,8 @@ def detect_atlas_cells(
     min_size: int = 4,
     alpha_threshold: int = 8,
     seam_tolerance: float = 0.985,
+    *,
+    rgb: "np.ndarray | None" = None,
 ) -> list[tuple[int, int, int, int]]:
     """Detect sprite atlas cells from an alpha channel array.
 
@@ -624,12 +626,21 @@ def detect_atlas_cells(
     seam_tolerance:
         Fraction of pixels in a row/column that must satisfy
         ``alpha <= alpha_threshold`` to count as a transparent seam.
+    rgb:
+        Optional ``(height, width, 3)`` RGB image. When provided, solid opaque
+        gutter lines and strong aligned color boundaries can be used as a
+        conservative fallback for regular opaque or tightly packed grids.
+        This fallback is opt-in; transparent-gutter detection remains the
+        default.
 
     Returns
     -------
     List of ``(x, y, w, h)`` tuples in image-pixel coordinates.
     Returns an empty list if no seams are found or the image has no alpha.
     """
+    alpha = np.asarray(alpha)
+    if alpha.ndim != 2:
+        return []
     h, w = alpha.shape
     if h == 0 or w == 0:
         return []
@@ -660,27 +671,95 @@ def detect_atlas_cells(
             spans.append((start, n))
         return spans
 
+    def _valid_cells(
+        rows: list[tuple[int, int]],
+        columns: list[tuple[int, int]],
+        content: "np.ndarray",
+    ) -> list[tuple[int, int, int, int]]:
+        cells = []
+        for r_start, r_end in rows:
+            rh = r_end - r_start
+            if rh < min_size:
+                continue
+            for c_start, c_end in columns:
+                cw = c_end - c_start
+                if cw >= min_size and np.any(content[r_start:r_end, c_start:c_end]):
+                    cells.append((c_start, r_start, cw, rh))
+        return cells
+
     row_spans = _spans(row_empty)
     col_spans = _spans(col_empty)
 
-    # If there are no seams at all, the image is not an atlas — return nothing.
-    if len(row_spans) <= 1 and len(col_spans) <= 1:
+    if len(row_spans) > 1 or len(col_spans) > 1:
+        cells = _valid_cells(row_spans, col_spans, alpha > threshold)
+        if cells:
+            return cells
+
+    if rgb is None:
+        return []
+    colors = np.asarray(rgb)
+    if colors.shape != (h, w, 3):
+        return []
+    colors = colors.astype(np.float32, copy=False)
+
+    # First try solid opaque gutters: full-width/height lines with very little
+    # color variation make reliable separators even when alpha is always 255.
+    row_gutters = np.std(colors, axis=(1, 2)) <= 1.5
+    col_gutters = np.std(colors, axis=(0, 2)) <= 1.5
+    opaque_rows = _spans(row_gutters)
+    opaque_cols = _spans(col_gutters)
+    if len(opaque_rows) > 1 and len(opaque_cols) > 1:
+        cells = _valid_cells(opaque_rows, opaque_cols, alpha > threshold)
+        if cells:
+            return cells
+
+    # For tightly packed, regular grids, require unusually strong color
+    # changes along both complete axes. Group adjacent boundary candidates so
+    # one multi-pixel edge does not create several thin false cells.
+    row_edges = np.mean(np.abs(np.diff(colors, axis=0)), axis=(1, 2))
+    col_edges = np.mean(np.abs(np.diff(colors, axis=1)), axis=(0, 2))
+
+    def _strong_boundaries(scores: "np.ndarray") -> list[int]:
+        if scores.size < 3:
+            return []
+        median = float(np.median(scores))
+        deviation = float(np.median(np.abs(scores - median)))
+        cutoff = median + max(12.0, deviation * 6.0)
+        candidates = np.flatnonzero(scores >= cutoff).tolist()
+        groups: list[list[int]] = []
+        for candidate in candidates:
+            if not groups or candidate > groups[-1][-1] + 1:
+                groups.append([candidate])
+            else:
+                groups[-1].append(candidate)
+        boundaries = []
+        for group in groups:
+            strongest = max(group, key=lambda idx: scores[idx])
+            boundary = strongest + 1
+            if boundary >= min_size and scores.size + 1 - boundary >= min_size:
+                boundaries.append(boundary)
+        return boundaries
+
+    def _segments(size: int, boundaries: list[int]) -> list[tuple[int, int]]:
+        points = [0] + sorted(set(boundaries)) + [size]
+        return [
+            (start, end) for start, end in zip(points, points[1:])
+            if end - start >= min_size
+        ]
+
+    tight_rows = _segments(h, _strong_boundaries(row_edges))
+    tight_cols = _segments(w, _strong_boundaries(col_edges))
+    if len(tight_rows) <= 1 or len(tight_cols) <= 1:
         return []
 
-    cells: list[tuple[int, int, int, int]] = []
-    for r_start, r_end in row_spans:
-        rh = r_end - r_start
-        if rh < min_size:
-            continue
-        for c_start, c_end in col_spans:
-            cw = c_end - c_start
-            if cw < min_size:
-                continue
-            cell = alpha[r_start:r_end, c_start:c_end]
-            if np.any(cell > threshold):
-                cells.append((c_start, r_start, cw, rh))
-
-    return cells
+    # Reject irregular/high-frequency layouts where edge peaks cannot support
+    # a stable grid estimate. The opt-in mode favors missed detections over
+    # returning arbitrary boxes.
+    for spans in (tight_rows, tight_cols):
+        lengths = np.asarray([end - start for start, end in spans], dtype=np.float32)
+        if lengths.size > 1 and float(np.std(lengths) / max(float(np.mean(lengths)), 1.0)) > 0.45:
+            return []
+    return _valid_cells(tight_rows, tight_cols, alpha > threshold)
 
 
 # ---------------------------------------------------------------------------

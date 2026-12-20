@@ -1521,6 +1521,45 @@ class TestAtlasDetection(unittest.TestCase):
             [(1, 1, 8, 8), (11, 1, 8, 8), (1, 11, 8, 8)],
         )
 
+    def test_detect_atlas_cells_opt_in_detects_opaque_tight_grid(self):
+        rgb = np.zeros((20, 20, 3), dtype=np.uint8)
+        rgb[:10, :10] = (255, 0, 0)
+        rgb[:10, 10:] = (0, 255, 0)
+        rgb[10:, :10] = (0, 0, 255)
+        rgb[10:, 10:] = (255, 255, 0)
+        alpha = np.full((20, 20), 255, dtype=np.uint8)
+
+        self.assertEqual(detect_atlas_cells(alpha), [])
+        self.assertEqual(
+            detect_atlas_cells(alpha, rgb=rgb),
+            [(0, 0, 10, 10), (10, 0, 10, 10), (0, 10, 10, 10), (10, 10, 10, 10)],
+        )
+
+    def test_detect_atlas_cells_opt_in_detects_opaque_color_gutters(self):
+        rng = np.random.default_rng(42)
+        rgb = np.full((24, 24, 3), 24, dtype=np.uint8)
+        for y in (2, 14):
+            for x in (2, 14):
+                rgb[y:y + 8, x:x + 8] = rng.integers(
+                    40, 220, size=(8, 8, 3), dtype=np.uint8
+                )
+        alpha = np.full((24, 24), 255, dtype=np.uint8)
+
+        self.assertEqual(
+            detect_atlas_cells(alpha, rgb=rgb),
+            [(2, 2, 8, 8), (14, 2, 8, 8), (2, 14, 8, 8), (14, 14, 8, 8)],
+        )
+
+    def test_detect_atlas_cells_opt_in_rejects_uniform_and_noisy_images(self):
+        alpha = np.full((64, 64), 255, dtype=np.uint8)
+        uniform = np.full((64, 64, 3), 127, dtype=np.uint8)
+        noisy = np.random.default_rng(0).integers(
+            0, 256, size=(64, 64, 3), dtype=np.uint8
+        )
+
+        self.assertEqual(detect_atlas_cells(alpha, rgb=uniform), [])
+        self.assertEqual(detect_atlas_cells(alpha, rgb=noisy), [])
+
 
 class TestConversionMetadata(unittest.TestCase):
     def test_metadata_copy_failure_logs_and_keeps_conversion(self):
