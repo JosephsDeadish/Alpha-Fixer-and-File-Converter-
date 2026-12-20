@@ -84,8 +84,8 @@ def visible(widget, control):
 def controls(widget):
     return [
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
-        widget._recursive_check, widget._out_dir_edit, widget._btn_out_dir,
-        widget._suffix_edit, widget._file_list, widget._compare, widget._btn_run,
+        widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
+        widget._suffix_edit, widget._compare, widget._btn_run,
         widget._fmt_combo, widget._advanced_toggle,
         widget._keep_metadata_check, widget._resize_check,
         widget._width_spin, widget._height_spin, widget._lock_aspect_check,
@@ -130,6 +130,26 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
     assert snapshot == (converter._current_preview_path, converter._width_spin.value(),
                         converter._height_spin.value(), converter._preview_request_id,
                         converter._source_info_lbl.text(), converter._output_info_lbl.text())
+
+
+@pytest.mark.parametrize("size", [(480, 400), (1200, 800)])
+def test_queue_shows_multiple_files_and_precedes_output(app, converter, size):
+    converter._file_list.addItems([f"queued-{i}.png" for i in range(5)])
+    converter.resize(*size)
+    converter.show()
+    settle(app)
+    assert converter._content_scroll.viewport().rect().intersects(
+        converter._file_list.rect().translated(
+            converter._file_list.mapTo(converter._content_scroll.viewport(), QPoint()))
+    )
+    converter._file_list.setFocus()
+    settle(app)
+    visible(converter, converter._file_list)
+    viewport = converter._file_list.viewport().rect()
+    assert sum(viewport.contains(converter._file_list.visualItemRect(converter._file_list.item(i)))
+               for i in range(converter._file_list.count())) >= 2
+    assert converter._file_list.mapTo(converter._content, QPoint()).y() < converter._grp_out.mapTo(
+        converter._content, QPoint()).y()
 
 
 def test_keyboard_settings_file_actions_and_report_save(app, converter):

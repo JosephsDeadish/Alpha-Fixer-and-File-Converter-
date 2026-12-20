@@ -77,8 +77,8 @@ def visible(widget, control):
 def controls(widget):
     return [
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
-        widget._recursive_check, widget._out_dir_edit, widget._btn_out_dir,
-        widget._suffix_edit, widget._file_list, widget._alpha_vis_check,
+        widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
+        widget._suffix_edit, widget._alpha_vis_check,
         widget._atlas_detect_check, widget._compare, widget._btn_run,
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
         widget._quick_range_combo,
@@ -124,6 +124,25 @@ def test_compact_geometry_focus_resize_preserves_preview(app, alpha, theme, pixe
     visible(alpha, alpha._log)
     assert snapshot == (alpha._preview_path, alpha._build_manual_params(), alpha._preview_request_id,
                         alpha._before_stats_lbl.text(), alpha._after_stats_lbl.text())
+
+
+@pytest.mark.parametrize("size", [(480, 400), (1200, 800)])
+def test_queue_shows_multiple_files_and_precedes_output(app, alpha, size):
+    alpha._file_list.addItems([f"queued-{i}.png" for i in range(5)])
+    alpha.resize(*size)
+    alpha.show()
+    settle(app)
+    assert alpha._content_scroll.viewport().rect().intersects(
+        alpha._file_list.rect().translated(alpha._file_list.mapTo(alpha._content_scroll.viewport(), QPoint()))
+    )
+    alpha._file_list.setFocus()
+    settle(app)
+    visible(alpha, alpha._file_list)
+    viewport = alpha._file_list.viewport().rect()
+    assert sum(viewport.contains(alpha._file_list.visualItemRect(alpha._file_list.item(i)))
+               for i in range(alpha._file_list.count())) >= 2
+    assert alpha._file_list.mapTo(alpha._content, QPoint()).y() < alpha._grp_out.mapTo(
+        alpha._content, QPoint()).y()
 
 
 def test_keyboard_adjustments_helpers_output_and_queue(app, alpha):

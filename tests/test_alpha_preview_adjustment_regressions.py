@@ -13,6 +13,7 @@ from src.core.presets import AlphaPreset, PresetManager
 from src.core.settings_manager import SettingsManager
 from src.core.worker import AlphaWorker
 from src.ui.alpha_tool import AlphaFixerTab, _AlphaPreviewLoader
+from src.ui.preview_pane import _pil_to_qimage
 
 
 @pytest.fixture(scope="module")
@@ -207,6 +208,58 @@ def test_quick_alpha_ranges_update_min_max_and_manual_edits_restore_custom(alpha
     widget._clamp_min_spin.setValue(24)
     assert widget._quick_range_combo.currentIndex() == 0
     assert widget._clamp_min_spin.value() == 24
+
+
+def test_alpha_heatmap_displays_transparent_pixels_without_changing_raw_preview(alpha):
+    widget, _ = alpha
+    with Image.fromarray(pixels()) as image:
+        raw = _pil_to_qimage(image)
+    widget._on_compare_ready(raw, raw)
+    widget._alpha_vis_check.setChecked(True)
+    shown = widget._compare._pix_before.toImage()
+    transparent = shown.pixelColor(0, 0)
+    opaque = shown.pixelColor(3, 0)
+    assert transparent.alpha() == 255
+    assert transparent.red() > transparent.green()
+    assert opaque.green() > opaque.red()
+    assert widget._compare.before_image().pixelColor(0, 0).alpha() == 0
+    widget._alpha_vis_check.setChecked(False)
+    assert widget._compare._pix_before.toImage().pixelColor(0, 0).alpha() == 0
+
+
+def test_atlas_detector_failure_is_distinguished_from_no_cells(alpha):
+    widget, _ = alpha
+    with Image.fromarray(pixels()) as image:
+        raw = _pil_to_qimage(image)
+    widget._on_compare_ready(raw, raw)
+    with patch("src.core.alpha_processor.detect_atlas_cells", side_effect=ValueError("broken")):
+        widget._atlas_detect_check.setChecked(True)
+    assert widget._atlas_error
+    assert "atlas scan failed" in widget._preview_helper_lbl.text()
+    assert "failed" in widget._status_lbl.text()
+    widget._atlas_detect_check.setChecked(False)
+    assert not widget._atlas_error
+
+
+def test_atlas_detection_and_heatmap_reapply_on_new_preview(alpha):
+    widget, _ = alpha
+    data = np.zeros((24, 24, 4), dtype=np.uint8)
+    for y in (1, 13):
+        for x in (1, 13):
+            data[y:y + 10, x:x + 10] = (10, 20, 30, 255)
+    with Image.fromarray(data) as image:
+        raw = _pil_to_qimage(image)
+    widget._atlas_detect_check.setChecked(True)
+    widget._alpha_vis_check.setChecked(True)
+    widget._on_compare_ready(raw, raw)
+    assert widget._atlas_cells == [(1, 1, 10, 10), (13, 1, 10, 10),
+                                   (1, 13, 10, 10), (13, 13, 10, 10)]
+    assert "atlas boxes on (4 cells)" in widget._preview_helper_lbl.text()
+    assert widget._compare.before_image().pixelColor(0, 0).alpha() == 0
+    assert widget._compare._pix_before.toImage().pixelColor(0, 0).alpha() > 0
+    widget._atlas_detect_check.setChecked(False)
+    assert widget._atlas_cells == []
+    assert widget._compare._pix_before.toImage().pixelColor(0, 0).alpha() == 255
 
 
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):

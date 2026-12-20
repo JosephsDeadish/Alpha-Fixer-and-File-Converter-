@@ -1510,6 +1510,17 @@ class TestAtlasDetection(unittest.TestCase):
         alpha = np.full((16, 16), 255, dtype=np.uint8)
         self.assertEqual(detect_atlas_cells(alpha), [])
 
+    def test_detect_atlas_cells_ignores_noise_in_empty_intersections(self):
+        alpha = np.zeros((20, 20), dtype=np.uint8)
+        alpha[1:9, 1:9] = 255
+        alpha[1:9, 11:19] = 255
+        alpha[11:19, 1:9] = 255
+        alpha[14, 14] = 4
+        self.assertEqual(
+            detect_atlas_cells(alpha),
+            [(1, 1, 8, 8), (11, 1, 8, 8), (1, 11, 8, 8)],
+        )
+
 
 class TestConversionMetadata(unittest.TestCase):
     def test_metadata_copy_failure_logs_and_keeps_conversion(self):
