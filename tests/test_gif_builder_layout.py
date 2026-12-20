@@ -83,6 +83,7 @@ def test_compact_theme_controls_focus_and_resize(app, builder, theme, pixels, si
     builder.show()
     settle(app)
     assert "drag frames to reorder" in builder._frame_order_hint.text().lower()
+    assert "use ↑ / ↓" in builder._frame_order_hint.text()
     frames = list(builder._frames)
     images = [frame._pil.tobytes() for frame in frames]
     delays = [frame.delay_ms for frame in frames]

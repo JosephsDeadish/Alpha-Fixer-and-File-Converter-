@@ -3,7 +3,7 @@ Video Builder Dialog.
 
 Provides a lightweight video builder that lets the user:
   • Add one or more video clips (via imageio + imageio-ffmpeg + ffmpeg)
-  • Drag clips in the list to reorder them (no Up/Down buttons)
+  • Drag clips in the list to reorder them, or use the ↑ / ↓ controls
   • Trim clips with start/end sliders
   • Adjust white point, black point, brightness, contrast, saturation, sharpness
     – all via smooth drag-sliders with live value readouts
@@ -19,7 +19,8 @@ into an animated GIF.
 
 UX highlights (Round-90):
   • All numeric controls use drag-sliders – no arrow-button spinboxes.
-  • Clip list is drag-to-reorder; clip data stays in sync via item UserRole.
+  • Clips can be reordered by dragging or with the ↑ / ↓ controls; clip data
+    stays in sync via item UserRole.
   • Trim sliders auto-update when a clip is selected.
   • Live preview refreshes immediately on any slider change.
 

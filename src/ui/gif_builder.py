@@ -11,8 +11,8 @@ Opening the dialog:
   • Right-clicking anywhere on the main window → "Open GIF Builder"
 
 UX highlights (Round-90):
-  • Drag frames inside the grid to reorder them – no Up/Down buttons needed.
-    External file drops also accepted.
+  • Drag frames inside the grid to reorder them, or use Move Earlier / Move Later
+    for precise moves. External file drops are also accepted.
   • Frame order stays in sync via item UserRole data + rowsMoved signal.
   • Global delay + FPS controlled by a smooth drag-slider; per-frame delay
     also uses a slider (no arrow-button spinboxes).
@@ -648,7 +648,8 @@ class GifBuilderDialog(QDialog):
 
     Provides:
     • Add images from any supported format (PNG, JPEG, WEBP, GIF, etc.)
-    • Drag-and-drop for file import AND grid reordering (no Up/Down buttons)
+    • Drag-and-drop for file import and grid reordering, with Move Earlier /
+      Move Later controls for precise frame placement
     • Global frame delay set by a smooth slider – live preview updates
     • Per-frame delay override also via slider
     • Scrubber to jump to any frame
