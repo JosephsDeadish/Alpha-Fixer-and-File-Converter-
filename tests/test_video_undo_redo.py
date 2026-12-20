@@ -66,9 +66,23 @@ def test_reorder_buttons_register_distinct_mode_aware_tooltips(builder):
     manager.register.assert_has_calls([
         call(builder._btn_move_clip_up, "timeline_move_earlier"),
         call(builder._btn_move_clip_down, "timeline_move_later"),
+        call(builder._stream_picker_combo, "video_stream_selection"),
+        call(builder._audio_stream_picker_combo, "video_stream_selection"),
+        call(builder._btn_apply_stream, "video_stream_selection"),
+        call(builder._brightness_slider, "video_adjustment"),
+        call(builder._contrast_slider, "video_adjustment"),
+        call(builder._saturation_slider, "video_adjustment"),
+        call(builder._sharpness_slider, "video_adjustment"),
+        call(builder._black_slider, "video_adjustment"),
+        call(builder._white_slider, "video_adjustment"),
+        call(builder._btn_reset_adjustments, "video_adjustment"),
     ], any_order=True)
     assert builder._btn_move_clip_up.accessibleName()
     assert builder._btn_move_clip_down.accessibleName()
+    assert builder._stream_picker_combo.accessibleDescription()
+    assert builder._audio_stream_picker_combo.accessibleDescription()
+    assert builder._btn_apply_stream.accessibleDescription()
+    assert builder._btn_reset_adjustments.accessibleDescription()
 
 
 def test_import_remove_clear_identity_selection_playhead(builder, media):

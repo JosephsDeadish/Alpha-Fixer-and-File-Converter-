@@ -1,7 +1,7 @@
 """Independent TIFF pages and atomic malformed-source imports in GIF Builder."""
 from pathlib import Path
 import shutil
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 from PIL import Image, TiffImagePlugin, features
@@ -123,6 +123,24 @@ def test_gif_stream_picker_exposes_accessible_video_and_audio_choices(app, tmp_p
         assert picker.selected_audio_stream_index == 4
         picker._video_combo.setCurrentIndex(0)
         assert picker.selected_video_stream_index is None
+    finally:
+        picker.close()
+        sip.delete(picker)
+
+
+def test_gif_stream_picker_registers_mode_aware_tooltips(app, builder, tmp_path):
+    manager = Mock()
+    builder._tooltip_mgr = manager
+    picker = _GifStreamPickerDialog(
+        str(tmp_path / "multi.mkv"), _multi_stream_probe(), builder
+    )
+    try:
+        manager.register.assert_has_calls([
+            call(picker._video_combo, "gif_stream_selection"),
+            call(picker._audio_combo, "gif_stream_selection"),
+        ], any_order=True)
+        assert picker._video_combo.accessibleDescription()
+        assert picker._audio_combo.accessibleDescription()
     finally:
         picker.close()
         sip.delete(picker)

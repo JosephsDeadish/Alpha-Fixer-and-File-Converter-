@@ -167,3 +167,16 @@ def test_reorder_tooltips_are_present_for_each_wording_mode(app, mode, key):
     assert len(variants) >= 2
     assert all(variant.strip() for variant in variants)
     assert ("earlier" if key.endswith("earlier") else "later") in variants[0].lower()
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["gif_stream_selection", "video_stream_selection", "video_adjustment"],
+)
+def test_builder_tooltips_have_mode_variants(key):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    for mode in ("Normal", "Dumbed Down", "No Filter 🤬"):
+        variants = _MODE_TIPS[mode][0][key]
+        assert len(variants) >= 3
+        assert all(variant.strip() for variant in variants)

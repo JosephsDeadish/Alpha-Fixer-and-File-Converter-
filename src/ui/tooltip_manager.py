@@ -2666,6 +2666,7 @@ _NORMAL: dict[str, list[str]] = {
         "Width and height keep aspect ratio when one dimension is left at 0/original.",
         "Resize happens during export, not to your original source files.",
         "Use these together to balance playback size and file size.",
+        "Optimize palette can reduce file size at the cost of a slower export.",
     ],
     "gif_stream_selection": [
         "Choose which detected video stream to expand into GIF frames.",
@@ -4810,6 +4811,7 @@ _DUMBED: dict[str, list[str]] = {
         "Resize here changes the exported GIF, not your original source files.",
         "Use width/height to control output size before you create a massive file by accident.",
         "This section is basically your anti-regret panel before export.",
+        "Optimize palette may shrink the GIF but takes longer. There's the trade-off.",
     ],
     "gif_stream_selection": [
         "Pick which detected video stream gets turned into GIF frames.",
@@ -7074,6 +7076,7 @@ _VULGAR: dict[str, list[str]] = {
         "Use width and height to stop yourself from exporting an absurdly massive file by accident.",
         "This section is where you prevent a dumb export before it happens.",
         "If the file size comes out monstrous, this panel is where you should have made better choices.",
+        "Optimize palette can shrink the file, but the export takes longer. Pick your trade-off.",
     ],
     "gif_preview": [
         "Preview the GIF here before you commit this animated disaster to disk.",

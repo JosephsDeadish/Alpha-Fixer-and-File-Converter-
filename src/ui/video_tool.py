@@ -3743,6 +3743,9 @@ class VideoToolDialog(QDialog):
         self._btn_reset_adjustments.setAccessibleDescription(
             "Restore all visual adjustment sliders to their defaults."
         )
+        self._btn_reset_adjustments.setToolTip(
+            "Restore all visual adjustment sliders to their defaults."
+        )
         self._btn_reset_adjustments.clicked.connect(self._reset_adjustments)
         adj_vl.addWidget(self._btn_reset_adjustments)
 
