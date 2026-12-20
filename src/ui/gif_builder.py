@@ -1029,6 +1029,10 @@ class GifBuilderDialog(QDialog):
         for i, path in enumerate(paths):
             progress.setValue(i)
             if progress.wasCanceled():
+                skipped.extend(
+                    f"{Path(cancelled_path).name} (cancelled by user)"
+                    for cancelled_path in paths[i:]
+                )
                 break
             ext = Path(path).suffix.lower()
             probe = None
@@ -1046,6 +1050,7 @@ class GifBuilderDialog(QDialog):
             preferred_video_stream_index = None
             preferred_audio_stream_index = None
             stream_note = ""
+            recovery_note = ""
             if treat_as_video:
                 if probe is None:
                     probe = _probe_media_details(path)
@@ -1086,8 +1091,6 @@ class GifBuilderDialog(QDialog):
                         pil_frames, fps = _load_video_frames(path)
                     frame_delay_ms = max(10, int(round(1000.0 / max(1.0, fps))))
                     recovery_note = "; ".join(note for note in load_notes if note)
-                    if recovery_note:
-                        recovered_sources.append((Path(path).name, recovery_note))
                 else:
                     pil_frames = _load_pillow_rgba(path)
                     frame_delay_ms = None
@@ -1110,7 +1113,6 @@ class GifBuilderDialog(QDialog):
                     if still_frame is not None:
                         pil_frames = [still_frame]
                         frame_delay_ms = None
-                        recovered_sources.append((Path(path).name, recovery_note))
                     else:
                         hint = _video_load_failure_hint(
                             path,
@@ -1126,7 +1128,13 @@ class GifBuilderDialog(QDialog):
             if progress.wasCanceled():
                 for frame in pil_frames:
                     frame.close()
+                skipped.extend(
+                    f"{Path(cancelled_path).name} (cancelled by user)"
+                    for cancelled_path in paths[i:]
+                )
                 break
+            if recovery_note:
+                recovered_sources.append((Path(path).name, recovery_note))
             loaded_sources += 1
             added_frames += len(pil_frames)
             source_kind = "video" if treat_as_video else _frame_source_kind(path, len(pil_frames))

@@ -143,10 +143,35 @@ def test_partial_import_cancel_is_one_edit_and_reentrant_edits_are_blocked(build
         builder.add_media_paths([str(source), str(source)])
     assert len(builder._frames) == 3
     assert len(builder._undo_stack) == 1
+    assert "1 skipped" in builder._import_status_lbl.text()
+    assert "(cancelled by user)" in builder._import_detail_box.toPlainText()
     builder._undo()
     assert not builder._frames
     builder._redo()
     assert len(builder._frames) == 3
+
+
+def test_cancelled_recovery_is_not_reported_as_successful(builder, source):
+    video = source.with_name("recovered.mp4")
+    was_canceled = iter((False, True))
+
+    with patch("src.ui.gif_builder.QProgressDialog.wasCanceled",
+               side_effect=lambda: next(was_canceled)), \
+            patch("src.ui.gif_builder._load_video_frames",
+                  side_effect=ValueError("video decode failed")), \
+            patch("src.ui.gif_builder._visual_still_fallback_note",
+                  return_value="still-frame fallback"), \
+            patch("src.ui.gif_builder._extract_visual_still_frame",
+                  return_value=Image.new("RGBA", (5, 4), "red")):
+        builder.add_media_paths([str(video)])
+
+    assert not builder._frames
+    status = builder._import_status_lbl.text()
+    details = builder._import_detail_box.toPlainText()
+    assert "1 skipped" in status
+    assert "(cancelled by user)" in details
+    assert "recovered" not in status.lower()
+    assert "Recovery fallbacks used" not in details
 
 
 def test_project_replacement_resets_history_and_releases_previous_entries(builder, source):
