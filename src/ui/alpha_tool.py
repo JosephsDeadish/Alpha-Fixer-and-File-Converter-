@@ -2078,9 +2078,7 @@ class AlphaFixerTab(QWidget):
         except ImportError:
             return
 
-        remaining = self._ROM_SCAN_LIMIT - len(self._rom_detection_paths)
-        if remaining > 0:
-            self._rom_detection_paths.extend(paths[:remaining])
+        self._rom_detection_paths = paths[:self._ROM_SCAN_LIMIT]
         self._rom_detection_timer.start()
 
     def _flush_rom_detection(self) -> None:

@@ -267,13 +267,13 @@ def test_color_wheel_channel_delta_mapping(channel, expected):
     assert AlphaFixerTab._rgba_channel_to_delta(channel) == expected
 
 
-def test_rom_detection_batches_paths_and_clear_cancels_pending_work(alpha, app):
+def test_rom_detection_uses_latest_paths_and_clear_cancels_pending_work(alpha, app):
     widget, _ = alpha
     with patch.object(widget, "_run_rom_detection") as detect:
         widget._detect_rom(["first"])
         widget._detect_rom(["second"])
         QTest.qWait(250)
-        detect.assert_called_once_with(["first", "second"])
+        detect.assert_called_once_with(["second"])
 
         widget._detect_rom(["cleared"])
         widget._clear_files()
