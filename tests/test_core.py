@@ -9824,5 +9824,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('atlas_chk = QCheckBox("🗺  Detect Atlas", row_w)', alpha_src)
         self.assertIn("def _apply_alpha_vis_to_widget(self, widget) -> None:", alpha_src)
         self.assertIn('self._apply_alpha_vis_to_compare()', alpha_src)
-        no_cells_section = alpha_src.split("if not self._atlas_cells:", 1)[1].split("n = len(self._atlas_cells)", 1)[0]
+        no_cells_section = alpha_src.split("if not self._atlas_auto_cells:", 1)[1].split("n = len(self._atlas_auto_cells)", 1)[0]
         self.assertNotIn('self._atlas_detect_check.setChecked(False)', no_cells_section)
+        self.assertIn("def _rescan_atlas(self) -> None:", alpha_src)
+        self.assertIn("def _clear_current_manual_atlas_cells(self) -> None:", alpha_src)

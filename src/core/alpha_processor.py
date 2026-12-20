@@ -636,7 +636,7 @@ def detect_atlas_cells(
     Returns
     -------
     List of ``(x, y, w, h)`` tuples in image-pixel coordinates.
-    Returns an empty list if no seams are found or the image has no alpha.
+    Returns an empty list if no usable separators are found.
     """
     alpha = np.asarray(alpha)
     if alpha.ndim != 2:
@@ -704,11 +704,11 @@ def detect_atlas_cells(
 
     # First try solid opaque gutters: full-width/height lines with very little
     # color variation make reliable separators even when alpha is always 255.
-    row_gutters = np.std(colors, axis=(1, 2)) <= 1.5
-    col_gutters = np.std(colors, axis=(0, 2)) <= 1.5
+    row_gutters = np.max(np.std(colors, axis=1), axis=1) <= 1.5
+    col_gutters = np.max(np.std(colors, axis=0), axis=1) <= 1.5
     opaque_rows = _spans(row_gutters)
     opaque_cols = _spans(col_gutters)
-    if len(opaque_rows) > 1 and len(opaque_cols) > 1:
+    if opaque_rows and opaque_cols and (len(opaque_rows) > 1 or len(opaque_cols) > 1):
         cells = _valid_cells(opaque_rows, opaque_cols, alpha > threshold)
         if cells:
             return cells
@@ -716,8 +716,14 @@ def detect_atlas_cells(
     # For tightly packed, regular grids, require unusually strong color
     # changes along both complete axes. Group adjacent boundary candidates so
     # one multi-pixel edge does not create several thin false cells.
-    row_edges = np.mean(np.abs(np.diff(colors, axis=0)), axis=(1, 2))
-    col_edges = np.mean(np.abs(np.diff(colors, axis=1)), axis=(0, 2))
+    row_diffs = np.diff(colors, axis=0)
+    np.abs(row_diffs, out=row_diffs)
+    row_edges = np.mean(row_diffs, axis=(1, 2))
+    del row_diffs
+    col_diffs = np.diff(colors, axis=1)
+    np.abs(col_diffs, out=col_diffs)
+    col_edges = np.mean(col_diffs, axis=(0, 2))
+    del col_diffs
 
     def _strong_boundaries(scores: "np.ndarray") -> list[int]:
         if scores.size < 3:

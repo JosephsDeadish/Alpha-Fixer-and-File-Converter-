@@ -283,6 +283,71 @@ def test_opaque_atlas_fallback_detects_regular_tight_grid(alpha):
     assert widget._atlas_cells == []
 
 
+def test_manual_atlas_cells_are_accessible_editable_and_scoped_to_image(alpha, tmp_path):
+    widget, _ = alpha
+    sources = [tmp_path / "atlas-one.png", tmp_path / "atlas-two.png"]
+    for source in sources:
+        with Image.new("RGBA", (20, 20), (0, 0, 0, 0)) as image:
+            image.save(source)
+        widget._file_list.addItem(str(source))
+    widget._file_list.setCurrentRow(0)
+    widget._preview_debounce.stop()
+    with Image.new("RGBA", (20, 20), (0, 0, 0, 0)) as image:
+        raw = _pil_to_qimage(image)
+    widget._on_compare_ready(raw, raw)
+
+    assert widget._btn_atlas_add.accessibleName() == "Add manual atlas cell"
+    assert widget._atlas_cell_spins["x"].accessibleName() == "Atlas cell left position"
+    assert widget._atlas_cell_spins["height"].accessibleName() == "Atlas cell height"
+    for key, value in (("x", 2), ("y", 3), ("width", 8), ("height", 7)):
+        widget._atlas_cell_spins[key].setValue(value)
+    widget._btn_atlas_add.click()
+    assert widget._atlas_manual_cells == [(2, 3, 8, 7)]
+
+    for key, value in (("x", 1), ("y", 4), ("width", 10), ("height", 9)):
+        widget._atlas_cell_spins[key].setValue(value)
+    widget._btn_atlas_update.click()
+    assert widget._atlas_manual_cells == [(1, 4, 10, 9)]
+    widget._on_compare_ready(raw, raw)
+    assert widget._atlas_cells == [(1, 4, 10, 9)]
+
+    widget._file_list.setCurrentRow(1)
+    widget._preview_debounce.stop()
+    assert widget._atlas_manual_cells == []
+    widget._on_compare_ready(raw, raw)
+    assert widget._atlas_cells == []
+
+    widget._file_list.setCurrentRow(0)
+    widget._preview_debounce.stop()
+    assert widget._atlas_manual_cells == [(1, 4, 10, 9)]
+    widget._on_compare_ready(raw, raw)
+    widget._btn_atlas_clear.click()
+    assert widget._atlas_manual_cells == []
+    widget._file_list.setCurrentRow(1)
+    widget._preview_debounce.stop()
+    assert widget._atlas_manual_cells == []
+
+
+def test_atlas_rescan_is_explicit_and_no_detection_is_reported_as_uncertain(alpha):
+    widget, _ = alpha
+    with Image.new("RGBA", (20, 20), (0, 0, 0, 0)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "manual-rescan-image.png"
+    widget._on_compare_ready(raw, raw)
+    for key, value in (("x", 2), ("y", 2), ("width", 6), ("height", 6)):
+        widget._atlas_cell_spins[key].setValue(value)
+    widget._btn_atlas_add.click()
+    widget._atlas_detect_check.setChecked(True)
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=[]) as detect:
+        widget._btn_atlas_rescan.click()
+    detect.assert_called_once()
+    assert widget._atlas_manual_cells == [(2, 2, 6, 6)]
+    status = widget._preview_helper_lbl.text().lower()
+    assert "inconclusive" in status
+    assert "does not confirm there is no atlas" in status
+    assert "1 manual cell retained" in status
+
+
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):
     widget, manager = alpha
     widget._alpha_vis_check.setChecked(True)

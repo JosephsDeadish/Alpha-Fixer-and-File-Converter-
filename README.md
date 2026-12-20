@@ -20,6 +20,13 @@ SVG, XNB, and TIM can be saved after processing.
 - Threshold: only affect pixels below a certain alpha value
 - Batch process entire folders and subfolders
 - Custom output folder / filename suffix
+- **Detect Atlas** draws preview-only cell outlines. The optional opaque fallback
+  can help with solid gutters or strong grid boundaries, but automatic results
+  are estimates and may miss or misidentify cells.
+- With atlas detection enabled, use the manual cell controls to add a rectangle
+  by its image-pixel X, Y, width and height; select it and choose **Update
+  selected** to move or resize it. **Rescan automatic** keeps manual cells.
+  These outlines do not change output files.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

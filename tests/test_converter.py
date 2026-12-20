@@ -1537,7 +1537,8 @@ class TestAtlasDetection(unittest.TestCase):
 
     def test_detect_atlas_cells_opt_in_detects_opaque_color_gutters(self):
         rng = np.random.default_rng(42)
-        rgb = np.full((24, 24, 3), 24, dtype=np.uint8)
+        rgb = np.empty((24, 24, 3), dtype=np.uint8)
+        rgb[:] = (20, 110, 220)
         for y in (2, 14):
             for x in (2, 14):
                 rgb[y:y + 8, x:x + 8] = rng.integers(
@@ -1548,6 +1549,31 @@ class TestAtlasDetection(unittest.TestCase):
         self.assertEqual(
             detect_atlas_cells(alpha, rgb=rgb),
             [(2, 2, 8, 8), (14, 2, 8, 8), (2, 14, 8, 8), (14, 14, 8, 8)],
+        )
+
+    def test_detect_atlas_cells_opt_in_detects_opaque_single_row(self):
+        rng = np.random.default_rng(9)
+        rgb = np.empty((12, 24, 3), dtype=np.uint8)
+        rgb[:] = (240, 40, 100)
+        for x in (2, 14):
+            rgb[2:10, x:x + 8] = rng.integers(20, 230, size=(8, 8, 3), dtype=np.uint8)
+        alpha = np.full((12, 24), 255, dtype=np.uint8)
+
+        self.assertEqual(detect_atlas_cells(alpha), [])
+        self.assertEqual(detect_atlas_cells(alpha, rgb=rgb), [(2, 2, 8, 8), (14, 2, 8, 8)])
+
+    def test_detect_atlas_cells_opt_in_detects_irregular_opaque_cells(self):
+        rng = np.random.default_rng(7)
+        rgb = np.empty((28, 35, 3), dtype=np.uint8)
+        rgb[:] = (220, 40, 130)
+        for x, y, w, h in ((2, 2, 8, 9), (14, 2, 18, 9),
+                           (2, 15, 8, 10), (14, 15, 18, 10)):
+            rgb[y:y + h, x:x + w] = rng.integers(20, 230, size=(h, w, 3), dtype=np.uint8)
+        alpha = np.full((28, 35), 255, dtype=np.uint8)
+
+        self.assertEqual(
+            detect_atlas_cells(alpha, rgb=rgb),
+            [(2, 2, 8, 9), (14, 2, 18, 9), (2, 15, 8, 10), (14, 15, 18, 10)],
         )
 
     def test_detect_atlas_cells_opt_in_rejects_uniform_and_noisy_images(self):

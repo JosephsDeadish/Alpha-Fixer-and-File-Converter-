@@ -79,7 +79,10 @@ def controls(widget):
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._alpha_vis_check,
-        widget._atlas_detect_check, widget._atlas_opaque_check, widget._compare, widget._btn_run,
+        widget._atlas_detect_check, widget._atlas_opaque_check,
+        widget._atlas_cell_combo, *widget._atlas_cell_spins.values(),
+        widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_remove,
+        widget._btn_atlas_clear, widget._btn_atlas_rescan, widget._compare, widget._btn_run,
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
         widget._quick_range_combo,
         widget._invert_check, widget._advanced_toggle,
@@ -93,6 +96,9 @@ def controls(widget):
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("size", [(480, 400), (640, 480)])
 def test_compact_geometry_focus_resize_preserves_preview(app, alpha, theme, pixels, size):
+    alpha._atlas_manual_cells = [(3, 0, 1, 1)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor()
     alpha.setStyleSheet(build_stylesheet(theme) + f"\nQWidget {{ font-size: {pixels}px; }}")
     alpha.resize(*size)
     alpha.show()
@@ -149,7 +155,30 @@ def test_queue_shows_multiple_files_and_precedes_output(app, alpha, size):
         alpha._content, QPoint()).y()
 
 
+def test_manual_atlas_editor_is_keyboard_accessible_in_compact_layout(app, alpha):
+    alpha._atlas_manual_cells = [(0, 0, 1, 1)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor()
+    alpha.resize(480, 400)
+    alpha.show()
+    settle(app)
+    controls = [
+        alpha._atlas_cell_combo, *alpha._atlas_cell_spins.values(),
+        alpha._btn_atlas_add, alpha._btn_atlas_update, alpha._btn_atlas_remove,
+        alpha._btn_atlas_clear, alpha._btn_atlas_rescan,
+    ]
+    for control in controls:
+        assert control.isEnabled()
+        control.setFocus()
+        settle(app)
+        assert app.focusWidget() is control
+        visible(alpha, control)
+
+
 def test_keyboard_adjustments_helpers_output_and_queue(app, alpha):
+    alpha._atlas_manual_cells = [(3, 0, 1, 1)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor()
     alpha.setStyleSheet(build_stylesheet() + "\nQWidget { font-size: 32px; }")
     alpha.resize(480, 400)
     alpha.show()
