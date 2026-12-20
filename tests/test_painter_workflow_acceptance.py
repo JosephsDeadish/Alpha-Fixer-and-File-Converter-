@@ -476,6 +476,69 @@ def test_context_paste_all_shared_zones_preserves_alpha_values(painter, tmp_path
     )
 
 
+@pytest.mark.parametrize("paste", ["import", "context"])
+def test_shared_import_undo_redo_restores_masks_and_alphas(painter, tmp_path, paste):
+    open_image(painter, tmp_path, (8, 6))
+    canvas = painter._canvas
+    before_mask = np.ones((6, 8), dtype=np.uint8)
+    canvas.set_mask_from_array(0, before_mask)
+    painter._active_zone_combo.setCurrentIndex(0)
+    painter._ze_alpha_spin.setValue(20)
+    painter._active_zone_combo.setCurrentIndex(1)
+    painter._ze_alpha_spin.setValue(40)
+    before = canvas.get_all_masks()
+    left = np.zeros((6, 8), dtype=bool)
+    left[:, :4] = True
+    painter.receive_shared_zones([(73, left), (196, ~left)])
+    if paste == "import":
+        painter._btn_import_shared.click()
+    else:
+        canvas.paste_all_from_alpha_requested.emit()
+    canvas.set_zone_alpha_label(2, 55)
+    assert canvas._zone_alphas[:3] == [73, 196, 55]
+    canvas.undo_mask()
+    assert_masks_equal(canvas.get_all_masks(), before)
+    assert canvas._zone_alphas[:3] == [20, 40, 55]
+    assert painter._ze_alpha_spin.value() == 40
+    assert painter._settings.get_sa_zone_alphas()[:3] == [20, 40, 55]
+    canvas.redo_mask()
+    assert canvas._zone_alphas[:3] == [73, 196, 55]
+    assert painter._ze_alpha_spin.value() == 196
+    assert painter._settings.get_sa_zone_alphas()[:3] == [73, 196, 55]
+    assert painter._on_apply()
+    np.testing.assert_array_equal(
+        np.array(painter._result_img)[:, :, 3],
+        np.where(left, 73, 196).astype(np.uint8),
+    )
+
+
+def test_mask_undo_does_not_restore_independently_edited_alpha(painter, tmp_path):
+    open_image(painter, tmp_path, (8, 6))
+    painter._canvas.set_mask_from_array(0, np.ones((6, 8), dtype=np.uint8))
+    painter._ze_alpha_spin.setValue(42)
+    painter._canvas.undo_mask()
+    assert painter._canvas._zone_alphas[0] == 42
+    painter._canvas.redo_mask()
+    assert painter._ze_alpha_spin.value() == 42
+
+
+def test_auto_detect_undo_redo_restores_zone_alphas(painter, tmp_path):
+    open_image(painter, tmp_path, (8, 6))
+    canvas = painter._canvas
+    painter._ze_alpha_spin.setValue(25)
+    left = np.zeros((6, 8), dtype=bool)
+    left[:, :4] = True
+    with patch("src.ui.selective_alpha_tool.detect_alpha_zones",
+               return_value=[(70, left), (180, ~left)]):
+        assert painter._auto_populate_zones_from_image() == 2
+    assert canvas._zone_alphas[:2] == [70, 180]
+    canvas.undo_mask()
+    assert canvas._zone_alphas[0] == painter._ze_alpha_spin.value() == 25
+    canvas.redo_mask()
+    assert canvas._zone_alphas[:2] == [70, 180]
+    assert painter._ze_alpha_spin.value() == 70
+
+
 def test_context_paste_single_shared_zone_keeps_active_alpha(painter, tmp_path):
     open_image(painter, tmp_path, (8, 6))
     painter.receive_shared_zones([(73, np.ones((6, 8), dtype=bool))])

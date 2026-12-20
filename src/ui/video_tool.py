@@ -4075,7 +4075,7 @@ class VideoToolDialog(QDialog):
         reserved = {QKeySequence(key).toString() for shortcut_id, key in bindings.items()
                     if shortcut_id not in history_ids}
         for shortcut_id, info in (registry or {}).items():
-            if info["group"] != "Global":
+            if info.get("group") != "Global":
                 continue
             key = (settings.get_shortcut_binding(shortcut_id, info["default"])
                    if settings is not None else info["current"])
@@ -5204,6 +5204,14 @@ class VideoToolDialog(QDialog):
         row = self._clip_list.currentRow()
         if row < 0 or row >= len(self._clips):
             return
+        clip = self._clips[row]
+        removed_start = sum(entry.active_frames for entry in self._clips[:row])
+        removed_frames = clip.active_frames
+        playhead = self._scrubber.value()
+        if playhead >= removed_start + removed_frames:
+            playhead -= removed_frames
+        elif playhead >= removed_start:
+            playhead = removed_start
         del self._clips[row]
         self._clip_list.takeItem(row)
         if self._clip_list.count():
@@ -5211,6 +5219,9 @@ class VideoToolDialog(QDialog):
         else:
             self._clip_list.setCurrentRow(-1)
         self._update_scrubber()
+        blocked = self._scrubber.blockSignals(True)
+        self._scrubber.setValue(playhead)
+        self._scrubber.blockSignals(blocked)
         self._update_preview()
         self._update_ui_state()
 

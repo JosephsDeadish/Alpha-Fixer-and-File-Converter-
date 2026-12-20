@@ -97,3 +97,36 @@ def test_trim_to_single_frame_stops_playback_but_keeps_export_available(video):
     assert video._btn_play.isEnabled()
     assert video._scrubber.isEnabled()
     assert not video._preview_timer.isActive()
+
+
+def test_removing_earlier_still_preserves_video_frame_under_playhead(video):
+    still = _ClipEntry(
+        "still.png", 1,
+        lambda _index: Image.new("RGBA", (8, 8), (255, 0, 0, 255)),
+        clip_type="image",
+    )
+    still.still_duration_frames = 4
+    moving = _ClipEntry(
+        "moving.mp4", 5,
+        lambda index: Image.new("RGBA", (8, 8), (index * 40, 0, 0, 255)),
+        frame_size=(8, 8),
+    )
+    for clip, label in ((still, "still"), (moving, "video")):
+        video._insert_clip(clip, label)
+    video._update_scrubber()
+    video._scrubber.setValue(5)
+    video._clip_list.setCurrentRow(0)
+
+    video._remove_selected()
+
+    assert video._clips == [moving]
+    assert video._scrubber.value() == 1
+    assert video._global_frame_to_clip(video._scrubber.value()) == (0, 1)
+    assert video._preview_lbl.pixmap().toImage().pixelColor(0, 0).red() == 40
+
+
+def test_shortcut_resolution_accepts_registry_entries_without_group():
+    bindings = VideoToolDialog.resolved_shortcut_bindings(
+        None, {"help": {"default": "F1", "current": "F1"}},
+    )
+    assert bindings["video_remove_selected"] == "Delete"

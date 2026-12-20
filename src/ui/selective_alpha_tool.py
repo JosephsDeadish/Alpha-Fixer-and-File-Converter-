@@ -158,6 +158,7 @@ class SelectiveAlphaCanvas(QWidget):
     # ── PyQt signals ─────────────────────────────────────────────────────
     mask_changed        = pyqtSignal(int)   # zone index whose mask was modified
     zone_alpha_changed  = pyqtSignal(int)
+    history_alphas_restored = pyqtSignal()
     undo_available      = pyqtSignal(bool)  # whether Ctrl+Z is available
     redo_available      = pyqtSignal(bool)  # whether Ctrl+Y is available
     undo_count_changed  = pyqtSignal(int)   # number of steps on undo stack
@@ -245,9 +246,9 @@ class SelectiveAlphaCanvas(QWidget):
         self._zone_label_points: list[list[tuple[int, int]]]     = [[] for _ in range(NUM_ZONES)]
 
         # ── undo / redo ───────────────────────────────────────────────
-        # Each stack entry is a list[NUM_ZONES] of mask array copies.
-        self._undo_stack: list[list[np.ndarray]] = []
-        self._redo_stack: list[list[np.ndarray]] = []
+        # Alpha values are included only for edits that change them.
+        self._undo_stack: list[tuple[list[np.ndarray], dict[int, int]]] = []
+        self._redo_stack: list[tuple[list[np.ndarray], dict[int, int]]] = []
 
         # ── repaint throttle (item 86) ────────────────────────────────
         # Limit canvas redraws to ~30 fps during freehand/eraser strokes so
@@ -520,7 +521,7 @@ class SelectiveAlphaCanvas(QWidget):
         """Return a snapshot of all masks as a list of array copies."""
         return [m.copy() for m in self._masks]
 
-    def set_all_masks(self, snapshot: list[np.ndarray]) -> bool:
+    def set_all_masks(self, snapshot: list[np.ndarray], *, alpha_zones=()) -> bool:
         """Restore all masks from a *snapshot* produced by get_all_masks().
 
         If a mask has different dimensions than the current image, it is
@@ -539,7 +540,7 @@ class SelectiveAlphaCanvas(QWidget):
                          for _ in range(NUM_ZONES - len(masks)))
         except (ValueError, TypeError):
             return False
-        self._push_history()
+        self._push_history(alpha_zones)
         self._masks = masks
         self._composite_dirty = True
         for i in range(NUM_ZONES):
@@ -547,15 +548,23 @@ class SelectiveAlphaCanvas(QWidget):
         self.update()
         return True
 
-    def populate_zones_from_detection(self, zones: list) -> bool:
+    def populate_zones_from_detection(self, zones: list, *, undo_alphas=False) -> bool:
         """Fill zone masks from *zones* = [(alpha_val, bool_mask), ...]."""
-        return self.set_all_masks([mask for _, mask in zones[:NUM_ZONES]])
+        zones = zones[:NUM_ZONES]
+        return self.set_all_masks(
+            [mask for _, mask in zones],
+            alpha_zones=range(len(zones)) if undo_alphas else (),
+        )
 
     # ── undo / redo ───────────────────────────────────────────────────────
 
-    def _push_history(self) -> None:
-        """Snapshot current masks onto the undo stack."""
-        self._undo_stack.append([m.copy() for m in self._masks])
+    def _history_snapshot(self, alpha_zones=()):
+        return ([m.copy() for m in self._masks],
+                {i: self._zone_alphas[i] for i in alpha_zones})
+
+    def _push_history(self, alpha_zones=()) -> None:
+        """Snapshot current masks and any alpha values changed by the edit."""
+        self._undo_stack.append(self._history_snapshot(alpha_zones))
         if len(self._undo_stack) > _MAX_HISTORY:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
@@ -567,31 +576,28 @@ class SelectiveAlphaCanvas(QWidget):
         self.undo_count_changed.emit(len(self._undo_stack))
         self.redo_count_changed.emit(len(self._redo_stack))
 
-    def undo_mask(self) -> None:
-        if not self._undo_stack:
+    def _restore_history(self, source, destination) -> None:
+        if not source:
             return
-        self._redo_stack.append([m.copy() for m in self._masks])
-        snapshot = self._undo_stack.pop()
+        snapshot, alphas = source.pop()
+        destination.append(self._history_snapshot(alphas))
         for i, m in enumerate(snapshot):
             self._masks[i] = m.copy()
+        for i, alpha in alphas.items():
+            self.set_zone_alpha_label(i, alpha)
         self._composite_dirty = True
         self._emit_undo_redo_state()
         for i in range(NUM_ZONES):
             self.mask_changed.emit(i)
+        if alphas:
+            self.history_alphas_restored.emit()
         self.update()
 
+    def undo_mask(self) -> None:
+        self._restore_history(self._undo_stack, self._redo_stack)
+
     def redo_mask(self) -> None:
-        if not self._redo_stack:
-            return
-        self._undo_stack.append([m.copy() for m in self._masks])
-        snapshot = self._redo_stack.pop()
-        for i, m in enumerate(snapshot):
-            self._masks[i] = m.copy()
-        self._composite_dirty = True
-        self._emit_undo_redo_state()
-        for i in range(NUM_ZONES):
-            self.mask_changed.emit(i)
-        self.update()
+        self._restore_history(self._redo_stack, self._undo_stack)
 
     # ── zone mask operations ──────────────────────────────────────────────
 
@@ -1201,7 +1207,7 @@ class SelectiveAlphaCanvas(QWidget):
         act_paste_all_alpha.setEnabled(self.has_image() and self._alpha_paste_available)
         act_paste_all_alpha.setToolTip(
             "Replace the current masks with the shared zones from the Alpha & RGBA Adjuster,\n"
-            "including their alpha values. Undo restores the previous masks."
+            "including their alpha values. Undo restores the previous masks and alpha values."
         )
         try:
             chosen = menu.exec(self.mapToGlobal(pos))
@@ -2736,6 +2742,7 @@ class SelectiveAlphaTool(QWidget):
         )
         self._canvas.mask_changed.connect(self._on_mask_changed)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
+        self._canvas.history_alphas_restored.connect(self._on_history_alphas_restored)
         # undo_available / redo_available are connected to the history overlay
         # below, after the overlay itself is instantiated.
         # Wire canvas context-menu copy/paste signals.
@@ -3606,7 +3613,7 @@ class SelectiveAlphaTool(QWidget):
             return
 
         # populate_zones_from_detection handles undo snapshotting.
-        if not self._canvas.populate_zones_from_detection(self._shared_zones):
+        if not self._canvas.populate_zones_from_detection(self._shared_zones, undo_alphas=True):
             QMessageBox.warning(self, "Invalid Zone Layout", "The shared zones contain invalid zone data.")
             return
 
@@ -3817,7 +3824,7 @@ class SelectiveAlphaTool(QWidget):
             return 0
 
         # Populate canvas masks in one undo step.
-        self._canvas.populate_zones_from_detection(zones)
+        self._canvas.populate_zones_from_detection(zones, undo_alphas=True)
 
         # Sync alpha values and zone visibility.
         for i, (alpha_val, _) in enumerate(zones):
@@ -4031,6 +4038,10 @@ class SelectiveAlphaTool(QWidget):
             self._result_img.close()
             self._result_img = None
             self._refresh_session_status()
+
+    def _on_history_alphas_restored(self) -> None:
+        self._refresh_zone_editor(self._ze_cur_idx)
+        self._save_settings()
 
     def _on_undo_mask(self) -> None:
         """Undo the last drawing / erase action on the canvas.
