@@ -9,7 +9,8 @@ import pytest
 
 try:
     from PyQt6 import sip
-    from PyQt6.QtWidgets import QApplication, QMenu
+    from PyQt6.QtCore import pyqtSignal
+    from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMenu
     _QT_GUI_AVAILABLE = True
 except (ImportError, OSError, RuntimeError):
     _QT_GUI_AVAILABLE = False
@@ -84,6 +85,50 @@ def test_main_window_utility_buttons_use_clearer_accessible_copy(window):
     assert "backup/recovery" in widget._btn_help.accessibleDescription().lower()
     assert widget._btn_patreon.accessibleName() == "Open Patreon page"
     assert "support development" in widget._btn_patreon.toolTip().lower()
+
+
+def test_main_window_omits_persistent_status_and_keeps_transient_feedback(window, app):
+    widget, _settings = window
+    assert not hasattr(widget, "_readiness_lbl")
+    assert not hasattr(widget, "_current_tool_lbl")
+    assert not hasattr(widget, "_queue_status_label")
+    assert not hasattr(widget, "_builder_status_label")
+    assert widget.statusBar().currentMessage() == ""
+
+    widget.set_runtime_capability_summary({
+        "feature_readiness_notice": "Optional video support is unavailable.",
+        "video_runtime_ready": False,
+        "has_imageio": False,
+        "has_imageio_ffmpeg": False,
+    })
+    assert "Application runtime capability details" in widget._banner_lbl.toolTip()
+    assert "Optional video support is unavailable." in widget._banner_lbl.toolTip()
+    labels = [label.text() for label in widget.findChildren(QLabel)]
+    assert not any(
+        text.startswith(("App status:", "Selected:", "Ready — choose a tool"))
+        for text in labels
+    )
+
+    class _BuilderStatusProbe(QDialog):
+        status_notice = pyqtSignal(str)
+        queue_status_changed = pyqtSignal()
+
+    builder = _BuilderStatusProbe(widget)
+    widget._connect_builder_status(builder)
+    builder.show()
+    app.processEvents()
+    builder.status_notice.emit("Export failed")
+    app.processEvents()
+    assert widget.statusBar().currentMessage() == "Export failed"
+
+    builder.queue_status_changed.emit()
+    builder.close()
+    app.processEvents()
+    assert widget.statusBar().currentMessage() == "Export failed"
+    assert not any(
+        text.startswith(("App status:", "Selected:", "Ready — choose a tool"))
+        for text in (label.text() for label in widget.findChildren(QLabel))
+    )
 
 
 def test_help_menu_actions_use_backup_language(window):

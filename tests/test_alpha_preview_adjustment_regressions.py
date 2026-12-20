@@ -401,6 +401,7 @@ def test_atlas_detector_failure_is_distinguished_from_no_cells(alpha):
         widget._atlas_detect_check.setChecked(True)
     assert widget._atlas_error
     assert "atlas scan failed" in widget._preview_helper_lbl.text()
+    assert not widget._preview_helper_lbl.isHidden()
     assert "failed" in widget._status_lbl.text()
     widget._atlas_detect_check.setChecked(False)
     assert not widget._atlas_error
@@ -420,6 +421,7 @@ def test_atlas_detection_and_heatmap_reapply_on_new_preview(alpha):
     assert widget._atlas_cells == [(1, 1, 10, 10), (13, 1, 10, 10),
                                    (1, 13, 10, 10), (13, 13, 10, 10)]
     assert "atlas boxes on (4 cells)" in widget._preview_helper_lbl.text()
+    assert not widget._preview_helper_lbl.isHidden()
     assert widget._compare.before_image().pixelColor(0, 0).alpha() == 0
     assert widget._compare._pix_before.toImage().pixelColor(0, 0).alpha() > 0
     widget._atlas_detect_check.setChecked(False)
@@ -450,6 +452,7 @@ def test_opaque_atlas_fallback_detects_regular_tight_grid(alpha):
 
 def test_manual_atlas_cells_are_accessible_editable_and_scoped_to_image(alpha, tmp_path):
     widget, _ = alpha
+    widget._atlas_edit_toggle.setChecked(True)
     sources = [tmp_path / "atlas-one.png", tmp_path / "atlas-two.png"]
     for source in sources:
         with Image.new("RGBA", (20, 20), (0, 0, 0, 0)) as image:
@@ -646,13 +649,22 @@ def test_saved_preview_helpers_and_batch_preferences(alpha, app):
         app.processEvents()
 
 
-def test_alpha_next_step_guidance_is_visible_and_tracks_selection(alpha, app, tmp_path):
+def test_alpha_next_step_guidance_is_hidden_but_tracks_selection(alpha, app, tmp_path):
     widget, _ = alpha
     widget.show()
     app.processEvents()
-    assert widget._next_step_lbl.isVisible()
+    assert widget._next_step_lbl.isHidden()
     assert widget._next_step_lbl.text().startswith("Next step:")
     assert "add image files" in widget._next_step_lbl.text()
+    assert widget._capability_lbl.isHidden()
+    assert widget._session_status_lbl.isHidden()
+    assert widget._preview_helper_lbl.isHidden()
+    assert not widget._status_lbl.isHidden()
+    widget._on_compare_docked_back()
+    assert widget._preview_helper_lbl.isHidden()
+    widget._status_lbl.setText("Processing…")
+    app.processEvents()
+    assert widget._status_lbl.text() == "Processing…"
 
     source = tmp_path / "guide.png"
     with Image.fromarray(pixels(), "RGBA") as image:

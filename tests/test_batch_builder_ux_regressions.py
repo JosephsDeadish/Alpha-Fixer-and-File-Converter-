@@ -643,30 +643,32 @@ def test_builder_guidance_and_recovery_tones_follow_live_theme_and_scale(app, ki
                     assert label.wordWrap()
                     assert label.palette().color(QPalette.ColorRole.WindowText) == QColor(theme["text"])
                     assert label.font().pixelSize() == pixels
-                for label in [widget._import_status_lbl, widget._next_step_lbl]:
-                    assert label.property("statusTone") == expected_tone
-                    assert label.height() >= label.minimumSizeHint().height()
-                    if expected_tone != "neutral":
-                        assert label.palette().color(QPalette.ColorRole.Window) == QColor(theme["surface"])
+                label = widget._import_status_lbl
+                assert label.property("statusTone") == expected_tone
+                assert label.height() >= label.minimumSizeHint().height()
+                if expected_tone != "neutral":
+                    assert label.palette().color(QPalette.ColorRole.Window) == QColor(theme["surface"])
                 assert widget._import_status_lbl.text() == summary
                 assert widget._import_status_lbl.toolTip() == "Recovery details\nFailed source: example.png"
                 assert widget._import_detail_box.toPlainText() == widget._import_status_lbl.toolTip()
-                assert widget._next_step_lbl.toolTip() == "Next step: review diagnostics."
+                assert widget._next_step_lbl.isHidden()
+                assert not widget._next_step_lbl.text()
+                assert not widget._next_step_lbl.toolTip()
                 if tone in ("warning", "error"):
                     assert not widget._import_detail_box.isHidden()
                 assert (capability.text(), capability.toolTip()) == original_capability
-            widget._set_import_status("Ready", detail="", tone="neutral")
+            widget._set_import_status("Import complete", detail="", tone="neutral")
             assert widget._import_detail_box.isHidden()
             assert widget._import_detail_toggle_btn.isHidden()
         label = widget._import_status_lbl
-        widget._set_import_status("Ready", tone="neutral")
+        widget._set_import_status("Import complete", tone="neutral")
         app.processEvents()
         neutral_height = label.sizeHint().height()
-        widget._set_import_status("Ready", tone="error")
+        widget._set_import_status("Import failed", tone="error")
         app.processEvents()
         assert label.sizeHint().height() > neutral_height
         assert label.height() >= label.minimumSizeHint().height()
-        widget._set_import_status("Ready", tone="neutral")
+        widget._set_import_status("Import complete", tone="neutral")
         app.processEvents()
         assert label.sizeHint().height() == neutral_height
     finally:

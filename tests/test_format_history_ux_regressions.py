@@ -472,9 +472,11 @@ def test_tool_guidance_tracks_theme_and_scale_without_losing_status(
                 assert label.font().pixelSize() == pixels
             assert capability.palette().color(QPalette.ColorRole.Window) == QColor(theme["surface"])
             assert (capability.text(), capability.toolTip()) == original_capability
-            assert widget._session_status_lbl.text()
-            assert widget._next_step_lbl.text()
-            assert widget._next_step_lbl.toolTip()
+            assert widget._capability_lbl.isHidden()
+            assert widget._session_status_lbl.isHidden()
+            assert widget._next_step_lbl.isHidden()
+            assert not widget._session_status_lbl.text()
+            assert not widget._next_step_lbl.text()
     finally:
         if tool in ("converter", "alpha"):
             widget._preview_debounce.stop()
@@ -492,11 +494,11 @@ def test_format_change_clears_stale_capability_warning(converter):
     with patch("src.ui.converter_tool.output_format_unavailable_reason", return_value=""):
         select_format(converter, "PNG")
     assert converter._fmt_combo.toolTip() == ""
-    assert converter._status_lbl.text() == "Ready."
+    assert converter._status_lbl.text() == ""
     select_format(converter, "JPEG")
     assert "transparency" in converter._status_lbl.text() or "Transparent" in converter._status_lbl.text()
     select_format(converter, "PNG")
-    assert converter._status_lbl.text() == "Ready."
+    assert converter._status_lbl.text() == ""
 
 
 def test_format_change_preserves_busy_and_stopping_status_until_completion(converter):

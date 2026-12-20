@@ -319,7 +319,9 @@ def test_saved_options_initially_collapsed_and_format_aware(app, converter):
         assert restored._fmt_combo.currentData()[0] == "JPEG"
         summary = restored._advanced_status.text()
         assert restored._next_step_lbl.isHidden()
-        assert restored._next_step_lbl.text().removeprefix("Next step:").strip() in restored._session_status_lbl.text()
+        assert not restored._next_step_lbl.text()
+        assert restored._session_status_lbl.isHidden()
+        assert not restored._session_status_lbl.text()
         assert "quality 73;" in summary
         assert "preserve supported metadata" in summary
         assert "resize off (original dimensions)" in summary

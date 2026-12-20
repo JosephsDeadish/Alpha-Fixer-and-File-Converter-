@@ -218,18 +218,20 @@ class ConverterTab(QWidget):
             "capabilityState", "limited" if _converter_capability_has_limits() else "ready"
         )
         self._capability_lbl.setToolTip(_converter_capability_details())
+        self._capability_lbl.clear()
+        self._capability_lbl.hide()
         main_layout.addWidget(self._capability_lbl)
         self._session_status_lbl = QLabel("")
         self._session_status_lbl.setWordWrap(True)
         self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._session_status_lbl.setProperty("toolGuidance", True)
+        self._session_status_lbl.hide()
         main_layout.addWidget(self._session_status_lbl)
         self._next_step_lbl = QLabel("Next step: add files or a folder, choose an output format, then preview or convert.", self._content)
         self._next_step_lbl.setWordWrap(True)
         self._next_step_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._next_step_lbl.setProperty("toolGuidance", True)
-        # Retain structured guidance for the main-window summary without
-        # displaying it twice beside the session status.
+        self._next_step_lbl.clear()
         self._next_step_lbl.hide()
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -491,7 +493,7 @@ class ConverterTab(QWidget):
         self._progress.setTextVisible(True)
         rv.addWidget(self._progress)
 
-        self._status_lbl = QLabel("Ready.")
+        self._status_lbl = QLabel("")
         self._status_lbl.setWordWrap(True)
         self._status_lbl.setObjectName("subheader")
         rv.addWidget(self._status_lbl)
@@ -1217,7 +1219,7 @@ class ConverterTab(QWidget):
     def get_status_bar_text(self) -> str:
         fmt_data = self._fmt_combo.currentData()
         fmt = fmt_data[0] if fmt_data else "output"
-        summary = self.get_queue_status_text() or "🔄 Converter ready"
+        summary = self.get_queue_status_text()
         extras = [f"output {fmt}"]
         if self._preview_loader is not None:
             extras.append("preview loading")
@@ -1228,22 +1230,13 @@ class ConverterTab(QWidget):
         output_info = self._output_info_lbl.text().lower()
         if "preview<br><b>unavailable</b>" in output_info:
             extras.append("preview unavailable")
+        if not summary and not self._preview_loader and not self._current_preview_path:
+            return ""
         return summary + ("  •  " + "  •  ".join(extras) if extras else "")
 
     def _refresh_session_status(self, *_args) -> None:
-        status = self.get_status_bar_text().strip()
-        next_text = _converter_next_step_text(
-            bool(self.get_queue_status_text()),
-            self._current_preview_path or "",
-            self._preview_loader is not None,
-        )
-        self._next_step_lbl.setText(next_text)
-        self._next_step_lbl.setToolTip(next_text)
-        text = f"Tool status: {status}" if status else "Tool status: ready"
-        if next_text:
-            text += f"\nNext: {next_text.removeprefix('Next step:').strip()}"
-        self._session_status_lbl.setText(text)
-        self._session_status_lbl.setToolTip((status + "\n\n" + next_text).strip() or text)
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
 
     def _thumbnail_failure_status_text(self, summary: dict[str, object]) -> str:
         failed = int(summary.get("failure_count", 0) or 0)
@@ -1311,16 +1304,16 @@ class ConverterTab(QWidget):
         format_unavailable = output_format_unavailable_reason(fmt)
         self._fmt_combo.setToolTip(format_unavailable or "")
         busy = not self._btn_run.isEnabled()
-        ready_text = "Ready."
+        ready_text = ""
         if format_unavailable:
-            ready_text = f"Ready. {fmt} export unavailable here — batch will fall back to PNG."
+            ready_text = f"{fmt} export unavailable here — batch will fall back to PNG."
         elif dds_selected and not self._dds_compression_available:
             ready_text = (
-                "Ready. DDS raw variants are available; compressed BC1/DXT1, BC2/DXT3, "
+                "DDS raw variants are available; compressed BC1/DXT1, BC2/DXT3, "
                 "and BC3/DXT5 need ImageMagick/wand."
             )
         elif output_format_discards_alpha(fmt):
-            ready_text = f"Ready. Transparent sources will be auto-saved as PNG because {fmt} does not preserve alpha."
+            ready_text = f"Transparent sources will be auto-saved as PNG because {fmt} does not preserve alpha."
         if not busy:
             self._status_lbl.setText(ready_text)
         if dds_selected and not self._dds_compression_available:

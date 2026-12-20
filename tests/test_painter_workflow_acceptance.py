@@ -66,6 +66,27 @@ def assert_masks_equal(left, right):
         np.testing.assert_array_equal(before, after)
 
 
+def test_shared_zone_feedback_keeps_confirmations_without_next_instructions(
+        painter, tmp_path):
+    open_image(painter, tmp_path, size=(32, 24))
+    painter.receive_shared_zones([(64, np.ones((24, 32), dtype=np.uint8))])
+    assert "1 shared zone(s) received" in painter._import_shared_status.text()
+    assert "zone clipboard" in painter._import_shared_status.text()
+    assert "Next:" not in painter._import_shared_status.text()
+
+    painter._on_import_shared_zones()
+    assert "1 shared zone(s) imported to the canvas" in painter._import_shared_status.text()
+    assert "Next:" not in painter._import_shared_status.text()
+
+    painter._on_import_to_az_slot()
+    assert "saved to Full Layout Slot" in painter._import_shared_status.text()
+    assert "Next:" not in painter._import_shared_status.text()
+
+    painter._on_import_zone_to_clipboard()
+    assert "copied to the zone clipboard" in painter._import_shared_status.text()
+    assert "Next:" not in painter._import_shared_status.text()
+
+
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("size", [(480, 400), (640, 480)])
 def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter, app, tmp_path, pixels, size):
@@ -82,11 +103,12 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     app.processEvents()
     scroll = painter._controls_scroll
     assert (painter.width(), painter.height()) == size
-    assert 100 <= scroll.width() < painter.width() // 2
+    assert painter._main_splitter.orientation() == Qt.Orientation.Vertical
+    assert scroll.width() >= painter.width() * 0.8
     assert canvas.width() >= 250 and canvas.height() >= 200
-    assert scroll.horizontalScrollBar().maximum() > 0
     assert scroll.verticalScrollBar().maximum() > 0
     assert scroll.accessibleName() == "Alpha Painter controls"
+    assert painter._main_splitter.accessibleName() == "Alpha Painter workspace layout"
     assert painter._ze_alpha_spin.accessibleName() == "Active zone alpha (0–255)"
     assert painter._ze_alpha_spin.font().pixelSize() == pixels
 
@@ -119,11 +141,14 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     # Widening and shrinking must not rebuild controls or discard undo/redo.
     painter.resize(1100, 800)
     app.processEvents()
-    assert scroll.width() == 360
+    assert painter._main_splitter.orientation() == Qt.Orientation.Horizontal
+    assert 300 <= scroll.width() <= 360
+    assert canvas.width() > scroll.width()
     painter.resize(*size)
     app.processEvents()
     app.processEvents()
     assert (painter.width(), painter.height()) == size
+    assert painter._main_splitter.orientation() == Qt.Orientation.Vertical
     focused_rect = QRect(painter._btn_slot_add.mapTo(scroll.viewport(), QPoint()),
                          painter._btn_slot_add.size())
     assert scroll.viewport().rect().intersects(focused_rect)
@@ -344,7 +369,8 @@ def test_edits_invalidate_applied_result_and_guidance(painter, tmp_path, edit):
         canvas.undo_mask()
     assert painter._on_apply()
     cached = painter._result_img
-    assert "result ready to save" in painter.get_status_bar_text()
+    assert not painter.get_status_bar_text()
+    assert not painter._session_status_lbl.text()
     if edit == "paint":
         canvas.set_mask_from_array(2, mask)
     elif edit == "alpha":
@@ -356,7 +382,7 @@ def test_edits_invalidate_applied_result_and_guidance(painter, tmp_path, edit):
     else:
         canvas.clear_all_masks()
     assert painter._result_img is None
-    assert "result ready to save" not in painter._session_status_lbl.text()
+    assert not painter._session_status_lbl.text()
     with pytest.raises(ValueError):
         cached.getpixel((0, 0))
 

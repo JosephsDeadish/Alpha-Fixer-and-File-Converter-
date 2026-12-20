@@ -518,12 +518,6 @@ class HistoryTab(QWidget):
         self._hdr = hdr
         layout.addWidget(hdr)
 
-        # Hint pointing users to where settings live (item 8)
-        hint = QLabel("⚙  History settings are in  Settings → General → History")
-        hint.setProperty("toolGuidance", True)
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
         self._capability_lbl = QLabel(_history_capability_summary())
         self._capability_lbl.setWordWrap(True)
         self._capability_lbl.setProperty(
@@ -534,6 +528,8 @@ class HistoryTab(QWidget):
         self._capability_lbl.setAccessibleDescription(
             "Summarizes what the history view can browse, filter, preview, export, and recover."
         )
+        self._capability_lbl.clear()
+        self._capability_lbl.hide()
         layout.addWidget(self._capability_lbl)
 
         self._session_status_lbl = QLabel("")
@@ -544,6 +540,7 @@ class HistoryTab(QWidget):
         self._session_status_lbl.setAccessibleDescription(
             "Shows the current history tab, how many rows are visible, and any active filter text."
         )
+        self._session_status_lbl.hide()
         layout.addWidget(self._session_status_lbl)
         self._next_step_lbl = QLabel("Next step: run a tool or export from a builder to record history here.")
         self._next_step_lbl.setWordWrap(True)
@@ -553,6 +550,8 @@ class HistoryTab(QWidget):
         self._next_step_lbl.setAccessibleDescription(
             "Explains the most useful next action for the current history view."
         )
+        self._next_step_lbl.clear()
+        self._next_step_lbl.hide()
         layout.addWidget(self._next_step_lbl)
 
         action_host = QWidget()
@@ -1127,30 +1126,12 @@ class HistoryTab(QWidget):
         return "📋 History: " + "  •  ".join(parts)
 
     def get_status_bar_text(self) -> str:
-        return self._current_history_status()
+        return ""
 
     def _refresh_session_status(self, *_args) -> None:
-        status = self.get_status_bar_text().strip()
-        mapping = {
-            0: (self._conv_tree, self._conv_search),
-            1: (self._alpha_tree, self._alpha_search),
-            2: (self._sel_tree, self._sel_search),
-            3: (self._gif_tree, self._gif_search),
-            4: (self._vid_tree, self._vid_search),
-        }
-        tree, search = mapping.get(self._sub_tabs.currentIndex(), (self._conv_tree, self._conv_search))
-        total = tree.topLevelItemCount()
-        visible = sum(1 for row in range(total) if not tree.topLevelItem(row).isHidden())
-        filter_text = search.text().strip()
-        next_text = _history_next_step_text(total, visible, filter_text)
-        self._next_step_lbl.setText(next_text)
-        self._next_step_lbl.setToolTip(next_text)
-        text = f"Tool status: {status}" if status else "Tool status: ready"
-        if next_text:
-            text += f"\nNext: {next_text.removeprefix('Next step:').strip()}"
-        self._session_status_lbl.setText(text)
-        self._session_status_lbl.setToolTip((status + "\n\n" + next_text).strip() or text)
-        self.queue_status_changed.emit(status)
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
+        self.queue_status_changed.emit("")
 
     def _refresh_converter(self):
         history = self._settings.get_converter_history()

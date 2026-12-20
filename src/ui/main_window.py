@@ -7,8 +7,8 @@ import os
 import sys
 import webbrowser
 
-from PyQt6.QtCore import Qt, QEvent, QObject, QPoint, QRect, QTimer, pyqtSignal
-from PyQt6.QtGui import QCursor, QFont, QFontMetrics, QIcon, QKeyEvent, QKeySequence, QPixmap, QPainter, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
+from PyQt6.QtCore import Qt, QEvent, QObject, QPoint, QRect, QSize, QTimer, pyqtSignal
+from PyQt6.QtGui import QCursor, QFont, QFontMetrics, QIcon, QImageReader, QKeyEvent, QKeySequence, QPixmap, QPainter, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
 from PyQt6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox,
     QComboBox, QLineEdit, QPlainTextEdit, QTextEdit, QMainWindow, QTabWidget, QStatusBar, QMenu,
@@ -31,7 +31,7 @@ from .selective_alpha_tool import SelectiveAlphaTool, _selective_alpha_capabilit
 from .settings_dialog import SettingsDialog
 from .theme_engine import (
     build_stylesheet, THEME_EFFECTS,
-    get_theme_svg_path, get_theme_status,
+    get_theme_svg_path,
     get_theme_tab_labels, get_theme_icon,
 )
 from .video_tool import VideoToolDialog, _video_capability_details
@@ -84,6 +84,26 @@ def _apply_dwm_title_bar_color(hwnd: int, hex_color: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def _font_size_stylesheet_overrides(settings) -> str:
+    """Scale app text normally; set QToolTip's base font without overriding rich text."""
+    factor = get_ui_scale_factor(settings.get("ui_scale", "Normal"))
+    tooltip_pt = max(8, min(24, int(settings.get("font_size", 10))))
+    scaled_px = max(8, min(32, int(round(10 * factor * 1.33))))
+    tooltip_px = int(round(tooltip_pt * 1.33))
+    return (
+        f"\nQWidget {{ font-size: {scaled_px}px; }}"
+        f"\nQTabBar::tab {{ font-size: {max(8, scaled_px - 2)}px; }}"
+        f"\nQToolTip {{ font-size: {tooltip_px}px; }}"
+    )
+
+
+def _aspect_fit_size(source: QSize, target: QSize) -> QSize:
+    if source.isEmpty() or target.isEmpty():
+        return QSize()
+    return source.scaled(target, Qt.AspectRatioMode.KeepAspectRatio)
+
 
 _CURSOR_MAP = {
     "Default":        Qt.CursorShape.ArrowCursor,
@@ -758,48 +778,9 @@ class _ToastNotification(QWidget):
             self.setWindowOpacity(self._opacity)
 
 
-def _runtime_readiness_banner_text(summary: dict[str, object] | None) -> str:
-    if not summary:
-        return "🧭 App status: checking bundled runtime support…"
-    parts: list[str] = []
-    parts.append("images ready")
-    ffmpeg_runtime_ready = bool(summary.get("ffmpeg_runtime_ready"))
-    if bool(summary.get("video_runtime_ready")):
-        parts.append("video ready")
-    else:
-        missing = summary.get("missing_video_bits") or []
-        if missing:
-            parts.append("video limited")
-        elif summary.get("ffmpeg_path") and not ffmpeg_runtime_ready:
-            parts.append("video limited")
-        else:
-            parts.append("video limited")
-    if bool(summary.get("odd_container_probe_ready")):
-        parts.append("odd-container probe ready")
-    elif bool(summary.get("video_runtime_ready")):
-        parts.append("odd-container probe limited")
-    if bool(summary.get("dds_compression_available")):
-        parts.append("DDS extras ready")
-    else:
-        parts.append("DDS extras limited")
-    optional_output_limits = summary.get("optional_output_limits") or []
-    if optional_output_limits:
-        parts.append(f"{len(optional_output_limits)} export limit{'s' if len(optional_output_limits) != 1 else ''}")
-    runtime_libs = summary.get("missing_linux_runtime_libs") or []
-    packaged_asset_warnings = summary.get("packaged_asset_warnings") or []
-    if bool(summary.get("frozen")):
-        if runtime_libs or packaged_asset_warnings or not bool(summary.get("packaged_bundle_ready")):
-            parts.append("bundle needs attention")
-        else:
-            parts.append("bundle verified")
-    else:
-        parts.append("source run")
-    return "🧭 App status: " + "  •  ".join(parts)
-
-
-def _runtime_readiness_banner_tooltip(summary: dict[str, object] | None) -> str:
+def _runtime_capability_tooltip(summary: dict[str, object] | None) -> str:
     lines = [
-        "Main-window readiness snapshot",
+        "Application runtime capability details",
         "",
     ]
     if not summary:
@@ -905,92 +886,6 @@ def _runtime_readiness_banner_tooltip(summary: dict[str, object] | None) -> str:
         _video_capability_details(),
     ])
     return "\n".join(lines)
-
-
-def _label_text(widget) -> str:
-    if widget is None:
-        return ""
-    text_getter = getattr(widget, "text", None)
-    if callable(text_getter):
-        try:
-            return str(text_getter() or "").strip()
-        except Exception:
-            return ""
-    return str(getattr(widget, "text", "") or "").strip()
-
-
-def _trim_detail_prefix(text: str, *prefixes: str) -> str:
-    detail = str(text or "").strip()
-    lower = detail.lower()
-    for prefix in prefixes:
-        token = prefix.lower()
-        if lower.startswith(token):
-            return detail[len(prefix):].strip()
-    return detail
-
-
-def _tool_name_from_summary(summary: str) -> tuple[str, str]:
-    rendered = str(summary or "").strip()
-    if not rendered:
-        return "", ""
-    if ":" in rendered:
-        head, tail = rendered.split(":", 1)
-        return head.strip(), tail.strip()
-    lower = rendered.lower()
-    for marker in (" ready  •", " ready •", " ready"):
-        idx = lower.find(marker)
-        if idx > 0:
-            return rendered[:idx].strip(), rendered[idx + 1 :].strip(" •")
-    return rendered, ""
-
-
-def _selected_tool_text(summary: str, next_text: str) -> str:
-    tool_name, summary_detail = _tool_name_from_summary(summary)
-    next_detail = _trim_detail_prefix(next_text, "Next step:")
-    if next_detail.lower().startswith("next:"):
-        next_detail = next_detail[5:].strip()
-    if summary_detail and "." in summary_detail:
-        summary_detail = summary_detail.split(".", 1)[0].strip()
-    if tool_name and next_detail:
-        return f"Selected: {tool_name}  •  Next: {next_detail}"
-    if tool_name and summary_detail:
-        return f"Selected: {tool_name}  •  {summary_detail}"
-    if tool_name:
-        return f"Selected: {tool_name}"
-    if next_detail:
-        return f"Selected: {next_detail}"
-    return "Selected: choose a tool tab or open a builder"
-
-
-def _status_summary_and_tooltip(source) -> tuple[str, str]:
-    if source is None:
-        return "", ""
-    summary = ""
-    status_getter = getattr(source, "get_status_bar_text", None)
-    if callable(status_getter):
-        try:
-            summary = str(status_getter() or "").strip()
-        except Exception:
-            summary = ""
-    next_text = _label_text(getattr(source, "_next_step_lbl", None))
-    capability_text = _label_text(getattr(source, "_capability_lbl", None))
-    session_text = _label_text(getattr(source, "_session_status_lbl", None))
-    tooltip_parts: list[str] = []
-    if session_text:
-        tooltip_parts.append(session_text)
-        if next_text and next_text.removeprefix("Next step:").strip() not in session_text:
-            tooltip_parts.append(next_text)
-    elif summary:
-        tooltip_parts.append(f"What works here right now: {summary}")
-        if next_text:
-            tooltip_parts.append(next_text)
-    elif next_text:
-        tooltip_parts.append(next_text)
-    if capability_text:
-        existing = "\n\n".join(tooltip_parts).lower()
-        if capability_text.lower() not in existing:
-            tooltip_parts.append(capability_text)
-    return summary, "\n\n".join(part for part in tooltip_parts if part).strip()
 
 
 class MainWindow(QMainWindow):
@@ -1243,9 +1138,6 @@ class MainWindow(QMainWindow):
         self._banner_emoji_right: "_SpinningEmojiLabel | None" = None
         self._toolbar_panda_lbl: "QLabel | None" = None
         self._status_bar = None
-        self._queue_status_label = None
-        self._readiness_lbl = None
-        self._current_tool_lbl = None
         self._unlock_timer = None
         self._anim_timer = None    # kept for compatibility (no longer used for cycling)
         # Cursor animation state
@@ -1261,6 +1153,8 @@ class MainWindow(QMainWindow):
         # Custom background overlay (item 81)
         self._bg_overlay: "QLabel | None" = None
         self._bg_movie: "QMovie | None" = None
+        self._bg_movie_scaled_size = QSize()
+        self._bg_static_pixmap = QPixmap()
         self._bg_animated_frames: list[QPixmap] = []
         self._bg_animated_durations: list[int] = []
         self._bg_animated_index: int = 0
@@ -1268,10 +1162,13 @@ class MainWindow(QMainWindow):
         self._bg_animated_timer: "QTimer | None" = None
         self._bg_video_reader = None
         self._bg_video_path: str = ""
+        self._bg_video_last_pixmap = QPixmap()
         self._bg_video_timer: "QTimer | None" = None
         self._bg_host_widgets: list[QWidget] = []
         self._bg_tabs: "QTabWidget | None" = None
         self._bg_notice: str = ""
+        self._bg_applied_path: str = ""
+        self._bg_applied_signature: tuple[str, int, int] | None = None
         self._cursor_anim_idx: int = 0            # index of next frame to show
         self._banner_frames: list[str] = []
         self._banner_frame_idx: int = 0
@@ -1281,10 +1178,11 @@ class MainWindow(QMainWindow):
         # trigger dozens of expensive setStyleSheet() calls per second.
         self._settings_apply_timer = QTimer(self)
         self._settings_apply_timer.setSingleShot(True)
-        self._settings_apply_timer.setInterval(450)  # item 54: increased for less scrolling lag
+        self._settings_apply_timer.setInterval(120)
         self._settings_apply_timer.timeout.connect(self._apply_settings_now)
         # Cache last applied stylesheet to avoid redundant setStyleSheet calls
         self._last_stylesheet: str = ""
+        self._font_size_override_block: str = ""
         # Easter-egg state: per-spot event filters and collectible widgets
         self._easter_filters: dict[str, _EasterClickFilter] = {}
         self._easter_collectibles: dict[str, _EasterCollectible] = {}
@@ -1309,6 +1207,7 @@ class MainWindow(QMainWindow):
         self._setup_effects()
         self._setup_easter_eggs()
         self._setup_key_secrets()
+        self._last_settings_apply_state = self._settings_apply_state()
         # Connect to screen-topology and DPI-change signals so the window
         # geometry stays valid when the user plugs in / removes a monitor or
         # changes the system display-scale setting.
@@ -1449,20 +1348,10 @@ class MainWindow(QMainWindow):
 
         cv.addWidget(banner_container)
         self._banner_lbl = banner_text  # kept for theme update compatibility
-
-        self._readiness_lbl = QLabel(_runtime_readiness_banner_text(self._runtime_capability_summary))
-        self._readiness_lbl.setObjectName("subheader")
-        self._readiness_lbl.setWordWrap(True)
-        self._readiness_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._readiness_lbl.setStyleSheet("color: #888; padding: 0 10px 6px 10px;")
-        self._readiness_lbl.setToolTip(_runtime_readiness_banner_tooltip(self._runtime_capability_summary))
-        cv.addWidget(self._readiness_lbl)
-        self._current_tool_lbl = QLabel("Selected: loading tool status…")
-        self._current_tool_lbl.setObjectName("subheader")
-        self._current_tool_lbl.setWordWrap(True)
-        self._current_tool_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._current_tool_lbl.setStyleSheet("color: #888; padding: 0 10px 8px 10px;")
-        cv.addWidget(self._current_tool_lbl)
+        banner_text.setToolTip(_runtime_capability_tooltip(self._runtime_capability_summary))
+        banner_text.setAccessibleDescription(
+            "Application title. Runtime capability details are available in this tooltip."
+        )
 
         utility_bar = QWidget()
         self._bg_host_widgets.append(utility_bar)
@@ -1553,22 +1442,12 @@ class MainWindow(QMainWindow):
         self._register_shortcut_provider(VideoToolDialog, owner_attr="_video_tool_dlg")
         self._alpha_tab.status_notice.connect(self._show_transient_status)
         self._converter_tab.status_notice.connect(self._show_transient_status)
-        self._alpha_tab.queue_status_changed.connect(self._update_queue_status)
-        self._converter_tab.queue_status_changed.connect(self._update_queue_status)
-        self._history_tab.queue_status_changed.connect(self._update_queue_status)
-        self._selective_alpha_tab.queue_status_changed.connect(self._update_queue_status)
-        self._alpha_tab.queue_status_changed.connect(self._update_current_tool_status)
-        self._converter_tab.queue_status_changed.connect(self._update_current_tool_status)
-        self._history_tab.queue_status_changed.connect(self._update_current_tool_status)
-        self._selective_alpha_tab.queue_status_changed.connect(self._update_current_tool_status)
         self._tabs.addTab(self._alpha_tab, "🖼 Alpha & RGBA")
         self._tabs.addTab(self._converter_tab, "🔄 Converter")
         self._tabs.addTab(self._history_tab, "📋 History")
         self._tabs.addTab(self._selective_alpha_tab, "🎨 Alpha Painter")
         # Refresh history whenever the user switches to it
         self._tabs.currentChanged.connect(self._on_tab_changed)
-        self._tabs.currentChanged.connect(self._update_queue_status)
-        self._tabs.currentChanged.connect(self._update_current_tool_status)
         cv.addWidget(self._tabs, 1)
 
         # Tab-switching shortcuts are set up in _setup_keyboard_shortcuts.
@@ -1584,17 +1463,7 @@ class MainWindow(QMainWindow):
         # Status bar
         self._status_bar = QStatusBar()
         self.setStatusBar(self._status_bar)
-        self._status_bar.showMessage("Ready — choose a tool tab or open a builder.")
-        self._queue_status_label = QLabel("")
-        self._queue_status_label.setObjectName("subheader")
-        self._queue_status_label.setStyleSheet("color: #888; padding: 0 6px;")
-        self._builder_status_label = QLabel("")
-        self._builder_status_label.setObjectName("subheader")
-        self._builder_status_label.setStyleSheet("color: #888; padding: 0 6px;")
-        self._status_bar.addPermanentWidget(self._queue_status_label, 0)
-        self._status_bar.addPermanentWidget(self._builder_status_label, 0)
         self._status_bar.addPermanentWidget(self._unlock_lbl, 0)
-        self._update_current_tool_status()
 
         # Toolbar panda label no longer used (toolbar removed); keep None so
         # _refresh_toolbar_icon() early-returns without errors.
@@ -1602,22 +1471,10 @@ class MainWindow(QMainWindow):
 
     def set_runtime_capability_summary(self, summary: dict[str, object] | None) -> None:
         self._runtime_capability_summary = dict(summary or {})
-        if self._readiness_lbl is None:
-            return
-        text = _runtime_readiness_banner_text(self._runtime_capability_summary)
-        tooltip = _runtime_readiness_banner_tooltip(self._runtime_capability_summary)
-        self._readiness_lbl.setText(text)
-        self._readiness_lbl.setToolTip(tooltip)
-        has_limits = bool(
-            self._runtime_capability_summary.get("feature_readiness_notice")
-            or self._runtime_capability_summary.get("packaged_runtime_notice")
-            or self._runtime_capability_summary.get("optional_qt_notice")
-        )
-        self._readiness_lbl.setStyleSheet(
-            "color: #b26a00; padding: 0 10px 6px 10px;"
-            if has_limits else
-            "color: #2e7d32; padding: 0 10px 6px 10px;"
-        )
+        if self._banner_lbl is not None:
+            self._banner_lbl.setToolTip(
+                _runtime_capability_tooltip(self._runtime_capability_summary)
+            )
 
     # ------------------------------------------------------------------
     # Visual / audio effects (trail, cursor, sound, click effects, tooltips)
@@ -1671,18 +1528,12 @@ class MainWindow(QMainWindow):
         # File-add sounds
         self._alpha_tab.files_added.connect(self._on_files_added)
         self._converter_tab.files_added.connect(self._on_files_added)
-        self._alpha_tab.files_added.connect(self._update_queue_status)
-        self._converter_tab.files_added.connect(self._update_queue_status)
         # File-remove sounds
         self._alpha_tab.files_removed.connect(self._on_files_removed)
         self._converter_tab.files_removed.connect(self._on_files_removed)
-        self._alpha_tab.files_removed.connect(self._update_queue_status)
-        self._converter_tab.files_removed.connect(self._update_queue_status)
         # List-cleared sound (dog bark)
         self._alpha_tab.list_cleared.connect(self._on_list_cleared)
         self._converter_tab.list_cleared.connect(self._on_list_cleared)
-        self._alpha_tab.list_cleared.connect(self._update_queue_status)
-        self._converter_tab.list_cleared.connect(self._update_queue_status)
         # Drag-enter sounds
         self._alpha_tab.drag_entered.connect(self._on_drag_entered)
         self._converter_tab.drag_entered.connect(self._on_drag_entered)
@@ -2454,12 +2305,10 @@ class MainWindow(QMainWindow):
                 self._cursor_anim_timer.stop()
 
     def _apply_font_size(self):
-        base_size = self._settings.get("font_size", 10)
-        base_size = max(8, min(24, int(base_size)))
-        # Apply UI scale factor on top of the base font size.
+        # Tooltip Font Size is independent; UI Scale uses the app's fixed base.
         scale_key = self._settings.get("ui_scale", "Normal")
         factor = get_ui_scale_factor(scale_key)
-        size = max(7, int(round(base_size * factor)))
+        size = max(7, int(round(10 * factor)))
         app = QApplication.instance()
         if app is None:
             return
@@ -2598,18 +2447,11 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             new_ss = build_stylesheet(theme, tooltip_style)
-            # Inject font-size overrides so ui_scale affects ALL widgets (item 6).
-            # Tooltips are kept at the unscaled base size (item 53).
             try:
-                _base_pt = max(8, min(32, int(self._settings.get("font_size", 10))))
-                _factor = get_ui_scale_factor(self._settings.get("ui_scale", "Normal"))
-                scaled_px = max(8, min(32, int(round(_base_pt * _factor * 1.33))))
-                unscaled_px = max(8, min(32, int(round(_base_pt * 1.33))))
-                new_ss += f"\nQWidget {{ font-size: {scaled_px}px; }}"
-                new_ss += f"\nQTabBar::tab {{ font-size: {max(8, scaled_px - 2)}px; }}"
-                new_ss += f"\nQToolTip {{ font-size: {unscaled_px}px; }}"
+                self._font_size_override_block = _font_size_stylesheet_overrides(self._settings)
+                new_ss += self._font_size_override_block
             except Exception:
-                pass
+                self._font_size_override_block = ""
             # Append button-height and widget-spacing overrides (items 6/7/53).
             try:
                 _btn_h_map = {"Compact": 22, "Normal": 26, "Comfortable": 32}
@@ -2713,8 +2555,6 @@ class MainWindow(QMainWindow):
         self._converter_tab.update_theme(theme_name)
         self._history_tab.update_theme(theme_name)
         # Update status bar with per-theme flavor message
-        if self._status_bar is not None:
-            self._status_bar.showMessage(get_theme_status(theme_name))
         # Re-apply cursor so theme-cursor mode updates immediately on theme change
         self._apply_cursor()
         # Update window icon and taskbar icon to match the current theme SVG
@@ -2795,15 +2635,20 @@ class MainWindow(QMainWindow):
         # Ensure the overlay label exists.
         if self._bg_overlay is None:
             self._bg_overlay = QLabel(self)
-            self._bg_overlay.setScaledContents(True)
+            self._bg_overlay.setScaledContents(False)
+            self._bg_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._bg_overlay.setObjectName("bgOverlay")
             self._bg_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._bg_overlay.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+            self._bg_overlay.setAutoFillBackground(False)
             self._bg_overlay.lower()
 
         def _disable_custom_background(notice: str = "") -> None:
             self._stop_custom_background_media()
             self._set_background_host_transparency(False)
             self._bg_overlay.setVisible(False)
+            self._bg_applied_path = ""
+            self._bg_applied_signature = None
             if notice:
                 self._set_custom_background_notice(notice)
             else:
@@ -2817,27 +2662,32 @@ class MainWindow(QMainWindow):
             _disable_custom_background("Custom background file not found.")
             return
 
+        signature = self._custom_background_file_signature(path)
         self._bg_overlay.setGeometry(self.rect())
+        if (
+            signature is not None
+            and self._bg_applied_signature == signature
+            and not self._bg_overlay.isHidden()
+        ):
+            self._resize_custom_background()
+            self._clear_custom_background_notice()
+            return
+
+        was_visible = not self._bg_overlay.isHidden()
+        self._stop_custom_background_media()
         ext = os.path.splitext(path)[1].lower()
         applied = False
         notice = ""
         try:
             if ext == ".gif":
-                # Use a QMovie for animated GIFs.
-                self._stop_custom_background_media(stop_movie=False)
-                if self._bg_movie is None or self._bg_movie.fileName() != path:
-                    if self._bg_movie is not None:
-                        try:
-                            self._bg_movie.stop()
-                        except Exception:
-                            pass
-                    from PyQt6.QtGui import QMovie
-                    self._bg_movie = QMovie(path, parent=self)
-                    self._bg_movie.setScaledSize(self.size())
-                    self._bg_overlay.setMovie(self._bg_movie)
-                    self._bg_movie.start()
+                from PyQt6.QtGui import QMovie
+                self._bg_movie = QMovie(path, parent=self)
+                self._bg_overlay.setMovie(self._bg_movie)
+                self._resize_custom_background()
+                self._bg_movie.start()
                 applied = bool(self._bg_movie is not None and self._bg_movie.isValid())
                 if not applied:
+                    self._stop_custom_background_media()
                     applied = self._start_animated_image_background(path)
                     if not applied:
                         notice = "Custom background GIF could not be loaded."
@@ -2849,11 +2699,10 @@ class MainWindow(QMainWindow):
                 # Animated image or static image via pixmap.
                 applied = self._start_animated_image_background(path)
                 if not applied:
-                    self._stop_custom_background_media()
                     px = self._pixmap_from_custom_background_image(path)
                     if not px.isNull():
-                        self._bg_overlay.setPixmap(px)
-                        self._bg_overlay.setMovie(None)  # type: ignore[arg-type]
+                        self._bg_static_pixmap = px
+                        self._set_background_pixmap(px)
                         applied = True
                     else:
                         notice = "Custom background image could not be loaded."
@@ -2867,8 +2716,19 @@ class MainWindow(QMainWindow):
 
         self._set_background_host_transparency(True)
         self._bg_overlay.setVisible(True)
-        self._restack_background_overlay()
+        self._bg_applied_path = path
+        self._bg_applied_signature = signature
+        if not was_visible:
+            self._restack_background_overlay()
         self._clear_custom_background_notice()
+
+    @staticmethod
+    def _custom_background_file_signature(path: str) -> tuple[str, int, int] | None:
+        try:
+            file_stat = os.stat(path)
+        except OSError:
+            return None
+        return path, file_stat.st_mtime_ns, file_stat.st_size
 
     def _advance_animated_background_frame(self) -> bool:
         if self._bg_overlay is None or not self._bg_animated_frames:
@@ -2877,24 +2737,59 @@ class MainWindow(QMainWindow):
         frame = self._bg_animated_frames[self._bg_animated_index]
         if frame.isNull():
             return False
-        self._bg_overlay.setPixmap(frame)
+        self._set_background_pixmap(frame)
         self._bg_overlay.setVisible(True)
-        self._restack_background_overlay()
         if self._bg_animated_timer is not None and self._bg_animated_durations:
             duration = self._bg_animated_durations[self._bg_animated_index % len(self._bg_animated_durations)]
             self._bg_animated_timer.start(max(15, duration))
         return True
 
+    def _set_background_pixmap(self, pixmap: QPixmap) -> None:
+        if self._bg_overlay is None or pixmap.isNull():
+            return
+        target = self._bg_overlay.contentsRect().size()
+        if target.isEmpty():
+            return
+        self._bg_overlay.setPixmap(
+            pixmap.scaled(
+                target,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def _resize_custom_background(self) -> None:
+        if self._bg_overlay is None:
+            return
+        self._bg_overlay.setGeometry(self.rect())
+        target = self._bg_overlay.contentsRect().size()
+        if target.isEmpty():
+            return
+        if self._bg_movie is not None:
+            source = QImageReader(self._bg_movie.fileName()).size()
+            if source.isEmpty():
+                source = self._bg_movie.currentPixmap().size()
+            if source.isEmpty():
+                source = self._bg_movie.frameRect().size()
+            scaled_size = _aspect_fit_size(source, target)
+            if not scaled_size.isEmpty() and scaled_size != self._bg_movie_scaled_size:
+                self._bg_movie.setScaledSize(scaled_size)
+                self._bg_movie_scaled_size = scaled_size
+        elif not self._bg_video_last_pixmap.isNull():
+            self._set_background_pixmap(self._bg_video_last_pixmap)
+        elif self._bg_animated_frames:
+            frame = self._bg_animated_frames[
+                self._bg_animated_index % len(self._bg_animated_frames)
+            ]
+            self._set_background_pixmap(frame)
+        elif not self._bg_static_pixmap.isNull():
+            self._set_background_pixmap(self._bg_static_pixmap)
+
     def resizeEvent(self, event: "QResizeEvent") -> None:  # noqa: N802
         """Keep the background overlay and effect overlays in sync with window size."""
         super().resizeEvent(event)
         if self._bg_overlay is not None:
-            self._bg_overlay.setGeometry(self.rect())
-            if self._bg_movie is not None:
-                try:
-                    self._bg_movie.setScaledSize(self.size())
-                except Exception:
-                    pass
+            self._resize_custom_background()
         if self._trail_overlay is not None:
             try:
                 self._trail_overlay.setGeometry(self.rect())
@@ -2969,9 +2864,16 @@ class MainWindow(QMainWindow):
                     continue
                 if enabled:
                     widget._custom_bg_auto_fill_background = widget.autoFillBackground()
+                    widget._custom_bg_no_system_background = widget.testAttribute(
+                        Qt.WidgetAttribute.WA_NoSystemBackground
+                    )
                 widget.setProperty("customBgTransparent", enabled)
                 widget.setAutoFillBackground(
                     False if enabled else widget._custom_bg_auto_fill_background
+                )
+                widget.setAttribute(
+                    Qt.WidgetAttribute.WA_NoSystemBackground,
+                    True if enabled else widget._custom_bg_no_system_background,
                 )
                 changed = True
             except Exception:
@@ -2996,106 +2898,12 @@ class MainWindow(QMainWindow):
             return
         self._status_bar.showMessage(message, max(1000, int(timeout_ms)))
 
-    @staticmethod
-    def _set_status_label_text(label, text: str, tooltip: str = "") -> None:
-        if label is None:
-            return
-        rendered = str(text or "").strip()
-        label.setText(rendered)
-        label.setToolTip(str(tooltip or rendered).strip())
-
-    def _update_queue_status(self) -> None:
-        if self._queue_status_label is None:
-            return
-        tab = self._tabs.currentWidget() if hasattr(self, "_tabs") else None
-        summary, tooltip = _status_summary_and_tooltip(tab)
-        if summary:
-            self._set_status_label_text(self._queue_status_label, summary, tooltip)
-            return
-        queue_getter = getattr(tab, "get_queue_status_text", None)
-        if callable(queue_getter):
-            summary = str(queue_getter() or "").strip()
-            tooltip = f"What works here right now: {summary}" if summary else ""
-            self._set_status_label_text(self._queue_status_label, summary, tooltip)
-            return
-        file_list = getattr(tab, "_file_list", None)
-        if file_list is None or not hasattr(file_list, "count"):
-            self._set_status_label_text(self._queue_status_label, "", "")
-            return
-        count = int(file_list.count())
-        summary = f"📁 {count} queued" if count > 0 else ""
-        tooltip = f"What works here right now: {summary}" if summary else ""
-        self._set_status_label_text(self._queue_status_label, summary, tooltip)
-
-    def _current_tool_status_context(self) -> tuple[str, str]:
-        for attr in ("_gif_builder_dlg", "_video_tool_dlg"):
-            dlg = getattr(self, attr, None)
-            if dlg is None or not dlg.isVisible() or not dlg.isActiveWindow():
-                continue
-            summary, tooltip = _status_summary_and_tooltip(dlg)
-            if summary:
-                return _selected_tool_text(summary, _label_text(getattr(dlg, "_next_step_lbl", None))), tooltip
-        tab = self._tabs.currentWidget() if hasattr(self, "_tabs") else None
-        summary, tooltip = _status_summary_and_tooltip(tab)
-        if summary:
-            return _selected_tool_text(summary, _label_text(getattr(tab, "_next_step_lbl", None))), tooltip
-        return (
-            "Selected: choose a tool tab or open a builder",
-            "Choose a tool tab or open a builder to see status and next steps.",
-        )
-
-    def _update_current_tool_status(self, *_args) -> None:
-        if self._current_tool_lbl is None:
-            return
-        text, tooltip = self._current_tool_status_context()
-        self._set_status_label_text(self._current_tool_lbl, text, tooltip)
-
-    def _visible_builder_status_text(self) -> str:
-        text, _tooltip = self._visible_builder_status_context()
-        return text
-
-    def _visible_builder_status_context(self) -> tuple[str, str]:
-        visible_dialogs = []
-        for attr in ("_gif_builder_dlg", "_video_tool_dlg"):
-            dlg = getattr(self, attr, None)
-            if dlg is None or not dlg.isVisible():
-                continue
-            summary, tooltip = _status_summary_and_tooltip(dlg)
-            if not summary:
-                getter = getattr(dlg, "get_queue_status_text", None)
-                if callable(getter):
-                    summary = str(getter() or "").strip()
-                    tooltip = f"What works here right now: {summary}" if summary else ""
-            if not summary:
-                continue
-            visible_dialogs.append((dlg, summary, tooltip))
-        for dlg, text, tooltip in visible_dialogs:
-            if dlg.isActiveWindow():
-                return text, tooltip
-        if visible_dialogs:
-            _dlg, text, tooltip = visible_dialogs[-1]
-            return text, tooltip
-        return "", ""
-
-    def _update_builder_status(self, *_args) -> None:
-        if self._builder_status_label is None:
-            return
-        text, tooltip = self._visible_builder_status_context()
-        self._set_status_label_text(self._builder_status_label, text, tooltip)
-        self._update_current_tool_status()
-
     def _connect_builder_status(self, dialog) -> None:
-        if dialog is None or getattr(dialog, "_status_bar_hooks_connected", False):
+        if dialog is None or getattr(dialog, "_transient_status_hook_connected", False):
             return
         if hasattr(dialog, "status_notice"):
             dialog.status_notice.connect(self._show_transient_status)
-        if hasattr(dialog, "queue_status_changed"):
-            dialog.queue_status_changed.connect(self._update_builder_status)
-            dialog.queue_status_changed.connect(self._update_current_tool_status)
-        dialog.destroyed.connect(self._update_builder_status)
-        dialog.destroyed.connect(self._update_current_tool_status)
-        dialog._status_bar_hooks_connected = True
-        self._update_builder_status()
+        dialog._transient_status_hook_connected = True
 
     def _open_or_focus_gif_builder(self, initial_files: list[str] | None = None) -> None:
         if not hasattr(self, "_gif_builder_dlg") or self._gif_builder_dlg is None:
@@ -3108,8 +2916,6 @@ class MainWindow(QMainWindow):
         self._gif_builder_dlg.show()
         self._gif_builder_dlg.raise_()
         self._gif_builder_dlg.activateWindow()
-        self._update_builder_status()
-        self._update_current_tool_status()
 
     def _open_or_focus_video_builder(self) -> None:
         if not hasattr(self, "_video_tool_dlg") or self._video_tool_dlg is None:
@@ -3118,8 +2924,6 @@ class MainWindow(QMainWindow):
         self._video_tool_dlg.show()
         self._video_tool_dlg.raise_()
         self._video_tool_dlg.activateWindow()
-        self._update_builder_status()
-        self._update_current_tool_status()
 
     def _clear_custom_background_notice(self) -> None:
         self._bg_notice = ""
@@ -3135,7 +2939,9 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-    def _stop_custom_background_media(self, *, stop_movie: bool = True) -> None:
+    def _stop_custom_background_media(self) -> None:
+        self._bg_applied_path = ""
+        self._bg_applied_signature = None
         if self._bg_video_timer is not None:
             self._bg_video_timer.stop()
         if self._bg_video_reader is not None:
@@ -3145,18 +2951,21 @@ class MainWindow(QMainWindow):
                 pass
             self._bg_video_reader = None
         self._bg_video_path = ""
-        if stop_movie and self._bg_movie is not None:
+        self._bg_video_last_pixmap = QPixmap()
+        if self._bg_movie is not None:
             try:
                 self._bg_movie.stop()
             except Exception:
                 pass
             self._bg_movie = None
+        self._bg_movie_scaled_size = QSize()
         if self._bg_animated_timer is not None:
             self._bg_animated_timer.stop()
         self._bg_animated_frames.clear()
         self._bg_animated_durations.clear()
         self._bg_animated_index = 0
         self._bg_animated_path = ""
+        self._bg_static_pixmap = QPixmap()
         if self._bg_overlay is not None:
             try:
                 self._bg_overlay.clear()
@@ -3199,9 +3008,8 @@ class MainWindow(QMainWindow):
             self._bg_animated_timer = QTimer(self)
             self._bg_animated_timer.timeout.connect(self._advance_animated_background_frame)
         self._bg_overlay.setMovie(None)  # type: ignore[arg-type]
-        self._bg_overlay.setPixmap(self._bg_animated_frames[0])
+        self._set_background_pixmap(self._bg_animated_frames[0])
         self._bg_overlay.setVisible(True)
-        self._restack_background_overlay()
         self._bg_animated_timer.start(self._bg_animated_durations[0])
         return True
 
@@ -3262,8 +3070,8 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
             self._bg_movie = None
+            self._bg_movie_scaled_size = QSize()
         if self._bg_video_reader is None or self._bg_video_path != path:
-            self._stop_custom_background_media(stop_movie=False)
             self._bg_video_reader = _open_video_reader(path)
             self._bg_video_path = path
         try:
@@ -3303,9 +3111,9 @@ class MainWindow(QMainWindow):
         pixmap = self._background_frame_to_pixmap(frame)
         if pixmap.isNull():
             return False
-        self._bg_overlay.setPixmap(pixmap)
+        self._bg_video_last_pixmap = pixmap
+        self._set_background_pixmap(pixmap)
         self._bg_overlay.setVisible(True)
-        self._restack_background_overlay()
         return True
 
     def _background_frame_to_pixmap(self, frame) -> QPixmap:
@@ -3838,48 +3646,126 @@ class MainWindow(QMainWindow):
                 except RuntimeError:
                     pass
 
-    def _on_settings_changed(self):
-        """Schedule a deferred re-apply of all effect-related settings.
+    def _settings_apply_state(self) -> dict[str, object]:
+        settings = self._settings
+        get_values = lambda keys: tuple(settings.get(key) for key in keys)
+        return {
+            "appearance": (
+                settings.get_theme(),
+                get_values((
+                    "tooltip_style", "btn_height", "widget_spacing",
+                    "border_radius", "panel_padding", "custom_bg_enabled",
+                    "use_theme_bg", "custom_bg_path", "animated_banner_enabled",
+                    "banner_use_theme_anim", "banner_anim_style",
+                )),
+            ),
+            "font_scale": get_values(("font_size", "ui_scale")),
+            "cursor": get_values((
+                "cursor_enabled", "use_theme_cursor", "cursor_anim_enabled", "cursor",
+            )),
+            "trail": get_values((
+                "trail_enabled", "trail_color", "trail_style", "use_theme_trail",
+                "trail_length", "trail_fade_speed", "trail_intensity",
+            )),
+            "effect_styles": get_values((
+                "use_theme_effect", "custom_emoji", "bg_drip_enabled",
+                "use_theme_drip", "bg_drip_type", "bg_flock_enabled",
+                "use_theme_flock", "bg_flock_style", "bg_ambient_enabled",
+                "use_theme_ambient", "bg_ambient_type", "hold_effects_enabled",
+                "use_theme_hold_effects", "hold_effects_key",
+            )),
+            "click_effects_enabled": settings.get("click_effects_enabled", False),
+            "button_animation": get_values((
+                "button_anim_enabled", "use_theme_button_anim", "button_anim_style",
+            )),
+            "shortcuts": tuple(
+                (
+                    shortcut_id,
+                    settings.get_shortcut_binding(shortcut_id, info["default"]),
+                )
+                for shortcut_id, info in self._shortcut_map.items()
+            ),
+        }
 
-        The signal can fire very rapidly (e.g. every step of a spinbox or
-        slider drag).  Restarting a 200 ms single-shot timer each time
-        collapses bursts of signals into a single apply call, eliminating
-        the per-change setStyleSheet / icon-refresh lag.
-        """
+    def _apply_font_size_stylesheet(self) -> None:
+        app = QApplication.instance()
+        if app is None:
+            return
+        old_block = self._font_size_override_block
+        new_block = _font_size_stylesheet_overrides(self._settings)
+        if not old_block or old_block not in self._last_stylesheet:
+            self._apply_theme()
+            return
+        new_stylesheet = self._last_stylesheet.replace(old_block, new_block, 1)
+        if new_stylesheet != self._last_stylesheet:
+            app.setStyleSheet(new_stylesheet)
+            self._last_stylesheet = new_stylesheet
+        self._font_size_override_block = new_block
+
+    def _on_settings_changed(self):
+        """Debounce rapid changes, then reapply only settings that actually changed."""
         self._settings_apply_timer.start()
 
-    def _apply_settings_now(self):
-        """Re-apply all effect-related settings (called via debounce timer).
-
-        Each sub-call is wrapped in its own try/except so a crash in one
-        effect (e.g. a theme-change CTD, item 86) does not take down the
-        entire application.
-        """
+    def _apply_settings_now(self, force: bool = False):
+        """Apply changed settings groups without restarting unrelated effects."""
         import traceback as _tb
-        for _fn in (
-            self._apply_theme,
-            self._apply_cursor,
-            self._apply_font_size,
-            self._apply_theme_effect,
-            self._apply_trail,
-            self._apply_button_anim,
-            self._apply_bg_drip,
-            self._apply_bg_flock,
-            self._apply_bg_ambient,
-            self._apply_hold_effects,
-            self._apply_shortcut_settings,
-        ):
+
+        current = self._settings_apply_state()
+        previous = getattr(self, "_last_settings_apply_state", current)
+        changed = {
+            name for name, value in current.items()
+            if previous.get(name) != value
+        }
+        if force:
+            changed.update(current)
+        if not changed:
+            return
+        self._last_settings_apply_state = current
+
+        def _apply(method) -> None:
             try:
-                _fn()
+                method()
             except Exception:
                 _tb.print_exc()
-        if self._click_effects is not None:
-            try:
-                self._click_effects.set_enabled(
-                    self._settings.get("click_effects_enabled", False)
-                )
-            except Exception:
-                pass
+
+        if "appearance" in changed:
+            _apply(self._apply_theme)
+            previous_appearance = previous.get("appearance")
+            theme_changed = (
+                previous_appearance is not None
+                and previous_appearance[0] != current["appearance"][0]
+            )
+            if "effect_styles" in changed or theme_changed:
+                _apply(self._apply_hold_effects)
+        elif "font_scale" in changed:
+            _apply(self._apply_font_size_stylesheet)
+        if "font_scale" in changed and current["font_scale"][1] != previous.get("font_scale", (None, None))[1]:
+            _apply(self._apply_font_size)
+
+        if "appearance" not in changed:
+            for group, method in (
+                ("cursor", self._apply_cursor),
+                ("trail", self._apply_trail),
+                ("button_animation", self._apply_button_anim),
+            ):
+                if group in changed:
+                    _apply(method)
+            if "effect_styles" in changed:
+                for method in (
+                    self._apply_theme_effect,
+                    self._apply_bg_drip,
+                    self._apply_bg_flock,
+                    self._apply_bg_ambient,
+                    self._apply_hold_effects,
+                ):
+                    _apply(method)
+        if "click_effects_enabled" in changed and self._click_effects is not None:
+            _apply(lambda: self._click_effects.set_enabled(
+                self._settings.get("click_effects_enabled", False)
+            ))
+
+        if "shortcuts" in changed:
+            _apply(self._apply_shortcut_settings)
 
     def _on_first_tooltip_mode_change(self) -> None:
         """Unlock Secret Skeleton the first time the user changes the tooltip mode."""
@@ -4675,15 +4561,6 @@ class MainWindow(QMainWindow):
         any new top-level window that appears while effects are enabled (item 2).
         Covers QDialog, QMainWindow, and bare QWidget top-level windows.
         """
-        if obj in (getattr(self, "_gif_builder_dlg", None), getattr(self, "_video_tool_dlg", None)):
-            if event.type() in {
-                QEvent.Type.Show,
-                QEvent.Type.Hide,
-                QEvent.Type.WindowActivate,
-                QEvent.Type.WindowDeactivate,
-            }:
-                QTimer.singleShot(0, self._update_builder_status)
-                QTimer.singleShot(0, self._update_current_tool_status)
         if event.type() == QEvent.Type.Show:
             try:
                 from PyQt6.QtWidgets import QWidget as _QW, QApplication as _QApp
@@ -4833,8 +4710,8 @@ class MainWindow(QMainWindow):
         """
         if self.isMinimized():
             return  # another minimise happened before the timer fired
-        # _apply_settings_now re-enables everything that was active before the pause.
-        QTimer.singleShot(0, self._apply_settings_now)
+        # Force the full apply because the settings themselves have not changed.
+        QTimer.singleShot(0, lambda: self._apply_settings_now(force=True))
 
     def _reposition_overlays(self) -> None:
         """Reposition both overlays to fill the window after a resize burst."""

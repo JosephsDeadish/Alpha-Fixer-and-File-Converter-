@@ -10,7 +10,7 @@ from PyQt6.QtCore import QRect, QSettings, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from src.core.settings_manager import SettingsManager
+from src.core.settings_manager import SettingsManager, get_ui_scale_factor
 from src.ui.settings_dialog import SettingsDialog, _background_file_filter
 
 
@@ -250,6 +250,7 @@ def test_custom_background_preview_rescales_when_resized(app, dialog, tmp_path):
 
 def test_custom_background_preview_plays_gif_backgrounds(app, dialog, tmp_path):
     from PIL import Image
+    from PyQt6.QtCore import Qt, QSize
     from PyQt6.QtGui import QMovie
 
     widget, _ = dialog
@@ -276,9 +277,16 @@ def test_custom_background_preview_plays_gif_backgrounds(app, dialog, tmp_path):
     assert movie.state() == QMovie.MovieState.Running
     original_size = movie.scaledSize()
 
-    widget._custom_bg_preview.resize(180, 90)
+    widget._custom_bg_preview.resize(180, 100)
     app.processEvents()
     assert movie.scaledSize() != original_size
+    preview_size = widget._custom_bg_preview.contentsRect().size()
+    assert movie.scaledSize() == QSize(24, 12).scaled(
+        preview_size, Qt.AspectRatioMode.KeepAspectRatio
+    )
+    widget._update_custom_bg_state()
+    app.processEvents()
+    assert widget._custom_bg_preview.movie() is movie
 
 
 def test_custom_background_preview_animates_multi_frame_images(app, dialog, tmp_path):
@@ -517,7 +525,7 @@ def test_change_export_reset_import_relaunch_preferences_and_live_appearance(
     assert window._settings_apply_timer.isActive()
     QTest.qWait(550)
     assert manager.get_theme()["name"] == "Bat Cave"
-    assert app.font().pointSize() == 14
+    assert app.font().pointSize() == round(10 * get_ui_scale_factor("Large"))
     assert window._click_effects._enabled
     assert window._click_effects._effect_key == "bat"
     assert "border-radius" in app.styleSheet()
@@ -567,7 +575,7 @@ def test_change_export_reset_import_relaunch_preferences_and_live_appearance(
         _run_main_window_settings(window, import_preferences)
     assert window._settings_apply_timer.isActive()
     QTest.qWait(550)
-    assert app.font().pointSize() == 14
+    assert app.font().pointSize() == round(10 * get_ui_scale_factor("Large"))
     assert window._click_effects._enabled
     # Import merges recognized preferences; histories/unlocks are not backups.
     assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == expected
@@ -598,7 +606,7 @@ def test_change_export_reset_import_relaunch_preferences_and_live_appearance(
     assert reloaded.get_custom_shortcuts()["converter_run"] == "Ctrl+Alt+C"
     assert restarted._shortcut_map["help"]["sc"].key().toString() == "Ctrl+Alt+H"
     assert restarted._converter_tab._shortcut_objects["converter_run"].key().toString() == "Ctrl+Alt+C"
-    assert app.font().pointSize() == 14
+    assert app.font().pointSize() == round(10 * get_ui_scale_factor("Large"))
 
 
 @pytest.mark.parametrize("reset_all", [False, True])

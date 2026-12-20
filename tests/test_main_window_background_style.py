@@ -1,11 +1,12 @@
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent
-from PyQt6.QtGui import QPalette
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt
+from PyQt6.QtGui import QColor, QFont, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QLineEdit, QListWidget, QPushButton,
     QScrollArea, QScrollBar, QSlider, QSpinBox, QTextEdit, QWidget,
@@ -20,10 +21,22 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def restore_application_typography_and_stylesheet(app):
+    original_font = QFont(app.font())
+    original_stylesheet = app.styleSheet()
+    yield
+    app.setFont(original_font)
+    app.setStyleSheet(original_stylesheet)
+
+
 @pytest.mark.parametrize("auto_fill", [False, True])
-def test_background_transparency_only_refreshes_changed_properties(app, auto_fill):
+@pytest.mark.parametrize("no_system_background", [False, True])
+def test_background_transparency_only_refreshes_changed_properties(
+        app, auto_fill, no_system_background):
     widget = QWidget()
     widget.setAutoFillBackground(auto_fill)
+    widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, no_system_background)
     sibling = QWidget()
     sibling.setAutoFillBackground(not auto_fill)
     host = SimpleNamespace(_background_transparency_targets=lambda: [widget, sibling])
@@ -48,6 +61,9 @@ def test_background_transparency_only_refreshes_changed_properties(app, auto_fil
                 MainWindow._set_background_host_transparency(host, enabled)
                 assert widget.property("customBgTransparent") is enabled
                 assert widget.autoFillBackground() is (False if enabled else auto_fill)
+                assert widget.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground) is (
+                    True if enabled else no_system_background
+                )
                 assert sibling.property("customBgTransparent") is enabled
                 assert sibling.autoFillBackground() is (False if enabled else not auto_fill)
             assert set_property.call_count == set_fill.call_count == 4
@@ -136,6 +152,102 @@ def test_repeated_native_main_window_theme_and_background_lifecycle(app, tmp_pat
         app.setStyleSheet(original_stylesheet)
 
 
+def test_custom_background_scales_with_window_and_shows_through_surface(app, tmp_path):
+    background = tmp_path / "visible-background.png"
+    with Image.new("RGB", (8, 8), (230, 20, 35)) as image:
+        image.save(background)
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings-visible.ini")):
+        settings = SettingsManager()
+        settings.set("custom_bg_enabled", True)
+        settings.set("use_theme_bg", False)
+        settings.set("custom_bg_path", str(background))
+        window = MainWindow(settings)
+    try:
+        window.resize(980, 740)
+        window.show()
+        app.processEvents()
+        window._apply_custom_background()
+        app.processEvents()
+
+        assert window._bg_overlay.isVisible()
+        assert not window._bg_overlay.hasScaledContents()
+        assert window._bg_overlay.geometry() == window.rect()
+        assert window.centralWidget().property("customBgTransparent") is True
+        assert window.centralWidget().testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        assert window.grab().toImage().pixelColor(500, 400) == QColor(230, 20, 35)
+
+        with patch.object(window, "_pixmap_from_custom_background_image",
+                          side_effect=AssertionError("unchanged background was reloaded")), \
+                patch.object(window, "_restack_background_overlay") as restack:
+            window._apply_custom_background()
+            restack.assert_not_called()
+
+        window.resize(1120, 820)
+        app.processEvents()
+        assert window._bg_overlay.geometry() == window.rect()
+        assert window.grab().toImage().pixelColor(560, 410) == QColor(230, 20, 35)
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
+def test_settings_apply_only_reapplies_changed_groups(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings-apply-groups.ini")):
+        settings = SettingsManager()
+        window = MainWindow(settings)
+    try:
+        assert window._settings_apply_timer.interval() == 120
+        method_names = (
+            "_apply_theme", "_apply_cursor", "_apply_font_size",
+            "_apply_font_size_stylesheet", "_apply_theme_effect", "_apply_trail",
+            "_apply_button_anim", "_apply_bg_drip", "_apply_bg_flock",
+            "_apply_bg_ambient", "_apply_hold_effects", "_apply_shortcut_settings",
+        )
+        with ExitStack() as stack:
+            calls = {
+                name: stack.enter_context(patch.object(window, name))
+                for name in method_names
+            }
+
+            settings.set("history_max_entries", 100)
+            window._apply_settings_now()
+            assert all(not call.called for call in calls.values())
+
+            settings.set("trail_enabled", True)
+            window._apply_settings_now()
+            calls["_apply_trail"].assert_called_once()
+            assert not calls["_apply_theme"].called
+            assert not calls["_apply_cursor"].called
+
+            theme_data = settings.get_theme()
+            theme_data["name"] = "Changed Test Theme"
+            theme_data["background"] = "#123456"
+            settings.set_theme(theme_data)
+            settings.set("use_theme_hold_effects", True)
+            window._apply_settings_now()
+            calls["_apply_theme"].assert_called_once()
+            calls["_apply_hold_effects"].assert_called_once()
+
+            settings.set("font_size", 24)
+            window._apply_settings_now()
+            calls["_apply_font_size_stylesheet"].assert_called_once()
+            assert not calls["_apply_font_size"].called
+
+            settings.set("ui_scale", "Large")
+            window._apply_settings_now()
+            calls["_apply_font_size_stylesheet"].assert_called()
+            calls["_apply_font_size"].assert_called_once()
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
 def test_animated_image_background_uses_multi_frame_pil_fallback(app, tmp_path):
     background = tmp_path / "background.tiff"
     with Image.new("RGBA", (16, 16), (255, 0, 0, 255)) as first, \
@@ -157,6 +269,8 @@ def test_animated_image_background_uses_multi_frame_pil_fallback(app, tmp_path):
         assert len(window._bg_animated_frames) == 2
         assert window._bg_animated_timer is not None and window._bg_animated_timer.isActive()
         assert window._bg_animated_path == str(background)
+        window._bg_animated_timer.stop()
+        window._bg_animated_index = 0
         assert window._bg_animated_index == 0
         assert window._advance_animated_background_frame()
         assert window._bg_animated_index == 1

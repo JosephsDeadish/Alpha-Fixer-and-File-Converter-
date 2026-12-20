@@ -3,10 +3,12 @@ import re
 
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QEvent, QItemSelectionModel
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QApplication, QComboBox, QPushButton, QVBoxLayout, QWidget,
+)
 
 from src.ui.theme_engine import (
     HIDDEN_THEMES, PRESET_THEMES, _readable_color, build_stylesheet,
@@ -114,6 +116,58 @@ def test_action_and_tab_text_contrast_on_each_builtin_fill(theme):
         block = re.search(r"(?m)^" + re.escape(selector) + r" \{([^}]+)\}", stylesheet)
         color = re.search(r"(?m)^\s*color:\s*([^;]+);", block[1])[1]
         assert contrast(color, theme[fill]) >= 4.5, (theme["name"], selector, color)
+
+
+@pytest.mark.parametrize("theme", [*PRESET_THEMES.values(), *HIDDEN_THEMES.values()],
+                         ids=lambda theme: theme["name"])
+def test_combo_popup_selected_text_contrasts_with_selection_fill(theme):
+    stylesheet = build_stylesheet(theme)
+    block = re.search(r"(?m)^QComboBox QAbstractItemView \{([^}]+)\}", stylesheet)[1]
+    foreground = re.search(r"(?m)^\s*selection-color:\s*([^;]+);", block)[1]
+    background = re.search(
+        r"(?m)^\s*selection-background-color:\s*([^;]+);", block)[1]
+    assert contrast(foreground, background) >= 4.5, theme["name"]
+
+
+@pytest.mark.parametrize("name", ["Panda Dark", "Panda Light"])
+def test_qt_combo_popup_uses_readable_selected_option_palette(name):
+    app = QApplication.instance() or QApplication([])
+    theme = PRESET_THEMES[name]
+    original_stylesheet = app.styleSheet()
+    app.setStyleSheet(build_stylesheet(theme))
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    combo = QComboBox()
+    combo.setMinimumWidth(260)
+    combo.addItems(["Speakers", "Headphones", "System Default"])
+    layout.addWidget(combo)
+    try:
+        host.show()
+        app.processEvents()
+        combo.showPopup()
+        app.processEvents()
+        popup = combo.view()
+        assert popup.isVisible()
+        index = combo.model().index(combo.currentIndex(), 0)
+        popup.setCurrentIndex(index)
+        popup.selectionModel().select(
+            index, QItemSelectionModel.SelectionFlag.Select)
+        QTest.mouseMove(popup.viewport(), popup.visualRect(index).center())
+        app.processEvents()
+
+        view_rule = re.search(
+            r"(?m)^QComboBox QAbstractItemView \{([^}]+)\}",
+            build_stylesheet(theme))[1]
+        selection_text = re.search(
+            r"(?m)^\s*selection-color:\s*([^;]+);", view_rule)[1]
+        assert popup.palette().color(
+            QPalette.ColorRole.Highlight) == QColor(theme["accent"])
+        assert popup.palette().color(
+            QPalette.ColorRole.HighlightedText) == QColor(selection_text)
+    finally:
+        host.close()
+        sip.delete(host)
+        app.setStyleSheet(original_stylesheet)
 
 
 @pytest.mark.parametrize("name", ["Panda Dark", "Panda Light"])

@@ -841,6 +841,60 @@ def test_settings_tab_navigation_does_not_change_preferences(dialog):
     assert manager.get("font_size") == 16
 
 
+def test_tooltip_font_size_stylesheet_does_not_scale_app_text():
+    from src.ui.main_window import _font_size_stylesheet_overrides
+
+    def overrides(font_size, ui_scale="Normal"):
+        settings = {"font_size": font_size, "ui_scale": ui_scale}
+        return _font_size_stylesheet_overrides(
+            Mock(get=lambda key, default=None: settings.get(key, default))
+        )
+
+    small_tooltip = overrides(8)
+    large_tooltip = overrides(24)
+    assert small_tooltip.splitlines()[1:3] == large_tooltip.splitlines()[1:3]
+    assert small_tooltip.splitlines()[3] != large_tooltip.splitlines()[3]
+    assert "font-size: 11px" in small_tooltip.splitlines()[3]
+    assert "font-size: 32px" in large_tooltip.splitlines()[3]
+    assert overrides(8, "Huge").splitlines()[1:3] != small_tooltip.splitlines()[1:3]
+    assert overrides(8, "Huge").splitlines()[3] == small_tooltip.splitlines()[3]
+
+
+def test_tooltip_font_size_setting_preserves_existing_range_and_legacy_values(dialog):
+    widget, manager = dialog
+    assert widget._font_size_spin.minimum() == 8
+    assert widget._font_size_spin.maximum() == 24
+
+    widget._font_size_spin.setValue(24)
+    assert manager.get("font_size") == 24
+    manager.set("font_size", 12)
+    widget._load_values()
+    assert widget._font_size_spin.value() == 12
+
+
+def test_tooltip_font_size_does_not_change_application_font(dialog, app):
+    from src.core.settings_manager import get_ui_scale_factor
+    from src.ui.main_window import MainWindow
+
+    original_font = app.font()
+    settings = {"font_size": 8, "ui_scale": "Large"}
+    host = Mock()
+    host._settings.get.side_effect = lambda key, default=None: settings.get(key, default)
+    try:
+        app_font = original_font
+        app_font.setPointSize(8)
+        app.setFont(app_font)
+        MainWindow._apply_font_size(host)
+        first_size = app.font().pointSize()
+
+        settings["font_size"] = 24
+        MainWindow._apply_font_size(host)
+        assert app.font().pointSize() == first_size
+        assert first_size == max(7, round(10 * get_ui_scale_factor("Large")))
+    finally:
+        app.setFont(original_font)
+
+
 def test_settings_tabs_remain_scrollable_in_small_window(dialog, app):
     widget, manager = dialog
     widget.show()

@@ -79,7 +79,7 @@ def controls(widget):
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._alpha_vis_check,
-        widget._atlas_detect_check, widget._atlas_opaque_check,
+        widget._atlas_detect_check, widget._atlas_opaque_check, widget._atlas_edit_toggle,
         widget._atlas_cell_combo, *widget._atlas_cell_spins.values(),
         widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_remove,
         widget._btn_atlas_clear, widget._btn_atlas_rescan, widget._compare, widget._btn_run,
@@ -99,6 +99,7 @@ def test_compact_geometry_focus_resize_preserves_preview(app, alpha, theme, pixe
     alpha._atlas_manual_cells = [(3, 0, 1, 1)]
     alpha._refresh_atlas_cells()
     alpha._refresh_atlas_editor()
+    alpha._atlas_edit_toggle.setChecked(True)
     alpha.setStyleSheet(build_stylesheet(theme) + f"\nQWidget {{ font-size: {pixels}px; }}")
     alpha.resize(*size)
     alpha.show()
@@ -156,6 +157,14 @@ def test_queue_shows_multiple_files_and_precedes_output(app, alpha, size):
 
 
 def test_manual_atlas_editor_is_keyboard_accessible_in_compact_layout(app, alpha):
+    assert alpha._atlas_edit_toggle.isCheckable()
+    assert alpha._atlas_edit_toggle.accessibleName() == "Atlas section editing controls"
+    assert alpha._atlas_manual_widget.isHidden()
+    assert not alpha._atlas_edit_toggle.isHidden()
+    assert not alpha._atlas_detect_check.isHidden()
+    alpha._atlas_edit_toggle.setFocus()
+    QTest.keyClick(alpha._atlas_edit_toggle, Qt.Key.Key_Space)
+    assert not alpha._atlas_manual_widget.isHidden()
     alpha._atlas_manual_cells = [(0, 0, 1, 1)]
     alpha._refresh_atlas_cells()
     alpha._refresh_atlas_editor()
@@ -179,6 +188,7 @@ def test_keyboard_adjustments_helpers_output_and_queue(app, alpha):
     alpha._atlas_manual_cells = [(3, 0, 1, 1)]
     alpha._refresh_atlas_cells()
     alpha._refresh_atlas_editor()
+    alpha._atlas_edit_toggle.setChecked(True)
     alpha.setStyleSheet(build_stylesheet() + "\nQWidget { font-size: 32px; }")
     alpha.resize(480, 400)
     alpha.show()
@@ -503,8 +513,9 @@ def test_packaged_root_style_guidance_height(app, alpha):
         hint = alpha._responsive_grids[1][1][0][0]
         assert hint.geometry().bottom() < alpha._clamp_min_spin.geometry().top()
         assert (alpha._preview_hint_lbl.geometry().bottom()
-                < alpha._preview_helper_lbl.geometry().top())
-        assert (alpha._preview_helper_lbl.geometry().bottom()
+                < alpha._atlas_edit_toggle.geometry().top())
+        assert alpha._preview_helper_lbl.isHidden()
+        assert (alpha._atlas_edit_toggle.geometry().bottom()
                 < alpha._compare.geometry().top())
     finally:
         alpha.setParent(None)

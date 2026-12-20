@@ -734,6 +734,7 @@ class SoundEngine(QObject):
         super().__init__(parent)
         self._settings = settings
         self._effect = None          # QSoundEffect for click (may be None)
+        self._pending_sound: str | None = None
         self._closed = False
         self._app = None
         self._volume_limitations_reported: set[str] = set()
@@ -804,6 +805,7 @@ class SoundEngine(QObject):
             from PyQt6.QtMultimedia import QSoundEffect
             from PyQt6.QtCore import QUrl
             self._effect = QSoundEffect(self)
+            self._effect.statusChanged.connect(self._on_effect_status_changed)
             self._effect.setSource(QUrl.fromLocalFile(self._click_wav))
             self._effect.setVolume(0.45)
             logger.info("SoundEngine: using QSoundEffect")
@@ -1057,17 +1059,44 @@ class SoundEngine(QObject):
         if self._effect is not None:
             try:
                 from PyQt6.QtCore import QUrl
-                current_src = self._effect.source().toLocalFile()
-                if current_src != wav_path:
-                    self._effect.setSource(QUrl.fromLocalFile(wav_path))
-                # Apply master volume (0.0–1.0) from settings
+                source = QUrl.fromLocalFile(wav_path)
+                self._pending_sound = None
+                self._effect.stop()
                 self._effect.setVolume(self._volume())
-                if not self._effect.isPlaying():
-                    self._effect.play()
+                self._pending_sound = wav_path
+                if self._effect.source() != source:
+                    self._effect.setSource(source)
+                self._on_effect_status_changed()
             except Exception as exc:
                 logger.debug("QSoundEffect play failed: %s", exc)
+                self._pending_sound = None
+                self._play_subprocess(wav_path)
         else:
             self._play_subprocess(wav_path)
+
+    def _on_effect_status_changed(self) -> None:
+        """Play the latest request once its source has finished loading."""
+        if self._closed or self._effect is None or self._pending_sound is None:
+            return
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtMultimedia import QSoundEffect
+
+        path = self._pending_sound
+        try:
+            if self._effect.source() != QUrl.fromLocalFile(path):
+                return
+            status = self._effect.status()
+            if status == QSoundEffect.Status.Ready:
+                self._pending_sound = None
+                self._effect.play()
+            elif status == QSoundEffect.Status.Error:
+                self._pending_sound = None
+                logger.debug("QSoundEffect could not load %s", path)
+                self._play_subprocess(path)
+        except Exception as exc:
+            self._pending_sound = None
+            logger.debug("QSoundEffect play failed: %s", exc)
+            self._play_subprocess(path)
 
     # ------------------------------------------------------------------
     # Subprocess fallback
@@ -1128,6 +1157,7 @@ class SoundEngine(QObject):
         if self._closed:
             return
         self._closed = True
+        self._pending_sound = None
         if self._filter is not None and self._app is not None:
             self._app.removeEventFilter(self._filter)
         self._app = None

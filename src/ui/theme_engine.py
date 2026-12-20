@@ -3714,6 +3714,8 @@ def build_stylesheet(theme: Optional[dict] = None, tooltip_style: str = "Auto (f
     accent_focus = _readable_color(
         (*action_fills("accent"), *action_fills("button_hover")),
         t["text_secondary"], t["text"])
+    combo_selected_text = _readable_color(
+        (_painted_color(t["accent"], surface),), t["text"], t["panda_white"])
     return f"""
 /* ===== Global ===== */
 QWidget {{
@@ -3911,7 +3913,12 @@ QComboBox QAbstractItemView {{
     color: {t['text']};
     border: 1px solid {t['border']};
     selection-background-color: {t['accent']};
+    selection-color: {combo_selected_text};
     padding: 2px;
+}}
+QComboBox QAbstractItemView::item:selected {{
+    background-color: {t['accent']};
+    color: {combo_selected_text};
 }}
 
 /* ===== Spin Boxes ===== */

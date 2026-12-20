@@ -30,14 +30,17 @@ def live_session(tmp_path):
         host._shortcut_map = {}
         host._click_effects = None
         host._painter_dialog = painter
-        for name in ("_apply_shortcut_settings", "_on_settings_changed",
+        for name in ("_settings_apply_state", "_apply_shortcut_settings",
+                     "_on_settings_changed",
                      "_apply_settings_now", "_register_shortcut_provider"):
             setattr(host, name, MethodType(getattr(MainWindow, name), host))
         for name in ("_apply_theme", "_apply_cursor", "_apply_font_size",
+                     "_apply_font_size_stylesheet",
                      "_apply_theme_effect", "_apply_trail", "_apply_button_anim",
                      "_apply_bg_drip", "_apply_bg_flock", "_apply_bg_ambient",
                      "_apply_hold_effects"):
             setattr(host, name, Mock())
+        host._last_settings_apply_state = host._settings_apply_state()
         host._settings_apply_timer = QTimer(owner)
         host._settings_apply_timer.setSingleShot(True)
         host._settings_apply_timer.timeout.connect(host._apply_settings_now)

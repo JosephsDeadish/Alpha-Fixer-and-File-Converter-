@@ -9194,46 +9194,20 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('QTimer.singleShot(smoke_test_ms, app.quit)', src)
         self.assertIn('window.statusBar().showMessage(runtime_notice, 12000)', src)
 
-    def test_main_window_keeps_queue_status_bar_summary_hooks(self):
+    def test_main_window_removes_persistent_status_summaries_and_keeps_transient_feedback(self):
         src = self._src("ui/main_window.py")
-        self.assertIn("self._queue_status_label = QLabel(\"\")", src)
-        self.assertIn("self._alpha_tab.queue_status_changed.connect(self._update_queue_status)", src)
-        self.assertIn("self._converter_tab.queue_status_changed.connect(self._update_queue_status)", src)
-        self.assertIn("self._tabs.currentChanged.connect(self._update_queue_status)", src)
-        self.assertIn("def _update_queue_status(self) -> None:", src)
-        self.assertIn('status_getter = getattr(source, "get_status_bar_text", None)', src)
-        self.assertIn("if callable(status_getter):", src)
-        self.assertIn("summary, tooltip = _status_summary_and_tooltip(tab)", src)
-        self.assertIn('queue_getter = getattr(tab, "get_queue_status_text", None)', src)
-        self.assertIn("if callable(queue_getter):", src)
-        self.assertIn("self._set_status_label_text(self._queue_status_label, summary, tooltip)", src)
-        self.assertIn('summary = f"📁 {count} queued" if count > 0 else ""', src)
-
-    def test_main_window_keeps_builder_status_bar_summary_hooks(self):
-        src = self._src("ui/main_window.py")
-        self.assertIn("self._builder_status_label = QLabel(\"\")", src)
-        self.assertIn("def _visible_builder_status_text(self) -> str:", src)
-        self.assertIn("for attr in (\"_gif_builder_dlg\", \"_video_tool_dlg\"):", src)
-        self.assertIn('summary, tooltip = _status_summary_and_tooltip(dlg)', src)
-        self.assertIn("def _update_builder_status(self, *_args) -> None:", src)
-        self.assertIn("def _connect_builder_status(self, dialog) -> None:", src)
+        for removed_item in (
+            "_queue_status_label", "_builder_status_label", "_current_tool_lbl",
+            "_readiness_lbl", "_update_queue_status", "_update_builder_status",
+            "_update_current_tool_status", "_status_summary_and_tooltip",
+            "_runtime_readiness_banner_text",
+        ):
+            self.assertNotIn(removed_item, src)
+        self.assertIn("def _show_transient_status(self, message: str", src)
         self.assertIn("dialog.status_notice.connect(self._show_transient_status)", src)
-        self.assertIn("dialog.queue_status_changed.connect(self._update_builder_status)", src)
-        self.assertIn("self._connect_builder_status(self._gif_builder_dlg)", src)
-        self.assertIn("self._connect_builder_status(self._video_tool_dlg)", src)
-        self.assertIn("if obj in (getattr(self, \"_gif_builder_dlg\", None), getattr(self, \"_video_tool_dlg\", None)):", src)
-        self.assertIn("QEvent.Type.WindowActivate", src)
-        self.assertIn("QEvent.Type.WindowDeactivate", src)
-        self.assertIn("QTimer.singleShot(0, self._update_builder_status)", src)
-
-    def test_main_window_status_tooltips_reuse_session_and_capability_context(self):
-        src = self._src("ui/main_window.py")
-        self.assertIn("def _status_summary_and_tooltip(source) -> tuple[str, str]:", src)
-        self.assertIn('capability_text = _label_text(getattr(source, "_capability_lbl", None))', src)
-        self.assertIn('session_text = _label_text(getattr(source, "_session_status_lbl", None))', src)
-        self.assertIn("def _visible_builder_status_context(self) -> tuple[str, str]:", src)
-        self.assertIn("self._set_status_label_text(self._queue_status_label, summary, tooltip)", src)
-        self.assertIn("self._set_status_label_text(self._builder_status_label, text, tooltip)", src)
+        self.assertIn("def _runtime_capability_tooltip", src)
+        self.assertIn("banner_text.setToolTip(_runtime_capability_tooltip", src)
+        self.assertNotIn('showMessage("Ready — choose a tool tab', src)
 
     def test_video_export_shows_progress_before_frame_loop_and_reuses_numpy_import(self):
         src = self._src("ui/video_tool.py")

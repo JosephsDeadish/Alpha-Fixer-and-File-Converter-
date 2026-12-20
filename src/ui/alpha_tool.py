@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QGridLayout, QLineEdit, QSplitter,
     QMessageBox, QTextEdit, QMenu,
     QAbstractSpinBox, QApplication, QBoxLayout, QSizePolicy, QComboBox,
-    QStackedWidget,
+    QStackedWidget, QToolButton,
 )
 
 from ..core.presets import PresetManager
@@ -423,11 +423,13 @@ class AlphaFixerTab(QWidget):
             "capabilityState", "limited" if _alpha_capability_has_limits() else "ready"
         )
         self._capability_lbl.setToolTip(_alpha_capability_details())
+        self._capability_lbl.hide()
         main_layout.addWidget(self._capability_lbl)
         self._session_status_lbl = QLabel("")
         self._session_status_lbl.setWordWrap(True)
         self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._session_status_lbl.setProperty("toolGuidance", True)
+        self._session_status_lbl.hide()
         main_layout.addWidget(self._session_status_lbl)
         self._next_step_lbl = QLabel("Next step: add image files to preview or process, then choose a preset or manual adjustments.", self._content)
         self._next_step_lbl.setWordWrap(True)
@@ -438,6 +440,7 @@ class AlphaFixerTab(QWidget):
         self._next_step_lbl.setAccessibleDescription(
             "Short guided next step that explains what to do in the Alpha Painter."
         )
+        self._next_step_lbl.hide()
         main_layout.addWidget(self._next_step_lbl)
 
         outer_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -610,6 +613,23 @@ class AlphaFixerTab(QWidget):
         self._preview_helper_lbl.setProperty("toolGuidance", True)
         self._preview_helper_lbl.setWordWrap(True)
         ca_layout.addWidget(self._preview_helper_lbl)
+        self._atlas_edit_toggle = QToolButton()
+        self._atlas_edit_toggle.setText("Atlas section editing")
+        self._atlas_edit_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._atlas_edit_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self._atlas_edit_toggle.setCheckable(True)
+        self._atlas_edit_toggle.setAccessibleName(
+            "Atlas section editing controls"
+        )
+        self._atlas_edit_toggle.setAccessibleDescription(
+            "Collapsed. Activate to show controls for adding and editing atlas sections."
+        )
+        self._atlas_edit_toggle.setToolTip(
+            "Show controls for adding, moving, resizing, removing, and rescanning atlas sections."
+        )
+        ca_layout.addWidget(self._atlas_edit_toggle)
         self._atlas_manual_widget = QWidget()
         atlas_edit_layout = QGridLayout(self._atlas_manual_widget)
         atlas_edit_layout.setContentsMargins(0, 0, 0, 0)
@@ -688,6 +708,8 @@ class AlphaFixerTab(QWidget):
         atlas_edit_layout.addWidget(self._btn_atlas_rescan, 5, 0, 1, 2)
         atlas_edit_layout.addWidget(self._btn_atlas_restore, 6, 0, 1, 2)
         ca_layout.addWidget(self._atlas_manual_widget)
+        self._atlas_manual_widget.hide()
+        self._atlas_edit_toggle.toggled.connect(self._set_atlas_editor_expanded)
 
         # Automatic and manual cells are kept separately so rescans never
         # discard edits and ordinary preview refreshes can retain them.
@@ -1384,9 +1406,18 @@ class AlphaFixerTab(QWidget):
             self._advanced_toggle.setFocus()
         for control in self._advanced_controls:
             control.setVisible(expanded)
-        self._next_step_lbl.setVisible(expanded)
         self._refresh_advanced_status()
         self._layout_timer.start(0)
+
+    def _set_atlas_editor_expanded(self, expanded: bool) -> None:
+        self._atlas_edit_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        state = "Expanded. Activate to hide" if expanded else "Collapsed. Activate to show"
+        self._atlas_edit_toggle.setAccessibleDescription(
+            f"{state} controls for adding and editing atlas sections."
+        )
+        self._atlas_manual_widget.setVisible(expanded)
 
     def _refresh_advanced_status(self) -> None:
         binary = self._binary_cut_check.isChecked()
@@ -2472,6 +2503,7 @@ class AlphaFixerTab(QWidget):
             )
             self._preview_helper_lbl.setText(text)
             self._preview_helper_lbl.setAccessibleDescription(text)
+            self._preview_helper_lbl.hide()
             self.queue_status_changed.emit(self.get_queue_status_text())
             return
         parts: list[str] = []
@@ -2503,10 +2535,12 @@ class AlphaFixerTab(QWidget):
             self._preview_helper_lbl.setText(
                 "Preview helpers off: showing the raw before/after preview."
             )
+            self._preview_helper_lbl.hide()
             self.queue_status_changed.emit(self.get_queue_status_text())
             return
         self._preview_helper_lbl.setText("Preview helpers: " + " • ".join(parts) + ".")
         self._preview_helper_lbl.setAccessibleDescription(self._preview_helper_lbl.text())
+        self._preview_helper_lbl.show()
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     @pyqtSlot(bool)
@@ -2532,6 +2566,7 @@ class AlphaFixerTab(QWidget):
         self._compare_lbl.setVisible(False)
         self._alpha_vis_check.setVisible(False)
         self._atlas_detect_check.setVisible(False)
+        self._atlas_edit_toggle.setVisible(False)
         self._atlas_manual_widget.setVisible(False)
         self._preview_hint_lbl.setVisible(False)
         self._preview_helper_lbl.setVisible(False)
@@ -2629,9 +2664,9 @@ class AlphaFixerTab(QWidget):
         self._compare_lbl.setVisible(True)
         self._alpha_vis_check.setVisible(True)
         self._atlas_detect_check.setVisible(True)
-        self._atlas_manual_widget.setVisible(True)
+        self._atlas_edit_toggle.setVisible(True)
+        self._atlas_manual_widget.setVisible(self._atlas_edit_toggle.isChecked())
         self._preview_hint_lbl.setVisible(True)
-        self._preview_helper_lbl.setVisible(True)
         self._before_stats_lbl.setVisible(True)
         self._after_stats_lbl.setVisible(True)
         self._btn_dock_back.setVisible(False)

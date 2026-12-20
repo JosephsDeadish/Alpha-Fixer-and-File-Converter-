@@ -406,11 +406,12 @@ class TestConverterTab(unittest.TestCase):
         self.assertIn("ImageMagick/wand", details)
         self.assertIn("AVIF", details)
 
-    def test_converter_capability_banner_is_visible(self):
+    def test_converter_capability_banner_is_hidden(self):
         from src.ui.converter_tool import _converter_capability_summary
         self.assertTrue(hasattr(self._widget, "_capability_lbl"))
-        self.assertEqual(self._widget._capability_lbl.text(), _converter_capability_summary())
-        self.assertFalse(self._widget._capability_lbl.isHidden())
+        self.assertEqual(self._widget._capability_lbl.text(), "")
+        self.assertNotEqual(_converter_capability_summary(), "")
+        self.assertTrue(self._widget._capability_lbl.isHidden())
         self.assertTrue(self._widget._capability_lbl.wordWrap())
 
     def test_converter_preview_panels_use_full_labels(self):
@@ -2341,7 +2342,7 @@ class TestStartupCapabilityNotice(unittest.TestCase):
         self.assertEqual(parsed["manifest_results"]["dds"]["detail"], "dds ok")
         self.assertEqual(parsed["manifest_results"]["format_matrix"]["detail"], "matrix ok")
 
-    def test_main_window_runtime_readiness_helpers_surface_limits(self):
+    def test_main_window_runtime_capability_tooltip_surfaces_limits(self):
         _require_qt_gui(self)
         from src.ui import main_window as mw
 
@@ -2361,15 +2362,9 @@ class TestStartupCapabilityNotice(unittest.TestCase):
             "ffprobe_path": "",
         }
 
-        banner = mw._runtime_readiness_banner_text(summary)
-        tooltip = mw._runtime_readiness_banner_tooltip(summary)
+        tooltip = mw._runtime_capability_tooltip(summary)
 
-        self.assertIn("App status:", banner)
-        self.assertIn("video limited", banner)
-        self.assertIn("DDS extras limited", banner)
-        self.assertIn("1 export limit", banner)
-        self.assertIn("source run", banner)
-        self.assertIn("Main-window readiness snapshot", tooltip)
+        self.assertIn("Application runtime capability details", tooltip)
         self.assertIn("imageio: missing", tooltip)
         self.assertIn("ffmpeg: missing", tooltip)
         self.assertIn("DDS compressed output: limited", tooltip)
@@ -2379,7 +2374,7 @@ class TestStartupCapabilityNotice(unittest.TestCase):
         self.assertIn("Alpha Painter:", tooltip)
         self.assertIn("History:", tooltip)
 
-    def test_main_window_runtime_readiness_helpers_surface_packaged_asset_gap_details(self):
+    def test_main_window_runtime_capability_tooltip_surfaces_packaged_asset_gap_details(self):
         _require_qt_gui(self)
         from src.ui import main_window as mw
 
@@ -2410,10 +2405,8 @@ class TestStartupCapabilityNotice(unittest.TestCase):
             with patch.object(mw, "_video_capability_details", return_value="VIDEO DETAIL"):
                 with patch.object(mw, "_selective_alpha_capability_details", return_value="SELECTIVE DETAIL"):
                     with patch.object(mw, "_history_capability_details", return_value="HISTORY DETAIL"):
-                        banner = mw._runtime_readiness_banner_text(summary)
-                        tooltip = mw._runtime_readiness_banner_tooltip(summary)
+                        tooltip = mw._runtime_capability_tooltip(summary)
 
-        self.assertIn("source run", banner)
         self.assertIn("Packaged asset gaps:", tooltip)
         self.assertIn("packaged ffprobe binary missing", tooltip)
         self.assertIn("Runtime component audit:", tooltip)
@@ -2427,7 +2420,7 @@ class TestStartupCapabilityNotice(unittest.TestCase):
         self.assertIn("GIF Builder:", tooltip)
         self.assertIn("Video Builder:", tooltip)
 
-    def test_main_window_runtime_readiness_helpers_surface_verified_packaged_bundle(self):
+    def test_main_window_runtime_capability_tooltip_surfaces_verified_packaged_bundle(self):
         _require_qt_gui(self)
         from src.ui import main_window as mw
 
@@ -2464,10 +2457,8 @@ class TestStartupCapabilityNotice(unittest.TestCase):
             "packaged_bundle_ready": True,
         }
 
-        banner = mw._runtime_readiness_banner_text(summary)
-        tooltip = mw._runtime_readiness_banner_tooltip(summary)
+        tooltip = mw._runtime_capability_tooltip(summary)
 
-        self.assertIn("bundle verified", banner)
         self.assertIn("Packaged dependency audit:", tooltip)
         self.assertIn("Bundled ffmpeg: yes", tooltip)
         self.assertIn("Packaged bundle verification: passed", tooltip)
@@ -6022,8 +6013,8 @@ class TestVideoProbeFallbacks(unittest.TestCase):
             self.assertIn("Probe-detected audio codecs: ac3 ×1, vorbis ×1", dialog._import_status_lbl.toolTip())
             self.assertIn("multi-stream container", dialog._import_status_lbl.toolTip())
             self.assertIn("audio-only container", dialog._import_status_lbl.toolTip())
-            self.assertIn("Selected Stream", dialog._next_step_lbl.text())
-            self.assertIn("recovered clips are already usable", dialog._next_step_lbl.text())
+            self.assertTrue(dialog._next_step_lbl.isHidden())
+            self.assertFalse(dialog._next_step_lbl.text())
             self.assertFalse(dialog._import_detail_box.isHidden())
             self.assertIn("Recovery paths: remux ×1, transcode ×1", dialog._import_detail_box.toPlainText())
         finally:
@@ -7246,7 +7237,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             dialog.deleteLater()
             self._app.processEvents()
 
-    def test_gif_builder_shows_capability_summary(self):
+    def test_gif_builder_hides_capability_summary(self):
         try:
             from src.ui import gif_builder as gb
         except ImportError as exc:
@@ -7254,9 +7245,8 @@ class TestBuilderHistoryPolish(unittest.TestCase):
 
         dialog = gb.GifBuilderDialog()
         try:
-            self.assertTrue(dialog._capability_lbl.text())
-            self.assertIn("Ready", dialog._capability_lbl.text())
-            self.assertIn("audio is ignored", dialog._capability_lbl.text())
+            self.assertFalse(dialog._capability_lbl.text())
+            self.assertTrue(dialog._capability_lbl.isHidden())
             self.assertIn("playable stream or salvageable still frame", dialog._capability_lbl.toolTip())
             capability = dialog._capability_lbl.toolTip()
             if gb._get_ffprobe_exe():
@@ -7284,7 +7274,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         self.assertIn("manual video/audio stream selection", details)
         self.assertIn("audio is ignored", details)
 
-    def test_alpha_tab_shows_capability_summary(self):
+    def test_alpha_tab_hides_capability_and_session_guidance(self):
         try:
             from src.ui.alpha_tool import AlphaFixerTab
         except ImportError as exc:
@@ -7294,12 +7284,13 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         widget = AlphaFixerTab(MagicMock(), settings)
         try:
             self.assertTrue(hasattr(widget, "_capability_lbl"))
-            self.assertTrue(widget._capability_lbl.text().startswith("Ready:"))
-            self.assertIn("SVG inputs", widget._capability_lbl.text())
-            self.assertIn("Tool status:", widget._session_status_lbl.text())
-            self.assertIn("Alpha ready", widget._session_status_lbl.text())
-            self.assertIn("Next:", widget._session_status_lbl.text())
-            self.assertIn("add image files", widget._next_step_lbl.text())
+            self.assertTrue(widget._capability_lbl.isHidden())
+            self.assertFalse(widget._capability_lbl.text())
+            self.assertIn("SVG inputs", widget._capability_lbl.toolTip())
+            self.assertTrue(widget._session_status_lbl.isHidden())
+            self.assertFalse(widget._session_status_lbl.text())
+            self.assertTrue(widget._next_step_lbl.isHidden())
+            self.assertFalse(widget._next_step_lbl.text())
         finally:
             widget.close()
             widget.deleteLater()
@@ -7356,7 +7347,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             with patch.object(gb, "_has_ffmpeg", return_value=False):
                 with patch.object(gb, "_has_imageio", return_value=True):
                     with patch.object(gb, "_has_imageio_ffmpeg", return_value=False):
-                        self.assertIn("image/GIF mode", dialog.get_status_bar_text())
+                        self.assertEqual("", dialog.get_status_bar_text())
             dialog._frames = [
                 types.SimpleNamespace(source_path="/tmp/a.png", close=lambda: None),
                 types.SimpleNamespace(source_path="/tmp/b.png", close=lambda: None),
@@ -7396,8 +7387,6 @@ class TestBuilderHistoryPolish(unittest.TestCase):
                 largest_frame=(0, 0),
             )
             summary = dialog.get_status_bar_text()
-            self.assertIn("GIF Builder ready", summary)
-            self.assertIn("video imports available", summary)
             self.assertIn("import Loaded 0 sources", summary)
             self.assertIn("1 failed", summary)
             self.assertIn("1 skipped", summary)
@@ -7406,7 +7395,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             dialog.deleteLater()
             self._app.processEvents()
 
-    def test_gif_builder_session_status_and_inline_detail_controls(self):
+    def test_gif_builder_hides_idle_guidance_and_preserves_inline_detail_controls(self):
         try:
             from src.ui import gif_builder as gb
         except ImportError as exc:
@@ -7414,8 +7403,8 @@ class TestBuilderHistoryPolish(unittest.TestCase):
 
         dialog = gb.GifBuilderDialog()
         try:
-            self.assertIn("Tool status:", dialog._session_status_lbl.text())
-            self.assertIn("GIF Builder ready", dialog._session_status_lbl.text())
+            self.assertTrue(dialog._session_status_lbl.isHidden())
+            self.assertFalse(dialog._session_status_lbl.text())
             dialog._update_import_status(
                 attempted=2,
                 loaded_sources=0,
@@ -7437,10 +7426,9 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             dialog._copy_import_details()
             self.assertIn("Import summary:", self._app.clipboard().text())
             self.assertIn("broken.bin", self._app.clipboard().text())
-            self.assertIn("1 failed", dialog._session_status_lbl.text())
-            self.assertIn("Next:", dialog._session_status_lbl.text())
-            self.assertIn("audio-only files cannot be added", dialog._next_step_lbl.text())
-            self.assertIn("Show details or Copy details", dialog._next_step_lbl.text())
+            self.assertIn("1 failed", dialog._import_status_lbl.text())
+            self.assertTrue(dialog._next_step_lbl.isHidden())
+            self.assertFalse(dialog._next_step_lbl.text())
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -7540,7 +7528,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         dialog = vt.VideoToolDialog()
         try:
             dialog._video_io_available = False
-            self.assertIn("image/GIF mode", dialog.get_status_bar_text())
+            self.assertEqual("", dialog.get_status_bar_text())
             dialog._clips = [
                 vt._ClipEntry("first.png", 24, lambda _: Image.new("RGBA", (8, 8)), 24, frame_size=(8, 8)),
                 vt._ClipEntry("second.png", 12, lambda _: Image.new("RGBA", (8, 8)), 24, frame_size=(8, 8), load_note="temporary ffmpeg remux fallback active"),
@@ -7573,8 +7561,6 @@ class TestBuilderHistoryPolish(unittest.TestCase):
                 skipped=["readme.txt"],
             )
             summary = dialog.get_status_bar_text()
-            self.assertIn("Video Builder ready", summary)
-            self.assertIn("image/GIF mode", summary)
             self.assertIn("import Added 0 clips", summary)
             self.assertIn("1 failed", summary)
             self.assertIn("1 skipped", summary)
@@ -7583,7 +7569,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             dialog.deleteLater()
             self._app.processEvents()
 
-    def test_video_builder_session_status_and_inline_detail_controls(self):
+    def test_video_builder_hides_idle_guidance_and_preserves_inline_detail_controls(self):
         try:
             from src.ui import video_tool as vt
         except ImportError as exc:
@@ -7591,8 +7577,8 @@ class TestBuilderHistoryPolish(unittest.TestCase):
 
         dialog = vt.VideoToolDialog()
         try:
-            self.assertIn("Tool status:", dialog._session_status_lbl.text())
-            self.assertIn("Video Builder ready", dialog._session_status_lbl.text())
+            self.assertTrue(dialog._session_status_lbl.isHidden())
+            self.assertFalse(dialog._session_status_lbl.text())
             dialog._video_io_available = False
             dialog._update_import_status(
                 added=0,
@@ -7609,11 +7595,9 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             dialog._copy_import_details()
             self.assertIn("Import summary:", self._app.clipboard().text())
             self.assertIn("audio.ogg", self._app.clipboard().text())
-            self.assertIn("image/GIF mode", dialog._session_status_lbl.text())
-            self.assertIn("1 failed", dialog._session_status_lbl.text())
-            self.assertIn("Next:", dialog._session_status_lbl.text())
-            self.assertIn("audio-only files cannot be added", dialog._next_step_lbl.text())
-            self.assertIn("image/GIF clips and GIF export still work here", dialog._next_step_lbl.text())
+            self.assertIn("1 failed", dialog._import_status_lbl.text())
+            self.assertTrue(dialog._next_step_lbl.isHidden())
+            self.assertFalse(dialog._next_step_lbl.text())
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -7639,17 +7623,16 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             widget._output_info_lbl.setText("<b>Output</b><br>Preview<br><b>unavailable</b>")
             self.assertIn("preview unavailable", widget.get_status_bar_text())
             widget._refresh_session_status()
-            self.assertIn("Tool status:", widget._session_status_lbl.text())
-            self.assertIn(summary, widget._session_status_lbl.text())
-            self.assertIn("preview sample.png", widget._session_status_lbl.text())
-            self.assertIn("Next:", widget._session_status_lbl.text())
-            self.assertIn("review the live preview", widget._next_step_lbl.text())
+            self.assertTrue(widget._session_status_lbl.isHidden())
+            self.assertFalse(widget._session_status_lbl.text())
+            self.assertTrue(widget._next_step_lbl.isHidden())
+            self.assertFalse(widget._next_step_lbl.text())
         finally:
             widget.close()
             widget.deleteLater()
             self._app.processEvents()
 
-    def test_alpha_status_bar_text_includes_preview_and_helper_state(self):
+    def test_alpha_hides_unsolicited_status_without_losing_preview_helper_state(self):
         try:
             from src.core.settings_manager import SettingsManager
             from src.core.presets import PresetManager
@@ -7666,47 +7649,18 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             widget._update_file_count(1)
             widget._preview_path = "/tmp/sprite.png"
             widget._preview_helper_lbl.setText("Preview helpers: alpha heat-map on • atlas boxes on (4 cells).")
-            summary = widget.get_status_bar_text()
-            self.assertIn("preview sprite.png", summary)
-            self.assertIn("alpha heat-map on", summary)
-            self.assertIn("atlas boxes on (4 cells)", summary)
+            self.assertEqual("", widget.get_status_bar_text())
+            self.assertIn("alpha heat-map on", widget._preview_helper_lbl.text())
+            self.assertIn("atlas boxes on (4 cells)", widget._preview_helper_lbl.text())
             widget._refresh_session_status()
-            self.assertIn("Tool status:", widget._session_status_lbl.text())
-            self.assertIn("preview sprite.png", widget._session_status_lbl.text())
-            self.assertIn("Next:", widget._session_status_lbl.text())
-            self.assertIn("send zones to Alpha Painter", widget._next_step_lbl.text())
+            self.assertTrue(widget._session_status_lbl.isHidden())
+            self.assertFalse(widget._session_status_lbl.text())
+            self.assertTrue(widget._next_step_lbl.isHidden())
+            self.assertFalse(widget._next_step_lbl.text())
         finally:
             widget.close()
             widget.deleteLater()
             self._app.processEvents()
-
-    def test_main_window_status_helper_carries_next_step_and_capability_context(self):
-        try:
-            from src.ui.main_window import _status_summary_and_tooltip
-        except ImportError as exc:
-            self.skipTest(f"main_window import unavailable in test env: {exc}")
-
-        class _FakeLabel:
-            def __init__(self, text):
-                self._text = text
-
-            def text(self):
-                return self._text
-
-        source = types.SimpleNamespace(
-            get_status_bar_text=lambda: "🎬 Video Builder ready  •  image/GIF mode",
-            _next_step_lbl=_FakeLabel("Next step: add clips to start a timeline, then preview or export."),
-            _capability_lbl=_FakeLabel("Ready: image/GIF clips work here; MP4 export needs ffmpeg."),
-            _session_status_lbl=_FakeLabel(
-                "Tool status: 🎬 Video Builder ready  •  image/GIF mode\n"
-                "Next: add clips to start a timeline, then preview or export."
-            ),
-        )
-        summary, tooltip = _status_summary_and_tooltip(source)
-        self.assertEqual(summary, "🎬 Video Builder ready  •  image/GIF mode")
-        self.assertIn("Tool status:", tooltip)
-        self.assertIn("add clips to start a timeline", tooltip)
-        self.assertIn("Ready: image/GIF clips work here", tooltip)
 
     def test_main_window_shared_gif_builder_reuses_dialog_and_appends_files(self):
         try:
@@ -7716,7 +7670,6 @@ class TestBuilderHistoryPolish(unittest.TestCase):
 
         created = []
         connected = []
-        updated = []
 
         class _FakeDialog:
             def __init__(self, parent=None, tooltip_mgr=None):
@@ -7744,8 +7697,6 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             _tooltip_mgr=object(),
             _gif_builder_dlg=None,
             _connect_builder_status=lambda dialog: connected.append(dialog),
-            _update_builder_status=lambda: updated.append("ok"),
-            _update_current_tool_status=lambda: None,
         )
 
         with patch.object(mw, "GifBuilderDialog", _FakeDialog):
@@ -7758,43 +7709,6 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         self.assertEqual(created[0].shown, 2)
         self.assertEqual(created[0].raised, 2)
         self.assertEqual(created[0].activated, 2)
-        self.assertEqual(len(updated), 2)
-
-    def test_main_window_current_tool_status_prefers_active_builder_else_tab(self):
-        try:
-            from src.ui import main_window as mw
-        except ImportError as exc:
-            self.skipTest(f"main_window import unavailable in test env: {exc}")
-
-        active_builder = types.SimpleNamespace(
-            isVisible=lambda: True,
-            isActiveWindow=lambda: True,
-            get_status_bar_text=lambda: "🎬 Video Builder: 2 clips  •  import 1 recovered",
-            _session_status_lbl=types.SimpleNamespace(text=lambda: "Tool status: 🎬 Video Builder: 2 clips  •  import 1 recovered"),
-            _capability_lbl=types.SimpleNamespace(text=lambda: "Ready: video import and MP4 export are available."),
-            _next_step_lbl=types.SimpleNamespace(text=lambda: "Next step: preview the recovered clip and export when ready."),
-        )
-        current_tab = types.SimpleNamespace(
-            get_status_bar_text=lambda: "📋 History: 3 items  •  filter status:partial",
-            _session_status_lbl=types.SimpleNamespace(text=lambda: "Tool status: 📋 History: 3 items  •  filter status:partial"),
-            _capability_lbl=types.SimpleNamespace(text=lambda: ""),
-            _next_step_lbl=types.SimpleNamespace(text=lambda: "Next step: adjust the filter or export the current report."),
-        )
-        fake_self = types.SimpleNamespace(
-            _gif_builder_dlg=None,
-            _video_tool_dlg=active_builder,
-            _tabs=types.SimpleNamespace(currentWidget=lambda: current_tab),
-        )
-
-        text, tooltip = mw.MainWindow._current_tool_status_context(fake_self)
-        self.assertEqual(text, "Selected: 🎬 Video Builder  •  Next: preview the recovered clip and export when ready.")
-        self.assertIn("Tool status:", tooltip)
-        self.assertIn("preview the recovered clip", tooltip)
-
-        active_builder.isActiveWindow = lambda: False
-        text, tooltip = mw.MainWindow._current_tool_status_context(fake_self)
-        self.assertEqual(text, "Selected: 📋 History  •  Next: adjust the filter or export the current report.")
-        self.assertIn("adjust the filter", tooltip)
 
     def test_converter_open_gif_builder_delegates_to_main_window_when_available(self):
         try:
@@ -8105,7 +8019,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             tab.deleteLater()
             self._app.processEvents()
 
-    def test_history_tab_status_bar_text_tracks_current_subtab_and_filter(self):
+    def test_history_hides_unsolicited_status_after_subtab_and_filter_changes(self):
         try:
             from src.ui.history_tab import HistoryTab
         except ImportError as exc:
@@ -8133,8 +8047,8 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         )
         tab = HistoryTab(settings)
         try:
-            self.assertIn("Ready:", tab._capability_lbl.text())
-            self.assertIn("history reports", tab._capability_lbl.text().lower())
+            self.assertTrue(tab._capability_lbl.isHidden())
+            self.assertFalse(tab._capability_lbl.text())
             self.assertIn("report formats", tab._capability_lbl.toolTip().lower())
             self.assertTrue(tab._sub_tabs.usesScrollButtons())
             self.assertFalse(tab._sub_tabs.tabBar().expanding())
@@ -8142,16 +8056,16 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             self.assertIn("field expressions", tab._vid_search.accessibleDescription().lower())
             self.assertIn("csv, json, html, or text", tab._btn_export.accessibleDescription().lower())
             tab._sub_tabs.setCurrentIndex(4)
-            self.assertIn("Tool status:", tab._session_status_lbl.text())
-            self.assertIn("History: Video Builder", tab.get_status_bar_text())
-            self.assertIn("1 row", tab.get_status_bar_text())
-            self.assertIn("Next:", tab._session_status_lbl.text())
+            self.assertTrue(tab._session_status_lbl.isHidden())
+            self.assertFalse(tab._session_status_lbl.text())
+            self.assertEqual("", tab.get_status_bar_text())
             tab._vid_search.setText("transcode")
-            self.assertIn("filter: transcode", tab.get_status_bar_text())
-            self.assertIn("review status and recovery notes", tab._next_step_lbl.text())
+            self.assertEqual("", tab.get_status_bar_text())
+            self.assertTrue(tab._next_step_lbl.isHidden())
+            self.assertFalse(tab._next_step_lbl.text())
             tab._vid_search.setText("missing")
-            self.assertIn("showing 0/1 rows", tab.get_status_bar_text())
-            self.assertIn("bring matching rows back", tab._next_step_lbl.text())
+            self.assertEqual("", tab.get_status_bar_text())
+            self.assertFalse(tab._next_step_lbl.text())
         finally:
             tab.close()
             tab.deleteLater()
@@ -8478,11 +8392,16 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertEqual(self._widget._slot_combo.count(), self._widget._MASK_SLOT_COUNT)
         self.assertFalse(self._widget._btn_slot_add.isEnabled())
 
-    def test_selective_alpha_status_bar_text_tracks_loaded_image_and_shared_state(self):
-        self.assertIn("Tool status:", self._widget._session_status_lbl.text())
-        self.assertIn("copy or reuse the zone clipboard", self._widget._capability_lbl.text())
-        self.assertIn("Alpha Painter ready", self._widget.get_status_bar_text())
-        self.assertIn("import shared zones", self._widget._next_step_lbl.text())
+    def test_selective_alpha_hides_unsolicited_status_and_keeps_canvas_state(self):
+        from PyQt6.QtWidgets import QLabel
+
+        self.assertTrue(self._widget._session_status_lbl.isHidden())
+        self.assertTrue(self._widget._capability_lbl.isHidden())
+        self.assertTrue(self._widget._next_step_lbl.isHidden())
+        self.assertFalse(self._widget._session_status_lbl.text())
+        self.assertFalse(self._widget._capability_lbl.text())
+        self.assertFalse(self._widget.get_status_bar_text())
+        self.assertFalse(self._widget._next_step_lbl.text())
         self.assertEqual("Alpha Painter capability summary", self._widget._capability_lbl.accessibleName())
         self.assertEqual("Alpha Painter canvas status", self._widget._status_lbl.accessibleName())
         self.assertIn("open an image", self._widget._next_step_lbl.accessibleDescription())
@@ -8491,26 +8410,21 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self._widget._mask_clipboard = np.zeros((2, 2), dtype=np.uint8)
         self._widget._az_slots[0] = [np.zeros((2, 2), dtype=np.uint8)]
         self._widget._refresh_session_status()
-        self.assertIn("copy one zone to the zone clipboard", self._widget._next_step_lbl.text())
-        self.assertIn("save them to a full zone layout slot", self._widget._next_step_lbl.text())
+        self.assertFalse(self._widget._next_step_lbl.text())
         self._widget._result_img = Image.new("RGBA", (2, 2))
         self.addCleanup(self._widget._result_img.close)
         self._widget._refresh_session_status()
-        summary = self._widget.get_status_bar_text()
-        self.assertIn("brush tool", summary)
-        self.assertIn("sample.png", summary)
-        self.assertIn("shared zone", summary)
-        self.assertIn("zone clipboard ready", summary)
-        self.assertIn("full zone layout slot", summary)
-        self.assertIn("result ready to save", summary)
-        self.assertIn("paint zones", self._widget._capability_lbl.text())
-        self.assertIn("sample.png", self._widget._session_status_lbl.text())
-        self.assertIn("Next:", self._widget._session_status_lbl.text())
-        self.assertIn("save the current result", self._widget._next_step_lbl.text())
-        self.assertIn("once you're satisfied", self._widget._next_step_lbl.text())
-        self.assertIn("copy one zone to the zone clipboard", self._widget._next_step_lbl.text())
+        self.assertFalse(self._widget.get_status_bar_text())
+        self.assertFalse(self._widget._capability_lbl.text())
+        self.assertFalse(self._widget._session_status_lbl.text())
+        self.assertFalse(self._widget._next_step_lbl.text())
+        self.assertTrue(self._widget._status_lbl.text())
         self.assertIn("clipboard state", self._widget._session_status_lbl.accessibleDescription())
-        self.assertIn("enable 'Highlight Alpha Values'", self._widget._import_shared_status.text())
+        import_guidance = next(
+            label for label in self._widget.findChildren(QLabel)
+            if label.accessibleName() == "Shared zone import guidance"
+        )
+        self.assertIn("enable 'Highlight Alpha Values'", import_guidance.toolTip())
         self.assertIn("full zone layout slot", self._widget._import_shared_status.accessibleDescription())
         self.assertIn("zone clipboard", self._widget._import_shared_status.accessibleDescription())
         self.assertIn("highlighted zones", self._widget._import_shared_status.toolTip())
@@ -8682,8 +8596,8 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
             box for box in self._widget.findChildren(QGroupBox)
             if box.accessibleName() == "Alpha Painter shared zone import"
         )
-        self.assertIn("No shared zones ready yet", self._widget._import_shared_status.text())
-        self.assertIn("right-click the preview", self._widget._import_shared_status.text())
+        self.assertTrue(self._widget._import_shared_status.isHidden())
+        self.assertFalse(self._widget._import_shared_status.text())
         self.assertEqual("Shared zone import guidance", import_note.accessibleName())
         self.assertIn("zone clipboard", import_note.accessibleDescription().lower())
         self.assertIn("clipboard", import_note.text().lower())
@@ -8699,8 +8613,9 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertIn("clipboard", self._widget._btn_import_zone_to_clipboard.toolTip().lower())
         self.assertIn("copy one zone to the zone clipboard", self._widget._next_step_lbl.accessibleDescription().lower())
         self._widget.receive_shared_zones([(64, np.ones((2, 2), dtype=np.uint8))])
-        self.assertIn("shared zone(s) ready", self._widget._import_shared_status.text())
-        self.assertIn("Next: open an image, then import the shared zones", self._widget._import_shared_status.text())
+        self.assertFalse(self._widget._import_shared_status.isHidden())
+        self.assertIn("shared zone(s) received", self._widget._import_shared_status.text())
+        self.assertNotIn("Next:", self._widget._import_shared_status.text())
         self.assertIn("Import Shared Zones to Canvas", self._widget._btn_import_shared.text())
         self.assertIn("Import shared zones", self._widget._btn_import_shared.accessibleName())
         self.assertIn("Import the shared zones", self._widget._btn_import_shared.toolTip())
@@ -8709,8 +8624,9 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
 
         self._widget.receive_shared_zones([(64, np.ones((2, 2), dtype=bool))])
         text = self._widget._import_shared_status.text()
-        self.assertIn("1 shared zone(s) ready", text)
-        self.assertIn("Paste Zone", text)
+        self.assertIn("1 shared zone(s) received", text)
+        self.assertIn("zone clipboard", text)
+        self.assertNotIn("Next:", text)
         self.assertIn("Import Shared Zones to Canvas", self._widget._btn_import_shared.text())
         self.assertIn("Copy One Zone", self._widget._btn_import_zone_to_clipboard.text())
         self.assertIn("zone clipboard", self._widget._btn_import_zone_to_clipboard.text().lower())

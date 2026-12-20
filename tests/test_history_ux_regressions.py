@@ -137,7 +137,12 @@ def test_history_overview_labels_have_screen_reader_copy(history):
     assert "rows are visible" in history._session_status_lbl.accessibleDescription().lower()
     assert history._next_step_lbl.accessibleName() == "History next step guidance"
     assert "next action" in history._next_step_lbl.accessibleDescription().lower()
-    assert "create history entries" in history._next_step_lbl.text().lower()
+    assert history._capability_lbl.isHidden()
+    assert history._session_status_lbl.isHidden()
+    assert history._next_step_lbl.isHidden()
+    assert not history._capability_lbl.text()
+    assert not history._session_status_lbl.text()
+    assert not history._next_step_lbl.text()
     assert history._sub_tabs.accessibleName() == "History category tabs"
     assert "Converter" in history._sub_tabs.accessibleDescription()
     for summary, name in [

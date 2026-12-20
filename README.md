@@ -23,7 +23,8 @@ SVG, XNB, and TIM can be saved after processing.
 - **Detect Atlas** draws preview-only cell outlines. The optional opaque fallback
   can help with solid gutters or strong grid boundaries, but automatic results
   are estimates and may miss or misidentify cells.
-- Select any detected or manually added atlas rectangle to edit its image-pixel
+- Open the atlas editing options to add a rectangle or select a detected or
+  manually added rectangle to edit its image-pixel
   X, Y, width and height, or remove only that rectangle. **Rescan automatic** replaces
   automatic scan results, reapplies edits/removals when the same detected
   rectangle appears again, and keeps manual rectangles for that image. A rescan
@@ -141,7 +142,7 @@ Alpha range/channel and Converter format/resize inputs are associated with their
 Settings appearance/history inputs and Video adjustment sliders are also associated with their labels. Settings sound/trail sliders have descriptive accessible names, independent of tooltip display preferences.
 Painter brush/eraser sizes, overlay opacity, active zone alpha and slot selectors have label associations and distinct accessible names. Active-zone naming/color controls and History search fields also have explicit names that remain available when tooltips are off.
 Painter slot action names distinguish single-zone masks from full-layout snapshots, including separate save/paste/rename/clear actions.
-Alpha Fixer, Converter and History guidance also follows theme text colors and UI scaling, including Alpha preview-helper messages. Their capability banners use readable theme text on a theme surface, with warning/success borders; capability details remain available as text and tooltips.
+Tool guidance follows theme text colors and UI scaling.
 GIF and Video Builder guidance and import/recovery messages use the same readable, scalable theme styling. Success, warning and error messages keep descriptive text and diagnostics, with theme-colored borders rather than fixed low-contrast text colors.
 Painter workflow hints, single-zone/full-layout slot messages and shared-zone import guidance also follow the active theme and UI font size. Filled and empty slots remain distinguished by their text and paste-button availability.
 Disabled buttons and input fields use a shared muted surface and dashed border, including accent actions. Disabled text selects a readable theme color; built-in palettes are checked for at least 4.5:1 text contrast. Painter canvas status and coordinate text follow UI scaling, and the status summary wraps instead of being cut off.

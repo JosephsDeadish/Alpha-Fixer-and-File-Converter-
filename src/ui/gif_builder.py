@@ -648,19 +648,11 @@ class GifBuilderDialog(QDialog):
             history_row.addWidget(button)
         left_layout.addLayout(history_row)
 
-        # Hint label
-        hint = QLabel("💡 Drag frames to reorder  •  Drop image or video files to add")
-        hint.setProperty("toolGuidance", True)
-        hint.setWordWrap(True)
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        left_layout.addWidget(hint)
-
-        self._import_status_lbl = QLabel(
-            "Ready: add images, GIFs, videos, or probe-detected odd containers. Detailed notes, grouped failures, and skipped-file reasons will appear here."
-        )
+        self._import_status_lbl = QLabel("")
         self._import_status_lbl.setWordWrap(True)
         self._import_status_lbl.setProperty("statusTone", "neutral")
         self._import_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._import_status_lbl.hide()
         left_layout.addWidget(self._import_status_lbl)
         self._import_detail_box = QPlainTextEdit()
         self._import_detail_box.setReadOnly(True)
@@ -686,6 +678,8 @@ class GifBuilderDialog(QDialog):
         self._next_step_lbl.setWordWrap(True)
         self._next_step_lbl.setProperty("statusTone", "neutral")
         self._next_step_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._next_step_lbl.clear()
+        self._next_step_lbl.hide()
         left_layout.addWidget(self._next_step_lbl)
 
         self._capability_lbl = QLabel(_gif_builder_capability_summary())
@@ -695,11 +689,14 @@ class GifBuilderDialog(QDialog):
         )
         self._capability_lbl.setToolTip(_gif_builder_capability_details())
         self._capability_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._capability_lbl.clear()
+        self._capability_lbl.hide()
         left_layout.addWidget(self._capability_lbl)
         self._session_status_lbl = QLabel("")
         self._session_status_lbl.setWordWrap(True)
         self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._session_status_lbl.setProperty("toolGuidance", True)
+        self._session_status_lbl.hide()
         left_layout.addWidget(self._session_status_lbl)
 
         # Frame grid
@@ -1599,7 +1596,7 @@ class GifBuilderDialog(QDialog):
         n = len(self._frames)
         source_count = len({path for path in (_frame_source_path(entry) for entry in self._frames) if path})
         if n <= 0:
-            return "🎞 GIF Builder ready"
+            return ""
         parts = [f"{n} frame{'s' if n != 1 else ''}"]
         if source_count:
             parts.append(f"{source_count} source{'s' if source_count != 1 else ''}")
@@ -1625,10 +1622,6 @@ class GifBuilderDialog(QDialog):
                 extras.append("playing")
             if import_summary:
                 extras.append(import_summary)
-        elif _has_ffmpeg() and _has_imageio() and _has_imageio_ffmpeg():
-            extras.append("video imports available")
-        else:
-            extras.append("image/GIF mode")
         if import_summary and import_summary not in extras:
             extras.append(import_summary)
         if extras:
@@ -1636,13 +1629,8 @@ class GifBuilderDialog(QDialog):
         return summary
 
     def _refresh_session_status(self, *_args) -> None:
-        status = self.get_status_bar_text().strip()
-        text = f"Tool status: {status}" if status else "Tool status: ready"
-        next_text = self._next_step_lbl.text().strip()
-        if next_text:
-            text += f"\nNext: {next_text.removeprefix('Next step:').strip()}"
-        self._session_status_lbl.setText(text)
-        self._session_status_lbl.setToolTip((status + "\n\n" + next_text).strip() or text)
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
 
     def _apply_import_detail_visibility(self) -> None:
         detail = self._import_detail_box.toPlainText().strip()
@@ -1672,9 +1660,13 @@ class GifBuilderDialog(QDialog):
     def _set_import_status(self, message: str, *, detail: str = "", tone: str = "neutral") -> None:
         from ._ui_utils import set_status_tone
 
-        self._import_status_lbl.setText(message)
+        rendered = str(message or "").strip()
+        if rendered.lower() == "ready" or rendered.lower().startswith("ready:"):
+            rendered = ""
+        self._import_status_lbl.setText(rendered)
+        self._import_status_lbl.setVisible(bool(rendered))
         set_status_tone(self._import_status_lbl, tone)
-        self._import_status_lbl.setToolTip(detail or message)
+        self._import_status_lbl.setToolTip(detail or rendered)
         detail = str(detail or "").strip()
         self._import_detail_box.setPlainText(detail)
         if not detail:
@@ -1687,9 +1679,8 @@ class GifBuilderDialog(QDialog):
     def _set_next_step_text(self, text: str, *, tone: str = "neutral") -> None:
         from ._ui_utils import set_status_tone
 
-        rendered = str(text or "").strip() or "Next step: add media to build a frame timeline, then preview or export."
-        self._next_step_lbl.setText(rendered)
-        self._next_step_lbl.setToolTip(rendered)
+        self._next_step_lbl.clear()
+        self._next_step_lbl.hide()
         set_status_tone(self._next_step_lbl, tone)
         self._refresh_session_status()
 
@@ -1709,13 +1700,8 @@ class GifBuilderDialog(QDialog):
         largest_frame: tuple[int, int],
     ) -> None:
         if attempted <= 0:
-            self._set_import_status(
-                "Ready: add images, GIFs, videos, or probe-detected odd containers. Import notes, grouped failures, and skipped-file details will appear here."
-            )
-            self._set_next_step_text(
-                "Next step: add media to build a frame timeline, then adjust timing, preview, or export.",
-                tone="neutral",
-            )
+            self._set_import_status("")
+            self._set_next_step_text("")
             return
         parts = [
             f"Loaded {loaded_sources} source{'s' if loaded_sources != 1 else ''}",

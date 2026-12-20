@@ -47,7 +47,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLayout,
     QLabel, QPushButton, QSpinBox, QCheckBox, QGroupBox,
     QFileDialog, QMessageBox, QScrollArea, QSizePolicy,
-    QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox,
+    QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox, QSplitter,
     QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication,
 )
 
@@ -1897,15 +1897,24 @@ class SelectiveAlphaTool(QWidget):
     # ----------------------------------------------------------------- setup
 
     def _setup_ui(self) -> None:
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
+        self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._main_splitter.setChildrenCollapsible(False)
+        self._main_splitter.setAccessibleName("Alpha Painter workspace layout")
+        self._main_splitter.setAccessibleDescription(
+            "Separates the scrollable painting controls from the image canvas. "
+            "The layout stacks vertically when the window is narrow."
+        )
+        root.addWidget(self._main_splitter, 1)
 
         # ── Left panel (controls) ─────────────────────────────────────────
         left_panel = QWidget()
-        left_panel.setMinimumWidth(340)
+        left_panel.setMinimumWidth(0)
+        left_panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         lv = QVBoxLayout(left_panel)
-        lv.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        lv.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(6)
 
@@ -1920,6 +1929,8 @@ class SelectiveAlphaTool(QWidget):
         self._capability_lbl.setAccessibleDescription(
             "Summarizes what the Alpha Painter can currently do and whether any tools are limited."
         )
+        self._capability_lbl.clear()
+        self._capability_lbl.hide()
         lv.addWidget(self._capability_lbl)
 
         # ── Workflow group: Open → Paint → Save ───────────────────────────
@@ -1955,6 +1966,7 @@ class SelectiveAlphaTool(QWidget):
         self._session_status_lbl.setAccessibleDescription(
             "Summarizes the current tool, loaded image, shared zones, clipboard state, and what to do next."
         )
+        self._session_status_lbl.hide()
         wf_lay.addWidget(self._session_status_lbl)
         self._next_step_lbl = QLabel(
             "Next step: open an image to start painting, or import shared zones from Alpha & RGBA Adjuster if you already copied them."
@@ -1966,6 +1978,8 @@ class SelectiveAlphaTool(QWidget):
         self._next_step_lbl.setAccessibleDescription(
             "Short action hint that explains whether to open an image, import shared zones, save the current result, or copy one zone to the zone clipboard for reuse."
         )
+        self._next_step_lbl.clear()
+        self._next_step_lbl.hide()
         wf_lay.addWidget(self._next_step_lbl)
 
         # Row 1b: Overlay opacity slider (item 16)
@@ -2649,16 +2663,15 @@ class SelectiveAlphaTool(QWidget):
         )
         iv.addWidget(import_note)
 
-        self._import_shared_status = QLabel(
-            "No shared zones ready yet.\n" + self._shared_zone_import_instructions()
-        )
+        self._import_shared_status = QLabel("")
         self._import_shared_status.setWordWrap(True)
         self._import_shared_status.setProperty("toolGuidance", True)
         self._import_shared_status.setToolTip(self._shared_zone_import_instructions())
         self._import_shared_status.setAccessibleName("Shared zone import status")
         self._import_shared_status.setAccessibleDescription(
-            "Explains whether shared zones are ready and which follow-up action to take next after importing: bring them onto the canvas, save them to a full zone layout slot, or copy one zone to the zone clipboard."
+            "Confirms shared-zone transfer, import, full-layout save, and clipboard-copy results."
         )
+        self._import_shared_status.hide()
         iv.addWidget(self._import_shared_status)
 
         self._btn_import_shared = QPushButton("📥 Import Shared Zones to Canvas")
@@ -2724,11 +2737,12 @@ class SelectiveAlphaTool(QWidget):
             "Scroll to reach painting, zone, slot, and import controls."
         )
         left_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        left_scroll.setMinimumWidth(0)
         left_scroll.setMaximumWidth(360)
         self._controls_scroll = left_scroll
         for control in left_panel.findChildren(QWidget):
             control.installEventFilter(self)
-        root.addWidget(left_scroll, 9)
+        self._main_splitter.addWidget(left_scroll)
 
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
@@ -2819,7 +2833,9 @@ class SelectiveAlphaTool(QWidget):
         self._canvas.cursor_moved.connect(
             lambda x, y: self._coord_lbl.setText(f"x:{x}  y:{y}")
         )
-        root.addWidget(right_widget, 11)
+        self._main_splitter.addWidget(right_widget)
+        self._main_splitter.setStretchFactor(0, 0)
+        self._main_splitter.setStretchFactor(1, 1)
 
         # ── Floating zoom overlay pinned to the top-right of the canvas ───
         self._zoom_overlay = _FloatingZoomOverlay(
@@ -2874,13 +2890,34 @@ class SelectiveAlphaTool(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        # Preserve canvas space; oversized controls remain reachable in both
-        # directions through QScrollArea's native keyboard focus scrolling.
-        margins = self.layout().contentsMargins()
-        available = max(1, self.width() - margins.left() - margins.right()
-                        - self.layout().spacing())
-        self._controls_scroll.setMaximumWidth(min(360, max(1, int(available * 0.45))))
+        self._update_responsive_layout()
         QTimer.singleShot(0, self._reveal_focused_control)
+
+    def _update_responsive_layout(self) -> None:
+        margins = self.layout().contentsMargins()
+        available_width = max(
+            1, self.width() - margins.left() - margins.right() - self.layout().spacing()
+        )
+        available_height = max(
+            1, self.height() - margins.top() - margins.bottom() - self.layout().spacing()
+        )
+        narrow = available_width < 820
+        desired = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
+        if self._main_splitter.orientation() != desired:
+            self._main_splitter.setOrientation(desired)
+        if narrow:
+            self._controls_scroll.setMaximumWidth(available_width)
+            self._main_splitter.setSizes([
+                max(110, int(available_height * 0.34)),
+                max(200, int(available_height * 0.66)),
+            ])
+        else:
+            self._controls_scroll.setMaximumWidth(360)
+            controls_width = min(360, max(300, int(available_width * 0.32)))
+            self._main_splitter.setSizes([
+                controls_width,
+                max(200, available_width - controls_width),
+            ])
 
     def _setup_shortcuts(self) -> None:
         """Bind common keyboard shortcuts for the Alpha Painter editor."""
@@ -3094,47 +3131,13 @@ class SelectiveAlphaTool(QWidget):
         self._refresh_session_status()
 
     def get_status_bar_text(self) -> str:
-        summary = "🎨 Alpha Painter ready" if not self._src_path else f"🎨 Alpha Painter: {os.path.basename(self._src_path)}"
-        extras: list[str] = []
-        if self._src_path:
-            tool_names = {
-                "freehand": "brush",
-                "line": "line",
-                "rect": "rectangle",
-                "ellipse": "ellipse",
-                "fill": "fill",
-                "polygon": "polygon",
-                "eraser": "eraser",
-                "transform": "move",
-            }
-            extras.append(f"{tool_names.get(self._canvas._tool, self._canvas._tool)} tool")
-        if self._shared_zones:
-            extras.append(f"{len(self._shared_zones)} shared zone{'s' if len(self._shared_zones) != 1 else ''} ready")
-        if self._mask_clipboard is not None:
-            extras.append("zone clipboard ready")
-        filled_slots = sum(1 for slot in self._az_slots if slot)
-        if filled_slots:
-            extras.append(f"{filled_slots} full zone layout slot{'s' if filled_slots != 1 else ''} saved")
-        if self._result_img is not None:
-            extras.append("result ready to save")
-        return summary + ("  •  " + "  •  ".join(extras) if extras else "")
+        return ""
 
     def _refresh_session_status(self, *_args) -> None:
         self._sync_paste_actions()
-        status = self.get_status_bar_text().strip()
-        next_text = self._next_step_text(
-            self._src_path or "",
-            bool(self._shared_zones),
-            self._result_img is not None,
-        )
-        self._next_step_lbl.setText(next_text)
-        self._next_step_lbl.setToolTip(next_text)
-        text = f"Tool status: {status}" if status else "Tool status: ready"
-        if next_text:
-            text += f"\nNext: {next_text.removeprefix('Next step:').strip()}"
-        self._session_status_lbl.setText(text)
-        self._session_status_lbl.setToolTip((status + "\n\n" + next_text).strip() or text)
-        self.queue_status_changed.emit(status)
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
+        self.queue_status_changed.emit("")
 
     def _sync_paste_actions(self) -> None:
         can_paste = self._canvas.has_image() and self._mask_clipboard is not None
@@ -3583,20 +3586,16 @@ class SelectiveAlphaTool(QWidget):
             alpha_val, bool_mask = zones[0]
             self._mask_clipboard = (bool_mask.astype(np_imp.uint8) * 255)
             self._ze_paste_btn.setEnabled(True)
-            clipboard_note = (
-                f"\n📋 α={alpha_val} pre-loaded in the zone clipboard — 'Paste Zone' to apply."
-            )
+            clipboard_note = f"\n📋 α={alpha_val} copied to the zone clipboard."
         else:
             clipboard_note = ""
 
-        next_actions = "Next: import the shared zones, save them to the full zone layout slot, or copy one zone to the zone clipboard."
-        if count == 1:
-            next_actions = "Next: open an image, then import the shared zones, or press Paste Zone to apply the pre-loaded zone clipboard copy."
         self._import_shared_status.setText(
-            f"✅ {count} shared zone(s) ready"
+            f"✅ {count} shared zone(s) received"
             f" (α: {', '.join(str(v) for v, _ in displayed)}{suffix})"
-            f"{clipboard_note}\n{next_actions}"
+            f"{clipboard_note}"
         )
+        self._import_shared_status.show()
         self._btn_import_shared.setEnabled(True)
         self._btn_import_to_az_slot.setEnabled(True)
         self._btn_import_zone_to_clipboard.setEnabled(True)
@@ -3646,9 +3645,9 @@ class SelectiveAlphaTool(QWidget):
         # Update import status to reflect that zones have been applied.
         count = len(self._shared_zones)
         self._import_shared_status.setText(
-            f"✅ {count} shared zone(s) imported to the canvas.\n"
-            "Next: refine the zones, adjust alpha values, or save the current result."
+            f"✅ {count} shared zone(s) imported to the canvas."
         )
+        self._import_shared_status.show()
         self._refresh_session_status()
 
     def _on_import_to_az_slot(self) -> None:
@@ -3679,9 +3678,9 @@ class SelectiveAlphaTool(QWidget):
         self._update_az_slot_combo_item(idx)
         self._on_az_slot_selected(idx)
         self._import_shared_status.setText(
-            f"✅ {num_z} shared zone(s) saved to Full Layout Slot {idx + 1}.\n"
-            "Next: paste that saved layout onto another image later, rename the slot, or import the shared zones onto the canvas now."
+            f"✅ {num_z} shared zone(s) saved to Full Layout Slot {idx + 1}."
         )
+        self._import_shared_status.show()
         if self._sound is not None:
             self._sound.play_mask_copy()
         self._refresh_session_status()
@@ -3730,9 +3729,9 @@ class SelectiveAlphaTool(QWidget):
         self._mask_clipboard = (bool_mask.astype(np_imp.uint8) * 255)
         self._ze_paste_btn.setEnabled(True)
         self._import_shared_status.setText(
-            f"✅ Zone {zone_idx + 1} copied to the zone clipboard.\n"
-            "Next: use 'Paste Zone' on the active zone, or save the full set into a Full Layout Slot first."
+            f"✅ Zone {zone_idx + 1} copied to the zone clipboard."
         )
+        self._import_shared_status.show()
         if self._sound is not None:
             self._sound.play_mask_copy()
         self._refresh_session_status()

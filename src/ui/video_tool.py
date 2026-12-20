@@ -3181,11 +3181,14 @@ class VideoToolDialog(QDialog):
             "capabilityState", "limited" if _video_capability_has_limits() else "ready"
         )
         self._capability_lbl.setToolTip(_video_capability_details())
+        self._capability_lbl.clear()
+        self._capability_lbl.hide()
         root.addWidget(self._capability_lbl)
         self._session_status_lbl = QLabel("")
         self._session_status_lbl.setWordWrap(True)
         self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._session_status_lbl.setProperty("toolGuidance", True)
+        self._session_status_lbl.hide()
         root.addWidget(self._session_status_lbl)
 
         if not self._video_io_available:
@@ -3256,18 +3259,11 @@ class VideoToolDialog(QDialog):
         insert_row.addWidget(self._insert_mode_combo, 1)
         left_layout.addLayout(insert_row)
 
-        hint = QLabel("💡 Drag clips to reorder • Drop files to add")
-        hint.setProperty("toolGuidance", True)
-        hint.setWordWrap(True)
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        left_layout.addWidget(hint)
-
-        self._import_status_lbl = QLabel(
-            "Ready: add videos, images, or animated GIFs. Recovery notes, failure groups, and skipped-file details will appear here."
-        )
+        self._import_status_lbl = QLabel("")
         self._import_status_lbl.setWordWrap(True)
         self._import_status_lbl.setProperty("statusTone", "neutral")
         self._import_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._import_status_lbl.hide()
         left_layout.addWidget(self._import_status_lbl)
         self._import_detail_box = QPlainTextEdit()
         self._import_detail_box.setReadOnly(True)
@@ -3293,6 +3289,8 @@ class VideoToolDialog(QDialog):
         self._next_step_lbl.setWordWrap(True)
         self._next_step_lbl.setProperty("statusTone", "neutral")
         self._next_step_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._next_step_lbl.clear()
+        self._next_step_lbl.hide()
         left_layout.addWidget(self._next_step_lbl)
 
         self._timeline_summary_lbl = QLabel("Timeline: 0 clips  •  0.00 s  •  0 frames")
@@ -4414,9 +4412,13 @@ class VideoToolDialog(QDialog):
     def _set_import_status(self, message: str, *, detail: str = "", tone: str = "neutral") -> None:
         from ._ui_utils import set_status_tone
 
-        self._import_status_lbl.setText(message)
+        rendered = str(message or "").strip()
+        if rendered.lower() == "ready" or rendered.lower().startswith("ready:"):
+            rendered = ""
+        self._import_status_lbl.setText(rendered)
+        self._import_status_lbl.setVisible(bool(rendered))
         set_status_tone(self._import_status_lbl, tone)
-        self._import_status_lbl.setToolTip(detail or message)
+        self._import_status_lbl.setToolTip(detail or rendered)
         detail = str(detail or "").strip()
         self._import_detail_box.setPlainText(detail)
         if not detail:
@@ -4429,9 +4431,8 @@ class VideoToolDialog(QDialog):
     def _set_next_step_text(self, text: str, *, tone: str = "neutral") -> None:
         from ._ui_utils import set_status_tone
 
-        rendered = str(text or "").strip() or "Next step: add clips to start a timeline, then preview, trim, or export."
-        self._next_step_lbl.setText(rendered)
-        self._next_step_lbl.setToolTip(rendered)
+        self._next_step_lbl.clear()
+        self._next_step_lbl.hide()
         set_status_tone(self._next_step_lbl, tone)
         self._refresh_session_status()
 
@@ -4445,13 +4446,8 @@ class VideoToolDialog(QDialog):
         skipped: list[str],
     ) -> None:
         if attempted <= 0:
-            self._set_import_status(
-                "Ready: add videos, images, or animated GIFs. Recovery notes, failure groups, and skipped-file details will appear here."
-            )
-            self._set_next_step_text(
-                "Next step: add clips to start a timeline, then preview, trim, choose streams, or export.",
-                tone="neutral",
-            )
+            self._set_import_status("")
+            self._set_next_step_text("")
             return
         parts = [f"Added {added} clip{'s' if added != 1 else ''}"]
         if recovered:
@@ -4794,7 +4790,7 @@ class VideoToolDialog(QDialog):
 
     def get_queue_status_text(self) -> str:
         if not self._clips:
-            return "🎬 Video Builder ready"
+            return ""
         summary = self._timeline_summary_lbl.text().strip()
         if summary.lower().startswith("timeline:"):
             summary = summary.split(":", 1)[1].strip()
@@ -4811,11 +4807,7 @@ class VideoToolDialog(QDialog):
     def get_status_bar_text(self) -> str:
         import_summary = self._status_bar_import_summary()
         if not self._clips:
-            mode = "video + MP4 ready" if self._video_io_available else "image/GIF mode"
-            summary = f"🎬 Video Builder ready  •  {mode}"
-            if import_summary:
-                summary += f"  •  {import_summary}"
-            return summary
+            return import_summary
         summary = self.get_queue_status_text()
         extras = []
         preview = self._pos_lbl.text().strip()
@@ -4830,14 +4822,8 @@ class VideoToolDialog(QDialog):
         return summary
 
     def _refresh_session_status(self, *_args) -> None:
-        status = self.get_status_bar_text().strip()
-        text = f"Tool status: {status}" if status else "Tool status: ready"
-        next_step = getattr(self, "_next_step_lbl", None)
-        next_text = next_step.text().strip() if next_step is not None else ""
-        if next_text:
-            text += f"\nNext: {next_text.removeprefix('Next step:').strip()}"
-        self._session_status_lbl.setText(text)
-        self._session_status_lbl.setToolTip((status + "\n\n" + next_text).strip() or text)
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
 
     def _apply_import_detail_visibility(self) -> None:
         detail = self._import_detail_box.toPlainText().strip()

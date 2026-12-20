@@ -849,7 +849,7 @@ def test_painter_guidance_preserves_slot_states_across_themes_and_scales(painter
             assert label.font().pixelSize() == pixels
         assert capability.palette().color(QPalette.ColorRole.Window) == QColor(theme["surface"])
         assert (capability.text(), capability.toolTip()) == capability_text
-        assert "ready" in painter._import_shared_status.text()
+        assert "received" in painter._import_shared_status.text()
         assert painter._btn_import_shared.isEnabled()
         painter._mask_slots[0] = None
         painter._az_slots[0] = None

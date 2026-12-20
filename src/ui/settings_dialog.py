@@ -5,8 +5,8 @@ import json
 import os
 
 from PyQt6 import sip
-from PyQt6.QtCore import pyqtSignal, Qt, QRect, QTimer, QSignalBlocker, QEvent
-from PyQt6.QtGui import QColor, QImage, QMovie, QPixmap
+from PyQt6.QtCore import pyqtSignal, Qt, QRect, QSize, QTimer, QSignalBlocker, QEvent
+from PyQt6.QtGui import QColor, QImage, QImageReader, QMovie, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QComboBox, QTabWidget, QWidget, QGridLayout, QCheckBox,
@@ -190,6 +190,7 @@ class _BackgroundPreviewLabel(QLabel):
         super().__init__(parent)
         self._source_pixmap = QPixmap()
         self._movie: QMovie | None = None
+        self._movie_scaled_size = QSize()
         self._frame_timer = QTimer(self)
         self._frame_timer.setSingleShot(False)
         self._frame_timer.timeout.connect(self._advance_frame)
@@ -197,11 +198,23 @@ class _BackgroundPreviewLabel(QLabel):
         self._frame_delays: list[int] = []
         self._frame_index = 0
 
+    def _fit_movie_size(self, movie: QMovie, target: QSize) -> QSize:
+        source = movie.currentPixmap().size()
+        if source.isEmpty():
+            source = QImageReader(movie.fileName()).size()
+        if source.isEmpty():
+            source = movie.frameRect().size()
+        if source.isEmpty() or target.isEmpty():
+            return QSize()
+        return source.scaled(target, Qt.AspectRatioMode.KeepAspectRatio)
+
     def _sync_preview_size(self) -> None:
         if self._movie is not None:
             target = self.contentsRect().size()
-            if target.width() > 0 and target.height() > 0:
-                self._movie.setScaledSize(target)
+            scaled_size = self._fit_movie_size(self._movie, target)
+            if not scaled_size.isEmpty() and scaled_size != self._movie_scaled_size:
+                self._movie.setScaledSize(scaled_size)
+                self._movie_scaled_size = scaled_size
         elif self._frames:
             self._refresh_animated_frame()
         else:
@@ -214,6 +227,7 @@ class _BackgroundPreviewLabel(QLabel):
         self._frame_timer.stop()
         self._frames = []
         self._frame_delays = []
+        self._movie_scaled_size = QSize()
         self._source_pixmap = QPixmap(pixmap)
         self._refresh_pixmap()
 
@@ -227,8 +241,9 @@ class _BackgroundPreviewLabel(QLabel):
         self._movie = movie
         movie.setParent(self)
         target = self.contentsRect().size()
-        if target.width() > 0 and target.height() > 0:
-            movie.setScaledSize(target)
+        self._movie_scaled_size = self._fit_movie_size(movie, target)
+        if not self._movie_scaled_size.isEmpty():
+            movie.setScaledSize(self._movie_scaled_size)
         self.setText("")
         self.setMovie(movie)
         movie.start()
@@ -237,6 +252,7 @@ class _BackgroundPreviewLabel(QLabel):
         if self._movie is not None:
             self._movie.stop()
             self._movie = None
+        self._movie_scaled_size = QSize()
         self._source_pixmap = QPixmap()
         self._frame_timer.stop()
         self._frames = [QPixmap(frame) for frame in frames if not frame.isNull()]
@@ -253,6 +269,7 @@ class _BackgroundPreviewLabel(QLabel):
         if self._movie is not None:
             self._movie.stop()
             self._movie = None
+        self._movie_scaled_size = QSize()
         self._source_pixmap = QPixmap()
         self._frame_timer.stop()
         self._frames = []
@@ -427,6 +444,7 @@ class SettingsDialog(QDialog):
         self._custom_bg_overlay.lower()
         self._custom_bg_overlay.setStyleSheet("background: transparent; border: none;")
         self._settings_bg_overlay = self._custom_bg_overlay
+        self._settings_bg_overlay_path = ""
         self._settings_bg_transparency_targets: list[QWidget] = []
         self.setStyleSheet(
             self.styleSheet()
@@ -685,6 +703,7 @@ class SettingsDialog(QDialog):
         _cbg_vl.addWidget(self._custom_bg_file_row)
         self._custom_bg_preview = _BackgroundPreviewLabel()
         self._custom_bg_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._custom_bg_preview_path = ""
         self._custom_bg_preview.setFrameShape(QFrame.Shape.StyledPanel)
         self._custom_bg_preview.setMinimumSize(220, 124)
         self._custom_bg_preview.setWordWrap(True)
@@ -964,80 +983,103 @@ class SettingsDialog(QDialog):
 
         def _update_settings_background_overlay(enabled: bool, use_theme: bool, path: str) -> None:
             overlay = self._settings_bg_overlay
-            overlay.setGeometry(self.rect())
+            geometry = self.rect()
+            if overlay.geometry() != geometry:
+                overlay.setGeometry(geometry)
             if not enabled or use_theme:
                 overlay.clear_preview()
                 overlay.hide()
+                self._settings_bg_overlay_path = ""
                 _refresh_settings_background_transparency(False)
                 return
             if not path or not os.path.isfile(path):
                 overlay.clear_preview()
                 overlay.hide()
+                self._settings_bg_overlay_path = ""
                 _refresh_settings_background_transparency(False)
                 return
+            if self._settings_bg_overlay_path == path and not overlay.isHidden():
+                _refresh_settings_background_transparency(True)
+                return
+            was_hidden = overlay.isHidden()
+
+            def _show_settings_overlay() -> None:
+                overlay.show()
+                if was_hidden:
+                    overlay.lower()
+                self._settings_bg_overlay_path = path
+
             movie = _background_preview_movie(path)
             if movie is not None:
                 overlay.set_preview_movie(movie)
-                overlay.show()
-                overlay.lower()
+                _show_settings_overlay()
                 _refresh_settings_background_transparency(True)
                 return
             if os.path.splitext(path)[1].lower() in _VIDEO_EXTS:
                 frames, delays = _background_preview_video_frames(path)
                 if frames:
                     overlay.set_preview_frames(frames, delays)
-                    overlay.show()
-                    overlay.lower()
+                    _show_settings_overlay()
                     _refresh_settings_background_transparency(True)
                     return
             frames, delays = _background_preview_frames(path)
             if frames:
                 overlay.set_preview_frames(frames, delays)
-                overlay.show()
-                overlay.lower()
+                _show_settings_overlay()
                 _refresh_settings_background_transparency(True)
                 return
             pixmap = _background_preview_pixmap(path)
             if pixmap.isNull():
                 overlay.clear_preview()
                 overlay.hide()
+                self._settings_bg_overlay_path = ""
                 _refresh_settings_background_transparency(False)
                 return
             overlay.set_preview_pixmap(pixmap)
-            overlay.show()
-            overlay.lower()
+            _show_settings_overlay()
             _refresh_settings_background_transparency(True)
 
         def _update_custom_bg_preview(enabled: bool, use_theme: bool, path: str) -> None:
             if not enabled or use_theme:
                 self._custom_bg_preview.clear_preview()
                 self._custom_bg_preview.setVisible(False)
+                self._custom_bg_preview_path = ""
                 return
             self._custom_bg_preview.setVisible(True)
             if not path:
                 self._custom_bg_preview.set_preview_message("Choose a background file to preview it here.")
+                self._custom_bg_preview_path = ""
                 return
             if not os.path.isfile(path):
                 self._custom_bg_preview.set_preview_message("Selected background file was not found.")
+                self._custom_bg_preview_path = ""
+                return
+            if self._custom_bg_preview_path == path and not self._custom_bg_preview.isHidden():
+                self._custom_bg_preview._sync_preview_size()
                 return
             movie = _background_preview_movie(path)
             if movie is not None:
                 self._custom_bg_preview.set_preview_movie(movie)
+                self._custom_bg_preview_path = path
                 return
             if os.path.splitext(path)[1].lower() in _VIDEO_EXTS:
                 frames, delays = _background_preview_video_frames(path)
                 if frames:
                     self._custom_bg_preview.set_preview_frames(frames, delays)
+                    self._custom_bg_preview_path = path
                     return
             frames, delays = _background_preview_frames(path)
             if frames:
                 self._custom_bg_preview.set_preview_frames(frames, delays)
+                self._custom_bg_preview_path = path
                 return
             pixmap = _background_preview_pixmap(path)
             if pixmap.isNull():
                 self._custom_bg_preview.set_preview_message(f"Preview unavailable\n{os.path.basename(path)}")
+                self._custom_bg_preview_path = ""
                 return
             self._custom_bg_preview.set_preview_pixmap(pixmap)
+            self._custom_bg_preview_path = path
 
         def _update_custom_bg_state():
             enabled = self._custom_bg_check.isChecked()
@@ -4630,10 +4672,10 @@ class SettingsDialog(QDialog):
         idx = self._ui_scale_combo.currentIndex()
         key = _scale_keys[idx] if 0 <= idx < len(_scale_keys) else "Normal"
         self._settings.set("ui_scale", key)
-        # Apply the scale immediately by adjusting the base font size
+        # UI Scale adjusts the app font from its own fixed baseline. The
+        # Tooltip Font Size preference only controls QToolTip text.
         factor = get_ui_scale_factor(key)
-        base_pt = self._settings.get("font_size", 10)
-        scaled_pt = max(7, int(round(base_pt * factor)))
+        scaled_pt = max(7, int(round(10 * factor)))
         try:
             from PyQt6.QtWidgets import QApplication
             from PyQt6.QtGui import QFont
