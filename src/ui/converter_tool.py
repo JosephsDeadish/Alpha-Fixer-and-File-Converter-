@@ -307,8 +307,6 @@ class ConverterTab(QWidget):
             self._suffix_edit.setText(saved_suffix)
         go_layout.addWidget(self._suffix_edit, 1, 1, 1, 2)
 
-        lv.addWidget(grp_out)
-
         # ---- File list area (inside the scrollable controls panel) ----
         list_area = QWidget()
         la_layout = QVBoxLayout(list_area)
@@ -316,7 +314,7 @@ class ConverterTab(QWidget):
         la_layout.setSpacing(4)
 
         self._file_list = DropFileList()
-        self._file_list.setMinimumHeight(120)
+        self._file_list.setMinimumHeight(180)
         self._file_list.setToolTip(
             "Files queued for conversion.\n"
             "• Drag files/folders here from Explorer/Finder\n"
@@ -331,6 +329,7 @@ class ConverterTab(QWidget):
         la_layout.addWidget(self._file_count_lbl)
 
         lv.addWidget(list_area, 1)
+        lv.addWidget(grp_out)
 
         # Wrap controls + file-list in a scroll area so they remain
         # accessible on smaller windows.  The preview pane lives OUTSIDE

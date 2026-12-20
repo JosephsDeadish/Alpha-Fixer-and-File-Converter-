@@ -677,7 +677,7 @@ def detect_atlas_cells(
             if cw < min_size:
                 continue
             cell = alpha[r_start:r_end, c_start:c_end]
-            if np.any(cell > 0):
+            if np.any(cell > threshold):
                 cells.append((c_start, r_start, cw, rh))
 
     return cells

@@ -478,8 +478,6 @@ class AlphaFixerTab(QWidget):
             self._suffix_edit.setText(saved_suffix)
         go_layout.addWidget(self._suffix_edit, 1, 1)
 
-        lv.addWidget(grp_out)
-
         # ---- File list area (inside the scrollable controls panel) ----
         list_area = QWidget()
         la_layout = QVBoxLayout(list_area)
@@ -487,7 +485,7 @@ class AlphaFixerTab(QWidget):
         la_layout.setSpacing(4)
 
         self._file_list = DropFileList()
-        self._file_list.setMinimumHeight(120)
+        self._file_list.setMinimumHeight(180)
         self._file_list.setToolTip(
             "Files queued for processing.\n"
             "• Drag files/folders here from Explorer/Finder\n"
@@ -512,6 +510,7 @@ class AlphaFixerTab(QWidget):
         la_layout.addWidget(self._rom_banner)
 
         lv.addWidget(list_area, 1)
+        lv.addWidget(grp_out)
 
         # Keep separate controls/preview sizing on wide windows; compact mode
         # expands the controls viewport and scrolls the entire tab vertically.
@@ -542,6 +541,7 @@ class AlphaFixerTab(QWidget):
             "Overlay a false-colour heat-map on the alpha channel in both preview images.\n"
             "Red = fully transparent (α 0), Yellow = semi-transparent (α 128),\n"
             "Green = fully opaque (α 255).\n"
+            "The heat-map is opaque so transparent pixels remain visible.\n"
             "This is purely a visual aid — it does NOT change how files are processed."
         )
         ca_layout.addWidget(self._alpha_vis_check)
@@ -570,6 +570,7 @@ class AlphaFixerTab(QWidget):
         ca_layout.addWidget(self._preview_helper_lbl)
         # Atlas region list for overlay drawing (updated when atlas detect is on)
         self._atlas_cells: list[tuple[int, int, int, int]] = []
+        self._atlas_error = False
 
         # Row: [Before stats panel] [BeforeAfterWidget] [After stats panel]
         compare_row = QHBoxLayout()
@@ -1482,6 +1483,7 @@ class AlphaFixerTab(QWidget):
         self._before_stats_lbl.setText("")
         self._after_stats_lbl.setText("")
         self._atlas_cells = []
+        self._atlas_error = False
         item = self._file_list.item(row)
         if item and os.path.isfile(item.text()):
             self._preview_path = item.text()
@@ -1724,11 +1726,12 @@ class AlphaFixerTab(QWidget):
         # Blend: keep enough of the source visible that image structure does
         # not disappear under the helper overlay.
         blend = 0.58
-        arr[:, :, 2] = np.clip(heat_r * blend + arr[:, :, 2] * (1 - blend), 0, 255).astype(np.uint8)
-        arr[:, :, 1] = np.clip(heat_g * blend + arr[:, :, 1] * (1 - blend), 0, 255).astype(np.uint8)
-        arr[:, :, 0] = np.clip(heat_b * blend + arr[:, :, 0] * (1 - blend), 0, 255).astype(np.uint8)
-        # Keep alpha channel unchanged so transparency is still rendered
-        # (the overlay colour already encodes the alpha information visually)
+        source_weight = (1 - blend) * alpha
+        arr[:, :, 2] = np.clip(heat_r * blend + arr[:, :, 2] * source_weight, 0, 255).astype(np.uint8)
+        arr[:, :, 1] = np.clip(heat_g * blend + arr[:, :, 1] * source_weight, 0, 255).astype(np.uint8)
+        arr[:, :, 0] = np.clip(heat_b * blend + arr[:, :, 0] * source_weight, 0, 255).astype(np.uint8)
+        # An opaque visualization is needed to show even fully transparent pixels.
+        arr[:, :, 3] = 255
 
         out = _QI(arr.tobytes(), w, h, w * 4, _QI.Format.Format_ARGB32)
         out = out.copy()  # detach from numpy buffer
@@ -1851,7 +1854,9 @@ class AlphaFixerTab(QWidget):
         if self._alpha_vis_check.isChecked():
             parts.append("alpha heat-map on")
         if self._atlas_detect_check.isChecked():
-            if self._atlas_cells:
+            if self._atlas_error:
+                parts.append("atlas scan failed (see log)")
+            elif self._atlas_cells:
                 parts.append(
                     f"atlas boxes on ({len(self._atlas_cells)} cell{'s' if len(self._atlas_cells) != 1 else ''})"
                 )
@@ -2066,6 +2071,7 @@ class AlphaFixerTab(QWidget):
     @pyqtSlot(bool)
     def _on_atlas_detect_toggled(self, checked: bool) -> None:
         """Detect atlas cells and update the preview overlay (item 11)."""
+        self._atlas_error = False
         if not checked:
             self._atlas_cells = []
             self._apply_alpha_vis_to_compare()
@@ -2089,7 +2095,14 @@ class AlphaFixerTab(QWidget):
             alpha = bgra[:, :, 3].copy()
             self._atlas_cells = detect_atlas_cells(alpha, alpha_threshold=12, seam_tolerance=0.98)
         except Exception:
+            logger.exception("Atlas detection failed")
             self._atlas_cells = []
+            self._atlas_error = True
+            self._status_lbl.setText("Atlas detection failed; see the log for details.")
+            self._log_msg("⚠ Atlas detection failed; see the application log for details.")
+            self._apply_alpha_vis_to_compare()
+            self._refresh_preview_helper_status()
+            return
         if not self._atlas_cells:
             self._status_lbl.setText(
                 "🗺 No atlas cells detected. "
