@@ -267,6 +267,42 @@ def test_color_wheel_channel_delta_mapping(channel, expected):
     assert AlphaFixerTab._rgba_channel_to_delta(channel) == expected
 
 
+def test_rom_detection_batches_paths_and_clear_cancels_pending_work(alpha, app):
+    widget, _ = alpha
+    with patch.object(widget, "_run_rom_detection") as detect:
+        widget._detect_rom(["first"])
+        widget._detect_rom(["second"])
+        QTest.qWait(250)
+        detect.assert_called_once_with(["first", "second"])
+
+        widget._detect_rom(["cleared"])
+        widget._clear_files()
+        QTest.qWait(250)
+        detect.assert_called_once()
+        assert widget._rom_detection_paths == []
+        assert widget._rom_banner.isHidden()
+
+
+@pytest.mark.parametrize("close_first", [False, True])
+def test_pending_rom_detection_is_cancelled_when_tab_is_destroyed(app, tmp_path, close_first):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        manager = SettingsManager()
+        widget = AlphaFixerTab(PresetManager(manager), manager)
+        with patch("src.core.rom_detector.detect_from_paths") as detect:
+            widget._detect_rom(["pending"])
+            assert widget._rom_detection_timer.isActive()
+            if close_first:
+                widget.close()
+                assert not widget._rom_detection_timer.isActive()
+            sip.delete(widget)
+            QTest.qWait(250)
+            detect.assert_not_called()
+        manager.sync()
+        sip.delete(manager._qs)
+        app.processEvents()
+
+
 def test_quick_alpha_ranges_update_min_max_and_manual_edits_restore_custom(alpha):
     widget, _ = alpha
 

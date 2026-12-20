@@ -374,6 +374,11 @@ class AlphaFixerTab(QWidget):
         self._preview_debounce.setSingleShot(True)
         self._preview_debounce.setInterval(150)  # ms -- wait for user to settle
         self._preview_debounce.timeout.connect(self._update_compare)
+        self._rom_detection_paths: list[str] = []
+        self._rom_detection_timer = QTimer(self)
+        self._rom_detection_timer.setSingleShot(True)
+        self._rom_detection_timer.setInterval(200)
+        self._rom_detection_timer.timeout.connect(self._flush_rom_detection)
         # Spinner timer: animates the run button text while processing
         self._spinner_timer = QTimer(self)
         self._spinner_timer.setInterval(150)
@@ -1222,6 +1227,7 @@ class AlphaFixerTab(QWidget):
         self._file_list.list_cleared.connect(self.list_cleared)
         self._file_list.list_cleared.connect(self._clear_atlas_edits)
         self._file_list.list_cleared.connect(self._stop_collect_thread)
+        self._file_list.list_cleared.connect(self._clear_rom_detection)
         self._file_list.drag_entered.connect(self.drag_entered)
         self._file_list.thumbnail_failed.connect(self._on_thumbnail_failed)
         self._file_list.thumbnail_status_changed.connect(self._on_thumbnail_status_changed)
@@ -1724,10 +1730,12 @@ class AlphaFixerTab(QWidget):
 
     def _clear_files(self) -> None:
         self._stop_collect_thread()
+        self._clear_rom_detection()
         self._file_list._clear_all()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._preview_debounce.stop()
+        self._clear_rom_detection()
         self._stop_preview_loader()
         self._stop_collect_thread()
         super().closeEvent(event)
@@ -2056,6 +2064,11 @@ class AlphaFixerTab(QWidget):
     # ROM / game folder detection
     # ------------------------------------------------------------------
 
+    def _clear_rom_detection(self) -> None:
+        self._rom_detection_timer.stop()
+        self._rom_detection_paths.clear()
+        self._rom_banner.hide()
+
     def _detect_rom(self, paths: list[str]) -> None:
         """Run ROM detection on *paths* and update the banner (non-blocking)."""
         if not paths:
@@ -2065,9 +2078,15 @@ class AlphaFixerTab(QWidget):
         except ImportError:
             return
 
-        # Run in the Qt event loop after a short delay so the UI stays
-        # responsive during large file imports
-        QTimer.singleShot(200, lambda: self._run_rom_detection(paths))
+        remaining = self._ROM_SCAN_LIMIT - len(self._rom_detection_paths)
+        if remaining > 0:
+            self._rom_detection_paths.extend(paths[:remaining])
+        self._rom_detection_timer.start()
+
+    def _flush_rom_detection(self) -> None:
+        paths = self._rom_detection_paths
+        self._rom_detection_paths = []
+        self._run_rom_detection(paths)
 
     def _run_rom_detection(self, paths: list[str]) -> None:
         try:
