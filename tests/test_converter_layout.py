@@ -142,6 +142,10 @@ def test_queue_shows_multiple_files_and_precedes_output(app, converter, size):
         converter._file_list.rect().translated(
             converter._file_list.mapTo(converter._content_scroll.viewport(), QPoint()))
     )
+    outer = converter._content_scroll.viewport()
+    assert sum(outer.rect().contains(converter._file_list.visualItemRect(converter._file_list.item(i)).translated(
+        converter._file_list.viewport().mapTo(outer, QPoint())))
+        for i in range(converter._file_list.count())) >= 2
     converter._file_list.setFocus()
     settle(app)
     visible(converter, converter._file_list)

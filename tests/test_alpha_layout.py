@@ -135,6 +135,10 @@ def test_queue_shows_multiple_files_and_precedes_output(app, alpha, size):
     assert alpha._content_scroll.viewport().rect().intersects(
         alpha._file_list.rect().translated(alpha._file_list.mapTo(alpha._content_scroll.viewport(), QPoint()))
     )
+    outer = alpha._content_scroll.viewport()
+    assert sum(outer.rect().contains(alpha._file_list.visualItemRect(alpha._file_list.item(i)).translated(
+        alpha._file_list.viewport().mapTo(outer, QPoint())))
+        for i in range(alpha._file_list.count())) >= 2
     alpha._file_list.setFocus()
     settle(app)
     visible(alpha, alpha._file_list)
