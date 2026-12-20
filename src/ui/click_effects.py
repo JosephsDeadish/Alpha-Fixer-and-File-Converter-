@@ -2889,10 +2889,11 @@ class ClickEffectsOverlay(QWidget):
         - ``"blood"``   – blood drips continuously from the cursor while held.
         - ``"shake"``   – the window shakes with increasing intensity while held.
         """
+        hold_key = effect_key if effect_key in ("bubble", "blood", "shake") else "bubble"
+        if self._hold_active and (not enabled or hold_key != self._hold_effect_key):
+            self._end_hold(False)
         self._hold_effects_enabled = enabled
-        self._hold_effect_key = effect_key if effect_key in ("bubble", "blood", "shake") else "bubble"
-        if not enabled and self._hold_active:
-            self._end_hold(False)  # cancel silently without pop
+        self._hold_effect_key = hold_key
 
     # ------------------------------------------------------------------
     # Event filter
