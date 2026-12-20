@@ -2210,7 +2210,7 @@ def test_hold_theme_display_matches_runtime_and_preserves_manual_choice(dialog, 
     assert not widget._hold_key_combo.isEnabled()
     assert manager.get("hold_effects_key") == manual
     host = Mock(_settings=manager, _click_effects=Mock())
-    MainWindow._apply_hold_effects(host)
+    MainWindow._apply_hold_effects_to(host, host._click_effects)
     host._click_effects.set_hold_effects.assert_called_once_with(True, expected)
     widget._hold_effects_check.setChecked(False)
     widget._hold_effects_check.setChecked(True)
