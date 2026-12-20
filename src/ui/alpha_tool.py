@@ -423,6 +423,7 @@ class AlphaFixerTab(QWidget):
             "capabilityState", "limited" if _alpha_capability_has_limits() else "ready"
         )
         self._capability_lbl.setToolTip(_alpha_capability_details())
+        self._capability_lbl.clear()
         self._capability_lbl.hide()
         main_layout.addWidget(self._capability_lbl)
         self._session_status_lbl = QLabel("")
@@ -431,7 +432,7 @@ class AlphaFixerTab(QWidget):
         self._session_status_lbl.setProperty("toolGuidance", True)
         self._session_status_lbl.hide()
         main_layout.addWidget(self._session_status_lbl)
-        self._next_step_lbl = QLabel("Next step: add image files to preview or process, then choose a preset or manual adjustments.", self._content)
+        self._next_step_lbl = QLabel("", self._content)
         self._next_step_lbl.setWordWrap(True)
         self._next_step_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._next_step_lbl.setProperty("toolGuidance", True)
@@ -1803,30 +1804,11 @@ class AlphaFixerTab(QWidget):
         return "  •  ".join(parts)
 
     def get_status_bar_text(self) -> str:
-        summary = self.get_queue_status_text() or "🎨 Alpha ready"
-        extras: list[str] = []
-        if self._preview_path:
-            extras.append(f"preview {os.path.basename(self._preview_path)}")
-        helper = self._preview_helper_lbl.text().strip() if hasattr(self, "_preview_helper_lbl") else ""
-        helper_lower = helper.lower()
-        if helper:
-            if helper.startswith("Preview helpers: "):
-                extras.append(helper[len("Preview helpers: "):].rstrip("."))
-            elif not helper_lower.startswith("preview helpers ready"):
-                extras.append(helper.rstrip("."))
-        return summary + ("  •  " + "  •  ".join(extras) if extras else "")
+        return ""
 
     def _refresh_session_status(self, *_args) -> None:
-        status = self.get_status_bar_text().strip()
-        helper_text = self._preview_helper_lbl.text().strip() if hasattr(self, "_preview_helper_lbl") else ""
-        next_text = _alpha_next_step_text(bool(self.get_queue_status_text()), self._preview_path or "", helper_text)
-        self._next_step_lbl.setText(next_text)
-        self._next_step_lbl.setToolTip(next_text)
-        text = f"Tool status: {status}" if status else "Tool status: ready"
-        if next_text:
-            text += f"\nNext: {next_text.removeprefix('Next step:').strip()}"
-        self._session_status_lbl.setText(text)
-        self._session_status_lbl.setToolTip((status + "\n\n" + next_text).strip() or text)
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
 
     def _thumbnail_failure_status_text(self, summary: dict[str, object]) -> str:
         failed = int(summary.get("failure_count", 0) or 0)
