@@ -2038,6 +2038,8 @@ class AlphaFixerTab(QWidget):
         preset = self._selected_alpha_preset()
         if preset is None:
             self._set_alpha_profile_manual()
+            self._refresh_finetune_label()
+            self._preview_debounce.start()
             return
         self._updating_alpha_profile = True
         try:
