@@ -584,7 +584,7 @@ class AlphaFixerTab(QWidget):
             "Works with or independently of 'Highlight Alpha Values'."
         )
         ca_layout.addWidget(self._atlas_detect_check)
-        self._atlas_opaque_check = QCheckBox("Try opaque / tight-grid fallback")
+        self._atlas_opaque_check = QCheckBox("Opaque atlas fallback")
         self._atlas_opaque_check.setToolTip(
             "Experimental fallback for opaque sheets: detects solid-color gutters "
             "or strong, aligned color boundaries. Best for regular grids; it may "
