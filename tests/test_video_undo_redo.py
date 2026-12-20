@@ -105,6 +105,8 @@ def test_reorder_failed_import_noop_redo_branch(builder, media):
 
 
 def test_move_clip_buttons_refresh_selected_controls_and_history(builder, media):
+    assert builder._clip_list.showDropIndicator()
+    assert not builder._clip_list.dragDropOverwriteMode()
     builder._load_image_paths(list(map(str, media)))
     entries = tuple(builder._clips)
     entries[0].trim_start = 1

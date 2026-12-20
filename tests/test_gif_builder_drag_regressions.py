@@ -44,6 +44,8 @@ def frame_list(app):
 def test_model_mime_data_serializes_single_and_multiple_frame_selections(
         frame_list, selected_rows):
     widget, entries = frame_list
+    assert widget.showDropIndicator()
+    assert not widget.dragDropOverwriteMode()
     widget.clearSelection()
     for row in selected_rows:
         widget.item(row).setSelected(True)
