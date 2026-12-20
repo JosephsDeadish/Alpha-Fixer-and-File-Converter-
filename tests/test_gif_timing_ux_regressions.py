@@ -6,7 +6,7 @@ from PyQt6 import sip
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
-from src.ui.gif_builder import GifBuilderDialog, _FrameEntry, _ENTRY_ROLE, _load_pillow_rgba
+from src.ui.gif_builder import GifBuilderDialog, _FrameEntry, _load_pillow_rgba
 from tests.gif_export_helpers import wait_for_gif_export
 
 
@@ -88,7 +88,7 @@ def install_mixed_frames(builder):
         entries.append(entry)
         builder._frames.append(entry)
         item = QListWidgetItem(str(index))
-        item.setData(_ENTRY_ROLE, entry)
+        builder._frame_list.set_entry(item, entry)
         builder._frame_list.addItem(item)
     builder._update_scrubber()
     return entries

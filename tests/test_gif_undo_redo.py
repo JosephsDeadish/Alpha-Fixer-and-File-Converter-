@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLineEdit
 
-from src.ui.gif_builder import GifBuilderDialog, _FrameEntry, _ENTRY_ROLE
+from src.ui.gif_builder import GifBuilderDialog, _FrameEntry
 from tests.gif_export_helpers import wait_for_gif_export
 
 
@@ -96,7 +96,7 @@ def test_reorder_noop_and_redo_branch(builder, source):
     builder._undo()
     builder._pf_slider.setValue(500)
     assert builder._redo_stack == []
-    assert builder._frame_list.item(1).data(_ENTRY_ROLE) is entries[1]
+    assert builder._frame_list.entry_for_item(builder._frame_list.item(1)) is entries[1]
 
 
 def test_delay_gesture_source_timing_and_playback(builder, source):

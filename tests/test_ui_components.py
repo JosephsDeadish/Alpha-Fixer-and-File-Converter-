@@ -7214,7 +7214,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             dialog._frames = [entry1, entry2]
             for item_entry in (entry1, entry2):
                 item = gb.QListWidgetItem("anim")
-                item.setData(gb._ENTRY_ROLE, item_entry)
+                dialog._frame_list.set_entry(item, item_entry)
                 dialog._frame_list.addItem(item)
             dialog._frame_list.setCurrentRow(1)
             dialog._preview_idx = 1

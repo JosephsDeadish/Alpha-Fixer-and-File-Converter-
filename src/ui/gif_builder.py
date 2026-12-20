@@ -25,6 +25,7 @@ import datetime
 import os
 import threading
 import uuid
+import weakref
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,7 +78,7 @@ _SUPPORTED_EXTS = _IMAGE_EXTS | _VIDEO_EXTS
 _THUMB_W = 120
 _THUMB_H = 100
 
-# UserRole key for storing _FrameEntry in QListWidgetItem
+# UserRole key for the serializable frame-entry token in QListWidgetItem.
 _ENTRY_ROLE = Qt.ItemDataRole.UserRole
 _HISTORY_LIMIT = 50
 _HISTORY_PIXEL_LIMIT = 32_000_000
@@ -525,9 +526,11 @@ def _scaled_size_for_export(size: tuple[int, int], max_w: int, max_h: int) -> tu
 class _FrameListWidget(QListWidget):
     """Icon-grid list widget with drag-to-reorder AND external file drop support.
 
-    Each ``QListWidgetItem`` stores its ``_FrameEntry`` in ``_ENTRY_ROLE`` so
-    the order can be re-synced after any internal drag.  The ``order_changed``
-    signal fires after every internal reorder.
+    Each ``QListWidgetItem`` stores an integer token in ``_ENTRY_ROLE`` and
+    resolves it through a weak map. Qt serializes item roles into drag MIME
+    data, so storing a ``_FrameEntry`` there would try to pickle its cached
+    ``QPixmap`` and fail with ``TypeError: cannot pickle 'QPixmap' object``.
+    The ``order_changed`` signal fires after every internal reorder.
     """
 
     files_dropped = pyqtSignal(list)   # list[str]
@@ -536,11 +539,11 @@ class _FrameListWidget(QListWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        # InternalMove preserves QListWidgetItem objects (including their
-        # Python UserRole data) during drag-reorder.  DragDrop mode would
-        # serialise items through Qt's MIME layer, losing any Python object
-        # stored in a custom role.  External file drops are still handled by
-        # the overridden dragEnterEvent/dropEvent below.
+        self._entry_tokens: weakref.WeakValueDictionary[int, _FrameEntry] = (
+            weakref.WeakValueDictionary()
+        )
+        self._next_entry_token = 0
+        # External file drops are handled by the overridden drag/drop events.
         self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setAcceptDrops(True)
@@ -559,6 +562,18 @@ class _FrameListWidget(QListWidget):
             "that frame or its source's retained frames as PNG."
         )
 
+    def set_entry(self, item: QListWidgetItem, entry: _FrameEntry) -> None:
+        self._next_entry_token += 1
+        token = self._next_entry_token
+        self._entry_tokens[token] = entry
+        item.setData(_ENTRY_ROLE, token)
+
+    def entry_for_item(self, item: Optional[QListWidgetItem]) -> Optional[_FrameEntry]:
+        if item is None:
+            return None
+        token = item.data(_ENTRY_ROLE)
+        return self._entry_tokens.get(token) if isinstance(token, int) else None
+
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         if event.reason() == QContextMenuEvent.Reason.Keyboard:
             item = self.currentItem()
@@ -568,7 +583,7 @@ class _FrameListWidget(QListWidget):
             item = self.itemAt(self.viewport().mapFromGlobal(event.globalPos()))
             position = event.globalPos()
         if item is not None:
-            self.frame_context_requested.emit(item.data(_ENTRY_ROLE), position)
+            self.frame_context_requested.emit(self.entry_for_item(item), position)
         event.accept()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -1297,7 +1312,7 @@ class GifBuilderDialog(QDialog):
                     label += f"\n[{frame_idx + 1}]"
                 item.setText(label)
                 item.setToolTip(f"{path}\nFrame {frame_idx + 1} / {len(pil_frames)}")
-                item.setData(_ENTRY_ROLE, entry)
+                self._frame_list.set_entry(item, entry)
                 self._frame_list.addItem(item)
         progress.setValue(len(paths))
         self._update_count()
@@ -1497,15 +1512,22 @@ class GifBuilderDialog(QDialog):
             (self._redo if redo else self._undo)()
 
     def _capture_frame_state(self) -> _FrameState:
-        items = {self._frame_list.item(i).data(_ENTRY_ROLE): self._frame_list.item(i)
-                 for i in range(self._frame_list.count())}
+        items = {
+            entry: item
+            for i in range(self._frame_list.count())
+            if (item := self._frame_list.item(i)) is not None
+            if (entry := self._frame_list.entry_for_item(item)) is not None
+        }
         current = self._frame_list.currentItem()
         return _FrameState(
             tuple(self._frames), tuple(entry.delay_ms for entry in self._frames),
             tuple((items[entry].text(), items[entry].toolTip())
                   for entry in self._frames),
-            tuple(item.data(_ENTRY_ROLE) for item in self._frame_list.selectedItems()),
-            current.data(_ENTRY_ROLE) if current else None,
+            tuple(
+                entry for item in self._frame_list.selectedItems()
+                if (entry := self._frame_list.entry_for_item(item)) is not None
+            ),
+            self._frame_list.entry_for_item(current),
             self._frames[self._preview_idx] if 0 <= self._preview_idx < len(self._frames) else None,
         )
 
@@ -1520,7 +1542,7 @@ class GifBuilderDialog(QDialog):
                 item = QListWidgetItem(label)
                 item.setToolTip(tooltip)
                 item.setIcon(QIcon(entry.thumbnail(_THUMB_W, _THUMB_H)))
-                item.setData(_ENTRY_ROLE, entry)
+                self._frame_list.set_entry(item, entry)
                 self._frame_list.addItem(item)
                 if entry is state.current:
                     self._frame_list.setCurrentItem(
@@ -1647,7 +1669,7 @@ class GifBuilderDialog(QDialog):
         )
         self._frames = []
         for i in range(self._frame_list.count()):
-            entry = self._frame_list.item(i).data(_ENTRY_ROLE)
+            entry = self._frame_list.entry_for_item(self._frame_list.item(i))
             if entry is not None:
                 self._frames.append(entry)
         for index, entry in enumerate(self._frames):

@@ -13,7 +13,7 @@ from PyQt6.QtGui import QContextMenuEvent
 from PyQt6.QtWidgets import QApplication, QListWidgetItem, QMessageBox
 
 from src.ui.gif_builder import (
-    GifBuilderDialog, _FrameEntry, _ENTRY_ROLE,
+    GifBuilderDialog, _FrameEntry,
     _PngExportSettings, _PngExportWorker,
 )
 from tests.gif_export_helpers import wait_for_gif_export, wait_until
@@ -33,7 +33,7 @@ def builder():
     for frame in widget._frames:
         item = QListWidgetItem()
         item.setText(f"Frame {frame.frame_index + 1}")
-        item.setData(_ENTRY_ROLE, frame)
+        widget._frame_list.set_entry(item, frame)
         widget._frame_list.addItem(item)
     widget._frame_list.setCurrentRow(0)
     widget.show()

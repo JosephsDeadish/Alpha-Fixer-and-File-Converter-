@@ -556,7 +556,7 @@ class EditorProjectController(QObject):
 
     def _install(self, document, entries):
         dialog = self.dialog
-        from .gif_builder import _ENTRY_ROLE, _THUMB_W, _THUMB_H
+        from .gif_builder import _THUMB_W, _THUMB_H
         from .video_tool import _CLIP_ROLE, _format_clip_label
         # Build thumbnails/items before replacing any live resources.
         items = []
@@ -564,7 +564,7 @@ class EditorProjectController(QObject):
             for entry in entries:
                 item = QListWidgetItem()
                 if self.kind == "gif":
-                    item.setData(_ENTRY_ROLE, entry)
+                    dialog._frame_list.set_entry(item, entry)
                     item.setText(f"{Path(entry.source_path).stem or 'Frame'} [{entry.frame_index + 1}]")
                     item.setIcon(QIcon(entry.thumbnail(_THUMB_W, _THUMB_H)))
                 else:
