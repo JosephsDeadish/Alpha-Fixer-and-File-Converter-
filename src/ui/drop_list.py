@@ -14,11 +14,11 @@ from collections import OrderedDict
 
 from PyQt6 import sip
 from PyQt6.QtCore import (
-    Qt, QEvent, pyqtSignal, QTimer, QSize, QRunnable, QThreadPool,
+    Qt, QEvent, QPoint, pyqtSignal, QTimer, QSize, QRunnable, QThreadPool,
     QObject, pyqtSlot,
 )
 from PyQt6.QtGui import QAction, QIcon, QPixmap, QImage, QPainter, QColor, QFont
-from PyQt6.QtWidgets import QListWidget, QMenu, QApplication
+from PyQt6.QtWidgets import QListWidget, QListWidgetItem, QMenu, QApplication
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +202,7 @@ class DropFileList(QListWidget):
         self._thumb_enabled: bool = True
         self._thumb_cache: OrderedDict[str, QIcon] = OrderedDict()
         self._pending: set[str] = set()   # paths currently being loaded
+        self._items_by_path: dict[str, QListWidgetItem] = {}
         self._reported_thumb_failures: set[str] = set()
         self._thumb_failure_reasons: OrderedDict[str, str] = OrderedDict()
         self._pool = QThreadPool.globalInstance()
@@ -231,6 +232,9 @@ class DropFileList(QListWidget):
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.itemSelectionChanged.connect(self._on_selection_changed)
         self.customContextMenuRequested.connect(self._show_context_menu)
+        self.model().rowsInserted.connect(self._index_inserted_rows)
+        self.model().rowsAboutToBeRemoved.connect(self._unindex_removed_rows)
+        self.model().modelReset.connect(self._clear_item_index)
 
         # Set icon size (logical pixels – Qt scales to physical automatically)
         self.setIconSize(QSize(_THUMB_SIZE, _THUMB_SIZE))
@@ -400,16 +404,24 @@ class DropFileList(QListWidget):
             return
 
         rect = self.viewport().rect()
+        x = max(0, rect.left() + 1)
+        first = self.indexAt(QPoint(x, rect.top() + 1)).row()
+        last = self.indexAt(QPoint(x, rect.bottom() - 1)).row()
+        if first < 0:
+            first = last
+        if last < 0:
+            last = first
+        if first < 0 or last < first:
+            self._load_tick.stop()
+            self._emit_thumbnail_status_changed()
+            return
         loaded_any = False
         batch = 0
-        for row in range(self.count()):
+        for row in range(first, last + 1):
             if batch >= _BATCH_PER_TICK:
                 break
             item = self.item(row)
             if item is None:
-                continue
-            vis_rect = self.visualItemRect(item)
-            if not rect.intersects(vis_rect):
                 continue
             path = item.text()
             if not path or path in self._pending:
@@ -440,7 +452,8 @@ class DropFileList(QListWidget):
         and QIcon here on the main thread where QPixmap construction is safe.
         """
         self._pending.discard(path)
-        if self._find_item_by_path(path) is None:
+        item = self._find_item_by_path(path)
+        if item is None:
             return
 
         # Convert QImage → QIcon on the main thread (QPixmap is GUI-thread only)
@@ -450,30 +463,24 @@ class DropFileList(QListWidget):
         # Evict oldest entry if cache is full
         if len(self._thumb_cache) >= _CACHE_MAX:
             evicted_path, _ = self._thumb_cache.popitem(last=False)
-            # Clear the icon from any existing list item to free memory
-            for row in range(self.count()):
-                item = self.item(row)
-                if item and item.text() == evicted_path:
-                    item.setIcon(QIcon())
-                    break
+            evicted_item = self._find_item_by_path(evicted_path)
+            if evicted_item is not None:
+                evicted_item.setIcon(QIcon())
 
         self._thumb_cache[path] = icon
         self._thumb_cache.move_to_end(path)  # mark as recently used
 
         # Apply to matching list item(s)
-        for row in range(self.count()):
-            item = self.item(row)
-            if item and item.text() == path:
-                item.setIcon(icon)
-                item.setToolTip(self._build_item_tooltip(path))
-                item.setForeground(QColor())
-                break  # paths are unique
+        item.setIcon(icon)
+        item.setToolTip(self._build_item_tooltip(path))
+        item.setForeground(QColor())
         self._emit_thumbnail_status_changed()
 
     @pyqtSlot(str, str)
     def _on_thumb_failed(self, path: str, reason: str) -> None:
         self._pending.discard(path)
-        if not path or self._find_item_by_path(path) is None or path in self._reported_thumb_failures:
+        item = self._find_item_by_path(path)
+        if not path or item is None or path in self._reported_thumb_failures:
             return
         self._reported_thumb_failures.add(path)
         short_reason = reason.splitlines()[0].strip() if reason else "thumbnail generation failed"
@@ -481,10 +488,8 @@ class DropFileList(QListWidget):
         self._thumb_failure_reasons.move_to_end(path)
         while len(self._thumb_failure_reasons) > 5:
             self._thumb_failure_reasons.popitem(last=False)
-        item = self._find_item_by_path(path)
-        if item is not None:
-            item.setToolTip(self._build_item_tooltip(path))
-            item.setForeground(QColor(214, 153, 52))
+        item.setToolTip(self._build_item_tooltip(path))
+        item.setForeground(QColor(214, 153, 52))
         self._update_dynamic_tooltip()
         self._emit_thumbnail_status_changed()
         self.viewport().update()
@@ -527,11 +532,22 @@ class DropFileList(QListWidget):
         return "  •  ".join(parts)
 
     def _find_item_by_path(self, path: str):
-        for row in range(self.count()):
+        return self._items_by_path.get(path)
+
+    def _index_inserted_rows(self, _parent, first: int, last: int) -> None:
+        for row in range(first, last + 1):
             item = self.item(row)
-            if item and item.text() == path:
-                return item
-        return None
+            if item is not None:
+                self._items_by_path[item.text()] = item
+
+    def _unindex_removed_rows(self, _parent, first: int, last: int) -> None:
+        for row in range(first, last + 1):
+            item = self.item(row)
+            if item is not None and self._items_by_path.get(item.text()) is item:
+                self._items_by_path.pop(item.text(), None)
+
+    def _clear_item_index(self) -> None:
+        self._items_by_path.clear()
 
     def _build_item_tooltip(self, path: str) -> str:
         lines = [path]

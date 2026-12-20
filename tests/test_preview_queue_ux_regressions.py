@@ -668,6 +668,46 @@ def test_removing_recent_failed_thumbnails_keeps_older_failure_summary(queue):
     assert "1 thumbnail unavailable" in queue.toolTip()
 
 
+def test_queue_thumbnail_item_index_tracks_insert_remove_and_reset(queue):
+    queue.addItems(["/tmp/first.png", "/tmp/last.png"])
+    first, last = queue.item(0), queue.item(1)
+    assert queue._find_item_by_path("/tmp/first.png") is first
+    assert queue._find_item_by_path("/tmp/last.png") is last
+    queue.takeItem(0)
+    assert queue._find_item_by_path("/tmp/first.png") is None
+    assert queue._find_item_by_path("/tmp/last.png") is last
+    queue.clear()
+    assert queue._items_by_path == {}
+
+
+def test_thumbnail_loading_visits_visible_rows_only(queue):
+    queue._thumb_enabled = False
+    queue.add_paths_batch([f"/tmp/visible-{index}.png" for index in range(2500)])
+    queue.resize(240, 260)
+    queue.show()
+    queue.scrollToItem(queue.item(2499))
+    QApplication.processEvents()
+    queue._thumb_enabled = True
+    with patch.object(queue, "item", wraps=queue.item) as item_at, \
+            patch("src.ui.drop_list._ThumbRunnable") as runnable:
+        runnable.return_value = object()
+        queue._pool = Mock()
+        queue._load_visible_thumbs()
+    assert item_at.call_count <= 20
+    assert queue._pool.start.call_count <= 15
+    queue._load_tick.stop()
+
+
+def test_thumbnail_completion_updates_indexed_item_without_queue_scan(queue):
+    queue.addItems([f"/tmp/indexed-{index}.png" for index in range(1000)])
+    item = queue.item(999)
+    image = sample_image()
+    with patch.object(queue, "item", side_effect=AssertionError("linear row scan")):
+        queue._on_thumb_loaded(item.text(), image)
+    assert queue._find_item_by_path(item.text()) is item
+    assert not item.icon().isNull()
+
+
 def test_clearing_during_large_import_cancels_remaining_chunks(queue):
     counts = Mock()
     completed = Mock()
