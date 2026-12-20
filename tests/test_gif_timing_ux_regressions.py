@@ -4,9 +4,9 @@ import pytest
 from PIL import Image, features
 from PyQt6 import sip
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
-from src.ui.gif_builder import GifBuilderDialog, _load_pillow_rgba
+from src.ui.gif_builder import GifBuilderDialog, _FrameEntry, _ENTRY_ROLE, _load_pillow_rgba
 from tests.gif_export_helpers import wait_for_gif_export
 
 
@@ -75,6 +75,71 @@ def decoded_delays(path):
             image.seek(index)
             delays.append(image.info.get("duration", 0))
         return delays
+
+
+def install_mixed_frames(builder):
+    entries = []
+    for index, (kind, delay) in enumerate(
+            (("video", 80), ("animated gif", 140), ("image", None),
+             ("video", 230), ("animated gif", 230))):
+        entry = _FrameEntry(f"source-{index}", index,
+                            Image.new("RGBA", (8, 8), (index * 40, 0, 0, 255)),
+                            delay_ms=delay, source_kind=kind)
+        entries.append(entry)
+        builder._frames.append(entry)
+        item = QListWidgetItem(str(index))
+        item.setData(_ENTRY_ROLE, entry)
+        builder._frame_list.addItem(item)
+    builder._update_scrubber()
+    return entries
+
+
+@pytest.mark.parametrize(
+    "removed, expected_index, expected_frame",
+    [((0, 1), 1, 3), ((3,), 3, 4), ((0, 3, 4), 1, 2)],
+)
+def test_removing_mixed_frames_during_playback_keeps_playhead_on_survivor(
+        builder, removed, expected_index, expected_frame):
+    entries = install_mixed_frames(builder)
+    builder._frame_list.setCurrentRow(3)
+    builder._btn_play.setChecked(True)
+    timer_id = builder._preview_timer.timerId()
+    builder._frame_list.clearSelection()
+    for row in removed:
+        builder._frame_list.item(row).setSelected(True)
+
+    with patch.object(builder._preview_timer, "start", wraps=builder._preview_timer.start) as start:
+        builder._remove_selected()
+
+    assert builder._preview_idx == builder._scrubber.value() == expected_index
+    assert builder._frames[expected_index] is entries[expected_frame]
+    assert builder._preview_frame_lbl.text() == f"{expected_index + 1} / {len(builder._frames)}"
+    assert builder._preview_timer.interval() == (entries[expected_frame].delay_ms or builder._delay_slider.value())
+    assert builder._preview_timer.isActive()
+    if 3 not in removed:
+        assert builder._preview_timer.timerId() == timer_id
+        start.assert_not_called()
+    else:
+        start.assert_called_once_with(builder._preview_timer.interval())
+    builder._undo()
+    assert builder._frames[builder._preview_idx] is entries[3]
+    builder._redo()
+    assert builder._frames[builder._preview_idx] is entries[expected_frame]
+
+
+@pytest.mark.parametrize("removed", [(0, 1, 2, 3), (0, 1, 2, 3, 4)])
+def test_removal_stops_playback_when_fewer_than_two_frames_remain(builder, removed):
+    install_mixed_frames(builder)
+    builder._frame_list.setCurrentRow(3)
+    builder._btn_play.setChecked(True)
+    builder._frame_list.clearSelection()
+    for row in removed:
+        builder._frame_list.item(row).setSelected(True)
+    builder._remove_selected()
+    assert not builder._preview_timer.isActive()
+    assert not builder._btn_play.isChecked()
+    assert builder._preview_idx == builder._scrubber.value() == 0
+    assert builder._preview_frame_lbl.text() == ("1 / 1" if len(removed) == 4 else "0 / 0")
 
 
 def export(builder, path):

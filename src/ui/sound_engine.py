@@ -736,6 +736,7 @@ class SoundEngine(QObject):
         self._effect = None          # QSoundEffect for click (may be None)
         self._closed = False
         self._app = None
+        self._volume_limitations_reported: set[str] = set()
         self._click_wav: str = ""
         self._success_wav: str = ""
         self._error_wav: str = ""
@@ -1075,24 +1076,48 @@ class SoundEngine(QObject):
     def _play_subprocess(self, path: str) -> None:
         import subprocess
         try:
+            volume = self._volume()
+            if volume <= 0.0:
+                return
+
             if sys.platform == "win32":
+                if volume < 1.0:
+                    self._warn_volume_limitation("winsound")
                 import winsound  # type: ignore
-                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                winsound.PlaySound(
+                    path, winsound.SND_FILENAME | winsound.SND_ASYNC
+                )
             elif sys.platform == "darwin":
-                subprocess.Popen(["afplay", path],
+                subprocess.Popen(["afplay", "-v", str(volume), path],
                                  stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
             else:
-                for cmd in ["paplay", "aplay"]:
-                    try:
-                        subprocess.Popen([cmd, path],
-                                         stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL)
-                        return
-                    except FileNotFoundError:
-                        continue
+                try:
+                    subprocess.Popen(
+                        ["paplay", f"--volume={round(volume * 65536)}", path],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                except FileNotFoundError:
+                    if volume < 1.0:
+                        self._warn_volume_limitation("aplay")
+                    subprocess.Popen(
+                        ["aplay", path],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
         except Exception as exc:
             logger.debug("subprocess sound fallback failed: %s", exc)
+
+    def _warn_volume_limitation(self, backend: str) -> None:
+        """Log an unsupported fallback volume control only once per engine."""
+        if backend in self._volume_limitations_reported:
+            return
+        self._volume_limitations_reported.add(backend)
+        logger.warning(
+            "%s fallback cannot adjust master volume; playing at the system volume",
+            backend,
+        )
 
     # ------------------------------------------------------------------
     # Cleanup

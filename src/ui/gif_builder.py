@@ -1559,14 +1559,21 @@ class GifBuilderDialog(QDialog):
             {self._frame_list.row(item) for item in self._frame_list.selectedItems()},
             reverse=True,
         )
+        playing = self._preview_timer.isActive()
+        preview_idx = self._preview_idx
         for row in rows:
             if 0 <= row < len(self._frames):
                 del self._frames[row]
             self._frame_list.takeItem(row)
+        if playing and rows:
+            self._preview_idx = min(
+                preview_idx - sum(row < preview_idx for row in rows),
+                max(0, len(self._frames) - 1),
+            )
         self._update_count()
         self._update_scrubber()
         self._on_selection_changed(self._frame_list.currentRow())
-        self._update_preview_frame()
+        self._update_preview_frame(restart_timer=playing and preview_idx in rows)
         self._record_frame_edit("Remove frames", before)
 
     def _clear_all(self) -> None:

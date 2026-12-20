@@ -8,6 +8,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import struct
 import tempfile
 import types
 import unittest
@@ -2555,6 +2556,16 @@ class TestSettingsManagerNewKeys(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestSoundEngine(unittest.TestCase):
+    def _create_test_wav(self, directory, samples):
+        import wave
+        path = Path(directory) / "source.wav"
+        with wave.open(str(path), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(22050)
+            wav.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+        return path
+
     def test_wav_generation(self):
         """_make_click_wav should produce a valid WAV file."""
         _require_qt_gui(self)
@@ -2571,6 +2582,163 @@ class TestSoundEngine(unittest.TestCase):
         finally:
             if path and os.path.isfile(path):
                 os.unlink(path)
+
+    def test_aplay_fallback_preserves_source_and_reports_volume_limitation(self):
+        """aplay still gets the original audio, with its gain limitation reported."""
+        from src.ui.sound_engine import SoundEngine
+
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as directory:
+            source = Path(directory) / "custom.mp3"
+            source.write_bytes(b"custom audio")
+            settings = MagicMock()
+            settings.get.side_effect = lambda key, default=None: (
+                50 if key == "sound_volume" else default
+            )
+            with patch.object(SoundEngine, "_setup"):
+                engine = SoundEngine(settings)
+
+            try:
+                with patch("src.ui.sound_engine.sys.platform", "linux"), \
+                        patch("subprocess.Popen") as popen:
+                    popen.side_effect = [
+                        FileNotFoundError(), MagicMock(),
+                        FileNotFoundError(), MagicMock(),
+                    ]
+                    with self.assertLogs("src.ui.sound_engine", level="WARNING") as logs:
+                        engine._play_subprocess(str(source))
+                        engine._play_subprocess(str(source))
+                self.assertEqual(popen.call_args_list[1].args[0], ["aplay", str(source)])
+                self.assertEqual(popen.call_args_list[3].args[0], ["aplay", str(source)])
+                self.assertEqual(len(logs.output), 1)
+                self.assertTrue(any("cannot adjust master volume" in line for line in logs.output))
+            finally:
+                engine.cleanup()
+
+    def test_subprocess_volume_changes_are_applied_without_a_volume_cache(self):
+        """Native-volume backends use the current setting on every playback."""
+        from src.ui.sound_engine import SoundEngine
+
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as directory:
+            source = Path(directory) / "custom.flac"
+            source.write_bytes(b"custom audio")
+            volume = {"value": 10}
+            settings = MagicMock()
+            settings.get.side_effect = lambda key, default=None: (
+                volume["value"] if key == "sound_volume" else default
+            )
+            with patch.object(SoundEngine, "_setup"):
+                engine = SoundEngine(settings)
+
+            try:
+                with patch("src.ui.sound_engine.sys.platform", "linux"), \
+                        patch("subprocess.Popen") as popen:
+                    for value in (10, 25, 50, 75):
+                        volume["value"] = value
+                        engine._play_subprocess(str(source))
+                self.assertEqual(
+                    [call.args[0][1] for call in popen.call_args_list],
+                    ["--volume=6554", "--volume=16384", "--volume=32768", "--volume=49152"],
+                )
+                self.assertTrue(all(call.args[0][-1] == str(source) for call in popen.call_args_list))
+            finally:
+                engine.cleanup()
+
+    def test_paplay_uses_native_volume_for_compressed_custom_audio(self):
+        """The native PulseAudio gain path preserves picker-supported formats."""
+        from src.ui.sound_engine import SoundEngine
+
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as directory:
+            source = Path(directory) / "custom.mp3"
+            source.write_bytes(b"not decoded by the fallback")
+            settings = MagicMock()
+            settings.get.side_effect = lambda key, default=None: (
+                25 if key == "sound_volume" else default
+            )
+            with patch.object(SoundEngine, "_setup"):
+                engine = SoundEngine(settings)
+
+            try:
+                with patch("src.ui.sound_engine.sys.platform", "linux"), \
+                        patch("subprocess.Popen") as popen:
+                    engine._play_subprocess(str(source))
+                self.assertEqual(
+                    popen.call_args.args[0],
+                    ["paplay", "--volume=16384", str(source)],
+                )
+            finally:
+                engine.cleanup()
+
+    def test_afplay_receives_clamped_master_volume(self):
+        """macOS fallback receives volume in afplay's supported 0.0–1.0 range."""
+        from src.ui.sound_engine import SoundEngine
+
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as directory:
+            source = Path(directory) / "custom.ogg"
+            source.write_bytes(b"custom audio")
+            settings = MagicMock()
+            settings.get.side_effect = lambda key, default=None: (
+                150 if key == "sound_volume" else default
+            )
+            with patch.object(SoundEngine, "_setup"):
+                engine = SoundEngine(settings)
+
+            try:
+                with patch("src.ui.sound_engine.sys.platform", "darwin"), \
+                        patch("subprocess.Popen") as popen:
+                    engine._play_subprocess(str(source))
+                self.assertEqual(
+                    popen.call_args.args[0],
+                    ["afplay", "-v", "1.0", str(source)],
+                )
+            finally:
+                engine.cleanup()
+
+    def test_subprocess_fallback_zero_volume_is_silent(self):
+        """A zero master volume must not launch any fallback player."""
+        from src.ui.sound_engine import SoundEngine
+
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as directory:
+            source = self._create_test_wav(directory, [10000])
+            settings = MagicMock()
+            settings.get.side_effect = lambda key, default=None: (
+                0 if key == "sound_volume" else default
+            )
+            with patch.object(SoundEngine, "_setup"):
+                engine = SoundEngine(settings)
+
+            try:
+                with patch("src.ui.sound_engine.sys.platform", "linux"), \
+                        patch("subprocess.Popen") as popen:
+                    engine._play_subprocess(str(source))
+                popen.assert_not_called()
+            finally:
+                engine.cleanup()
+
+    def test_windows_subprocess_fallback_preserves_audio_and_reports_limitation(self):
+        """winsound keeps prior format support and reports that it cannot scale."""
+        from src.ui.sound_engine import SoundEngine
+
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as directory:
+            source = Path(directory) / "custom.wav"
+            source.write_bytes(b"custom audio")
+            settings = MagicMock()
+            settings.get.side_effect = lambda key, default=None: (
+                25 if key == "sound_volume" else default
+            )
+            with patch.object(SoundEngine, "_setup"):
+                engine = SoundEngine(settings)
+            winsound = MagicMock(SND_FILENAME=1, SND_ASYNC=2)
+            try:
+                with patch("src.ui.sound_engine.sys.platform", "win32"), \
+                        patch.dict(sys.modules, {"winsound": winsound}):
+                    with self.assertLogs("src.ui.sound_engine", level="WARNING") as logs:
+                        engine._play_subprocess(str(source))
+                        engine._play_subprocess(str(source))
+                self.assertEqual(winsound.PlaySound.call_args.args[0], str(source))
+                self.assertEqual(len(logs.output), 1)
+                self.assertTrue(any("cannot adjust master volume" in line for line in logs.output))
+            finally:
+                engine.cleanup()
 
     def test_play_click_respects_sound_disabled(self):
         """play_click should not attempt to play when sound_enabled=False."""

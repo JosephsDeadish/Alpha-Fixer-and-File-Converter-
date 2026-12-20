@@ -1195,13 +1195,13 @@ class SelectiveAlphaCanvas(QWidget):
         act_paste_alpha.setEnabled(self.has_image() and self._alpha_paste_available)
         act_paste_alpha.setToolTip(
             "Paste the shared zone received from the Alpha & RGBA Adjuster\n"
-            "into the currently active zone on this canvas."
+            "into the currently active zone, keeping its current alpha value."
         )
         act_paste_all_alpha = menu.addAction("📋  Paste All Shared Zones from Alpha & RGBA Adjuster")
         act_paste_all_alpha.setEnabled(self.has_image() and self._alpha_paste_available)
         act_paste_all_alpha.setToolTip(
-            "Paste all shared zones received from the Alpha & RGBA Adjuster\n"
-            "into the corresponding zones on this canvas."
+            "Replace the current masks with the shared zones from the Alpha & RGBA Adjuster,\n"
+            "including their alpha values. Undo restores the previous masks."
         )
         try:
             chosen = menu.exec(self.mapToGlobal(pos))
@@ -3427,23 +3427,7 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_paste_all_zones_from_alpha(self) -> None:
         """Paste all shared zones from the Alpha/RGBA tool into corresponding canvas zones (item 67)."""
-        if not self._shared_zones:
-            QMessageBox.information(
-                self, "No zones from Alpha & RGBA Adjuster",
-                "No zones have been copied from the Alpha & RGBA Adjuster yet.\n\n"
-                "In the Alpha & RGBA Adjuster tab, right-click the preview and\n"
-                "choose 'Copy zones → Alpha Painter tool'."
-            )
-            return
-        if not self._canvas.has_image():
-            QMessageBox.information(self, "No image loaded",
-                                    "Please open an image before pasting zones.")
-            return
-        if not self._canvas.populate_zones_from_detection(self._shared_zones):
-            QMessageBox.warning(self, "Invalid Zone Layout", "The shared zones contain invalid zone data.")
-            return
-        if self._sound is not None:
-            self._sound.play_mask_paste()
+        self._on_import_shared_zones()
 
     # ---- full-layout slot helpers ----------------------------------------
 
@@ -3704,7 +3688,11 @@ class SelectiveAlphaTool(QWidget):
             dialog.setLabelText("Choose a zone to copy to the zone clipboard:")
             dialog.setComboBoxItems(items)
             dialog.setComboBoxEditable(False)
-            dialog.findChild(QLabel).setWordWrap(True)
+            label = dialog.findChild(QLabel)
+            label.setWordWrap(True)
+            screen = dialog.screen()
+            if screen is not None:
+                label.setMaximumWidth(max(1, screen.availableGeometry().width() - 64))
             dialog.setSizeGripEnabled(True)
             fit_dialog_to_screen(dialog)
             fit_timer = QTimer(dialog)

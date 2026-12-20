@@ -459,6 +459,33 @@ def test_shared_import_saves_alphas_without_requiring_another_edit(painter, tmp_
         sip.delete(reloaded_painter)
 
 
+def test_context_paste_all_shared_zones_preserves_alpha_values(painter, tmp_path):
+    open_image(painter, tmp_path, (8, 6))
+    left = np.zeros((6, 8), dtype=bool)
+    left[:, :4] = True
+    painter.receive_shared_zones([(73, left), (196, ~left)])
+    painter._active_zone_combo.setCurrentIndex(1)
+    painter._canvas.paste_all_from_alpha_requested.emit()
+    assert painter._canvas._zone_alphas[:2] == [73, 196]
+    assert painter._ze_alpha_spin.value() == 196
+    assert painter._settings.get_sa_zone_alphas()[:2] == [73, 196]
+    assert painter._on_apply()
+    np.testing.assert_array_equal(
+        np.array(painter._result_img)[:, :, 3],
+        np.where(left, 73, 196).astype(np.uint8),
+    )
+
+
+def test_context_paste_single_shared_zone_keeps_active_alpha(painter, tmp_path):
+    open_image(painter, tmp_path, (8, 6))
+    painter.receive_shared_zones([(73, np.ones((6, 8), dtype=bool))])
+    painter._active_zone_combo.setCurrentIndex(1)
+    painter._ze_alpha_spin.setValue(42)
+    painter._canvas.paste_from_alpha_requested.emit()
+    assert painter._canvas._zone_alphas[1] == 42
+    assert painter._canvas.get_mask_as_array(1).all()
+
+
 @pytest.mark.parametrize("clear", ["zone", "all"])
 def test_clearing_empty_masks_preserves_redo_and_restored_pixels(painter, tmp_path, clear):
     _, pixels = open_image(painter, tmp_path, (8, 6))
