@@ -35,7 +35,7 @@ from src.core.gif_export import GifExportSettings, GifExportWorker
 from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QSize, QEvent, QItemSelectionModel, QThread, pyqtSignal,
+    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QThread, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QImage, QPixmap, QDragEnterEvent, QDropEvent, QDragMoveEvent,
@@ -546,6 +546,8 @@ class _FrameListWidget(QListWidget):
         # External file drops are handled by the overridden drag/drop events.
         self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragDropOverwriteMode(False)
+        self.setDropIndicatorShown(True)
         self.setAcceptDrops(True)
         self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.setIconSize(QSize(_THUMB_W, _THUMB_H))
@@ -558,8 +560,9 @@ class _FrameListWidget(QListWidget):
         self.model().rowsMoved.connect(lambda *_: self.order_changed.emit())
         self.setAccessibleName("GIF frame grid")
         self.setToolTip(
-            "Right-click a frame, or press Shift+F10 / the Menu key, to export "
-            "that frame or its source's retained frames as PNG."
+            "Drag frames to reorder them; the insertion marker shows where they "
+            "will land. Use Move Earlier / Move Later for precise moves. "
+            "Right-click a frame to export it or its source's retained frames as PNG."
         )
 
     def set_entry(self, item: QListWidgetItem, entry: _FrameEntry) -> None:
@@ -833,6 +836,16 @@ class GifBuilderDialog(QDialog):
         self._frame_list.currentRowChanged.connect(self._on_selection_changed)
         self._frame_list.frame_context_requested.connect(self._show_frame_context_menu)
         left_layout.addWidget(self._frame_list, 1)
+        frame_order_row = QHBoxLayout()
+        self._btn_move_frame_up = QPushButton("Move Earlier")
+        self._btn_move_frame_up.setToolTip("Move the selected frame one position earlier.")
+        self._btn_move_frame_up.clicked.connect(lambda: self._move_selected_frame(-1))
+        frame_order_row.addWidget(self._btn_move_frame_up)
+        self._btn_move_frame_down = QPushButton("Move Later")
+        self._btn_move_frame_down.setToolTip("Move the selected frame one position later.")
+        self._btn_move_frame_down.clicked.connect(lambda: self._move_selected_frame(1))
+        frame_order_row.addWidget(self._btn_move_frame_down)
+        left_layout.addLayout(frame_order_row)
 
         # Per-frame delay override  (slider-based)
         pf_box = QGroupBox("Per-Frame Delay")
@@ -1681,6 +1694,18 @@ class GifBuilderDialog(QDialog):
         self._update_preview_frame()
         self._record_frame_edit("Reorder frames", before)
 
+    def _move_selected_frame(self, offset: int) -> None:
+        if self._editing_busy():
+            return
+        row = self._frame_list.currentRow()
+        target = row + offset
+        if row < 0 or not 0 <= target < self._frame_list.count():
+            return
+        destination = target if target < row else target + 1
+        self._frame_list.model().moveRows(
+            QModelIndex(), row, 1, QModelIndex(), destination
+        )
+
     def _remove_selected(self) -> None:
         if self._editing_busy():
             return
@@ -1959,6 +1984,10 @@ class GifBuilderDialog(QDialog):
 
     def _on_selection_changed(self, row: int, *, update_preview: bool = True) -> None:
         self._finish_delay_gesture()
+        self._btn_move_frame_up.setEnabled(0 < row < self._frame_list.count())
+        self._btn_move_frame_down.setEnabled(
+            0 <= row < self._frame_list.count() - 1
+        )
         self._pf_check.setEnabled(0 <= row < len(self._frames))
         if row < 0 or row >= len(self._frames):
             self._pf_check.blockSignals(True)

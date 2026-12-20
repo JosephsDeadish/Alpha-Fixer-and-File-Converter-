@@ -59,7 +59,7 @@ from .video_preview_audio import PreviewAudioController, QtAudioBackend, clip_au
 from .clock_timecode import ClockTimecodeEdit
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QSize, QEvent, QItemSelectionModel, QSignalBlocker, pyqtSignal,
+    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QSignalBlocker, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QImage, QPixmap, QKeySequence, QShortcut, QIcon,
@@ -3031,6 +3031,8 @@ class _ClipListWidget(QListWidget):
         # reasoning as _FrameListWidget in gif_builder.py).
         self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragDropOverwriteMode(False)
+        self.setDropIndicatorShown(True)
         self.setAcceptDrops(True)
         self.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.model().rowsMoved.connect(lambda *_: self.order_changed.emit())
@@ -3304,6 +3306,16 @@ class VideoToolDialog(QDialog):
         self._clip_list.order_changed.connect(self._sync_clips_from_list)
         self._clip_list.currentRowChanged.connect(self._on_clip_selected)
         left_layout.addWidget(self._clip_list, 1)
+        clip_order_row = QHBoxLayout()
+        self._btn_move_clip_up = QPushButton("Move Earlier")
+        self._btn_move_clip_up.setToolTip("Move the selected clip one position earlier.")
+        self._btn_move_clip_up.clicked.connect(lambda: self._move_selected_clip(-1))
+        clip_order_row.addWidget(self._btn_move_clip_up)
+        self._btn_move_clip_down = QPushButton("Move Later")
+        self._btn_move_clip_down.setToolTip("Move the selected clip one position later.")
+        self._btn_move_clip_down.clicked.connect(lambda: self._move_selected_clip(1))
+        clip_order_row.addWidget(self._btn_move_clip_down)
+        left_layout.addLayout(clip_order_row)
 
         # Trim sliders
         grp_trim = QGroupBox("Trim Selected Clip")
@@ -5223,9 +5235,25 @@ class VideoToolDialog(QDialog):
                 self._clips.append(clip)
         self._update_scrubber()
         self._update_preview()
-        self._update_ui_state()
+        self._on_clip_selected(self._clip_list.currentRow())
+
+    def _move_selected_clip(self, offset: int) -> None:
+        if self.is_exporting():
+            return
+        row = self._clip_list.currentRow()
+        target = row + offset
+        if row < 0 or not 0 <= target < self._clip_list.count():
+            return
+        destination = target if target < row else target + 1
+        self._clip_list.model().moveRows(
+            QModelIndex(), row, 1, QModelIndex(), destination
+        )
 
     def _on_clip_selected(self, row: int) -> None:
+        self._btn_move_clip_up.setEnabled(0 < row < self._clip_list.count())
+        self._btn_move_clip_down.setEnabled(
+            0 <= row < self._clip_list.count() - 1
+        )
         if row < 0 or row >= len(self._clips):
             self._trim_start_slider.blockSignals(True)
             self._trim_end_slider.blockSignals(True)
