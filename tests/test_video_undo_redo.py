@@ -6,12 +6,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QModelIndex, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
+from PyQt6.QtWidgets import QApplication, QListWidgetItem, QLineEdit, QWidget
 
-from src.ui.video_tool import VideoToolDialog, _VideoFrameGetter, _ClipEntry
+from src.ui.video_tool import VideoToolDialog, _VideoFrameGetter, _ClipEntry, _CLIP_ROLE
 from src.core.editor_projects import read_project, prepare_entries, write_project
 
 
@@ -267,6 +267,40 @@ def test_remux_ownership_bounded_release(builder, folder):
         builder._trim_video_history()
         builder._release_unused_history()
     assert not path.exists()
+
+
+def test_internal_drag_preserves_temp_backed_clip_identity(builder, folder):
+    import numpy as np
+
+    path = folder / "drag-owned.mp4"
+    path.write_bytes(b"temporary recovered media")
+    getter = _VideoFrameGetter(
+        str(path), 1, np.zeros((8, 8, 3), dtype=np.uint8),
+        cleanup_paths=[str(path)],
+    )
+    clip = _ClipEntry(str(path), 1, getter, has_audio=True)
+    builder._clips = [clip]
+    item = QListWidgetItem("recovered clip")
+    builder._clip_list.set_clip(item, clip)
+    builder._clip_list.addItem(item)
+    builder._history_entries.add(clip)
+
+    model = builder._clip_list.model()
+    mime_data = model.mimeData([model.index(0, 0)])
+    assert isinstance(item.data(_CLIP_ROLE), int)
+    assert model.dropMimeData(
+        mime_data, Qt.DropAction.CopyAction, 1, 0, QModelIndex()
+    )
+    assert builder._clip_list.clip_for_item(builder._clip_list.item(1)) is clip
+
+    builder._clip_list.takeItem(0)
+    builder._sync_clips_from_list()
+    builder._undo_stack.clear()
+    builder._redo_stack.clear()
+    builder._release_unused_history()
+
+    assert builder._clips == [clip]
+    assert path.exists()
 
 
 def test_failed_split_preserves_redo_and_timing(builder, media):

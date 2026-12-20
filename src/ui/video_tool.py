@@ -43,6 +43,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import weakref
 from threading import Lock
 from typing import Callable, Optional
 
@@ -172,7 +173,7 @@ _MAX_VIDEO_LOAD_FAILURE_DETAILS = 3
 
 _PREVIEW_MAX_W = 420
 _PREVIEW_MAX_H = 320
-_CLIP_ROLE = Qt.ItemDataRole.UserRole  # stores _ClipEntry in list item
+_CLIP_ROLE = Qt.ItemDataRole.UserRole  # stores a serializable clip token
 _KEEP_STREAM_SELECTION = object()
 
 
@@ -3019,8 +3020,8 @@ def _make_hslider(lo: int, hi: int, val: int) -> QSlider:
 class _ClipListWidget(QListWidget):
     """Drag-to-reorder clip list that also accepts dropped video/image files.
 
-    Each item stores its ``_ClipEntry`` in ``_CLIP_ROLE``.  ``order_changed``
-    fires after any internal drag so the caller can re-sync ``_clips``.
+    Each item stores a serializable token in ``_CLIP_ROLE`` and resolves it to
+    the original ``_ClipEntry``. ``order_changed`` fires after internal drags.
     """
 
     files_dropped = pyqtSignal(list, int)  # list[str], insert_row
@@ -3028,8 +3029,14 @@ class _ClipListWidget(QListWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._clip_tokens: weakref.WeakValueDictionary[int, _ClipEntry] = (
+            weakref.WeakValueDictionary()
+        )
+        self._next_clip_token = 0
         # InternalMove keeps _ClipEntry objects intact across drags (same
-        # reasoning as _FrameListWidget in gif_builder.py).
+        # reasoning as _FrameListWidget in gif_builder.py); MIME data must not
+        # serialize clip objects because their readers and temp-file ownership
+        # are not safe to duplicate.
         self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragDropOverwriteMode(False)
@@ -3037,6 +3044,22 @@ class _ClipListWidget(QListWidget):
         self.setAcceptDrops(True)
         self.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.model().rowsMoved.connect(lambda *_: self.order_changed.emit())
+
+    def set_clip(self, item: QListWidgetItem, clip: "_ClipEntry") -> None:
+        self._next_clip_token += 1
+        token = self._next_clip_token
+        self._clip_tokens[token] = clip
+        item.setData(_CLIP_ROLE, token)
+
+    def clip_for_item(self, item: Optional[QListWidgetItem]) -> Optional["_ClipEntry"]:
+        if item is None:
+            return None
+        value = item.data(_CLIP_ROLE)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return self._clip_tokens.get(value)
+        # Keep compatibility with integrations/tests that populate the list
+        # directly rather than using set_clip().
+        return value if isinstance(value, _ClipEntry) else None
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -4238,8 +4261,9 @@ class VideoToolDialog(QDialog):
             tuple((c.trim_start, c.trim_end, c.speed_percent, c.still_duration_frames,
                    c._split_timing) for c in self._clips),
             tuple(self._project.controls().items()) if hasattr(self, "_project") else (),
-            tuple(item.data(_CLIP_ROLE) for item in self._clip_list.selectedItems()),
-            current.data(_CLIP_ROLE) if current else None, self._scrubber.value(),
+            tuple(self._clip_list.clip_for_item(item)
+                  for item in self._clip_list.selectedItems()),
+            self._clip_list.clip_for_item(current), self._scrubber.value(),
         )
 
     def _restore_video_state(self, state: _VideoState) -> None:
@@ -4253,7 +4277,7 @@ class VideoToolDialog(QDialog):
                  clip.still_duration_frames, clip._split_timing) = timing
                 item = QListWidgetItem(_format_clip_label(
                     clip, clip.source_path, "🎞" if clip.clip_type == "video" else "🖼"))
-                item.setData(_CLIP_ROLE, clip)
+                self._clip_list.set_clip(item, clip)
                 self._clip_list.addItem(item)
                 if clip is state.current:
                     self._clip_list.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
@@ -4428,7 +4452,7 @@ class VideoToolDialog(QDialog):
         insert_row = len(self._clips) if row is None else max(0, min(len(self._clips), row))
         self._clips.insert(insert_row, clip)
         item = QListWidgetItem(label)
-        item.setData(_CLIP_ROLE, clip)
+        self._clip_list.set_clip(item, clip)
         self._clip_list.insertItem(insert_row, item)
         self._clip_list.setCurrentRow(insert_row)
         return insert_row + 1
@@ -4774,7 +4798,7 @@ class VideoToolDialog(QDialog):
         self._clips[row] = new_clip
         item = self._clip_list.item(row)
         if item is not None:
-            item.setData(_CLIP_ROLE, new_clip)
+            self._clip_list.set_clip(item, new_clip)
         self._refresh_clip_item(row)
         self._clip_list.setCurrentRow(row)
         self._update_scrubber()
@@ -5242,7 +5266,7 @@ class VideoToolDialog(QDialog):
             return
         self._clips = []
         for i in range(self._clip_list.count()):
-            clip = self._clip_list.item(i).data(_CLIP_ROLE)
+            clip = self._clip_list.clip_for_item(self._clip_list.item(i))
             if clip is not None:
                 self._clips.append(clip)
         self._update_scrubber()
@@ -5595,7 +5619,7 @@ class VideoToolDialog(QDialog):
         insert_row = clip_row + 1
         self._clips.insert(insert_row, second_half)
         item = QListWidgetItem(_format_clip_label(second_half, second_half.path, "🎞" if second_half.clip_type == "video" else "🖼"))
-        item.setData(_CLIP_ROLE, second_half)
+        self._clip_list.set_clip(item, second_half)
         self._clip_list.insertItem(insert_row, item)
         self._refresh_clip_item(clip_row)
         self._clip_list.setCurrentRow(clip_row)
