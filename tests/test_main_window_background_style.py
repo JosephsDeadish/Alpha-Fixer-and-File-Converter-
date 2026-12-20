@@ -7,6 +7,7 @@ from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QLineEdit, QListWidget, QPushButton,
     QScrollArea, QScrollBar, QSlider, QSpinBox, QTextEdit, QWidget,
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import (
 
 from src.core.settings_manager import SettingsManager
 from src.ui.main_window import MainWindow
+from src.ui.settings_dialog import SettingsDialog
 
 
 @pytest.fixture(scope="module")
@@ -187,6 +189,69 @@ def test_custom_background_scales_with_window_and_shows_through_surface(app, tmp
         app.processEvents()
         assert window._bg_overlay.geometry() == window.rect()
         assert window.grab().toImage().pixelColor(560, 410) == QColor(230, 20, 35)
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
+def test_background_updates_live_from_settings_dialog(app, tmp_path):
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    Image.new("RGB", (8, 8), (230, 20, 35)).save(first)
+    Image.new("RGB", (8, 8), (20, 30, 230)).save(second)
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings-live.ini")):
+        settings = SettingsManager()
+        window = MainWindow(settings)
+    try:
+        window.resize(980, 740)
+        window.show()
+        completed = []
+
+        def drive_dialog(dialog):
+            dialog.show()
+            app.processEvents()
+            dialog._use_theme_bg_check.setChecked(False)
+            dialog._custom_bg_path_edit.setText(str(first))
+            dialog._custom_bg_check.setChecked(True)
+            QTest.qWait(250)
+            assert window._bg_applied_path == str(first)
+            assert window._bg_overlay.isVisible()
+            assert window.centralWidget().property("customBgTransparent") is True
+            assert window.grab().toImage().pixelColor(500, 400) == QColor(230, 20, 35)
+
+            dialog._custom_bg_path_edit.setText(str(second))
+            QTest.qWait(250)
+            assert window._bg_applied_path == str(second)
+            assert window.grab().toImage().pixelColor(500, 400) == QColor(20, 30, 230)
+
+            dialog._custom_bg_check.setChecked(False)
+            QTest.qWait(250)
+            assert window._bg_overlay.isHidden()
+            assert window.centralWidget().property("customBgTransparent") is False
+            dialog._custom_bg_check.setChecked(True)
+            QTest.qWait(250)
+            assert window._bg_applied_path == str(second)
+            assert window.grab().toImage().pixelColor(500, 400) == QColor(20, 30, 230)
+
+            dialog._use_theme_bg_check.setChecked(True)
+            QTest.qWait(250)
+            assert window._bg_overlay.isHidden()
+            assert window.centralWidget().property("customBgTransparent") is False
+            dialog._use_theme_bg_check.setChecked(False)
+            QTest.qWait(250)
+            assert window._bg_applied_path == str(second)
+            completed.append(True)
+            dialog.close()
+            return 0
+
+        with patch.object(SettingsDialog, "exec", drive_dialog):
+            window._open_settings()
+        assert completed
+        assert window._bg_overlay.isVisible()
+        assert window.grab().toImage().pixelColor(500, 400) == QColor(20, 30, 230)
     finally:
         window.close()
         sip.delete(window)

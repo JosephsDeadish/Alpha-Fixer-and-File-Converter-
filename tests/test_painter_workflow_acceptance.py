@@ -112,24 +112,31 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     assert painter._ze_alpha_spin.accessibleName() == "Active zone alpha (0–255)"
     assert painter._ze_alpha_spin.font().pixelSize() == pixels
 
-    # Real Tab traversal must reveal off-screen numeric editors and bottom slots.
+    # Real Tab traversal must reveal off-screen primary numeric editors.
     painter._btn_open.setFocus()
     app.processEvents()
-    seen = set()
     for _ in range(150):
         focused = app.focusWidget()
-        if focused in (painter._ze_alpha_spin, painter._slot_combo,
-                       painter._btn_az_slot_clear):
+        if focused is painter._ze_alpha_spin:
             rect = QRect(focused.mapTo(scroll.viewport(), QPoint()), focused.size())
             assert scroll.viewport().rect().intersects(rect)
             if focused.width() <= scroll.viewport().width():
                 assert scroll.viewport().rect().contains(rect)
-            seen.add(focused)
-        if len(seen) == 3:
             break
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         app.processEvents()
-    assert seen == {painter._ze_alpha_spin, painter._slot_combo, painter._btn_az_slot_clear}
+    else:
+        pytest.fail("active zone alpha was not reachable by Tab")
+    assert not painter._slot_combo.isVisible()
+    assert not painter._btn_az_slot_clear.isVisible()
+    painter._single_slots_toggle.click()
+    painter._layout_slots_toggle.click()
+    app.processEvents()
+    painter._btn_az_slot_clear.setFocus()
+    app.processEvents()
+    rect = QRect(painter._btn_az_slot_clear.mapTo(scroll.viewport(), QPoint()),
+                 painter._btn_az_slot_clear.size())
+    assert scroll.viewport().rect().contains(rect)
     assert scroll.verticalScrollBar().value() > 0
     painter._btn_slot_add.setFocus()
     app.processEvents()
@@ -145,8 +152,7 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     assert 300 <= scroll.width() <= 360
     assert canvas.width() > scroll.width()
     painter.resize(*size)
-    app.processEvents()
-    app.processEvents()
+    QTest.qWait(50)
     assert (painter.width(), painter.height()) == size
     assert painter._main_splitter.orientation() == Qt.Orientation.Vertical
     focused_rect = QRect(painter._btn_slot_add.mapTo(scroll.viewport(), QPoint()),
@@ -155,6 +161,83 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     assert painter._canvas is canvas
     assert_masks_equal(canvas.get_all_masks(), masks)
     assert (len(canvas._undo_stack), len(canvas._redo_stack)) == steps
+
+
+@pytest.mark.parametrize("pixels,size", [
+    (13, (480, 400)), (24, (640, 480)), (32, (480, 400)),
+    (32, (900, 700)), (32, (1100, 800)),
+])
+def test_sections_reflow_without_horizontal_scrolling(painter, app, pixels, size):
+    painter.setStyleSheet(f"QWidget {{ font-size: {pixels}px; }}")
+    painter.resize(*size)
+    painter.show()
+    app.processEvents()
+    assert not painter._slot_combo.isVisible()
+    assert not painter._btn_import_shared.isVisible()
+    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle,
+                   painter._import_toggle):
+        toggle.click()
+    for _ in range(3):
+        app.processEvents()
+    assert painter._slot_combo.isVisible()
+    assert painter._btn_import_shared.isVisible()
+    assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_canvas_visibility_control_and_no_tool_summary(painter, app, tmp_path):
+    open_image(painter, tmp_path)
+    painter.resize(1100, 800)
+    painter.show()
+    app.processEvents()
+    overlay = painter._history_overlay
+    assert not painter._btn_show_highlights.isVisible()
+    assert not painter._status_lbl.isVisible()
+    painter._tool_btns["line"].click()
+    painter._brush_spin.setValue(20)
+    assert not painter._status_lbl.text()
+    assert not painter._status_lbl.isVisible()
+    overlay._btn_all_vis.click()
+    assert all(painter._canvas._zone_visible)
+    assert painter._btn_show_highlights.isChecked()
+    painter._canvas.setFocus()
+    QTest.keyClick(painter._canvas, Qt.Key.Key_H)
+    app.processEvents()
+    assert not any(painter._canvas._zone_visible)
+    assert overlay._btn_all_vis.isChecked()
+    QTest.keyClick(painter._canvas, Qt.Key.Key_H)
+    app.processEvents()
+    assert all(painter._canvas._zone_visible)
+    assert not overlay._btn_all_vis.isChecked()
+    overlay._chk_highlight.click()
+    overlay._chk_labels.click()
+    assert painter._canvas._show_zero_alpha
+    assert painter._canvas._show_alpha_labels
+
+
+def test_receiving_shared_zones_reveals_import_and_syncs_visibility(painter, app, tmp_path):
+    open_image(painter, tmp_path)
+    painter.resize(640, 480)
+    painter.show()
+    app.processEvents()
+    assert not painter._import_toggle.isChecked()
+    painter.receive_shared_zones([(64, np.ones((24, 32), dtype=np.uint8))])
+    QTest.qWait(50)
+    assert painter._import_toggle.isChecked()
+    assert painter._import_shared_status.isVisible()
+    assert painter._btn_import_shared.isVisible()
+    assert painter._btn_import_shared.isEnabled()
+    assert "received" in painter._import_shared_status.text()
+    assert painter._controls_scroll.viewport().rect().intersects(
+        QRect(painter._import_shared_status.mapTo(painter._controls_scroll.viewport(), QPoint()),
+              painter._import_shared_status.size())
+    )
+    painter._btn_import_shared.click()
+    assert all(painter._canvas._zone_visible)
+    assert painter._btn_show_highlights.isChecked()
+    assert not painter._history_overlay._btn_all_vis.isChecked()
+    painter._history_overlay._btn_all_vis.click()
+    assert not any(painter._canvas._zone_visible)
+    assert not painter._btn_show_highlights.isChecked()
 
 
 def test_real_draw_edit_clipboards_slots_save_reopen(painter, app, tmp_path):

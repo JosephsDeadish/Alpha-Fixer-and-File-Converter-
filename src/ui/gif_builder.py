@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import datetime
 import os
+import threading
+import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,11 +34,11 @@ from src.core.gif_export import GifExportSettings, GifExportWorker
 from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QSize, QEvent, QItemSelectionModel, pyqtSignal,
+    Qt, QTimer, QSize, QEvent, QItemSelectionModel, QThread, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QImage, QPixmap, QDragEnterEvent, QDropEvent, QDragMoveEvent,
-    QIcon, QKeySequence, QShortcut,
+    QIcon, QKeySequence, QShortcut, QContextMenuEvent,
 )
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -44,7 +46,7 @@ from PyQt6.QtWidgets import (
     QCheckBox, QGroupBox, QGridLayout, QMessageBox,
     QProgressDialog, QSplitter, QWidget, QApplication,
     QFrame, QPlainTextEdit, QSpinBox, QAbstractSpinBox, QSizePolicy, QLayout, QBoxLayout,
-    QLineEdit, QTextEdit, QComboBox, QDialogButtonBox,
+    QLineEdit, QTextEdit, QComboBox, QDialogButtonBox, QMenu,
 )
 from .video_tool import (
     _VIDEO_EXTS,
@@ -310,6 +312,97 @@ def _frame_source_path(entry) -> str:
     return str(getattr(entry, "source_path", getattr(entry, "path", "")) or "")
 
 
+def _png_source_identity(entry) -> str:
+    path = _frame_source_path(entry)
+    return os.path.normcase(os.path.realpath(path)) if path else ""
+
+
+@dataclass(frozen=True)
+class _PngExportSettings:
+    output: str
+    sequence: bool = False
+
+
+class _PngExportWorker(QThread):
+    """Export embedded RGBA snapshots, never replacing an existing destination."""
+
+    progress = pyqtSignal(int, str)
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        self.frames = ()
+        self.outcome = ""
+        self.error = ""
+        self._cancel = threading.Event()
+        self._publish_lock = threading.Lock()
+        self._published = False
+
+    def cancel(self):
+        if not self._publish_lock.acquire(blocking=False):
+            return False
+        try:
+            if self._published:
+                return False
+            self._cancel.set()
+            return True
+        finally:
+            self._publish_lock.release()
+
+    def run(self):
+        destination = Path(self.settings.output)
+        owned = []
+        directory_created = False
+        published = False
+        try:
+            if self._cancel.is_set():
+                self.outcome = "cancelled"
+                return
+            if self.settings.sequence:
+                destination.mkdir()
+                directory_created = True
+            for index, (image, _) in enumerate(self.frames):
+                if self._cancel.is_set():
+                    self.outcome = "cancelled"
+                    return
+                target = (destination / f"frame-{index + 1:06d}.png"
+                          if self.settings.sequence else
+                          destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.part"))
+                with target.open("xb") as handle:
+                    owned.append(target)
+                    image.save(handle, format="PNG")
+                self.progress.emit(index + 1, f"Saving PNG frames… {index + 1} / {len(self.frames)}")
+            with self._publish_lock:
+                if self._cancel.is_set():
+                    self.outcome = "cancelled"
+                    return
+                if not self.settings.sequence:
+                    # A hard link publishes a complete file atomically and refuses
+                    # collisions even if one appears after the destination prompt.
+                    os.link(owned[0], destination)
+                published = self._published = True
+            if not self.settings.sequence:
+                owned[0].unlink()
+                owned.clear()
+            self.outcome = "success"
+        except Exception as exc:
+            self.outcome = "error"
+            self.error = str(exc)
+        finally:
+            if not published:
+                try:
+                    for path in owned:
+                        path.unlink(missing_ok=True)
+                    if directory_created:
+                        destination.rmdir()
+                except OSError as exc:
+                    self.error += f"\nCould not remove incomplete output at {destination}: {exc}"
+                    self.outcome = "error"
+            for image, _ in self.frames:
+                image.close()
+            self.frames = ()
+
+
 def _frame_source_kind(path: str, source_frames: int = 1) -> str:
     ext = Path(path).suffix.lower()
     if ext in _VIDEO_EXTS:
@@ -439,6 +532,7 @@ class _FrameListWidget(QListWidget):
 
     files_dropped = pyqtSignal(list)   # list[str]
     order_changed = pyqtSignal()       # emitted after internal drag-reorder
+    frame_context_requested = pyqtSignal(object, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -459,6 +553,23 @@ class _FrameListWidget(QListWidget):
         self.setWordWrap(True)
         # Fire order_changed whenever rows move (internal drag-reorder)
         self.model().rowsMoved.connect(lambda *_: self.order_changed.emit())
+        self.setAccessibleName("GIF frame grid")
+        self.setToolTip(
+            "Right-click a frame, or press Shift+F10 / the Menu key, to export "
+            "that frame or its source's retained frames as PNG."
+        )
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if event.reason() == QContextMenuEvent.Reason.Keyboard:
+            item = self.currentItem()
+            position = (self.viewport().mapToGlobal(self.visualItemRect(item).center())
+                        if item is not None else event.globalPos())
+        else:
+            item = self.itemAt(self.viewport().mapFromGlobal(event.globalPos()))
+            position = event.globalPos()
+        if item is not None:
+            self.frame_context_requested.emit(item.data(_ENTRY_ROLE), position)
+        event.accept()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -705,6 +816,7 @@ class GifBuilderDialog(QDialog):
         self._frame_list.files_dropped.connect(self._add_paths)
         self._frame_list.order_changed.connect(self._sync_frames_from_list)
         self._frame_list.currentRowChanged.connect(self._on_selection_changed)
+        self._frame_list.frame_context_requested.connect(self._show_frame_context_menu)
         left_layout.addWidget(self._frame_list, 1)
 
         # Per-frame delay override  (slider-based)
@@ -2004,6 +2116,87 @@ class GifBuilderDialog(QDialog):
             self._close_after_export = True
         self._cancel_export()
 
+    def _show_frame_context_menu(self, entry, position) -> None:
+        if self._editing_busy() or entry not in self._frames:
+            return
+        source_frames = self._png_source_frames(entry)
+        menu = QMenu(self._frame_list)
+        frame_action = menu.addAction("Export This Frame as &PNG…")
+        source_action = menu.addAction(
+            f"Export &Source Frames as PNG… ({len(source_frames)} frames)"
+        )
+        source_action.setEnabled(bool(_png_source_identity(entry)))
+        menu.setToolTipsVisible(True)
+        source_action.setToolTip(
+            "Export all retained frames from this source path, including repeated "
+            "imports, in current timeline order. Original size and alpha are kept; "
+            "removed frames are not restored. A new folder is required."
+        )
+        action = menu.exec(position)
+        if action is frame_action:
+            self._export_png(entry)
+        elif action is source_action:
+            self._export_png(entry, sequence=True)
+        menu.deleteLater()
+
+    def _png_source_frames(self, entry):
+        identity = _png_source_identity(entry)
+        return [frame for frame in self._frames
+                if identity and _png_source_identity(frame) == identity]
+
+    def _export_png(self, entry, sequence=False) -> None:
+        """PNG export is a copy operation: timeline, edits and project stay intact."""
+        if self._editing_busy() or entry not in self._frames:
+            return
+        frames = self._png_source_frames(entry) if sequence else [entry]
+        if not frames:
+            return
+        self._export_selecting = True
+        try:
+            if sequence:
+                parent = QFileDialog.getExistingDirectory(
+                    self, "Choose Parent Folder for PNG Frames (new subfolder)"
+                )
+                if not parent:
+                    return
+                stem = Path(_frame_source_path(entry)).stem or "source"
+                destination = Path(parent) / f"{stem}-png-frames"
+                suffix = 2
+                while destination.exists():
+                    destination = Path(parent) / f"{stem}-png-frames-{suffix}"
+                    suffix += 1
+                if QMessageBox.question(
+                    self, "Export Source Frames",
+                    f"Export {len(frames)} retained frame(s) in timeline order to a new folder:\n"
+                    f"{destination}\n\nNative size and alpha are preserved. "
+                    "Repeated imports are included; no existing files will be replaced.",
+                    QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                ) != QMessageBox.StandardButton.Ok:
+                    return
+            else:
+                chosen, _ = QFileDialog.getSaveFileName(
+                    self, "Export Frame as PNG (new file only)",
+                    f"{Path(_frame_source_path(entry)).stem}-frame-{entry.frame_index + 1}.png",
+                    "PNG Files (*.png)",
+                    options=QFileDialog.Option.DontConfirmOverwrite,
+                )
+                if not chosen:
+                    return
+                destination = Path(chosen if chosen.lower().endswith(".png") else chosen + ".png")
+                if os.path.lexists(destination):
+                    QMessageBox.warning(
+                        self, "Destination Exists",
+                        f"No files were changed. Choose a new PNG filename:\n{destination}",
+                    )
+                    return
+        finally:
+            self._export_selecting = False
+        worker = _PngExportWorker(_PngExportSettings(str(destination), sequence), self)
+        self._start_export_worker(
+            worker, tuple((frame._pil, 0) for frame in frames), "Copying PNG frames…"
+        )
+
     def _export(self) -> None:
         if self._editing_busy():
             return
@@ -2036,21 +2229,28 @@ class GifBuilderDialog(QDialog):
             self._optimize_check.isChecked(),
         )
         worker = GifExportWorker(settings, self)
+        self._start_export_worker(
+            worker, tuple(
+                (entry._pil, entry.delay_ms if entry.delay_ms is not None else settings.delay)
+                for entry in self._frames
+            ), "Copying GIF frames…",
+        )
+
+    def _start_export_worker(self, worker, sources, label) -> None:
+        self._btn_play.setChecked(False)
         self._export_worker = worker
         self._update_history_controls()
         self._export_canceling = False
         self._export_snapshot = []
-        self._export_sources = tuple(
-            (entry._pil, entry.delay_ms if entry.delay_ms is not None else settings.delay)
-            for entry in self._frames
-        )
+        self._export_sources = sources
+        self._export_copy_label = label
         self._export_content_enabled = self._export_content.isEnabled()
         self._export_content.setEnabled(False)
         self._export_shortcuts = [(shortcut, shortcut.isEnabled())
                                   for shortcut in self._shortcut_objects.values()]
         for shortcut, _ in self._export_shortcuts:
             shortcut.setEnabled(False)
-        progress = QProgressDialog("Copying GIF frames…", "Cancel", 0, len(self._frames), self)
+        progress = QProgressDialog(label, "Cancel", 0, len(sources), self)
         # Non-modal setValue() does not pump a nested event loop.
         progress.setWindowModality(Qt.WindowModality.NonModal)
         progress.setMinimumDuration(0)
@@ -2075,7 +2275,7 @@ class GifBuilderDialog(QDialog):
             try:
                 source, delay = self._export_sources[index]
                 self._export_snapshot.append((source.copy(), delay))
-                self._on_export_progress(index, f"Copying GIF frames… {index + 1} / {len(self._export_sources)}")
+                self._on_export_progress(index, f"{self._export_copy_label} {index + 1} / {len(self._export_sources)}")
             except Exception as exc:
                 worker.outcome = "error"
                 worker.error = str(exc)
@@ -2104,7 +2304,7 @@ class GifBuilderDialog(QDialog):
             return
         self._export_canceling = True
         self._export_progress.setLabelText(
-            "Cancelling GIF export… Waiting for any active encoding to finish; output will be discarded."
+            "Cancelling export… Waiting for any active encoding to finish; output will be discarded."
         )
         self._export_progress.setCancelButton(None)
         # The native Cancel action hides its dialog before emitting canceled.
@@ -2140,7 +2340,14 @@ class GifBuilderDialog(QDialog):
         self._export_worker = None
         self._update_history_controls()
         worker.deleteLater()
-        if outcome == "success":
+        if isinstance(worker, _PngExportWorker):
+            if outcome == "success":
+                self.status_notice.emit(f"PNG frames saved: {settings.output}", 8000)
+                if not self._close_after_export:
+                    QMessageBox.information(self, "PNG Saved", f"PNG output saved to:\n{settings.output}")
+            elif outcome == "error" and not self._close_after_export:
+                QMessageBox.critical(self, "PNG Export Error", f"Could not export PNG frames:\n{error}")
+        elif outcome == "success":
             self._record_export_history(
                 settings.output, delay_ms=settings.delay, loop=settings.loop,
                 optimize=settings.optimize, resize=(settings.max_width, settings.max_height),
@@ -2167,8 +2374,11 @@ class GifBuilderDialog(QDialog):
         if hasattr(self, "_project"):
             self._project.resume_session()
         fit_dialog_to_screen(self)
-        QTimer.singleShot(0, lambda: fit_dialog_to_screen(self))
+        QTimer.singleShot(0, self._fit_to_screen)
         self.queue_status_changed.emit(self.get_queue_status_text())
+
+    def _fit_to_screen(self) -> None:
+        fit_dialog_to_screen(self)
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)

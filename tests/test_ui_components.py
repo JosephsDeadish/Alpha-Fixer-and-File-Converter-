@@ -8292,7 +8292,7 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         scroll = self._widget.findChild(QScrollArea)
         panel = scroll.widget()
         self.assertGreaterEqual(panel.width(), panel.minimumSizeHint().width())
-        self.assertGreater(scroll.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
         for key in ("freehand", "eraser", "polygon"):
             button = self._widget._tool_btns[key]
             self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
@@ -8322,10 +8322,11 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
                 self.assertIsNone(canvas.get_mask_as_array(0))
                 self._widget._history_overlay._btn_redo.click()
                 np.testing.assert_array_equal(canvas.get_mask_as_array(0), np.ones((4, 4), dtype=np.uint8))
-                self._widget._history_overlay._btn_all_vis.click()
                 self.assertFalse(any(canvas._zone_visible))
                 self._widget._history_overlay._btn_all_vis.click()
                 self.assertTrue(all(canvas._zone_visible))
+                self._widget._history_overlay._btn_all_vis.click()
+                self.assertFalse(any(canvas._zone_visible))
                 self._app.processEvents()
         self.assertEqual(errors, [], "Uncaught Qt callback exception")
 
@@ -8418,7 +8419,8 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertFalse(self._widget._capability_lbl.text())
         self.assertFalse(self._widget._session_status_lbl.text())
         self.assertFalse(self._widget._next_step_lbl.text())
-        self.assertTrue(self._widget._status_lbl.text())
+        self.assertFalse(self._widget._status_lbl.text())
+        self.assertTrue(self._widget._status_lbl.isHidden())
         self.assertIn("clipboard state", self._widget._session_status_lbl.accessibleDescription())
         import_guidance = next(
             label for label in self._widget.findChildren(QLabel)
@@ -8443,8 +8445,9 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
             box for box in self._widget.findChildren(QGroupBox)
             if box.accessibleName() == "Alpha Painter shared zone import"
         )
-        self.assertEqual("Workflow: Open → Import → Paint → Save", workflow_box.title())
-        self.assertEqual("Import Shared Zones", import_box.title())
+        self.assertEqual("Image", workflow_box.title())
+        self.assertEqual("Import Zones", self._widget._import_toggle.text())
+        self.assertTrue(import_box.isHidden())
         self.assertIn("clipboard", workflow_box.toolTip().lower())
         self.assertIn("full zone layout slot", import_box.accessibleDescription())
         self.assertIn("zone clipboard", import_box.accessibleDescription())
@@ -8515,7 +8518,8 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertIn("Single-zone slot status", {label.accessibleName() for label in labels})
         self.assertIn("Full zone layout guidance", {label.accessibleName() for label in labels})
         self.assertIn("Full zone layout slot status", {label.accessibleName() for label in labels})
-        self.assertIn("Tool: Brush", self._widget._status_lbl.text())
+        self.assertFalse(self._widget._status_lbl.text())
+        self.assertTrue(self._widget._status_lbl.isHidden())
 
     def test_selective_alpha_zone_row_icon_controls_are_labeled(self):
         from src.ui.selective_alpha_tool import ZONE_NAMES, _ZoneRow
@@ -8552,8 +8556,8 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertIn("Rename single-zone slot", self._widget._btn_slot_rename.accessibleName())
         self.assertIn("Clear single-zone slot", self._widget._btn_slot_clear.accessibleName())
         zone_button_texts = {btn.text() for btn in self._widget.findChildren(QPushButton)}
-        self.assertIn("📋  Copy Zone to Clipboard", zone_button_texts)
-        self.assertIn("📌  Paste Zone from Clipboard", zone_button_texts)
+        self.assertIn("Copy Zone", zone_button_texts)
+        self.assertIn("Paste Zone", zone_button_texts)
         self.assertIn("painted zone stored in it will be lost", self._widget._btn_slot_del.toolTip())
         self.assertIn("Save the active zone into the selected slot", self._widget._btn_slot_save.toolTip())
         self.assertIn("Paste the zone stored in the selected slot", self._widget._btn_slot_paste.toolTip())
@@ -8616,7 +8620,7 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertFalse(self._widget._import_shared_status.isHidden())
         self.assertIn("shared zone(s) received", self._widget._import_shared_status.text())
         self.assertNotIn("Next:", self._widget._import_shared_status.text())
-        self.assertIn("Import Shared Zones to Canvas", self._widget._btn_import_shared.text())
+        self.assertEqual("Import", self._widget._btn_import_shared.text())
         self.assertIn("Import shared zones", self._widget._btn_import_shared.accessibleName())
         self.assertIn("Import the shared zones", self._widget._btn_import_shared.toolTip())
         self.assertIn("editable zones", self._widget._btn_import_shared.accessibleDescription().lower())
@@ -8627,9 +8631,8 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertIn("1 shared zone(s) received", text)
         self.assertIn("zone clipboard", text)
         self.assertNotIn("Next:", text)
-        self.assertIn("Import Shared Zones to Canvas", self._widget._btn_import_shared.text())
-        self.assertIn("Copy One Zone", self._widget._btn_import_zone_to_clipboard.text())
-        self.assertIn("zone clipboard", self._widget._btn_import_zone_to_clipboard.text().lower())
+        self.assertEqual("Import", self._widget._btn_import_shared.text())
+        self.assertEqual("Copy Zone", self._widget._btn_import_zone_to_clipboard.text())
         self.assertIn("Copy one shared zone", self._widget._btn_import_zone_to_clipboard.accessibleName())
         self.assertIn("alpha painter zone clipboard", self._widget._btn_import_zone_to_clipboard.accessibleName().lower())
         self.assertIn("alpha painter zone clipboard", self._widget._btn_import_zone_to_clipboard.accessibleDescription().lower())

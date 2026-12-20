@@ -3574,7 +3574,6 @@ class MainWindow(QMainWindow):
         """Apply the current trail settings to *overlay* (a MouseTrailOverlay)."""
         if overlay is None:
             return
-        from .theme_engine import ALL_THEMES
         trail_enabled = self._settings.get("trail_enabled", False)
         use_theme_trail = self._settings.get("use_theme_trail", True)
         theme = self._settings.get_theme()

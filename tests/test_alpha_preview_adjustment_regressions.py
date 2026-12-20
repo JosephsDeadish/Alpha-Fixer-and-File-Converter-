@@ -649,15 +649,15 @@ def test_saved_preview_helpers_and_batch_preferences(alpha, app):
         app.processEvents()
 
 
-def test_alpha_next_step_guidance_is_hidden_but_tracks_selection(alpha, app, tmp_path):
+def test_alpha_keeps_unsolicited_readiness_and_next_step_panels_hidden(alpha, app, tmp_path):
     widget, _ = alpha
     widget.show()
     app.processEvents()
     assert widget._next_step_lbl.isHidden()
-    assert widget._next_step_lbl.text().startswith("Next step:")
-    assert "add image files" in widget._next_step_lbl.text()
+    assert not widget._next_step_lbl.text()
     assert widget._capability_lbl.isHidden()
     assert widget._session_status_lbl.isHidden()
+    assert not widget._session_status_lbl.text()
     assert widget._preview_helper_lbl.isHidden()
     assert not widget._status_lbl.isHidden()
     widget._on_compare_docked_back()
@@ -674,5 +674,8 @@ def test_alpha_next_step_guidance_is_hidden_but_tracks_selection(alpha, app, tmp
     wait_for_preview(widget, app, pixels())
     app.processEvents()
 
-    assert "review the before/after preview" in widget._next_step_lbl.text()
-    assert "guide.png" in widget._session_status_lbl.text()
+    assert widget._next_step_lbl.isHidden()
+    assert not widget._next_step_lbl.text()
+    assert widget._session_status_lbl.isHidden()
+    assert not widget._session_status_lbl.text()
+    assert widget._status_lbl.text() == "Processing…"

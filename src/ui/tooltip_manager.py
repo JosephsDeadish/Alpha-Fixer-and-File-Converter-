@@ -7183,12 +7183,14 @@ class TooltipManager(QObject):
         self._tab_widget_to_bar: dict[int, object] = {}
         # Active theme name injected by MainWindow on every theme change.
         self._active_theme_name: str = ""
+        self._app_stylesheet: str | None = None
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def install_on_app(self, app) -> None:
+        self._app_stylesheet = app.styleSheet()
         app.installEventFilter(self)
 
     def set_active_theme(self, theme_name: str) -> None:
@@ -7197,7 +7199,19 @@ class TooltipManager(QObject):
         Called by MainWindow whenever the theme changes so theme-aware tooltips
         can reference the active theme by name.
         """
-        self._active_theme_name = theme_name or ""
+        theme_name = theme_name or ""
+        if theme_name != self._active_theme_name:
+            self._hide_active_tooltip()
+            self._active_theme_name = theme_name
+
+    @staticmethod
+    def _hide_active_tooltip() -> None:
+        """Dismiss a tooltip styled with an outdated theme, font, or palette."""
+        try:
+            from PyQt6.QtWidgets import QToolTip
+            QToolTip.hideText()
+        except (AttributeError, ImportError):
+            pass
 
     def register(self, widget, tip_key: str) -> None:
         """Map widget → tip_key so tooltips cycle through variants.
@@ -7308,7 +7322,31 @@ class TooltipManager(QObject):
     # ------------------------------------------------------------------
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if event.type() != QEvent.Type.ToolTip:
+        event_type = event.type()
+        if event_type == QEvent.Type.StyleChange:
+            try:
+                from PyQt6.QtWidgets import QApplication
+                app = QApplication.instance()
+                if app is not None and self._app_stylesheet is not None:
+                    stylesheet = app.styleSheet()
+                    if stylesheet != self._app_stylesheet:
+                        self._app_stylesheet = stylesheet
+                        self._hide_active_tooltip()
+            except ImportError:
+                pass
+            return False
+        if event_type in (
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.ApplicationPaletteChange,
+        ):
+            try:
+                from PyQt6.QtWidgets import QApplication
+                if QApplication.instance() is obj:
+                    self._hide_active_tooltip()
+            except ImportError:
+                pass
+            return False
+        if event_type != QEvent.Type.ToolTip:
             return False
 
         obj_id = id(obj)

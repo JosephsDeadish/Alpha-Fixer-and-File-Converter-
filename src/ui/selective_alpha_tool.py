@@ -44,11 +44,11 @@ from PyQt6.QtGui import (
     QBrush, QKeySequence, QShortcut, QPixmap, QIcon,
 )
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLayout,
+    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QGridLayout, QLayout,
     QLabel, QPushButton, QSpinBox, QCheckBox, QGroupBox,
     QFileDialog, QMessageBox, QScrollArea, QSizePolicy,
     QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox, QSplitter,
-    QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication,
+    QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication, QToolButton,
 )
 
 from ..core.selective_alpha_processor import (
@@ -1936,7 +1936,7 @@ class SelectiveAlphaTool(QWidget):
         # ── Workflow group: Open → Paint → Save ───────────────────────────
         # All primary actions are grouped here at the top so the workflow
         # is immediately obvious.
-        wf_box = QGroupBox("Workflow: Open → Import → Paint → Save")
+        wf_box = QGroupBox("Image")
         wf_box.setAccessibleName("Alpha Painter workflow")
         wf_box.setAccessibleDescription(
             "Keeps the open, import, paint, clipboard, and save actions together so the main workflow is easy to scan."
@@ -1945,11 +1945,11 @@ class SelectiveAlphaTool(QWidget):
             "Open an image first, import shared zones if you already copied them in Alpha & RGBA Adjuster, paint or edit the alpha zones, use the clipboard helpers when needed, and save the result."
         )
         wf_lay = QVBoxLayout(wf_box)
-        wf_lay.setContentsMargins(10, 8, 10, 8)
-        wf_lay.setSpacing(8)
+        wf_lay.setContentsMargins(6, 6, 6, 6)
+        wf_lay.setSpacing(4)
 
         # Row 1: Open image
-        self._btn_open = QPushButton("\U0001f4c2  Open Image\u2026")
+        self._btn_open = QPushButton("Open…")
         self._btn_open.setMinimumHeight(26)
         self._btn_open.setToolTip("Open an image in Alpha Painter so you have something to paint (Ctrl+O).")
         self._btn_open.setAccessibleName("Open image for Alpha Painter")
@@ -1957,7 +1957,8 @@ class SelectiveAlphaTool(QWidget):
             "Opens an image so you can paint alpha zones on it."
         )
         self._btn_open.clicked.connect(self._on_open)
-        wf_lay.addWidget(self._btn_open)
+        image_actions = QHBoxLayout()
+        image_actions.addWidget(self._btn_open)
         self._session_status_lbl = QLabel("")
         self._session_status_lbl.setWordWrap(True)
         self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2021,10 +2022,11 @@ class SelectiveAlphaTool(QWidget):
         self._btn_save.clicked.connect(self._on_save)
         self._btn_save.setEnabled(False)
         self._btn_save.setStyleSheet("QPushButton:enabled { font-weight: bold; }")
-        wf_lay.addWidget(self._btn_save)
+        image_actions.addWidget(self._btn_save)
+        wf_lay.insertLayout(0, image_actions)
 
         # Row 3: Clear All Zones
-        self._btn_clear_all = QPushButton("\U0001f5d1  Clear All Zones")
+        self._btn_clear_all = QPushButton("Clear All")
         self._btn_clear_all.setMinimumHeight(26)
         self._btn_clear_all.setToolTip("Erase all painted zones and start over.")
         self._btn_clear_all.setAccessibleName("Clear all zones")
@@ -2066,7 +2068,6 @@ class SelectiveAlphaTool(QWidget):
             btn = QPushButton(label)
             btn.setCheckable(True)
             btn.setMinimumHeight(24)
-            btn.setMinimumWidth(100)
             btn.setToolTip(self._tool_tooltip(key))
             btn.setAccessibleName(f"{label.split('  ', 1)[-1]} tool")
             btn.setAccessibleDescription(btn.toolTip())
@@ -2134,7 +2135,7 @@ class SelectiveAlphaTool(QWidget):
         # Auto-correct sits inside the Tool Size group so it is clearly
         # associated with the drawing tools and is never hidden by the
         # zone list scrolling out of view.
-        self._autocorrect_chk = QCheckBox("Auto-correct (snap to edges)")
+        self._autocorrect_chk = QCheckBox("Snap to edges")
         self._autocorrect_chk.setToolTip(
             "When checked, freehand and line strokes snap toward nearby strong edges after you release.\n"
             "Use it to make rough strokes hug object boundaries without painstaking tracing."
@@ -2175,7 +2176,9 @@ class SelectiveAlphaTool(QWidget):
             "Shows or hides every alpha-zone highlight overlay on the canvas."
         )
         self._btn_show_highlights.clicked.connect(self._on_show_highlights_toggled)
-        zv.addWidget(self._btn_show_highlights)
+        # The canvas overlay is the single visible master visibility control.
+        # Keep this action for the existing H shortcut and theme registration.
+        self._btn_show_highlights.hide()
 
         # Thin separator
         sep0 = QFrame()
@@ -2196,6 +2199,9 @@ class SelectiveAlphaTool(QWidget):
         active_label.setBuddy(self._active_zone_combo)
         self._active_zone_combo.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self._active_zone_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         for i in range(SELECTIVE_ALPHA_UI_ZONE_COUNT):
             r, g, b, _ = ZONE_COLORS[i]
@@ -2287,9 +2293,9 @@ class SelectiveAlphaTool(QWidget):
         # Row 3: Copy + Paste buttons
         ze_row3 = QHBoxLayout()
         ze_row3.setSpacing(4)
-        self._ze_copy_btn = QPushButton("📋  Copy Zone to Clipboard")
+        self._ze_copy_btn = QPushButton("Copy Zone")
         self._ze_copy_btn.setAccessibleName("Copy active zone to clipboard")
-        self._ze_paste_btn = QPushButton("📌  Paste Zone from Clipboard")
+        self._ze_paste_btn = QPushButton("Paste Zone")
         self._ze_paste_btn.setAccessibleName("Paste active zone from clipboard")
         self._ze_copy_btn.setAccessibleDescription(
             "Copies the active zone into the zone clipboard so it can be pasted into another zone."
@@ -2441,7 +2447,7 @@ class SelectiveAlphaTool(QWidget):
         rename_row.addWidget(self._btn_slot_clear)
         sv.addLayout(rename_row)
 
-        lv.addWidget(slots_box)
+        self._single_slots_toggle = self._add_collapsible_section(lv, "Zone Slots", slots_box)
 
         # ── Copy / Paste all zones ──────────────────────────────────────────
         all_zones_box = QGroupBox("📋 Full Layout Slots")
@@ -2635,7 +2641,7 @@ class SelectiveAlphaTool(QWidget):
             else:
                 control.setAccessibleDescription(control.toolTip())
 
-        lv.addWidget(all_zones_box)
+        self._layout_slots_toggle = self._add_collapsible_section(lv, "Layout Slots", all_zones_box)
 
         # ── Import from Alpha & RGBA Adjuster Tool ─────────────────────────
         # When the user right-clicks the compare preview in the Alpha &
@@ -2674,7 +2680,7 @@ class SelectiveAlphaTool(QWidget):
         self._import_shared_status.hide()
         iv.addWidget(self._import_shared_status)
 
-        self._btn_import_shared = QPushButton("📥 Import Shared Zones to Canvas")
+        self._btn_import_shared = QPushButton("Import")
         self._btn_import_shared.setEnabled(False)
         self._btn_import_shared.setToolTip(
             "Import the shared zones from Alpha & RGBA Adjuster into the Alpha Painter canvas.\n\n"
@@ -2688,7 +2694,7 @@ class SelectiveAlphaTool(QWidget):
         iv.addWidget(self._btn_import_shared)
 
         # Item 22: save ALL shared zones into the current full-layout slot
-        self._btn_import_to_az_slot = QPushButton("💾 Save Shared Zones → Full Zone Layout Slot")
+        self._btn_import_to_az_slot = QPushButton("Save Layout")
         self._btn_import_to_az_slot.setMinimumHeight(26)
         self._btn_import_to_az_slot.setEnabled(False)
         self._btn_import_to_az_slot.setToolTip(
@@ -2703,7 +2709,7 @@ class SelectiveAlphaTool(QWidget):
         iv.addWidget(self._btn_import_to_az_slot)
 
         # Item 23: copy one shared zone to the zone clipboard
-        self._btn_import_zone_to_clipboard = QPushButton("📋 Copy One Zone → Zone Clipboard")
+        self._btn_import_zone_to_clipboard = QPushButton("Copy Zone")
         self._btn_import_zone_to_clipboard.setMinimumHeight(26)
         self._btn_import_zone_to_clipboard.setEnabled(False)
         self._btn_import_zone_to_clipboard.setToolTip(
@@ -2718,7 +2724,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_import_zone_to_clipboard.clicked.connect(self._on_import_zone_to_clipboard)
         iv.addWidget(self._btn_import_zone_to_clipboard)
 
-        lv.addWidget(import_box)
+        self._import_toggle = self._add_collapsible_section(lv, "Import Zones", import_box)
 
         # Internal storage for zones received from the Alpha tool.
         self._shared_zones: list[tuple[int, "np.ndarray"]] = []
@@ -2740,6 +2746,20 @@ class SelectiveAlphaTool(QWidget):
         left_scroll.setMinimumWidth(0)
         left_scroll.setMaximumWidth(360)
         self._controls_scroll = left_scroll
+        self._import_reveal_timer = QTimer(self)
+        self._import_reveal_timer.setSingleShot(True)
+        self._import_reveal_timer.timeout.connect(self._reveal_import_status)
+        self._responsive_rows = (
+            image_actions, _ov_row, az_sel_row, ze_row1, ze_row3, slot_btn_row, act_row,
+            rename_row, az_slot_btn_row, az_act_row, az_rename_row,
+        )
+        self._tools_grid = tg
+        self._tool_columns = 2
+        self._size_grid = sg
+        self._size_labels = (brush_label, eraser_label)
+        self._size_compact = False
+        left_scroll.viewport().installEventFilter(self)
+        left_panel.installEventFilter(self)
         for control in left_panel.findChildren(QWidget):
             control.installEventFilter(self)
         self._main_splitter.addWidget(left_scroll)
@@ -2794,11 +2814,12 @@ class SelectiveAlphaTool(QWidget):
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(2)
         rv.addWidget(self._canvas, 1)
-        self._status_lbl = QLabel("Tool: Brush  |  Zone 1 – Red  |  Brush: 10 px  |  Zoom: 100%")
+        self._status_lbl = QLabel("")
         self._status_lbl.setProperty("toolGuidance", True)
         self._status_lbl.setWordWrap(True)
         self._status_lbl.setContentsMargins(4, 2, 4, 2)
         self._status_lbl.setAccessibleName("Alpha Painter canvas status")
+        self._status_lbl.hide()
         self._status_lbl.setAccessibleDescription(
             "Shows the active tool, active zone, brush size, and zoom level for the Alpha Painter canvas."
         )
@@ -2861,6 +2882,7 @@ class SelectiveAlphaTool(QWidget):
         self._history_overlay.labels_toggled.connect(self._canvas.set_show_alpha_labels)
         # Connect all-zones visibility toggle (item 83).
         self._history_overlay.all_zones_toggled.connect(self._on_all_zones_from_overlay)
+        self._history_overlay.set_all_zones_visible(self._btn_show_highlights.isChecked())
 
         # Install an event filter on the canvas so the overlays stay pinned
         # whenever the canvas is resized.
@@ -2887,6 +2909,78 @@ class SelectiveAlphaTool(QWidget):
         self._refresh_zone_combo_icons()
         self._setup_shortcuts()
         self._refresh_session_status()
+
+    def _add_collapsible_section(self, layout, title, content):
+        """Keep infrequent operations reachable without occupying the paint workspace."""
+        toggle = QToolButton()
+        toggle.setText(title)
+        toggle.setAccessibleName(title)
+        toggle.setAccessibleDescription(f"Expand or collapse {title}.")
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setArrowType(Qt.ArrowType.RightArrow)
+        toggle.setCheckable(True)
+        toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        content.setTitle("")
+        content.hide()
+
+        def set_expanded(expanded):
+            content.setVisible(expanded)
+            toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+            QTimer.singleShot(0, self._adapt_controls)
+
+        toggle.toggled.connect(set_expanded)
+        layout.addWidget(toggle)
+        layout.addWidget(content)
+        return toggle
+
+    def _reveal_import_status(self):
+        self._controls_scroll.ensureWidgetVisible(self._import_shared_status, 0, 0)
+
+    def _adapt_controls(self):
+        if not hasattr(self, "_responsive_rows"):
+            return
+        width = self._controls_scroll.viewport().width()
+        # Account for the nested group/frame margins around the widest rows.
+        available = max(1, width - 48)
+        changed = False
+        for row in self._responsive_rows:
+            widgets = [row.itemAt(i).widget() for i in range(row.count())]
+            needed = sum(w.sizeHint().width() for w in widgets if w is not None)
+            needed += max(0, len(widgets) - 1) * max(0, row.spacing())
+            direction = (QBoxLayout.Direction.LeftToRight if needed <= available
+                         else QBoxLayout.Direction.TopToBottom)
+            if row.direction() != direction:
+                row.setDirection(direction)
+                changed = True
+        buttons = list(self._tool_btns.values())
+        button_width = max(button.sizeHint().width() for button in buttons)
+        columns = max(1, min(4, (available + self._tools_grid.spacing()) //
+                             (button_width + self._tools_grid.spacing())))
+        if columns != self._tool_columns:
+            for index, button in enumerate(buttons):
+                self._tools_grid.addWidget(button, index // columns, index % columns)
+            self._tools_grid.addWidget(self._btn_close_poly, (len(buttons) + columns - 1) // columns, 0, 1, columns)
+            self._tool_columns = columns
+            changed = True
+        size_needed = (max(label.sizeHint().width() for label in self._size_labels) +
+                       max(self._brush_spin.sizeHint().width(), self._eraser_spin.sizeHint().width()) +
+                       self._size_grid.spacing())
+        size_compact = size_needed > available
+        if size_compact != self._size_compact:
+            for index, (label, spin) in enumerate(zip(
+                    self._size_labels, (self._brush_spin, self._eraser_spin))):
+                if size_compact:
+                    self._size_grid.addWidget(label, index * 2, 0)
+                    self._size_grid.addWidget(spin, index * 2 + 1, 0)
+                else:
+                    self._size_grid.addWidget(label, index, 0)
+                    self._size_grid.addWidget(spin, index, 1)
+            self._size_grid.addWidget(self._autocorrect_chk, 4 if size_compact else 2, 0,
+                                      1, 1 if size_compact else 2)
+            self._size_compact = size_compact
+            changed = True
+        if changed:
+            QTimer.singleShot(0, self._reveal_focused_control)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -3104,30 +3198,8 @@ class SelectiveAlphaTool(QWidget):
         return tips.get(key, "")
 
     def _update_status(self) -> None:
-        """Refresh the status label with current tool / zone / size / zoom info."""
-        tool_names = {
-            "freehand":  "Brush",
-            "line":      "Line",
-            "rect":      "Rectangle",
-            "ellipse":   "Ellipse",
-            "fill":      "Fill",
-            "polygon":   "Polygon",
-            "eraser":    "Erase",
-            "transform": "Move",
-        }
-        tool_key  = self._canvas._tool
-        tool_name = tool_names.get(tool_key, tool_key.title())
-        zone_idx  = self._canvas._active_zone
-        from ..core.selective_alpha_processor import ZONE_NAMES
-        zone_name = ZONE_NAMES[zone_idx] if 0 <= zone_idx < len(ZONE_NAMES) else f"Zone {zone_idx + 1}"
-        if tool_key == "eraser":
-            size_txt = f"Eraser: {self._eraser_spin.value()} px"
-        else:
-            size_txt = f"Brush: {self._brush_spin.value()} px"
-        zoom_pct = int(round(self._canvas._zoom * 100))
-        self._status_lbl.setText(
-            f"Tool: {tool_name}  |  Active zone: {zone_name}  |  {size_txt}  |  Zoom: {zoom_pct}%"
-        )
+        """Refresh dependent actions without showing unsolicited tool summaries."""
+        self._status_lbl.clear()
         self._refresh_session_status()
 
     def get_status_bar_text(self) -> str:
@@ -3177,12 +3249,16 @@ class SelectiveAlphaTool(QWidget):
         """Make all zone overlays visible and sync the zone editor."""
         for idx in range(NUM_ZONES):
             self._canvas.set_zone_visible(idx, True)
+        if hasattr(self, "_history_overlay"):
+            self._history_overlay.set_all_zones_visible(True)
         self._refresh_zone_editor(self._ze_cur_idx)
 
     def _on_hide_all_zones(self) -> None:
         """Hide all zone overlays and sync the zone editor."""
         for idx in range(NUM_ZONES):
             self._canvas.set_zone_visible(idx, False)
+        if hasattr(self, "_history_overlay"):
+            self._history_overlay.set_all_zones_visible(False)
         self._refresh_zone_editor(self._ze_cur_idx)
 
     def _on_all_zones_from_overlay(self, show: bool) -> None:
@@ -3599,6 +3675,8 @@ class SelectiveAlphaTool(QWidget):
         self._btn_import_shared.setEnabled(True)
         self._btn_import_to_az_slot.setEnabled(True)
         self._btn_import_zone_to_clipboard.setEnabled(True)
+        self._import_toggle.setChecked(True)
+        self._import_reveal_timer.start(0)
         self._refresh_session_status()
 
     def _on_import_shared_zones(self) -> None:
@@ -4326,6 +4404,10 @@ class SelectiveAlphaTool(QWidget):
 
     def eventFilter(self, obj, event) -> bool:
         """Keep canvas overlays pinned and focused sidebar controls reachable."""
+        if obj is self._controls_scroll.viewport() and event.type() == QEvent.Type.Resize:
+            QTimer.singleShot(0, self._adapt_controls)
+        if obj is self._controls_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
+            QTimer.singleShot(0, self._reveal_focused_control)
         if event.type() == QEvent.Type.FocusIn and self._controls_scroll.widget().isAncestorOf(obj):
             QTimer.singleShot(0, self._reveal_focused_control)
         if obj is getattr(self, "_canvas", None) and event.type() == QEvent.Type.Resize:
