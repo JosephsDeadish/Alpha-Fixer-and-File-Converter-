@@ -113,7 +113,7 @@ def test_cleanup_failure_does_not_hide_encoding_errno(tmp_path, caplog):
     target.write_bytes(b"original")
     failure = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
     try:
-        with patch.object(Path, "unlink", side_effect=OSError(errno.EIO, os.strerror(errno.EIO))):
+        with patch("os.unlink", side_effect=OSError(errno.EIO, os.strerror(errno.EIO))):
             with caplog.at_level("WARNING", logger="src.core.atomic_output"):
                 with pytest.raises(OSError) as caught:
                     with staged_output_path(target) as staged:
@@ -177,16 +177,15 @@ def test_destination_directory_removed_during_staged_save_can_be_recreated(tmp_p
     assert not list(directory.glob(".alpha_fixer_save_*"))
 
 
-def test_replaced_destination_directory_preserves_publish_error_and_logs_orphan(
-        tmp_path, caplog):
+def test_replaced_destination_directory_cleans_staged_file_and_preserves_publish_error(
+        tmp_path):
     directory = tmp_path / "destination"
     moved_directory = tmp_path / "moved-destination"
     directory.mkdir()
     target = directory / "output.png"
     target.write_bytes(b"original")
 
-    with caplog.at_level("WARNING", logger="src.core.atomic_output"), \
-            pytest.raises(OSError) as caught:
+    with pytest.raises(OSError) as caught:
         with staged_output_path(target) as staged:
             Path(staged).write_bytes(b"complete")
             directory.rename(moved_directory)
@@ -195,12 +194,12 @@ def test_replaced_destination_directory_preserves_publish_error_and_logs_orphan(
     assert caught.value.errno == errno.ENOENT
     assert (moved_directory / "output.png").read_bytes() == b"original"
     assert not list(directory.glob(".alpha_fixer_save_*"))
-    assert "Failed to clean up staged save" in caplog.text
     orphaned_stages = list(moved_directory.glob(".alpha_fixer_save_*"))
-    assert len(orphaned_stages) == 1
     for orphan in orphaned_stages:
         orphan.unlink()
+    (moved_directory / "output.png").unlink()
     moved_directory.rmdir()
+    assert not orphaned_stages
     with staged_output_path(target) as staged:
         Path(staged).write_bytes(b"retry")
     assert target.read_bytes() == b"retry"
@@ -271,8 +270,8 @@ def test_ui_storage_failure_preserves_state_and_retries(painter, tmp_path, kind,
                 elif phase.startswith("encode"):
                     stack.enter_context(patch.object(Image.Image, "save", fail_encode))
                     if phase == "encode_cleanup":
-                        stack.enter_context(patch.object(
-                            Path, "unlink", side_effect=OSError(errno.EIO, os.strerror(errno.EIO))))
+                        stack.enter_context(patch(
+                            "os.unlink", side_effect=OSError(errno.EIO, os.strerror(errno.EIO))))
                 elif phase == "replace":
                     stack.enter_context(patch("os.replace", side_effect=failure))
                 elif phase == "disappear":
