@@ -29,7 +29,7 @@ import weakref
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from src.core.gif_export import GifExportSettings, GifExportWorker
 from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
@@ -197,7 +197,14 @@ class _FrameEdit:
     after: _FrameState
 
 
-def _load_pillow_rgba(path: str) -> list["PIL.Image.Image"]:
+class _PillowDecodeCancelled(Exception):
+    """Raised when an in-progress animated/image decode is cancelled."""
+
+
+def _load_pillow_rgba(
+    path: str,
+    cancel_check: Optional[Callable[[int, int], bool]] = None,
+) -> list["PIL.Image.Image"]:
     """Decode independent RGBA pages/frames, publishing only a complete source.
 
     Pillow handles animated disposal/compositing during seek; TIFF pages must
@@ -216,6 +223,14 @@ def _load_pillow_rgba(path: str) -> list["PIL.Image.Image"]:
                     img.palette = None
                 img.seek(page_index)
                 frames.append(img.convert("RGBA"))
+                if cancel_check is not None and cancel_check(
+                    page_index + 1, getattr(img, "n_frames", 1)
+                ):
+                    raise _PillowDecodeCancelled
+    except _PillowDecodeCancelled:
+        for frame in frames:
+            frame.close()
+        raise
     except Exception as exc:
         for frame in frames:
             frame.close()
@@ -1268,9 +1283,22 @@ class GifBuilderDialog(QDialog):
                     frame_delay_ms = max(10, int(round(1000.0 / max(1.0, fps))))
                     recovery_note = "; ".join(note for note in load_notes if note)
                 else:
-                    pil_frames = _load_pillow_rgba(path)
+                    def check_page_cancelled(page_index: int, page_count: int) -> bool:
+                        progress.setLabelText(
+                            f"Loading {Path(path).name} — frame {page_index} / {page_count}"
+                        )
+                        progress.setValue(i)
+                        return progress.wasCanceled()
+
+                    pil_frames = _load_pillow_rgba(path, cancel_check=check_page_cancelled)
                     frame_delay_ms = None
                     recovery_note = ""
+            except _PillowDecodeCancelled:
+                skipped.extend(
+                    f"{Path(cancelled_path).name} (cancelled by user)"
+                    for cancelled_path in paths[i:]
+                )
+                break
             except Exception as exc:
                 detail = str(exc)
                 if treat_as_video:

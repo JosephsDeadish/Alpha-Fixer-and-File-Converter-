@@ -492,6 +492,42 @@ def test_cancellation_after_decode_discards_unpublished_pages(builder, folder):
             frame.getpixel((0, 0))
 
 
+def test_cancellation_during_decode_closes_partial_pages_and_keeps_import_atomic(
+        builder, folder):
+    path = make_tiff(folder)
+    converted = []
+    opened = []
+    original_convert = Image.Image.convert
+    original_open = Image.open
+
+    def track_convert(image, *args, **kwargs):
+        result = original_convert(image, *args, **kwargs)
+        converted.append(result)
+        return result
+
+    def track_open(*args, **kwargs):
+        image = original_open(*args, **kwargs)
+        opened.append(image)
+        return image
+
+    with patch.object(Image.Image, "convert", track_convert), \
+            patch.object(Image, "open", track_open), \
+            patch("src.ui.gif_builder.QProgressDialog.wasCanceled",
+                  side_effect=[False, False, True]):
+        builder.add_media_paths([str(path)])
+
+    assert len(converted) == 2
+    assert len(opened) == 1
+    assert opened[0].fp is None
+    assert builder._frames == []
+    assert builder._frame_list.count() == 0
+    assert not builder._undo_stack
+    assert "cancelled by user" in builder._import_detail_box.toPlainText()
+    for frame in converted:
+        with pytest.raises(ValueError, match="closed"):
+            frame.getpixel((0, 0))
+
+
 @pytest.mark.parametrize("disposal", [1, 2, 3])
 def test_gif_decoder_keeps_delta_compositing_disposal_and_duration(folder, disposal):
     path = folder / "delta.gif"
