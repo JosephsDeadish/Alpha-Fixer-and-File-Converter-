@@ -3851,6 +3851,19 @@ class TestClickEffectsOverlay(unittest.TestCase):
         self.assertFalse(overlay._hold_active)
         overlay.set_enabled(False)
 
+    def test_main_window_deactivation_cancels_active_hold(self):
+        from PyQt6.QtCore import QEvent
+        from src.ui.click_effects import ClickEffectsOverlay
+        overlay = ClickEffectsOverlay(self._parent)
+        overlay.set_hold_effects(True, "bubble")
+        overlay._start_hold(10, 10)
+
+        overlay.eventFilter(self._parent, QEvent(QEvent.Type.WindowDeactivate))
+
+        self.assertFalse(overlay._hold_active)
+        overlay.set_hold_effects(False)
+        overlay.set_enabled(False)
+
     def test_changing_hold_effect_cancels_active_shake_before_switching(self):
         from PyQt6.QtCore import QPoint
         from src.ui.click_effects import ClickEffectsOverlay

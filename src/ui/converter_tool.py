@@ -1336,11 +1336,19 @@ class ConverterTab(QWidget):
         fmt_data = self._fmt_combo.currentData()
         if fmt_data and fmt_data[0] == "GIF":
             self._btn_run.setText("🎞  Open GIF Builder  [F5]")
+            self._btn_run.setAccessibleName("Open GIF Builder")
+            self._btn_run.setAccessibleDescription(
+                "Open the GIF Builder to compose an animated GIF from the files in the queue."
+            )
             self._btn_run.setToolTip(
                 "Open the GIF Builder to compose an animated GIF from the files in the queue."
             )
         else:
             self._btn_run.setText("▶  Convert  [F5]")
+            self._btn_run.setAccessibleName("Convert queued files")
+            self._btn_run.setAccessibleDescription(
+                "Start converting the queued files using the selected output format."
+            )
             self._btn_run.setToolTip("")
 
     @pyqtSlot(int)

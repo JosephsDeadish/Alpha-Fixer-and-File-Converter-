@@ -129,6 +129,45 @@ def test_settings_modal_keeps_hold_effects_on_dialog_only(settings_session):
     assert not window._click_effects._enabled
 
 
+def test_settings_modal_scopes_click_effects_and_restores_main_overlay(settings_session):
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from src.ui.click_effects import ClickEffectsOverlay
+    from src.ui.main_window import MainWindow
+
+    app, launch, _, widgets = settings_session
+    manager = launch()
+    manager.set("click_effects_enabled", True)
+    window = MainWindow(manager)
+    widgets.append(window)
+    window.show()
+    app.processEvents()
+
+    def check_overlay(dialog):
+        main_overlay = window._click_effects
+        dialog_overlay = next(
+            child for child in dialog.children()
+            if isinstance(child, ClickEffectsOverlay)
+        )
+        assert not main_overlay._enabled
+        assert not main_overlay._event_filter_installed
+        assert dialog_overlay._enabled
+        assert dialog_overlay._effect_key == main_overlay._effect_key
+        click = QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        main_count = main_overlay.click_count
+        dialog_overlay.eventFilter(dialog, click)
+        assert dialog_overlay.click_count == 1
+        assert main_overlay.click_count == main_count
+
+    _run_main_window_settings(window, check_overlay)
+    assert window._click_effects._enabled
+    assert window._click_effects._event_filter_installed
+
+
 def test_settings_minimum_fits_small_available_screen(app, tmp_path):
     with patch("src.core.settings_manager._settings_ini_path",
                return_value=str(tmp_path / "settings.ini")):

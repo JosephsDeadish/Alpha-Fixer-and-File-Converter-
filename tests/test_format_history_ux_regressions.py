@@ -514,6 +514,11 @@ def test_format_change_preserves_busy_and_stopping_status_until_completion(conve
     assert converter._status_lbl.text().startswith("Stopped.")
     assert "Open GIF Builder" in converter._btn_run.text()
     assert "GIF Builder" in converter._btn_run.toolTip()
+    assert converter._btn_run.accessibleName() == "Open GIF Builder"
+    assert "compose an animated GIF" in converter._btn_run.accessibleDescription()
+    select_format(converter, "JPEG")
+    assert converter._btn_run.accessibleName() == "Convert queued files"
+    assert "Start converting" in converter._btn_run.accessibleDescription()
 
 
 def test_dds_tooltip_is_updated_even_when_capability_status_is_limited(converter):
