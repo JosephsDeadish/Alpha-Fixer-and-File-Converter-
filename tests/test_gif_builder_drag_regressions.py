@@ -1,4 +1,6 @@
 """GIF Builder's Qt model drag data must stay serializable and preserve frame identity."""
+from unittest.mock import patch
+
 import pytest
 from PIL import Image
 from PyQt6 import sip
