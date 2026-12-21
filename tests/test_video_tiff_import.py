@@ -61,3 +61,54 @@ def test_video_builder_rejects_tiff_with_malformed_later_page(tmp_path):
         stream.truncate(page_offset + 1)
 
     assert _load_image_as_clip(str(path)) is None
+
+
+def test_video_builder_stops_oversized_tiff_sequence_and_closes_decoded_pages(
+        tmp_path, monkeypatch):
+    path = make_tiff(tmp_path, "raw")
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 70)
+    converted = []
+    original_convert = Image.Image.convert
+
+    def track_convert(image, *args, **kwargs):
+        frame = original_convert(image, *args, **kwargs)
+        converted.append(frame)
+        return frame
+
+    with monkeypatch.context() as context:
+        context.setattr(Image.Image, "convert", track_convert)
+        assert _load_image_as_clip(str(path)) is None
+
+    assert len(converted) == 2
+    for frame in converted:
+        with pytest.raises(ValueError, match="closed"):
+            frame.getpixel((0, 0))
+
+
+def test_video_builder_stops_oversized_gif_sequence_and_closes_decoded_frames(
+        tmp_path, monkeypatch):
+    path = tmp_path / "oversized.gif"
+    frames = [Image.new("RGBA", (8, 6), color) for color in ("red", "green", "blue")]
+    try:
+        frames[0].save(path, save_all=True, append_images=frames[1:],
+                       duration=[80, 90, 100], loop=0)
+    finally:
+        for frame in frames:
+            frame.close()
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 100)
+    converted = []
+    original_convert = Image.Image.convert
+
+    def track_convert(image, *args, **kwargs):
+        frame = original_convert(image, *args, **kwargs)
+        converted.append(frame)
+        return frame
+
+    with monkeypatch.context() as context:
+        context.setattr(Image.Image, "convert", track_convert)
+        assert _load_image_as_clip(str(path)) is None
+
+    assert len(converted) == 2
+    for frame in converted:
+        with pytest.raises(ValueError, match="closed"):
+            frame.getpixel((0, 0))

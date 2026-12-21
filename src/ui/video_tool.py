@@ -57,6 +57,7 @@ from src.core.video_export import (
     VideoExportSettings, VideoExportWorker, mux_mp4_audio,
     source_frame_index, source_frame_indices,
 )
+from src.core.editor_projects import MAX_TOTAL_PIXELS
 from .video_preview_audio import PreviewAudioController, QtAudioBackend, clip_audio_target
 from .clock_timecode import ClockTimecodeEdit
 
@@ -2941,6 +2942,19 @@ def _load_image_as_clip(path: str) -> Optional["_ClipEntry"]:
 def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
     """Wrap a still image or animated GIF file as a clip."""
     frames = []
+    decoded_pixel_count = 0
+
+    def append_sequence_frame(image) -> None:
+        nonlocal decoded_pixel_count
+        width, height = image.size
+        frame_pixels = width * height
+        if frame_pixels > MAX_TOTAL_PIXELS - decoded_pixel_count:
+            raise ValueError(
+                f"Animated image exceeds the {MAX_TOTAL_PIXELS:,}-pixel import limit"
+            )
+        frames.append(image.convert("RGBA"))
+        decoded_pixel_count += frame_pixels
+
     try:
         from PIL import Image
 
@@ -2951,13 +2965,13 @@ def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
             try:
                 n = getattr(gif, "n_frames", 1)
                 if n <= 1:
-                    frames.append(gif.convert("RGBA"))
+                    append_sequence_frame(gif)
                 else:
                     # Pillow seek already applies palette transparency and rectangle-scoped
                     # disposal. Re-compositing its full frames loses retained background pixels.
                     for i in range(n):
                         gif.seek(i)
-                        frames.append(gif.convert("RGBA"))
+                        append_sequence_frame(gif)
                         durations.append(max(1, int(gif.info.get("duration", 100) or 100)))
             finally:
                 gif.close()
@@ -2975,6 +2989,7 @@ def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
                 fps,
                 frame_size=frames[0].size if frames else None,
                 clip_type="gif",
+                decoded_pixel_count=decoded_pixel_count,
             )
 
         if ext in (".tif", ".tiff"):
@@ -2986,8 +3001,7 @@ def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
                             tiff.info.clear()
                             tiff.palette = None
                         tiff.seek(index)
-                        frames.append(tiff.convert("RGBA"))
-                    decoded_pixel_count = sum(frame.width * frame.height for frame in frames)
+                        append_sequence_frame(tiff)
                     return _ClipEntry(
                         path,
                         len(frames),
