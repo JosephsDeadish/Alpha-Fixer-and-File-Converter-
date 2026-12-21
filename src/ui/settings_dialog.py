@@ -406,10 +406,10 @@ class SettingsDialog(QDialog):
                   else None) or QApplication.primaryScreen()
         if screen is not None:
             ag = screen.availableGeometry()
-            min_w = max(1, min(ag.width(), 760, max(440, int(ag.width() * 0.45))))
+            min_w = max(1, min(ag.width(), 480, max(440, int(ag.width() * 0.45))))
             min_h = max(1, min(ag.height(), 520, max(340, int(ag.height() * 0.45))))
         else:
-            min_w, min_h = 760, 520
+            min_w, min_h = 480, 520
             ag = None
         self.setMinimumSize(min_w, min_h)
         # Set an initial size that fits the screen; the showEvent also clamps it

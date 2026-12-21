@@ -953,6 +953,29 @@ def test_settings_tabs_remain_scrollable_in_small_window(dialog, app):
     widget.close()
 
 
+def test_settings_can_resize_to_compact_width_on_large_display(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        manager = SettingsManager()
+        screen = Mock()
+        screen.availableGeometry.return_value = QRect(0, 0, 1920, 1080)
+        with patch("src.ui.settings_dialog.QApplication.primaryScreen", return_value=screen):
+            widget = SettingsDialog(manager)
+        try:
+            assert widget.minimumWidth() <= 480
+            widget.resize(480, 640)
+            assert widget.width() == 480
+            for index in range(widget._settings_tabs.count()):
+                scroll = widget._settings_tabs.widget(index)
+                assert isinstance(scroll, QScrollArea)
+                assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        finally:
+            widget.close()
+            sip.delete(widget)
+            manager.sync()
+            sip.delete(manager._qs)
+
+
 @pytest.mark.parametrize("name", ["Panda Dark", "Panda Light"])
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("width,height", [(480, 400), (640, 480)])
