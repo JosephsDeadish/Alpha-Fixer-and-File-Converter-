@@ -51,6 +51,7 @@ Single-zone clipboard paste and full-layout slot paste have independent availabi
 ### 🎞 GIF Builder
 Arrange image/GIF/video frames, preview animation, adjust frame timing, and export a GIF. When ffprobe finds multiple video or audio streams, choose the streams to import or keep the automatic preference; GIF output remains silent. Preview playback respects per-frame delays from its first tick and during live timing edits; removing frames immediately stops playback when fewer than two remain.
 Right-click a frame to export it as PNG or export the retained frames from its source as a PNG sequence. Sequence export uses timeline order and includes repeated imports; existing files are not replaced.
+Pillow-backed still/animated-image imports check cancellation between decoded pages or frames. Canceling a source closes its partial decode and does not add any of that source's frames.
 
 ### 🎬 Video Builder
 Build a timeline from images, animations, and video clips, trim clips, and export GIF or MP4. Video import and MP4 export use the bundled FFmpeg runtime.
