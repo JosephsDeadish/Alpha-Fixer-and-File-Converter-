@@ -177,6 +177,36 @@ def test_destination_directory_removed_during_staged_save_can_be_recreated(tmp_p
     assert not list(directory.glob(".alpha_fixer_save_*"))
 
 
+def test_replaced_destination_directory_preserves_publish_error_and_logs_orphan(
+        tmp_path, caplog):
+    directory = tmp_path / "destination"
+    moved_directory = tmp_path / "moved-destination"
+    directory.mkdir()
+    target = directory / "output.png"
+    target.write_bytes(b"original")
+
+    with caplog.at_level("WARNING", logger="src.core.atomic_output"), \
+            pytest.raises(OSError) as caught:
+        with staged_output_path(target) as staged:
+            Path(staged).write_bytes(b"complete")
+            directory.rename(moved_directory)
+            directory.mkdir()
+
+    assert caught.value.errno == errno.ENOENT
+    assert (moved_directory / "output.png").read_bytes() == b"original"
+    assert not list(directory.glob(".alpha_fixer_save_*"))
+    assert "Failed to clean up staged save" in caplog.text
+    orphaned_stages = list(moved_directory.glob(".alpha_fixer_save_*"))
+    assert len(orphaned_stages) == 1
+    for orphan in orphaned_stages:
+        orphan.unlink()
+    moved_directory.rmdir()
+    with staged_output_path(target) as staged:
+        Path(staged).write_bytes(b"retry")
+    assert target.read_bytes() == b"retry"
+    assert not list(directory.glob(".alpha_fixer_save_*"))
+
+
 @pytest.mark.parametrize("kind", ["gif", "painter"])
 @pytest.mark.parametrize("phase,code", [
     ("create", errno.ENOSPC), ("create", errno.EACCES),
