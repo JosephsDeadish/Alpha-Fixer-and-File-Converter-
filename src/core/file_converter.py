@@ -195,6 +195,8 @@ def output_codec_selfcheck(directory: str) -> dict[str, dict[str, object]]:
                         alpha = [rgba.getpixel((x, 16))[3] for x in (4, 12, 24)]
                     if alpha[0] != 0 or alpha[2] != 255:
                         raise ValueError(f"{fmt} lost transparent/opaque pixels: {alpha}")
+                    if fmt == "GIF" and alpha[1] not in {0, 255}:
+                        raise ValueError(f"{fmt} encoded partial transparency as intermediate alpha: {alpha}")
                     if fmt not in {"GIF", "TIM"} and abs(alpha[1] - 128) > 2:
                         raise ValueError(f"{fmt} lost partial alpha: {alpha}")
             results[name] = {"ok": True, "detail": f"{fmt} encode/decode; size=32x32; alpha={source == transparent}"}

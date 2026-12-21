@@ -286,6 +286,30 @@ class TestOfflineVerification(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertIn("dimensions changed" if broken == "dimensions" else "lost transparent", result["detail"])
 
+    def test_gif_codec_rejects_intermediate_alpha(self):
+        original = converter._open_image
+
+        def encode(_source, destination, _fmt):
+            with Image.new("P", (32, 32)) as image:
+                image.save(destination, format="GIF")
+            return destination
+
+        def decode(path):
+            if Path(path).name == "codec_output.gif":
+                image = Image.new("RGBA", (32, 32), (40, 120, 200, 255))
+                image.putpixel((4, 16), (40, 120, 200, 0))
+                image.putpixel((12, 16), (40, 120, 200, 128))
+                return image
+            return original(path)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(converter.SUPPORTED_OUTPUT_FORMATS, {"GIF": ".gif"}, clear=True):
+                with patch.object(converter, "convert_file", side_effect=encode):
+                    with patch.object(converter, "_open_image", side_effect=decode):
+                        result = converter.output_codec_selfcheck(directory)["png_to_gif"]
+        self.assertFalse(result["ok"])
+        self.assertIn("intermediate alpha", result["detail"])
+
     def test_failed_codec_does_not_hide_other_results(self):
         original = converter.convert_file
 
