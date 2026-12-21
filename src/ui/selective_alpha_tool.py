@@ -2675,7 +2675,8 @@ class SelectiveAlphaTool(QWidget):
         self._import_shared_status.setToolTip(self._shared_zone_import_instructions())
         self._import_shared_status.setAccessibleName("Shared zone import status")
         self._import_shared_status.setAccessibleDescription(
-            "Confirms shared-zone transfer, import, full-layout save, and clipboard-copy results."
+            "Confirms shared-zone transfer, import, saving to a full zone layout slot, "
+            "and copying to the zone clipboard."
         )
         self._import_shared_status.hide()
         iv.addWidget(self._import_shared_status)
