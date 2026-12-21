@@ -7406,8 +7406,8 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         dialog.queue_status_changed.connect(queue_updates.append)
         try:
             dialog._frames = [
-                types.SimpleNamespace(source_path="/tmp/a.png", close=lambda: None),
-                types.SimpleNamespace(source_path="/tmp/b.png", close=lambda: None),
+                gb._FrameEntry("/tmp/a.png", 0, Image.new("RGBA", (16, 16))),
+                gb._FrameEntry("/tmp/b.png", 0, Image.new("RGBA", (16, 16))),
             ]
             dialog._update_count()
             dialog._update_import_status(
@@ -7446,8 +7446,8 @@ class TestBuilderHistoryPolish(unittest.TestCase):
                     with patch.object(gb, "_has_imageio_ffmpeg", return_value=False):
                         self.assertEqual("", dialog.get_status_bar_text())
             dialog._frames = [
-                types.SimpleNamespace(source_path="/tmp/a.png", close=lambda: None),
-                types.SimpleNamespace(source_path="/tmp/b.png", close=lambda: None),
+                gb._FrameEntry("/tmp/a.png", 0, Image.new("RGBA", (16, 16))),
+                gb._FrameEntry("/tmp/b.png", 0, Image.new("RGBA", (16, 16))),
             ]
             dialog._update_count()
             dialog._preview_frame_lbl.setText("2 / 2")
