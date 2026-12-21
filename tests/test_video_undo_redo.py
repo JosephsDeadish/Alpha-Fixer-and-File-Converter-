@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QModelIndex, Qt
+from PyQt6.QtCore import QModelIndex, QPoint, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListWidgetItem, QLineEdit, QWidget
@@ -330,6 +330,103 @@ def test_internal_drag_preserves_temp_backed_clip_identity(builder, folder):
 
     assert builder._clips == [clip]
     assert path.exists()
+
+
+@pytest.mark.parametrize("drag_mode", ["model", "native"])
+def test_reorder_playback_and_export_follow_same_clip_order(
+        builder, folder, app, drag_mode):
+    from tests.video_export_helpers import wait_for_video_export
+
+    if drag_mode == "native" and app.platformName() != "xcb":
+        pytest.skip("native QTest drag requires the XCB platform")
+
+    paths = []
+    for color in ("red", "green", "blue"):
+        path = folder / f"{color}.png"
+        with Image.new("RGB", (12, 8), color) as image:
+            image.save(path)
+        paths.append(path)
+    original_bytes = [path.read_bytes() for path in paths]
+    builder._load_image_paths([str(path) for path in paths])
+    builder._clip_list.setCurrentRow(0)
+    builder._still_duration_spin.setValue(1)
+    for row in (1, 2):
+        builder._clip_list.setCurrentRow(row)
+        builder._still_duration_spin.setValue(1)
+    builder._clip_list.setCurrentRow(0)
+    builder._fps_slider.setValue(10)
+    entries = tuple(builder._clips)
+    baseline = len(builder._undo_stack)
+    clip_list = builder._clip_list
+
+    if drag_mode == "model":
+        assert clip_list.model().moveRows(QModelIndex(), 0, 1, QModelIndex(), 3)
+    else:
+        builder.resize(1000, 800)
+        builder.show()
+        app.processEvents()
+        source = clip_list.visualItemRect(clip_list.item(0)).center()
+        last = clip_list.visualItemRect(clip_list.item(2))
+        target = QPoint(last.center().x(), last.bottom() - 2)
+        QTest.mousePress(clip_list.viewport(), Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier, source)
+        app.processEvents()
+        QTimer.singleShot(500, lambda: QTest.mouseMove(clip_list.viewport(), target, 50))
+        QTimer.singleShot(
+            900, lambda: QTest.mouseRelease(
+                clip_list.viewport(), Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier, target,
+            )
+        )
+        QTest.mouseMove(clip_list.viewport(), target, 100)
+        app.processEvents()
+
+    expected = [entries[1], entries[2], entries[0]]
+    assert builder._clips == expected
+    assert [clip_list.clip_for_item(clip_list.item(row)) for row in range(3)] == expected
+    assert clip_list.clip_for_item(clip_list.currentItem()) is entries[0]
+    assert len(builder._undo_stack) == baseline + 1
+    builder._undo()
+    assert builder._clips == list(entries)
+    assert [clip_list.clip_for_item(clip_list.item(row)) for row in range(3)] == list(entries)
+    assert clip_list.clip_for_item(clip_list.currentItem()) is entries[0]
+    builder._redo()
+    assert builder._clips == expected
+    assert [clip_list.clip_for_item(clip_list.item(row)) for row in range(3)] == expected
+    assert clip_list.clip_for_item(clip_list.currentItem()) is entries[0]
+
+    clock = [0.0]
+    builder._preview_clock = lambda: clock[0]
+    builder._scrubber.setValue(0)
+    builder._btn_play.setChecked(True)
+    assert builder._preview_timer.isActive()
+    clock[0] = 0.11
+    builder._advance_preview()
+    assert builder._scrubber.value() == 1
+    assert builder._pos_lbl.text() == "2 / 3"
+    preview = builder._preview_pixmap.toImage()
+    assert preview.pixelColor(preview.width() // 2, preview.height() // 2).getRgb()[:3] == (0, 0, 255)
+    builder._btn_play.setChecked(False)
+
+    output = folder / "reordered.gif"
+    builder._export_fmt_combo.setCurrentIndex(builder._export_fmt_combo.findData("gif"))
+    with patch("src.ui.video_tool.QFileDialog.getSaveFileName", return_value=(str(output), "")), \
+            patch("src.ui.video_tool.QMessageBox.information"), \
+            patch("src.ui.video_tool.QMessageBox.warning") as warning:
+        builder._export()
+        wait_for_video_export(builder)
+    warning.assert_not_called()
+    with Image.open(output) as image:
+        assert image.n_frames == 3
+        colors, durations = [], []
+        for index in range(image.n_frames):
+            image.seek(index)
+            colors.append(image.convert("RGB").getpixel((0, 0)))
+            durations.append(image.info["duration"])
+    assert colors == [(0, 128, 0), (0, 0, 255), (255, 0, 0)]
+    assert durations == [100, 100, 100]
+    assert [path.read_bytes() for path in paths] == original_bytes
+    assert not list(folder.glob(".alpha_fixer_save_*"))
 
 
 def test_failed_split_preserves_redo_and_timing(builder, media):
