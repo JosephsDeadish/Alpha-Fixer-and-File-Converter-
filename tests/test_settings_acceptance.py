@@ -162,6 +162,12 @@ def test_settings_modal_scopes_click_effects_and_restores_main_overlay(settings_
         dialog_overlay.eventFilter(dialog, click)
         assert dialog_overlay.click_count == 1
         assert main_overlay.click_count == main_count
+        dialog._click_effects_theme_check.setChecked(False)
+        assert not dialog_overlay._enabled
+        assert not main_overlay._enabled
+        dialog._click_effects_theme_check.setChecked(True)
+        assert dialog_overlay._enabled
+        assert not main_overlay._enabled
 
     _run_main_window_settings(window, check_overlay)
     assert window._click_effects._enabled
