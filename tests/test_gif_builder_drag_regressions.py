@@ -8,6 +8,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
 from src.ui.gif_builder import GifBuilderDialog, _ENTRY_ROLE, _FrameEntry, _FrameListWidget
+from tests.gif_export_helpers import wait_for_gif_export
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +117,8 @@ def builder(app):
     app.processEvents()
 
 
-def test_real_internal_drag_keeps_multi_frame_order_synchronized_and_undoable(builder, app):
+def test_real_internal_drag_keeps_multi_frame_order_playback_and_export_synchronized(
+        builder, app, tmp_path):
     if app.platformName() != "xcb":
         pytest.skip("native QTest drag requires the XCB platform")
 
@@ -175,6 +177,35 @@ def test_real_internal_drag_keeps_multi_frame_order_synchronized_and_undoable(bu
         frame_list.entry_for_item(frame_list.item(row))
         for row in range(frame_list.count())
     ] == expected
+
+    for entry, delay in zip(entries, (80, 120, 160, 200)):
+        entry.delay_ms = delay
+    frame_list.setCurrentRow(1)
+    selected = expected[1]
+    assert frame_list.entry_for_item(frame_list.currentItem()) is selected
+    dialog._btn_play.setChecked(True)
+    assert dialog._preview_timer.isActive()
+    assert dialog._preview_timer.interval() == selected.delay_ms
+    dialog._advance_preview()
+    assert dialog._preview_idx == 2
+    assert dialog._frames[dialog._preview_idx] is expected[2]
+    assert dialog._preview_timer.interval() == expected[2].delay_ms
+
+    output = tmp_path / "native-reorder.gif"
+    with patch("src.ui.gif_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output), "")), \
+            patch("src.ui.gif_builder.QMessageBox.information"):
+        dialog._export()
+        wait_for_gif_export(dialog)
+    assert not dialog._preview_timer.isActive()
+    with Image.open(output) as image:
+        actual_colors, actual_delays = [], []
+        for index in range(image.n_frames):
+            image.seek(index)
+            actual_colors.append(image.convert("RGBA").getpixel((0, 0)))
+            actual_delays.append(image.info["duration"])
+    assert actual_colors == [entry._pil.getpixel((0, 0)) for entry in expected]
+    assert actual_delays == [80, 200, 120, 160]
     assert dialog._frames == expected
     undo_count = len(dialog._undo_stack)
     assert undo_count == len(moved_rows)
@@ -195,3 +226,5 @@ def test_real_internal_drag_keeps_multi_frame_order_synchronized_and_undoable(bu
         frame_list.entry_for_item(frame_list.item(row))
         for row in range(frame_list.count())
     ] == expected
+    assert frame_list.currentItem() is not None
+    assert frame_list.entry_for_item(frame_list.currentItem()) in expected
