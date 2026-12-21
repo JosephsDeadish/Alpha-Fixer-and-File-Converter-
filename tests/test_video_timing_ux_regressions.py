@@ -100,6 +100,25 @@ def test_still_duration_label_names_frame_unit_and_shows_seconds(video):
     assert video._still_duration_lbl.text() == "2.00 s"
 
 
+def test_oversized_animated_import_explains_pixel_limit(video, tmp_path, monkeypatch):
+    source = tmp_path / "oversized.gif"
+    frames = [Image.new("RGBA", (8, 6), color) for color in ("red", "green", "blue")]
+    try:
+        frames[0].save(source, save_all=True, append_images=frames[1:],
+                       duration=[80, 90, 100], loop=0)
+    finally:
+        for frame in frames:
+            frame.close()
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 100)
+
+    video._load_image_paths([str(source)])
+
+    assert not video._clips
+    assert "1 failed" in video._import_status_lbl.text()
+    assert "animated image size ×1" in video._import_status_lbl.toolTip()
+    assert "reduce its frame count or dimensions" in video._import_detail_box.toPlainText()
+
+
 def test_trim_to_single_frame_stops_playback_but_keeps_export_available(video):
     add_clip(video)
     video._btn_play.setChecked(True)

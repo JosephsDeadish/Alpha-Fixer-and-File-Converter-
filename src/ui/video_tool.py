@@ -1779,6 +1779,8 @@ def _classify_video_import_failure(name: str, detail: str) -> str:
         return "realmedia container"
     if "multiple video streams were detected" in lower or "preferred-stream=" in lower:
         return "multi-stream container"
+    if "pixel import limit" in lower:
+        return "animated image size"
     if "cue sidecar" in lower or "cue/bin companion" in lower or "disc sidecar files were detected" in lower:
         return "disc sidecar"
     if "attached-picture/cover-art stream" in lower or "attached cover art" in lower:
@@ -1817,6 +1819,7 @@ def _classify_video_import_failure(name: str, detail: str) -> str:
 def _video_failure_guidance(category: str) -> str:
     guidance = {
         "video dependency": "Install or bundle imageio, imageio-ffmpeg, ffmpeg, and ffprobe for full video probing and import.",
+        "animated image size": "This animated GIF/TIFF sequence exceeds the 8,388,608-pixel retained-image limit; reduce its frame count or dimensions before importing.",
         "segmented container": "Multipart or segmented sources need every part present together; if automatic concat repair still fails, try a manual ffmpeg concat/remux first.",
         "program stream layout": "DVD/PSP/PS1/PS2-era program streams often carry broken navigation/index data, alternate tracks, or nontrivial stream layouts; remux, transcode, cue/bin sidecars, or audio-drop retries may be required.",
         "transport stream timing": "Transport streams often fail because of discontinuities, missing timestamps, or damaged capture timing; a clean remux/transcode usually works better than direct indexing.",
@@ -2939,6 +2942,10 @@ def _load_image_as_clip(path: str) -> Optional["_ClipEntry"]:
     return _load_identified_clip(path, lambda: _decode_image_as_clip(path))
 
 
+class _ImageSequencePixelLimitError(ValueError):
+    """Image sequence exceeds the amount that can be retained safely."""
+
+
 def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
     """Wrap a still image or animated GIF file as a clip."""
     frames = []
@@ -2949,7 +2956,7 @@ def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
         width, height = image.size
         frame_pixels = width * height
         if frame_pixels > MAX_TOTAL_PIXELS - decoded_pixel_count:
-            raise ValueError(
+            raise _ImageSequencePixelLimitError(
                 f"Animated image exceeds the {MAX_TOTAL_PIXELS:,}-pixel import limit"
             )
         frames.append(image.convert("RGBA"))
@@ -3016,6 +3023,10 @@ def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
         from ..core.alpha_processor import load_image
         img = load_image(path)
         return _ClipEntry(path, 1, _ImageFrameGetter(img), 25.0, frame_size=img.size, clip_type="image")
+    except _ImageSequencePixelLimitError:
+        for frame in frames:
+            frame.close()
+        raise
     except Exception:
         for frame in frames:
             frame.close()
@@ -5260,10 +5271,15 @@ class VideoToolDialog(QDialog):
         if self.is_exporting():
             return
         skipped = []
+        failures = []
         next_row = len(self._clips) if insert_row is None else max(0, min(len(self._clips), insert_row))
         added = 0
         for path in paths:
-            clip = _load_image_as_clip(path)
+            try:
+                clip = _load_image_as_clip(path)
+            except _ImageSequencePixelLimitError as exc:
+                failures.append((Path(path).name, str(exc)))
+                continue
             if clip is None:
                 skipped.append(Path(path).name)
                 continue
@@ -5277,7 +5293,7 @@ class VideoToolDialog(QDialog):
             added=added,
             attempted=len(paths),
             recovered=[],
-            failures=[],
+            failures=failures,
             skipped=skipped,
         )
 

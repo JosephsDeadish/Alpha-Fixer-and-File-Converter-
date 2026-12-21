@@ -77,7 +77,8 @@ def test_video_builder_stops_oversized_tiff_sequence_and_closes_decoded_pages(
 
     with monkeypatch.context() as context:
         context.setattr(Image.Image, "convert", track_convert)
-        assert _load_image_as_clip(str(path)) is None
+        with pytest.raises(ValueError, match="pixel import limit"):
+            _load_image_as_clip(str(path))
 
     assert len(converted) == 2
     for frame in converted:
@@ -106,7 +107,8 @@ def test_video_builder_stops_oversized_gif_sequence_and_closes_decoded_frames(
 
     with monkeypatch.context() as context:
         context.setattr(Image.Image, "convert", track_convert)
-        assert _load_image_as_clip(str(path)) is None
+        with pytest.raises(ValueError, match="pixel import limit"):
+            _load_image_as_clip(str(path))
 
     assert len(converted) == 2
     for frame in converted:
