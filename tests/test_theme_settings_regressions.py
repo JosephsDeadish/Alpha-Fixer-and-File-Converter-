@@ -620,6 +620,46 @@ def test_theme_effect_runtime_matches_settings_display(dialog, use_theme, name):
     assert widget._effect_combo.currentData() == expected
 
 
+@pytest.mark.parametrize("name,key", [
+    ("Ghost", "ghost"),
+    ("Slime", "slime"),
+    ("Noodle", "noodle"),
+])
+def test_theme_effect_display_and_manual_choice_survive_toggles(dialog, name, key):
+    from src.ui.main_window import MainWindow
+
+    widget, manager = dialog
+    manager.set_theme(dict({**PRESET_THEMES, **HIDDEN_THEMES}[name]))
+    widget._theme = manager.get_theme()
+    widget._click_effects_theme_check.setChecked(True)
+    widget._use_theme_effect_check.setChecked(True)
+    widget._sync_use_theme_combos()
+
+    host = Mock()
+    host._settings = manager
+    host._click_effects = Mock()
+    MainWindow._apply_theme_effect(host)
+    assert widget._effect_combo.currentData() == key
+    host._click_effects.set_effect.assert_called_once_with(key)
+
+    widget._use_theme_effect_check.setChecked(False)
+    widget._effect_combo.setCurrentIndex(widget._effect_combo.findData(key))
+    assert manager.get_theme()["_effect"] == key
+    widget._click_effects_theme_check.setChecked(False)
+    widget._click_effects_theme_check.setChecked(True)
+    widget._use_theme_effect_check.setChecked(True)
+    widget._use_theme_effect_check.setChecked(False)
+    assert widget._effect_combo.currentData() == key
+
+    reopened = SettingsDialog(manager)
+    try:
+        assert reopened._effect_combo.currentData() == key
+        assert manager.get_theme()["_effect"] == key
+    finally:
+        reopened.close()
+        sip.delete(reopened)
+
+
 def test_corrupt_persisted_theme_recovers_without_overwriting_disk_data(dialog):
     widget, manager = dialog
     raw = json.dumps({

@@ -4222,9 +4222,9 @@ class TestThemeMakerEffect(unittest.TestCase):
         _require_qt_gui(self)
         from src.ui.settings_dialog import _EFFECT_OPTIONS
         from src.ui.click_effects import _SPAWNERS
-        option_keys = {key for key, _ in _EFFECT_OPTIONS}
-        for option_key in option_keys - {"default"}:
-            self.assertIn(option_key, _SPAWNERS)
+        option_keys = [key for key, _ in _EFFECT_OPTIONS]
+        self.assertEqual(len(option_keys), len(set(option_keys)))
+        self.assertEqual(set(option_keys), set(_SPAWNERS))
 
     def test_effect_key_written_into_theme_on_save(self):
         """Saving a custom theme must preserve the _effect key."""

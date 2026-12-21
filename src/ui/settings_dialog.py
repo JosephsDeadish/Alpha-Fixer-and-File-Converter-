@@ -120,6 +120,9 @@ _EFFECT_OPTIONS = [
     ("shark",        "Shark — Bite & oceanic carnage 🦈🩸"),
     ("alien",        "Alien — UFO abduction beams 🛸👽"),
     ("slither",      "Snake Pit — Slithering serpent trail 🐍"),
+    ("ghost",        "Ghost — Ghostly wisps 👻"),
+    ("slime",        "Slime — Gooey drips and blobs 🟢"),
+    ("noodle",       "Noodle — Noodles and food 🍜"),
     ("custom",       "Custom — Your own emoji 🎨"),
 ]
 
