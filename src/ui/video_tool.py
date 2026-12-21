@@ -3525,8 +3525,9 @@ class VideoToolDialog(QDialog):
         timing_vl.addLayout(clip_speed_row)
 
         still_row = QHBoxLayout()
-        still_row.addWidget(QLabel("Still duration:"))
+        self._still_duration_label = QLabel("Still duration (frames):")
         self._still_duration_spin = QSpinBox()
+        self._still_duration_label.setBuddy(self._still_duration_spin)
         self._still_duration_spin.setRange(1, 3600)
         self._still_duration_spin.setValue(25)
         self._still_duration_spin.setToolTip(
@@ -3534,6 +3535,7 @@ class VideoToolDialog(QDialog):
             "At 25 FPS, 25 frames = about 1 second."
         )
         self._still_duration_spin.valueChanged.connect(self._on_still_duration_changed)
+        still_row.addWidget(self._still_duration_label)
         still_row.addWidget(self._still_duration_spin)
         self._still_duration_lbl = QLabel("1.00 s")
         self._still_duration_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

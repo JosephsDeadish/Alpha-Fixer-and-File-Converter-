@@ -81,6 +81,25 @@ def test_fps_edits_update_running_timer_and_duration_summaries(video):
     assert video._preview_timer.interval() == 50
 
 
+def test_still_duration_label_names_frame_unit_and_shows_seconds(video):
+    clip = _ClipEntry(
+        "/tmp/still.png", 1,
+        lambda _index: Image.new("RGBA", (8, 8), "red"),
+        frame_size=(8, 8), clip_type="image",
+    )
+    video._clips.append(clip)
+    item = QListWidgetItem("still.png")
+    item.setData(_CLIP_ROLE, clip)
+    video._clip_list.addItem(item)
+    video._clip_list.setCurrentRow(0)
+
+    assert video._still_duration_label.text() == "Still duration (frames):"
+    assert video._still_duration_label.buddy() is video._still_duration_spin
+    video._still_duration_spin.setValue(50)
+    assert clip.still_duration_frames == 50
+    assert video._still_duration_lbl.text() == "2.00 s"
+
+
 def test_trim_to_single_frame_stops_playback_but_keeps_export_available(video):
     add_clip(video)
     video._btn_play.setChecked(True)

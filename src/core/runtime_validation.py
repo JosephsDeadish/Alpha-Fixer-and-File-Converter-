@@ -1438,6 +1438,18 @@ def execute_format_matrix_manifest_report(
                 img.load()
                 if img.size[0] <= 0 or img.size[1] <= 0:
                     return _fail(result, "verify", f"{Path(input_path).name}: converted image had invalid size {img.size}")
+                actual_format = str(getattr(img, "format", "") or "").upper()
+                expected_format = {
+                    "JPG": "JPEG",
+                    "TIF": "TIFF",
+                    "JP2": "JPEG2000",
+                }.get(target_format, target_format)
+                if actual_format != expected_format:
+                    return _fail(
+                        result,
+                        "verify",
+                        f"{Path(input_path).name}: expected {expected_format} output, got {actual_format or 'unknown format'}",
+                    )
         result["status"] = "converted"
         result["detail"] = f"output={target_format}"
         report["sample_results"].append(result)

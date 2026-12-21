@@ -47,6 +47,7 @@ from src.core.runtime_validation import (
     execute_dds_manifest_report,
     execute_disc_video_manifest,
     execute_format_matrix_manifest,
+    execute_format_matrix_manifest_report,
     iter_corpus_files,
     load_manifest_entries,
     manifest_coverage_review,
@@ -1338,6 +1339,30 @@ class TestRuntimeFormatMatrixManifest(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertIn("converted=1", detail)
+
+    def test_execute_format_matrix_manifest_rejects_wrong_encoded_image_format(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample_path = os.path.join(tmpdir, "sample.png")
+            _make_png(sample_path)
+            entries = [{"input": sample_path, "target_format": "JPEG"}]
+
+            def _fake_convert(_src, dst, _target_format, **_kwargs):
+                with Image.new("RGB", (4, 4)) as image:
+                    image.save(dst, format="PNG")
+                return dst
+
+            report = execute_format_matrix_manifest_report(
+                entries,
+                convert_file=_fake_convert,
+                load_dds=lambda path: Image.open(path),
+                image_module=Image,
+                output_formats={"JPEG": ".jpg"},
+                tmpdir=tmpdir,
+            )
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["sample_results"][0]["stage"], "verify")
+        self.assertIn("expected JPEG output, got PNG", report["detail"])
 
     def test_execute_format_matrix_manifest_checks_expected_failure_tokens(self):
         entries = [
