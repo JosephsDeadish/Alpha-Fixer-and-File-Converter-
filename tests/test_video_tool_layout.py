@@ -81,6 +81,10 @@ def controls(video):
     ]
 
 
+def test_preview_mute_checkbox_has_accessible_name(video):
+    assert video._preview_mute_check.accessibleName() == "Mute preview audio"
+
+
 @pytest.mark.parametrize("theme", [DEFAULT_THEME, LIGHT_THEME], ids=["dark", "light"])
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("size", [(480, 400), (640, 480)])

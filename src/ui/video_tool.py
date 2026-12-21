@@ -3637,6 +3637,7 @@ class VideoToolDialog(QDialog):
             "Opt in to source audio while playing. Independent of MP4 export audio. "
             "Unverified multi-track sources stay silent; select a stream and reload first.")
         self._preview_mute_check = QCheckBox("Mute")
+        self._preview_mute_check.setAccessibleName("Mute preview audio")
         self._preview_volume_slider = _make_hslider(0, 100, 70)
         self._preview_volume_slider.setAccessibleName("Preview audio volume")
         self._preview_volume_slider.setToolTip("Preview volume only; does not change export volume.")
