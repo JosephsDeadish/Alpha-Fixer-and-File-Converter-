@@ -134,19 +134,23 @@ def test_renderer_open_memory_error_closes_buffer_without_fallback(
     assert all(image.closed for image in payload.get("wand_images", []))
 
 
-@pytest.mark.parametrize("image_format", ["PNG", "TIFF"])
+@pytest.mark.parametrize("image_format", ["PNG", "TIFF", "BMP"])
 @pytest.mark.parametrize("operation", ["import", "preview", "conversion"])
 def test_truncated_file_closes_images_and_handles_before_valid_retry(
     tmp_path, monkeypatch, image_format, operation,
 ):
     source = tmp_path / ("source." + image_format.lower())
     output = tmp_path / "output.png"
-    with Image.new("RGBA", (16, 16), (20, 40, 60, 128)) as image:
+    source_mode = "RGB" if image_format == "BMP" else "RGBA"
+    expected_pixel = (20, 40, 60, 255) if image_format == "BMP" else (20, 40, 60, 128)
+    with Image.new(source_mode, (16, 16), (20, 40, 60, 128)) as image:
         image.save(source, format=image_format)
     valid = source.read_bytes()
     with Image.open(source) as image:
         if image_format == "TIFF":
             cutoff = image.tag_v2[273][0] + image.tag_v2[279][0] // 2
+        elif image_format == "BMP":
+            cutoff = 54 + 16 * 2
         else:
             cutoff = valid.index(b"IDAT") + 5
     truncated = valid[:cutoff]
@@ -170,9 +174,11 @@ def test_truncated_file_closes_images_and_handles_before_valid_retry(
             image = opener(str(source))
             try:
                 pixel = image.getpixel((0, 0))
-                assert pixel[3] == 128
+                if len(pixel) == 3:
+                    pixel = (*pixel, 255)
+                assert pixel[3] == expected_pixel[3]
                 assert all(abs(actual - expected) <= 1
-                           for actual, expected in zip(pixel[:3], (20, 40, 60)))
+                           for actual, expected in zip(pixel[:3], expected_pixel[:3]))
             finally:
                 image.close()
 
