@@ -253,6 +253,9 @@ class SelectiveAlphaCanvas(QWidget):
     # ── PyQt signals ─────────────────────────────────────────────────────
     mask_changed        = pyqtSignal(int)   # zone index whose mask was modified
     zone_alpha_changed  = pyqtSignal(int)
+    zone_color_changed  = pyqtSignal(int)
+    active_zone_changed = pyqtSignal(int)
+    image_changed       = pyqtSignal()
     history_alphas_restored = pyqtSignal()
     undo_available      = pyqtSignal(bool)  # whether Ctrl+Z is available
     redo_available      = pyqtSignal(bool)  # whether Ctrl+Y is available
@@ -430,7 +433,10 @@ class SelectiveAlphaCanvas(QWidget):
 
     def set_active_zone(self, idx: int) -> None:
         if 0 <= idx < NUM_ZONES:
+            changed = idx != self._active_zone
             self._active_zone = idx
+            if changed:
+                self.active_zone_changed.emit(idx)
             if self._show_alpha_labels and self._alpha_label_selected_only:
                 self.update()
 
@@ -451,6 +457,7 @@ class SelectiveAlphaCanvas(QWidget):
         if 0 <= idx < NUM_ZONES:
             self._zone_colors[idx] = (int(r), int(g), int(b))
             self._composite_dirty = True
+            self.zone_color_changed.emit(idx)
             self.update()
 
     def get_zone_color(self, idx: int) -> tuple[int, int, int, int]:
@@ -553,6 +560,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._poly_pts.clear()
         self._zoom_fit()
         self.update()
+        self.image_changed.emit()
         return True
 
     def unload_image(self) -> None:
@@ -582,6 +590,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._pan_start_offset = None
         self._poly_pts.clear()
         self.update()
+        self.image_changed.emit()
 
     def get_source_image(self) -> Optional[Image.Image]:
         return self._src_img
@@ -2395,6 +2404,22 @@ class SelectiveAlphaTool(QWidget):
         az_sel_row.addWidget(self._active_zone_combo)
         zv.addLayout(az_sel_row)
 
+        self._zone_coverage_lbl = QLabel("No image loaded.")
+        self._zone_coverage_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self._zone_coverage_lbl.setWordWrap(True)
+        self._zone_coverage_lbl.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._zone_coverage_lbl.setAccessibleName("Active zone mask coverage")
+        coverage_description = (
+            "Geometric coverage counts nonzero mask pixels, including zero-alpha paint. "
+            "Hidden overlays do not change the count. It is not opacity, effective output, "
+            "or overlap composition."
+        )
+        self._zone_coverage_lbl.setAccessibleDescription(coverage_description)
+        self._zone_coverage_lbl.setToolTip(coverage_description)
+        zv.addWidget(self._zone_coverage_lbl)
+
         label_options = QGroupBox()
         label_layout = QVBoxLayout(label_options)
         label_layout.setContentsMargins(2, 2, 2, 2)
@@ -3063,6 +3088,11 @@ class SelectiveAlphaTool(QWidget):
 
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
+        self._zone_coverage_counts = [None] * NUM_ZONES
+        self._zone_coverage_timer = QTimer(self)
+        self._zone_coverage_timer.setSingleShot(True)
+        self._zone_coverage_timer.setInterval(50)
+        self._zone_coverage_timer.timeout.connect(self._update_zone_coverage)
         self._canvas.setToolTip(
             "Paint alpha zones on the image.\n\n"
             "🖱  Hold middle-mouse (scroll wheel button) to pan\n"
@@ -3074,6 +3104,10 @@ class SelectiveAlphaTool(QWidget):
         )
         self._canvas.mask_changed.connect(self._on_mask_changed)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
+        self._canvas.zone_alpha_changed.connect(self._schedule_zone_coverage)
+        self._canvas.zone_color_changed.connect(self._schedule_zone_coverage)
+        self._canvas.active_zone_changed.connect(self._schedule_zone_coverage)
+        self._canvas.image_changed.connect(self._on_coverage_image_changed)
         self._canvas.history_alphas_restored.connect(self._on_history_alphas_restored)
         # undo_available / redo_available are connected to the history overlay
         # below, after the overlay itself is instantiated.
@@ -4841,12 +4875,45 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_mask_changed(self, zone_idx: int) -> None:
         # Invalidate apply state when masks change
+        if 0 <= zone_idx < NUM_ZONES:
+            self._zone_coverage_counts[zone_idx] = None
+            if zone_idx == self._canvas.get_active_zone():
+                self._schedule_zone_coverage()
         self._invalidate_result()
         if self._sound is not None:
             now = time.monotonic()
             if now - self._last_zone_paint_sound_t >= 0.2:
                 self._last_zone_paint_sound_t = now
                 self._sound.play_zone_paint()
+
+    def _schedule_zone_coverage(self, *_args) -> None:
+        if not self._zone_coverage_timer.isActive():
+            self._zone_coverage_timer.start()
+
+    def _on_coverage_image_changed(self) -> None:
+        self._zone_coverage_counts = [None] * NUM_ZONES
+        self._zone_coverage_timer.stop()
+        self._update_zone_coverage()
+
+    def _update_zone_coverage(self) -> None:
+        canvas = self._canvas
+        if not canvas.has_image():
+            self._zone_coverage_lbl.setText("No image loaded.")
+            return
+        idx = canvas.get_active_zone()
+        count = self._zone_coverage_counts[idx]
+        if count is None:
+            count = int(np.count_nonzero(canvas._masks[idx]))
+            self._zone_coverage_counts[idx] = count
+        total = canvas._img_w * canvas._img_h
+        r, g, b, _ = canvas.get_zone_color(idx)
+        name = self._zone_custom_names[idx] or f"Zone {idx + 1} – {self._color_name_for(r, g, b)}"
+        self._zone_coverage_lbl.setText(
+            f"Active zone {idx + 1}: {name}\n"
+            f"Alpha: {canvas._zone_alphas[idx]} / 255\n"
+            f"Geometric mask coverage: {count:,} / {total:,} pixels ({count / total * 100:.2f}%).\n"
+            "Not opacity or overlap output; hidden and zero-alpha paint still counts."
+        )
 
     def _invalidate_result(self, *_args) -> None:
         if self._result_img is not None:
@@ -5064,6 +5131,7 @@ class SelectiveAlphaTool(QWidget):
             display = custom if custom else auto_label
             self._zone_display_names[idx] = display
             self._active_zone_combo.setItemText(idx, display)
+            self._schedule_zone_coverage()
 
     def _on_tool_selected(self, key: str) -> None:
         # Track the previous tool so E can toggle back to it

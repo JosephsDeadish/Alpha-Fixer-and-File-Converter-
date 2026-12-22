@@ -454,6 +454,11 @@ Bundling a runtime does not make every variant of every file format supported.
 | Audio | MP4 export can preserve supported source audio, mute it, or apply volume. Still images/GIFs contribute silence. Preview playback is intentionally silent; GIF output has no audio. |
 | Optional image codecs | AVIF/JPEG2000 availability is checked against the packaged Pillow build. Missing advertised codecs must block release qualification, not be hidden by a successful PNG fallback. |
 
+Alpha Painter's active-zone sidebar summary shows the zone name, alpha (0–255),
+and the number and percentage of image pixels with a nonzero mask. This is
+geometric mask coverage, not opacity, effective output, or overlap composition:
+hidden overlays and paint in a zero-alpha zone still count.
+
 ## Release qualification
 
 Before publishing a release, retain the results for **both** bundle types on every
