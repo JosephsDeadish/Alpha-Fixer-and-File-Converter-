@@ -9,6 +9,8 @@ Writable formats: PNG, JPEG, BMP, TIFF, GIF, WEBP, TGA, ICO, DDS, PBM, PGM,
 import os
 import io
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -598,6 +600,45 @@ def _save_dds_raw(img: Image.Image, path: str, variant: str = "auto"):
 # Atlas detection (item 11)
 # ---------------------------------------------------------------------------
 
+_atlas_evidence_sink = ContextVar("atlas_evidence_sink", default=None)
+_ATLAS_EVIDENCE_SAMPLE_LIMIT = 8
+
+
+@contextmanager
+def capture_atlas_evidence():
+    """Capture bounded candidate evidence from detector calls in this context."""
+    evidence = {}
+    token = _atlas_evidence_sink.set(evidence)
+    try:
+        yield evidence
+    finally:
+        _atlas_evidence_sink.reset(token)
+
+
+def _atlas_mask_evidence(mask):
+    """Summarize candidate runs as (start, length), separating image edges."""
+    result = {
+        "edge": {"count": 0, "samples": []},
+        "interior": {"count": 0, "samples": []},
+    }
+    start = None
+    for i, value in enumerate(mask):
+        if value and start is None:
+            start = i
+        elif not value and start is not None:
+            group = result["edge" if start == 0 else "interior"]
+            group["count"] += 1
+            if len(group["samples"]) < _ATLAS_EVIDENCE_SAMPLE_LIMIT:
+                group["samples"].append((start, i - start))
+            start = None
+    if start is not None:
+        group = result["edge"]
+        group["count"] += 1
+        if len(group["samples"]) < _ATLAS_EVIDENCE_SAMPLE_LIMIT:
+            group["samples"].append((start, len(mask) - start))
+    return result
+
+
 def detect_atlas_cells(
     alpha: "np.ndarray",
     min_size: int = 4,
@@ -638,6 +679,10 @@ def detect_atlas_cells(
     List of ``(x, y, w, h)`` tuples in image-pixel coordinates.
     Returns an empty list if no usable separators are found.
     """
+    evidence = _atlas_evidence_sink.get()
+    if evidence is not None:
+        evidence.clear()
+        evidence["method"] = "inconclusive"
     alpha = np.asarray(alpha)
     if alpha.ndim != 2:
         return []
@@ -651,6 +696,11 @@ def detect_atlas_cells(
     transparentish = alpha <= threshold
     row_empty = np.mean(transparentish, axis=1) >= tolerance   # shape (h,)
     col_empty = np.mean(transparentish, axis=0) >= tolerance   # shape (w,)
+    if evidence is not None:
+        evidence["transparent"] = {
+            "rows": _atlas_mask_evidence(row_empty),
+            "columns": _atlas_mask_evidence(col_empty),
+        }
 
     def _spans(empty_mask: "np.ndarray") -> list[tuple[int, int]]:
         """Return list of (start, end) index pairs for contiguous non-empty runs."""
@@ -693,6 +743,8 @@ def detect_atlas_cells(
     if len(row_spans) > 1 or len(col_spans) > 1:
         cells = _valid_cells(row_spans, col_spans, alpha > threshold)
         if cells:
+            if evidence is not None:
+                evidence["method"] = "transparent"
             return cells
 
     if rgb is None:
@@ -705,11 +757,18 @@ def detect_atlas_cells(
     # color variation make reliable separators even when alpha is always 255.
     row_gutters = np.max(np.max(colors, axis=1) - np.min(colors, axis=1), axis=1) <= 3
     col_gutters = np.max(np.max(colors, axis=0) - np.min(colors, axis=0), axis=1) <= 3
+    if evidence is not None:
+        evidence["opaque_gutters"] = {
+            "rows": _atlas_mask_evidence(row_gutters),
+            "columns": _atlas_mask_evidence(col_gutters),
+        }
     opaque_rows = _spans(row_gutters)
     opaque_cols = _spans(col_gutters)
     if opaque_rows and opaque_cols and (len(opaque_rows) > 1 or len(opaque_cols) > 1):
         cells = _valid_cells(opaque_rows, opaque_cols, alpha > threshold)
         if cells:
+            if evidence is not None:
+                evidence["method"] = "opaque_gutters"
             return cells
 
     # For tightly packed, regular grids, require unusually strong color
@@ -733,7 +792,10 @@ def detect_atlas_cells(
     col_edges = np.mean(col_diffs, axis=(0, 2))
     del col_diffs
 
-    def _strong_boundaries(scores: "np.ndarray") -> list[int]:
+    def _strong_boundaries(scores: "np.ndarray", axis: str) -> list[int]:
+        summary = {"count": 0, "samples": [], "accepted": 0}
+        if evidence is not None:
+            evidence.setdefault("opaque_boundaries", {})[axis] = summary
         if scores.size < 3:
             return []
         median = float(np.median(scores))
@@ -750,7 +812,13 @@ def detect_atlas_cells(
         for group in groups:
             strongest = max(group, key=lambda idx: scores[idx])
             boundary = strongest + 1
-            if boundary >= min_size and scores.size + 1 - boundary >= min_size:
+            accepted = boundary >= min_size and scores.size + 1 - boundary >= min_size
+            if evidence is not None:
+                summary["count"] += 1
+                summary["accepted"] += int(accepted)
+                if len(summary["samples"]) < _ATLAS_EVIDENCE_SAMPLE_LIMIT:
+                    summary["samples"].append((group[0] + 1, len(group), boundary, accepted))
+            if accepted:
                 boundaries.append(boundary)
         return boundaries
 
@@ -761,8 +829,8 @@ def detect_atlas_cells(
             if end - start >= min_size
         ]
 
-    tight_rows = _segments(h, _strong_boundaries(row_edges))
-    tight_cols = _segments(w, _strong_boundaries(col_edges))
+    tight_rows = _segments(h, _strong_boundaries(row_edges, "rows"))
+    tight_cols = _segments(w, _strong_boundaries(col_edges, "columns"))
     if len(tight_rows) <= 1 or len(tight_cols) <= 1:
         return []
 
@@ -773,7 +841,10 @@ def detect_atlas_cells(
         lengths = np.asarray([end - start for start, end in spans], dtype=np.float32)
         if lengths.size > 1 and float(np.std(lengths) / max(float(np.mean(lengths)), 1.0)) > 0.45:
             return []
-    return _valid_cells(tight_rows, tight_cols, alpha > threshold)
+    cells = _valid_cells(tight_rows, tight_cols, alpha > threshold)
+    if cells and evidence is not None:
+        evidence["method"] = "opaque_boundaries"
+    return cells
 
 
 # ---------------------------------------------------------------------------

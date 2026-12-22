@@ -2033,6 +2033,51 @@ class AlphaFixerTab(QWidget):
             "Active boxes can differ after edits or removals; manual cells are separate."
         )
 
+    @staticmethod
+    def _format_atlas_candidates(evidence: dict) -> str:
+        if not evidence:
+            return "Candidate seam evidence unavailable for this scan."
+
+        methods = {
+            "transparent": "transparent candidate seams",
+            "opaque_gutters": "opaque constant gutter fallback",
+            "opaque_boundaries": "opaque strong boundaries fallback",
+            "inconclusive": "inconclusive; no successful method",
+        }
+        parts = [f"Method: {methods[evidence['method']]}.",
+                 "Candidate evidence below includes attempted methods, even if unsuccessful."]
+
+        def runs(summary):
+            def group(label):
+                item = summary[label]
+                suffix = ", truncated" if item["count"] > len(item["samples"]) else ""
+                return f"{label} {item['count']} {item['samples']}{suffix}"
+            return f"{group('edge')}; {group('interior')}"
+
+        for key, label in (("transparent", "Transparent candidates"),
+                           ("opaque_gutters", "Opaque constant gutter candidates")):
+            if key in evidence:
+                data = evidence[key]
+                parts.append(f"{label} (start, length): rows {runs(data['rows'])}; "
+                             f"columns {runs(data['columns'])}.")
+        if "opaque_boundaries" in evidence:
+            def boundaries(item):
+                suffix = ", truncated" if item["count"] > len(item["samples"]) else ""
+                return (f"{item['count']} groups, {item['accepted']} pass edge minimum, "
+                        f"{item['samples']}{suffix}")
+            data = evidence["opaque_boundaries"]
+            parts.append(
+                "Strong boundary candidate groups (start, length, peak position, "
+                "passes edge minimum): "
+                f"rows {boundaries(data['rows'])}; columns {boundaries(data['columns'])}."
+            )
+        parts.append(
+            "Candidates are recorded before cell filtering, not verified seams or calibrated confidence. Edge runs touch "
+            "the image boundary; interior runs do not. Minimum cell size and other "
+            "filters can exclude candidates from detected rectangles."
+        )
+        return " ".join(parts)
+
     def _clear_atlas_evidence(self) -> None:
         self._atlas_evidence_text = ""
         self._atlas_scan_settings = None
@@ -3003,7 +3048,7 @@ class AlphaFixerTab(QWidget):
             return
         try:
             import numpy as np
-            from ..core.alpha_processor import detect_atlas_cells
+            from ..core.alpha_processor import capture_atlas_evidence, detect_atlas_cells
             self._atlas_auto_cells = []
             src = raw.convertToFormat(QImage.Format.Format_ARGB32)
             w, h = src.width(), src.height()
@@ -3014,19 +3059,20 @@ class AlphaFixerTab(QWidget):
             ptr.setsize(h * w * 4)
             bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
             alpha = bgra[:, :, 3].copy()
-            detected = detect_atlas_cells(
-                alpha,
-                min_size=self._atlas_min_size_spin.value(),
-                alpha_threshold=self._atlas_threshold_spin.value(),
-                seam_tolerance=self._atlas_tolerance_spin.value() / 100.0,
-                rgb=bgra[:, :, [2, 1, 0]] if self._atlas_opaque_check.isChecked() else None,
-            )
+            with capture_atlas_evidence() as evidence:
+                detected = detect_atlas_cells(
+                    alpha,
+                    min_size=self._atlas_min_size_spin.value(),
+                    alpha_threshold=self._atlas_threshold_spin.value(),
+                    seam_tolerance=self._atlas_tolerance_spin.value() / 100.0,
+                    rgb=bgra[:, :, [2, 1, 0]] if self._atlas_opaque_check.isChecked() else None,
+                )
             self._atlas_scan_detected_count = len(detected)
             self._atlas_evidence_text = (
                 self._summarize_atlas_evidence(detected) if detected else
                 "Last automatic scan evidence: 0 detected rectangles; the scan is inconclusive, "
                 "not proof that there is no atlas."
-            )
+            ) + " " + self._format_atlas_candidates(evidence)
             self._atlas_scan_settings = self._atlas_settings_snapshot()
             self._refresh_atlas_evidence()
             path_key = self._atlas_path_key(self._preview_path) if self._preview_path else None

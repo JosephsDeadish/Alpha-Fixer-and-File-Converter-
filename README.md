@@ -78,8 +78,14 @@ SVG, XNB, and TIM can be saved after processing.
   inferred, not verified seams. Counts are not an
   exact grid or a confidence probability: irregular or incomplete layouts and
   entirely missing bands cannot be established from the rectangles alone.
-  Pending setting changes are noted until the next scan. The summary does not
-  identify which detection method produced the rectangles.
+  The same scan also reports its successful method (transparent seams, opaque
+  constant gutters, or opaque strong boundaries), or an inconclusive result.
+  Candidate runs use zero-based start and length, split into image-edge and
+  interior runs; strong boundary groups show their peak position and whether
+  it passes the edge minimum. Counts and bounded samples (marked when
+  truncated) include candidates that minimum cell size or other checks may
+  discard. They are not verified seams or calibrated confidence. Pending
+  setting changes are noted until the next scan.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

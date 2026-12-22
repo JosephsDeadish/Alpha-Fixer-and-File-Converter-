@@ -368,6 +368,8 @@ def test_evidence_tracks_unedited_scan_through_edits_and_pending_settings(alpha)
         assert "0 between row bands and 1 between column bands" in evidence
         assert "not verified seams" in evidence
         assert "irregular or incomplete" in evidence
+        assert "Method: transparent candidate seams" in evidence
+        assert "columns edge 2 [(0, 2), (20, 2)]; interior 1 [(10, 2)]" in evidence
         assert alpha._atlas_evidence_lbl.accessibleName()
         assert alpha._atlas_evidence_lbl.accessibleDescription() == evidence
 
@@ -388,11 +390,30 @@ def test_evidence_tracks_unedited_scan_through_edits_and_pending_settings(alpha)
         alpha._btn_atlas_rescan.click()
         assert detect.call_count == 2
         assert "0 detected rectangles" in alpha._atlas_evidence_lbl.text()
+        assert "Method: inconclusive; no successful method" in alpha._atlas_evidence_lbl.text()
+        assert "interior 1 [(10, 2)]" in alpha._atlas_evidence_lbl.text()
         assert "inconclusive" in alpha._status_lbl.text()
         alpha._atlas_min_size_spin.setValue(4)
         alpha._btn_atlas_rescan.click()
         assert alpha._atlas_evidence_lbl.text() == evidence
         assert alpha._atlas_auto_cells == [(3, 3, 6, 6)]
+
+
+def test_evidence_handles_mocked_detection_and_truncated_candidates(alpha):
+    with patch("src.core.alpha_processor.detect_atlas_cells",
+               return_value=[(1, 1, 4, 4)]):
+        alpha._atlas_detect_check.setChecked(True)
+    assert "1 unedited detected rectangle" in alpha._atlas_evidence_lbl.text()
+    assert "Candidate seam evidence unavailable" in alpha._atlas_evidence_lbl.text()
+
+    data = np.zeros((8, 4000, 4), dtype=np.uint8)
+    data[:, 1::2, 3] = 255
+    raw = _pil_to_qimage(Image.fromarray(data, "RGBA"))
+    alpha._on_compare_ready(raw, raw)
+    text = alpha._atlas_evidence_lbl.text()
+    assert "interior 1999" in text
+    assert "truncated" in text
+    assert len(text) < 3000
 
 
 def test_incomplete_generated_grid_and_single_axis_bands(alpha):
@@ -418,7 +439,7 @@ def test_incomplete_generated_grid_and_single_axis_bands(alpha):
     assert "1 between row bands and 0 between column bands" in text
 
 
-def test_opaque_grid_evidence_does_not_claim_detection_method(alpha):
+def test_opaque_grid_evidence_reports_detection_method(alpha):
     data = np.zeros((20, 20, 4), dtype=np.uint8)
     data[:10, :10] = (255, 0, 0, 255)
     data[:10, 10:] = (0, 255, 0, 255)
@@ -433,7 +454,9 @@ def test_opaque_grid_evidence_does_not_claim_detection_method(alpha):
     assert "4 unedited detected rectangles" in text
     assert "estimated 2 row bands and 2 column bands" in text
     assert "0 between row bands and 0 between column bands" in text
-    assert "opaque" not in text.lower()
+    assert "Method: opaque strong boundaries fallback" in text
+    assert "attempted methods, even if unsuccessful" in text
+    assert "rows 1 groups, 1 pass edge minimum, [(10, 1, 10, True)]" in text
 
 
 def test_evidence_clears_on_disable_switch_failure_and_no_image(alpha):
