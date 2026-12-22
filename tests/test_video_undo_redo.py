@@ -112,6 +112,24 @@ def test_import_remove_clear_identity_selection_playhead(builder, media):
     assert not builder._clips
 
 
+def test_splitting_animated_clip_respects_retained_pixel_budget(builder, media, monkeypatch):
+    builder._load_image_paths([str(media[0])])
+    original = builder._clips[0]
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 600)
+    builder._scrubber.setValue(0)
+    before = builder._capture_video_state()
+    undo_count = len(builder._undo_stack)
+
+    with patch("src.ui.video_tool.QMessageBox.warning") as warning:
+        builder._split_clip_at_playhead()
+
+    warning.assert_called_once()
+    assert "8,388,608-pixel retained-image limit" in warning.call_args.args[2]
+    assert builder._clips == [original]
+    assert builder._capture_video_state() == before
+    assert len(builder._undo_stack) == undo_count
+
+
 def test_reorder_failed_import_noop_redo_branch(builder, media):
     builder._load_image_paths(list(map(str, media)))
     entries = tuple(builder._clips)

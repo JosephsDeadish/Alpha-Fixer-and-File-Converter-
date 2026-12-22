@@ -5089,7 +5089,14 @@ class VideoToolDialog(QDialog):
                 preferred_audio_stream_index=audio_index,
             )
         else:
-            new_clip = _load_image_as_clip(clip.source_path)
+            pixel_limit = max(
+                0, MAX_TOTAL_PIXELS - self._retained_image_pixel_count()
+            )
+            new_clip = (
+                _load_image_as_clip(clip.source_path)
+                if pixel_limit == MAX_TOTAL_PIXELS
+                else _load_image_as_clip(clip.source_path, pixel_limit=pixel_limit)
+            )
         if new_clip is None:
             return None
         if source_stamp is not None:
@@ -5750,7 +5757,17 @@ class VideoToolDialog(QDialog):
         first_count = max(0, int(frame_idx)) + 1
         while clip.output_index_to_source_offset(first_count) != second_half_offset:
             first_count += 1
-        second_half = self._reload_clip(clip)
+        try:
+            second_half = self._reload_clip(clip)
+        except _ImageImportPixelLimitError:
+            QMessageBox.warning(
+                self,
+                "Split Clip",
+                "Splitting this animated clip would exceed Video Builder's "
+                "8,388,608-pixel retained-image limit. Remove other image clips "
+                "or clear undo history before splitting.",
+            )
+            return
         if second_half is None:
             QMessageBox.warning(self, "Split Clip", "Could not duplicate the selected clip for splitting.")
             return
