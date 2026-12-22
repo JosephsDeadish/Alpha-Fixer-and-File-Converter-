@@ -89,6 +89,9 @@ class EditorProjectController(QObject):
         self._last_autosave = time.monotonic()
         self._last_recovery_scan = 0.0
         self._recoveries = []
+        self._recovery_mtimes = {}
+        self._recovery_diagnostic = None
+        self._recovery_previous_status = None
         self.header = QWidget(dialog._export_content)
         header_layout = QVBoxLayout(self.header)
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -664,39 +667,81 @@ class EditorProjectController(QObject):
     def refresh_recoveries(self):
         self._last_recovery_scan = time.monotonic()
         candidates = []
+        mtimes = {}
+        failures = []
+        scan_error = None
+        overflow = 0
         try:
-            if self.recovery_directory.is_dir():
-                for path in sorted(self.recovery_directory.glob(f"{self.kind}-*.json"))[:1000]:
-                    if path == self.recovery_path:
-                        continue
+            try:
+                entries = os.scandir(self.recovery_directory)
+            except FileNotFoundError:
+                entries = None
+            paths = []
+            if entries is not None:
+                with entries:
+                    paths = sorted(self.recovery_directory / entry.name for entry in entries
+                                   if entry.name.startswith(f"{self.kind}-")
+                                   and entry.name.endswith(".json"))
+                overflow = max(0, len(paths) - 1000)
+            for path in paths[:1000]:
+                if path == self.recovery_path:
+                    continue
+                try:
+                    mtime = path.stat().st_mtime
                     # QLockFile detects dead processes; a live writer's snapshot is not offered.
                     lock = QLockFile(str(path) + ".lock")
                     lock.setStaleLockTime(0)
                     if lock.tryLock(0):
                         lock.unlock()
                         candidates.append(path)
+                        mtimes[path] = mtime
+                    elif lock.error() != QLockFile.LockError.LockFailedError:
+                        failures.append((path, f"lock error: {lock.error().name}"))
+                except OSError as error:
+                    failures.append((path, error))
         except OSError as error:
-            self.status.setText(f"Recovery discovery failed: {error}")
+            scan_error = error
         self._recoveries = candidates
+        self._recovery_mtimes = mtimes
         label = f"Recover… ({len(candidates)})"
         self.recover_button.setText(f"&{label}")
         self.recover_button.setAccessibleName(label)
         self.recover_button.setEnabled(bool(candidates) and self._job is None)
+        diagnostic = None
+        if scan_error is not None:
+            diagnostic = f"Recovery discovery failed: {scan_error}"
+        elif failures or overflow:
+            details = []
+            if failures:
+                path, error = failures[0]
+                details.append(f"skipped {len(failures)} candidate(s); {path.name}: {error}")
+            if overflow:
+                details.append(f"{overflow} candidate(s) beyond scan limit")
+            diagnostic = "Recovery discovery incomplete: " + "; ".join(details)
+        if diagnostic is not None:
+            if self.status.text() != self._recovery_diagnostic:
+                self._recovery_previous_status = self.status.text()
+            self._recovery_diagnostic = diagnostic
+            self.status.setText(diagnostic)
+        else:
+            if self._recovery_diagnostic is not None and self.status.text() == self._recovery_diagnostic:
+                self.status.setText(self._recovery_previous_status)
+            self._recovery_diagnostic = None
+            self._recovery_previous_status = None
+        return scan_error is None and not failures and not overflow
 
     def recover_project(self, _checked=False):
         if self._busy():
             return
-        self.refresh_recoveries()
+        complete = self.refresh_recoveries()
+        scan_diagnostic = None if complete else self.status.text()
         if not self._recoveries:
-            self.status.setText("No closed/crashed editor recovery copies found")
+            if complete:
+                self.status.setText("No closed/crashed editor recovery copies found")
             return
         candidates = tuple(self._recoveries)
-        try:
-            labels = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(p.stat().st_mtime))} • {p.name}"
-                      for p in candidates]
-        except OSError as error:
-            self._failure(str(error))
-            return
+        labels = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(self._recovery_mtimes[p]))} • {p.name}"
+                  for p in candidates]
         self._loading = True
         try:
             label, accepted = QInputDialog.getItem(
@@ -705,6 +750,8 @@ class EditorProjectController(QObject):
             self._loading = False
         if accepted:
             self.load(candidates[labels.index(label)], recovery=True)
+        elif scan_diagnostic is not None and self._recovery_diagnostic == scan_diagnostic:
+            self.status.setText(scan_diagnostic)
 
     def allow_close(self, resume, *, provisional=False):
         if self._closing_approved:

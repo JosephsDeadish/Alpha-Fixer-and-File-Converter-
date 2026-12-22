@@ -1,5 +1,6 @@
 """Project persistence/recovery without a MainWindow or external media corpus."""
 import json
+from pathlib import Path
 import subprocess
 import time
 from unittest.mock import Mock, call, patch
@@ -1015,6 +1016,131 @@ def test_recovery_multi_instance_and_failed_autosave(dialogs, tmp_path):
     assert second._project.dirty
     assert one.is_file()
     assert len(second._frames) == 1
+
+
+@pytest.mark.parametrize("kind", ["gif", "video"])
+@pytest.mark.parametrize("failure", ["stat", "lock", "permission", "unknown"])
+@pytest.mark.parametrize("failed_first", [False, True])
+def test_recovery_discovery_skips_failed_candidate(dialogs, kind, failure, failed_first):
+    from PyQt6.QtCore import QLockFile
+
+    project = dialogs(kind)._project
+    directory = project.recovery_directory
+    directory.mkdir(parents=True)
+    good = directory / f"{kind}-{'z' if failed_first else 'a'}-good.json"
+    bad = directory / f"{kind}-{'a' if failed_first else 'z'}-bad.json"
+    active = directory / f"{kind}-active.json"
+    for path in (good, bad, active):
+        path.write_text("{}")
+    live_lock = QLockFile(str(active) + ".lock")
+    live_lock.setStaleLockTime(0)
+    assert live_lock.tryLock(0)
+    original_stat = Path.stat
+
+    def stat(path, *args, **kwargs):
+        if failure == "stat" and path == bad:
+            raise OSError("injected stat failure")
+        return original_stat(path, *args, **kwargs)
+
+    def lock(path):
+        if failure == "lock" and path == str(bad) + ".lock":
+            raise OSError("injected lock failure")
+        if failure in ("permission", "unknown") and path == str(bad) + ".lock":
+            error = (QLockFile.LockError.PermissionError if failure == "permission"
+                     else QLockFile.LockError.UnknownError)
+            return Mock(tryLock=Mock(return_value=False), error=Mock(return_value=error))
+        return QLockFile(path)
+
+    lock.LockError = QLockFile.LockError
+
+    def cancel_picker(*_args):
+        project.status.setText("Project: unsaved edits")
+        return "", False
+
+    try:
+        with patch.object(Path, "stat", stat), \
+                patch("src.ui.editor_project.QLockFile", new=lock), \
+                patch("src.ui.editor_project.QInputDialog.getItem", side_effect=cancel_picker) as picker:
+            project.recover_project()
+        assert project._recoveries == [good]
+        assert project.recover_button.isEnabled()
+        assert project.recover_button.accessibleName() == "Recover… (1)"
+        assert "incomplete" in project.status.text().lower()
+        assert bad.name in project.status.text()
+        expected = {"permission": "PermissionError", "unknown": "UnknownError"}
+        assert expected.get(failure, f"injected {failure} failure") in project.status.text()
+        labels = picker.call_args.args[3]
+        assert len(labels) == 1 and good.name in labels[0]
+        assert live_lock.isLocked()
+    finally:
+        live_lock.unlock()
+
+
+@pytest.mark.parametrize("failure", ["candidate", "directory"])
+def test_recovery_empty_failed_scan_keeps_diagnostic(dialogs, failure):
+    project = dialogs("gif")._project
+    directory = project.recovery_directory
+    directory.mkdir(parents=True)
+    bad = directory / "gif-bad.json"
+    bad.write_text("{}")
+    original_stat = Path.stat
+
+    def stat(path, *args, **kwargs):
+        if path == bad:
+            raise OSError("candidate unavailable")
+        return original_stat(path, *args, **kwargs)
+
+    if failure == "candidate":
+        injection = patch.object(Path, "stat", stat)
+    else:
+        injection = patch("src.ui.editor_project.os.scandir", side_effect=OSError("directory unavailable"))
+    with injection, patch("src.ui.editor_project.QInputDialog.getItem") as picker:
+        project.recover_project()
+    picker.assert_not_called()
+    assert not project._recoveries and not project.recover_button.isEnabled()
+    assert ("incomplete" if failure == "candidate" else "failed") in project.status.text().lower()
+    assert f"{failure} unavailable" in project.status.text()
+
+
+@pytest.mark.parametrize("intervening_status", [None, "Project: saved elsewhere"])
+def test_recovery_clean_retry_restores_only_unchanged_warning(dialogs, intervening_status):
+    project = dialogs("gif")._project
+    directory = project.recovery_directory
+    directory.mkdir(parents=True)
+    candidate = directory / "gif-candidate.json"
+    candidate.write_text("{}")
+    project.status.setText("Project: unsaved edits")
+    original_stat = Path.stat
+
+    def stat(path, *args, **kwargs):
+        if path == candidate:
+            raise OSError("candidate unavailable")
+        return original_stat(path, *args, **kwargs)
+
+    with patch.object(Path, "stat", stat):
+        project.refresh_recoveries()
+        project.refresh_recoveries()
+    assert "candidate unavailable" in project.status.text()
+    if intervening_status is not None:
+        project.status.setText(intervening_status)
+    assert project.refresh_recoveries()
+    assert project._recoveries == [candidate]
+    assert project.status.text() == (intervening_status or "Project: unsaved edits")
+    project.refresh_recoveries()
+    assert project.status.text() == (intervening_status or "Project: unsaved edits")
+
+
+def test_recovery_discovery_reports_scan_limit(dialogs):
+    project = dialogs("gif")._project
+    directory = project.recovery_directory
+    directory.mkdir(parents=True)
+    for index in range(1001):
+        (directory / f"gif-{index:04}.json").touch()
+    project.refresh_recoveries()
+    assert len(project._recoveries) == 1000
+    assert project.recover_button.isEnabled()
+    assert "incomplete" in project.status.text().lower()
+    assert "1 candidate(s) beyond scan limit" in project.status.text()
 
 
 @pytest.mark.parametrize("action", ["poll", "autosave", "save", "load"])
