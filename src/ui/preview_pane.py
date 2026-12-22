@@ -107,7 +107,7 @@ except (ImportError, OSError, RuntimeError):
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QSizePolicy, QFrame,
-    QPushButton, QHBoxLayout, QDialog, QStyle, QStyleOptionButton,
+    QPushButton, QHBoxLayout, QDialog, QStyle, QStyleOptionButton, QMenu, QApplication,
 )
 
 _UNDOCK_TOOLTIP = (
@@ -542,6 +542,7 @@ class BeforeAfterWidget(QWidget):
         self._divider_color: str = self._DEFAULT_DIVIDER_COLOR
         # Floating pop-out dialog (kept alive while open so images persist).
         self._popout_dialog: "QDialog | None" = None
+        self._inspection_text = ""
 
         self.setMinimumSize(180, 120)
         self.setSizePolicy(
@@ -561,6 +562,13 @@ class BeforeAfterWidget(QWidget):
             "Ctrl+Scroll to zoom; middle-drag to pan when zoomed.\n"
             "Click ⤢ (top-left) to pop out a resizable floating window."
         )
+        self._comparison_tooltip = self.toolTip()
+        self._comparison_description = (
+            self.accessibleDescription()
+            + " Hover to inspect original and adjusted RGBA values. Right-click or Ctrl+C copies the inspected values."
+        )
+        self.setAccessibleDescription(self._comparison_description)
+        self.setToolTip(self._comparison_tooltip + "\nHover to inspect RGBA; right-click or Ctrl+C to copy.")
 
         # Floating zoom overlay (top-right corner)
         self._zoom_bar = _ZoomOverlayBar(
@@ -738,6 +746,7 @@ class BeforeAfterWidget(QWidget):
         compare._loading = self._loading
         compare._movie_path = self._movie_path
         compare._divider_color = self._divider_color
+        compare._clear_inspection()
         compare.update()
 
     def close_popout_dialog(self) -> None:
@@ -772,12 +781,14 @@ class BeforeAfterWidget(QWidget):
         """Zoom in by 25%."""
         self._zoom = min(8.0, self._zoom * 1.25)
         self._clamp_pan()
+        self._clear_inspection()
         self.update()
 
     def zoom_out(self) -> None:
         """Zoom out by 25%."""
         self._zoom = max(0.2, self._zoom / 1.25)
         self._clamp_pan()
+        self._clear_inspection()
         self.update()
 
     def zoom_reset(self) -> None:
@@ -785,6 +796,7 @@ class BeforeAfterWidget(QWidget):
         self._zoom = 1.0
         self._pan_x = 0.0
         self._pan_y = 0.0
+        self._clear_inspection()
         self.update()
 
     def _clamp_pan(self) -> None:
@@ -817,6 +829,7 @@ class BeforeAfterWidget(QWidget):
         if store_raw:
             self._raw_before = qimg.copy()
         self._pix_before = QPixmap.fromImage(qimg)
+        self._clear_inspection()
         self._loading = False
         self._sync_popout_state()
         self.update()
@@ -826,6 +839,7 @@ class BeforeAfterWidget(QWidget):
         if store_raw:
             self._raw_after = qimg.copy()
         self._pix_after = QPixmap.fromImage(qimg)
+        self._clear_inspection()
         self._loading = False
         self._sync_popout_state()
         self.update()
@@ -833,6 +847,7 @@ class BeforeAfterWidget(QWidget):
     def set_loading(self) -> None:
         """Show a processing indicator on the 'after' side."""
         self._pix_after = None
+        self._clear_inspection()
         self._loading = True
         self._sync_popout_state()
         self.update()
@@ -863,6 +878,7 @@ class BeforeAfterWidget(QWidget):
         self._stats_after = ""
         self._raw_before = None
         self._raw_after = None
+        self._clear_inspection()
         self._sync_popout_state()
         self.update()
 
@@ -871,6 +887,7 @@ class BeforeAfterWidget(QWidget):
         re-apply or remove visualisation without re-running the worker."""
         self._raw_before = before
         self._raw_after = after
+        self._clear_inspection()
         self._sync_popout_state()
 
     def before_image(self) -> QImage | None:
@@ -885,6 +902,65 @@ class BeforeAfterWidget(QWidget):
         """Return True when raw images have been stored (i.e. a preview was loaded)."""
         return self._raw_before is not None and self._raw_after is not None
 
+    def _image_rect(self, pix: QPixmap) -> QRect:
+        """Use the same fit, rounded zoom, and pan geometry for paint and inspection."""
+        w, h = self.width(), self.height()
+        ratio = min(w / max(1, pix.width()), h / max(1, pix.height()))
+        fitted = QSize(max(1, round(pix.width() * ratio)), max(1, round(pix.height() * ratio)))
+        target = QSize(max(1, round(fitted.width() * self._zoom)),
+                       max(1, round(fitted.height() * self._zoom)))
+        scaled = pix.size().scaled(target, Qt.AspectRatioMode.KeepAspectRatio)
+        x, y = (w - scaled.width()) // 2, (h - scaled.height()) // 2
+        if self._zoom > 1:
+            x += int(self._pan_x)
+            y += int(self._pan_y)
+        return QRect(x, y, scaled.width(), scaled.height())
+
+    def inspect_pixel(self, position) -> str:
+        """Report raw RGBA samples, never the highlight overlay or interpolated display."""
+        parts = []
+        for name, pix, raw in (
+            ("Original", self._pix_before, self._raw_before),
+            ("Adjusted", self._pix_after, self._raw_after),
+        ):
+            if pix is None or pix.isNull():
+                continue
+            rect = self._image_rect(pix)
+            if not rect.contains(position):
+                continue
+            image = raw
+            if image is None or image.isNull() or (name == "Original" and self._movie_path):
+                image = pix.toImage()
+            x = min(image.width() - 1, (position.x() - rect.x()) * image.width() // rect.width())
+            y = min(image.height() - 1, (position.y() - rect.y()) * image.height() // rect.height())
+            color = image.pixelColor(x, y)
+            parts.append(f"{name} x:{x} y:{y} RGBA "
+                         f"({color.red()}, {color.green()}, {color.blue()}, {color.alpha()})")
+        return "\n".join(parts)
+
+    def _clear_inspection(self) -> None:
+        self._inspection_text = ""
+        self.setToolTip(self._comparison_tooltip + "\nHover to inspect RGBA; right-click or Ctrl+C to copy.")
+        self.setAccessibleDescription(self._comparison_description)
+
+    def contextMenuEvent(self, event):  # noqa: N802
+        if event.reason() == event.Reason.Mouse:
+            self._inspection_text = self.inspect_pixel(event.pos())
+        inspection = self._inspection_text
+        menu = QMenu(self)
+        copy = menu.addAction("Copy inspected RGBA values")
+        copy.setEnabled(bool(inspection))
+        try:
+            if menu.exec(event.globalPos()) is copy:
+                QApplication.clipboard().setText(inspection)
+        finally:
+            menu.deleteLater()
+        event.accept()
+
+    def leaveEvent(self, event):  # noqa: N802
+        self._clear_inspection()
+        super().leaveEvent(event)
+
     # ------------------------------------------------------------------
     # Qt events
     # ------------------------------------------------------------------
@@ -893,6 +969,7 @@ class BeforeAfterWidget(QWidget):
         super().resizeEvent(event)
         self._checker = None  # invalidate; rebuilt lazily in paintEvent
         self._clamp_pan()
+        self._clear_inspection()
         self._refresh_overlays()
 
     def wheelEvent(self, event):  # noqa: N802
@@ -908,6 +985,11 @@ class BeforeAfterWidget(QWidget):
             event.ignore()
 
     def keyPressEvent(self, event):  # noqa: N802
+        if (event.key() == Qt.Key.Key_C and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+                and self._inspection_text):
+            QApplication.clipboard().setText(self._inspection_text)
+            event.accept()
+            return
         if self.hasFocus() and event.modifiers() == Qt.KeyboardModifier.NoModifier:
             key = event.key()
             if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
@@ -944,27 +1026,17 @@ class BeforeAfterWidget(QWidget):
         painter.drawPixmap(0, 0, self._checker)
 
         # ── Helper: draw pixmap scaled to widget, clipped to x-band ─
-        zoom = self._zoom
-
         def _draw_pix(pix: QPixmap, clip_x: int, clip_w: int):
             if clip_w <= 0:
                 return
-            fit_ratio = min(w / max(1, pix.width()), h / max(1, pix.height()))
-            fit_w = max(1, int(round(pix.width() * fit_ratio)))
-            fit_h = max(1, int(round(pix.height() * fit_ratio)))
+            rect = self._image_rect(pix)
             scaled = pix.scaled(
-                max(1, int(round(fit_w * zoom))),
-                max(1, int(round(fit_h * zoom))),
+                rect.size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            ox = (w - scaled.width()) // 2
-            oy = (h - scaled.height()) // 2
-            if zoom > 1.0:
-                ox += int(self._pan_x)
-                oy += int(self._pan_y)
             painter.setClipRect(QRect(clip_x, 0, clip_w, h))
-            painter.drawPixmap(ox, oy, scaled)
+            painter.drawPixmap(rect.topLeft(), scaled)
             painter.setClipping(False)
 
         # ── Before (left of divider) ─────────────────────────────────
@@ -1124,6 +1196,12 @@ class BeforeAfterWidget(QWidget):
             self.setCursor(Qt.CursorShape.OpenHandCursor)
         else:
             self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._inspection_text = self.inspect_pixel(event.pos())
+        if self._inspection_text:
+            self.setToolTip(self._inspection_text + "\nRight-click or Ctrl+C to copy.")
+            self.setAccessibleDescription(self._comparison_description + " " + self._inspection_text)
+        else:
+            self._clear_inspection()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1199,6 +1277,7 @@ class BeforeAfterWidget(QWidget):
             pix = self._movie.currentPixmap()
             if not pix.isNull():
                 self._pix_before = pix
+                self._clear_inspection()
                 self._sync_popout_state()
                 self.update()
 

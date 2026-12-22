@@ -102,7 +102,7 @@ class _AlphaPreviewLoader(QThread):
 
     @staticmethod
     def _alpha_stats(img) -> dict:
-        """Return min/max/mean/percent_nonzero alpha for a PIL RGBA image."""
+        """Return alpha summary and per-value pixel counts for a PIL image."""
         import numpy as np
         img_rgba = img.convert("RGBA") if img.mode != "RGBA" else img
         try:
@@ -110,11 +110,22 @@ class _AlphaPreviewLoader(QThread):
             alpha = arr[:, :, 3]
             total_pixels = alpha.size
             nonzero = int(np.count_nonzero(alpha))
+            histogram = np.bincount(alpha.ravel(), minlength=256)
+            transparent = int(histogram[0])
+            opaque = int(histogram[255])
+            partial = total_pixels - transparent - opaque
             return {
                 "min": int(alpha.min()),
                 "max": int(alpha.max()),
                 "mean": float(alpha.mean()),
                 "percent_nonzero": round(nonzero / max(total_pixels, 1) * 100, 1),
+                "histogram": histogram.tolist(),
+                "transparent_count": transparent,
+                "transparent_percent": round(transparent / max(total_pixels, 1) * 100, 1),
+                "partial_count": partial,
+                "partial_percent": round(partial / max(total_pixels, 1) * 100, 1),
+                "opaque_count": opaque,
+                "opaque_percent": round(opaque / max(total_pixels, 1) * 100, 1),
             }
         finally:
             if img_rgba is not img:
@@ -1860,6 +1871,9 @@ class AlphaFixerTab(QWidget):
         self._compare.clear()
         self._before_stats_lbl.setText("")
         self._after_stats_lbl.setText("")
+        for label in (self._before_stats_lbl, self._after_stats_lbl):
+            label.setToolTip("")
+            label.setAccessibleDescription("")
         self._save_manual_atlas_cells()
         self._atlas_auto_cells = []
         self._atlas_auto_source_cells = []
@@ -2942,21 +2956,72 @@ class AlphaFixerTab(QWidget):
                 return ""
             pct = s.get("percent_nonzero", None)
             pct_line = f"vis%<br><b>{pct}%</b><br>" if pct is not None else ""
+            distribution = ""
+            for name in ("transparent", "partial", "opaque"):
+                count, percent = s.get(f"{name}_count"), s.get(f"{name}_percent")
+                if count is not None and percent is not None:
+                    formatted_count = f"{count:,}".replace(",", ",\u200b")
+                    distribution += f"{name.capitalize()}<br><b>{formatted_count} ({percent:.1f}%)</b><br>"
+            histogram = s.get("histogram")
+            histogram_line = ""
+            if histogram is not None and len(histogram) == 256:
+                bins = [sum(histogram[start:start + 32]) for start in range(0, 256, 32)]
+                peak = max(bins)
+                bars = "".join(
+                    "·" if not count else "▁▂▃▄▅▆▇█"[(count * 7 + peak - 1) // peak]
+                    for count in bins
+                )
+                histogram_line = (
+                    f"Histogram<br>0–127<br>{bars[:4]}<br>"
+                    f"128–255<br>{bars[4:]}<br>"
+                )
             return (
                 f"<b>{label}</b><br>"
                 f"min<br><b>{s['min']}</b><br>"
                 f"max<br><b>{s['max']}</b><br>"
                 f"mean<br><b>{s['mean']:.1f}</b><br>"
                 f"{pct_line}"
+                f"{distribution}{histogram_line}"
             )
-        self._before_stats_lbl.setText(_panel_text("BEFORE", before))
-        self._after_stats_lbl.setText(_panel_text("AFTER", after))
+        for label, title, stats in (
+            (self._before_stats_lbl, "BEFORE", before),
+            (self._after_stats_lbl, "AFTER", after),
+        ):
+            label.setText(_panel_text(title, stats))
+            histogram = stats.get("histogram") if stats else None
+            tooltip = ""
+            if histogram is not None and len(histogram) == 256:
+                bins = [sum(histogram[start:start + 16]) for start in range(0, 256, 16)]
+                peak = max(bins)
+                ranges = [
+                    f"{start}–{start + 15}: {count} "
+                    + ("█" * ((count * 8 + peak - 1) // peak) if count else "·")
+                    for start, count in zip(range(0, 256, 16), bins)
+                ]
+                summary = [
+                    f"{name.capitalize()}: {stats[f'{name}_count']} pixels "
+                    f"({stats[f'{name}_percent']:.1f}%)"
+                    for name in ("transparent", "partial", "opaque")
+                    if f"{name}_count" in stats and f"{name}_percent" in stats
+                ]
+                tooltip = (
+                    f"{title.capitalize()} alpha histogram: bars show relative pixel counts "
+                    "in 32-value ranges from left to right, 0 to 255. "
+                    "Detailed counts and bars per 16-value range "
+                    "(0 is transparent, 255 is opaque):\n"
+                    + "\n".join(summary + ranges)
+                )
+            label.setToolTip(tooltip)
+            label.setAccessibleDescription(tooltip)
 
     @pyqtSlot(str)
     def _on_compare_failed(self, err: str):
         self._compare.clear()
         self._before_stats_lbl.setText("")
         self._after_stats_lbl.setText("")
+        for label in (self._before_stats_lbl, self._after_stats_lbl):
+            label.setToolTip("")
+            label.setAccessibleDescription("")
         self._atlas_auto_cells = []
         self._atlas_auto_source_cells = []
         self._atlas_scan_detected_count = 0

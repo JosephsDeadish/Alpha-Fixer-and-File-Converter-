@@ -58,13 +58,25 @@ def test_binary_cut_boundaries_preview_stats_and_export(app, tmp_path, use_prese
     assert len(previews) == len(stats) == 1
     np.testing.assert_array_equal(qimage_pixels(previews[0][0]), pixels())
     np.testing.assert_array_equal(qimage_pixels(previews[0][1]), expected)
-    assert stats[0][0] == {"min": 0, "max": 255, "mean": 111.75, "percent_nonzero": 75.0}
-    alpha = expected[:, :, 3]
-    assert stats[0][1] == {
-        "min": int(alpha.min()), "max": int(alpha.max()),
-        "mean": float(alpha.mean()),
-        "percent_nonzero": float(np.count_nonzero(alpha) / alpha.size * 100),
-    }
+    def expected_stats(values):
+        counts = [values.count(value) for value in range(256)]
+        transparent, opaque = counts[0], counts[255]
+        partial = len(values) - transparent - opaque
+        return {
+            "min": min(values), "max": max(values),
+            "mean": sum(values) / len(values),
+            "percent_nonzero": round((len(values) - transparent) / len(values) * 100, 1),
+            "histogram": counts,
+            "transparent_count": transparent,
+            "transparent_percent": round(transparent / len(values) * 100, 1),
+            "partial_count": partial,
+            "partial_percent": round(partial / len(values) * 100, 1),
+            "opaque_count": opaque,
+            "opaque_percent": round(opaque / len(values) * 100, 1),
+        }
+
+    assert stats[0][0] == expected_stats([0, 64, 128, 255])
+    assert stats[0][1] == expected_stats(expected[:, :, 3].ravel().tolist())
 
     worker = AlphaWorker([str(source)], preset=preset, manual_params=manual,
                          output_dir=str(tmp_path / "export"), suffix="_fixed")

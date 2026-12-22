@@ -15,6 +15,14 @@ SVG, XNB, and TIM can be saved after processing.
 **Features:**
 - Built-in presets: **PS2** (128), **N64** (255), **No Alpha**, **Max Alpha**, **Transparent**, **Half Transparent**, **Invert Alpha**, **Threshold Cut**
 - Presets reflect their exact values when selected
+- Before/after alpha summaries include transparent (0), partial (1–254), and
+  opaque (255) pixel counts and percentages. Hover over a summary for the
+  alpha histogram grouped into 16-value ranges.
+- Hover over the comparison preview to inspect original and adjusted RGBA
+  values and image-pixel coordinates; right-click to copy them, or press Ctrl+C
+  while the comparison has focus. Samples use the underlying preview images,
+  not highlight colors. Zoom, pan, and resized outputs use their displayed
+  image coordinates; animated originals use the current displayed frame.
 - Save and manage your own custom presets
 - Fine-tune mode: set, multiply, add, subtract, clamp (per-pixel control)
 - Threshold: only affect pixels below a certain alpha value
