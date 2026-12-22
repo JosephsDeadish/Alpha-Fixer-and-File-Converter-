@@ -2583,7 +2583,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_slot_del.setMinimumHeight(26)
         self._btn_slot_del.setToolTip(
             "Delete the currently selected single-zone slot from the list.\n"
-            "Any painted zone stored in it will be lost."
+            "Any painted zone stored in it will be lost; occupied slots require confirmation."
         )
         self._btn_slot_del.clicked.connect(self._on_slot_del)
         slot_btn_row.addWidget(self._btn_slot_del)
@@ -2623,7 +2623,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_slot_save.setMinimumHeight(26)
         self._btn_slot_save.setToolTip(
             "Save the active zone into the selected slot.\n"
-            "Overwrites any previously saved zone in this slot."
+            "Replacing a previously saved zone requires confirmation."
         )
         self._btn_slot_save.clicked.connect(self._on_save_to_slot_current)
         act_row.addWidget(self._btn_slot_save)
@@ -2654,7 +2654,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_slot_clear.setMinimumHeight(26)
         self._btn_slot_clear.setToolTip(
             "Erase the zone stored in the selected slot.\n"
-            "The slot stays in the list; only its stored data is removed."
+            "The slot stays in the list; clearing an occupied slot requires confirmation."
         )
         self._btn_slot_clear.clicked.connect(self._on_clear_slot_current)
         rename_row.addWidget(self._btn_slot_clear)
@@ -3654,10 +3654,96 @@ class SelectiveAlphaTool(QWidget):
         if self._sound is not None:
             self._sound.play_mask_paste()
 
+    def _confirm_single_slot_change(self, idx: int, action: str) -> bool:
+        """Confirm an occupied-slot change, rejecting state changed in the modal loop."""
+        if getattr(self, "_slot_confirmation_open", False):
+            return False
+        canvas = self._canvas
+        try:
+            slots = tuple(self._mask_slots)
+            names, info = tuple(self._mask_slot_names), tuple(self._mask_slot_info)
+            target = slots[idx]
+            target_digest = _mask_digest(target) if isinstance(target, np.ndarray) else None
+            selected = self._slot_combo.currentIndex()
+            image = canvas.get_source_image()
+            source = canvas._src_arr
+            zone = canvas.get_active_zone()
+            masks = tuple(canvas._masks)
+            source_mask = masks[zone] if action == "Replace" else None
+            source_digest = _mask_digest(source_mask) if source_mask is not None else None
+            alphas = tuple(canvas._zone_alphas)
+            undo, redo = tuple(canvas._undo_stack), tuple(canvas._redo_stack)
+        except (IndexError, TypeError, ValueError, AttributeError, MemoryError, OverflowError):
+            return False
+
+        changed = [False]
+
+        def mark_changed(*_args):
+            changed[0] = True
+
+        model = self._slot_combo.model()
+        signals = (canvas.mask_changed, canvas.zone_alpha_changed,
+                   self._active_zone_combo.currentIndexChanged, self._slot_combo.currentIndexChanged,
+                   model.rowsInserted, model.rowsRemoved, model.modelReset, model.dataChanged)
+        for signal in signals:
+            signal.connect(mark_changed)
+        self._slot_confirmation_open = True
+        try:
+            name = names[idx] or f"Slot {idx + 1}"
+            question = (f"Delete single-zone slot \"{name}\" (Slot {idx + 1})?"
+                        if action == "Delete" else
+                        f"{action} the saved zone in \"{name}\" (Slot {idx + 1})?")
+            reply = QMessageBox.question(
+                self, f"{action} single-zone slot?",
+                f"{question}\n\n"
+                "The existing session slot data will be lost. This does not change "
+                "the image, canvas, or undo history.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+        finally:
+            self._slot_confirmation_open = False
+            for signal in signals:
+                signal.disconnect(mark_changed)
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            valid = (
+                not changed[0]
+                and len(self._mask_slots) == len(slots)
+                and all(a is b for a, b in zip(self._mask_slots, slots))
+                and tuple(self._mask_slot_names) == names
+                and tuple(self._mask_slot_info) == info
+                and self._slot_combo.currentIndex() == selected
+                and (target_digest is None or _mask_digest(target) == target_digest)
+                and canvas.get_source_image() is image
+                and canvas._src_arr is source
+                and canvas.get_active_zone() == zone
+                and len(canvas._masks) == len(masks)
+                and all(a is b for a, b in zip(canvas._masks, masks))
+                and (source_mask is None or _mask_digest(source_mask) == source_digest)
+                and tuple(canvas._zone_alphas) == alphas
+                and len(canvas._undo_stack) == len(undo)
+                and len(canvas._redo_stack) == len(redo)
+                and all(a is b for a, b in zip(canvas._undo_stack, undo))
+                and all(a is b for a, b in zip(canvas._redo_stack, redo))
+            )
+        except (IndexError, TypeError, ValueError, AttributeError, MemoryError, OverflowError):
+            valid = False
+        if not valid:
+            QMessageBox.warning(
+                self, "Slot action expired",
+                "The slot or canvas changed while the confirmation was open. "
+                "Nothing was changed by this action; please try again.",
+            )
+        return valid
+
     def _on_save_to_slot(self, slot_idx: int) -> None:
         """Save the active zone into slot *slot_idx* (internal helper)."""
+        if not 0 <= slot_idx < len(self._mask_slots):
+            return
         active_zone = self._canvas.get_active_zone() if self._canvas.has_image() else -1
-        if not self._canvas.has_image() or active_zone < 0:
+        if not self._canvas.has_image() or not 0 <= active_zone < NUM_ZONES:
             QMessageBox.information(
                 self, "No image loaded",
                 "Please open an image and paint a zone before saving to a slot."
@@ -3669,6 +3755,13 @@ class SelectiveAlphaTool(QWidget):
                 self, "Nothing to save",
                 f"Zone {active_zone + 1} has no painted zone to save."
             )
+            return
+        try:
+            self._canvas._validate_mask(arr)
+        except (ValueError, TypeError, MemoryError, OverflowError):
+            QMessageBox.warning(self, "Invalid Zone", "The active zone is not a valid mask.")
+            return
+        if self._mask_slots[slot_idx] is not None and not self._confirm_single_slot_change(slot_idx, "Replace"):
             return
         self._mask_slots[slot_idx] = arr.copy()
         zone_name = ZONE_NAMES[active_zone] if active_zone < len(ZONE_NAMES) else f"Zone {active_zone + 1}"
@@ -3782,6 +3875,8 @@ class SelectiveAlphaTool(QWidget):
         idx = self._slot_combo.currentIndex()
         if idx < 0 or idx >= len(self._mask_slots):
             return
+        if self._mask_slots[idx] is not None and not self._confirm_single_slot_change(idx, "Clear"):
+            return
         self._mask_slots[idx] = None
         self._mask_slot_info[idx] = "(empty)"
         self._update_slot_combo_item(idx)
@@ -3806,6 +3901,8 @@ class SelectiveAlphaTool(QWidget):
             return
         idx = self._slot_combo.currentIndex()
         if idx < 0 or idx >= len(self._mask_slots):
+            return
+        if self._mask_slots[idx] is not None and not self._confirm_single_slot_change(idx, "Delete"):
             return
         self._mask_slots.pop(idx)
         self._mask_slot_info.pop(idx)

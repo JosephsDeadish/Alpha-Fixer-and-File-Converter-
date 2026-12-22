@@ -6,9 +6,9 @@ from PIL import Image
 from PyQt6.QtCore import QTimer, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QMessageBox
 
-from src.ui.selective_alpha_tool import SelectiveAlphaTool, _mask_preview_pixmap
+from src.ui.selective_alpha_tool import SelectiveAlphaTool, _mask_digest, _mask_preview_pixmap
 
 
 @pytest.fixture(scope="module")
@@ -253,7 +253,8 @@ def test_preview_thumbnail_allocation_is_bounded(app):
     assert pixmap.width() <= 256 and pixmap.height() <= 256
 
 
-def test_saved_slot_thumbnail_save_replace_select_clear_delete_and_paste(painter):
+@patch("src.ui.selective_alpha_tool.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes)
+def test_saved_slot_thumbnail_save_replace_select_clear_delete_and_paste(_confirm, painter):
     first = np.array([[0, 3, 0], [1, 0, 255]], dtype=np.uint8)
     second = np.ones((4, 2), dtype=np.uint8)
     with patch.object(painter._canvas, "get_mask_as_array", return_value=first):
@@ -308,7 +309,8 @@ def test_invalid_saved_slot_has_no_stale_thumbnail(painter, bad):
     warning.assert_called_once()
 
 
-def test_slot_deletion_and_nonselected_replacement_refresh_correct_slot(painter):
+@patch("src.ui.selective_alpha_tool.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes)
+def test_slot_deletion_and_nonselected_replacement_refresh_correct_slot(_confirm, painter):
     with patch.object(painter._canvas, "get_mask_as_array",
                       return_value=np.ones((3, 5), dtype=np.uint8)):
         painter._on_save_to_slot(0)
@@ -323,6 +325,202 @@ def test_slot_deletion_and_nonselected_replacement_refresh_correct_slot(painter)
     painter._slot_combo.setCurrentIndex(0)
     painter._on_slot_del()
     assert painter._slot_dimensions_lbl.text() == "Saved mask: 2 × 7 pixels"
+
+
+def _slot_route(painter, action):
+    if action == "save":
+        return painter._on_save_to_slot_current
+    if action == "direct":
+        return lambda: painter._on_save_to_slot(0)
+    if action == "clear":
+        return painter._on_clear_slot_current
+    return painter._on_slot_del
+
+
+@pytest.mark.parametrize("action", ["save", "direct", "clear", "delete"])
+@pytest.mark.parametrize("answer", [QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Yes])
+def test_occupied_slot_confirmation(painter, action, answer):
+    canvas = painter._canvas
+    canvas._masks[0][0, 0] = 1
+    painter._mask_slots[0] = np.full((2, 3), 9, dtype=np.uint8)
+    painter._mask_slot_names[0] = "Example"
+    painter._mask_slot_info[0] = "Old"
+    painter._update_slot_combo_item(0)
+    painter._on_slot_selected(0)
+    old = painter._mask_slots[0]
+    thumbnail = painter._slot_thumbnail.pixmap().toImage()
+    status = painter._slot_info_lbl.text()
+    label = painter._slot_combo.itemText(0)
+    image = canvas.get_source_image()
+    masks = [m.copy() for m in canvas._masks]
+    history = (tuple(canvas._undo_stack), tuple(canvas._redo_stack))
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question", return_value=answer) as confirm:
+        _slot_route(painter, action)()
+    confirm.assert_called_once()
+    args = confirm.call_args.args
+    expected_action = {"save": "Replace", "direct": "Replace", "clear": "Clear", "delete": "Delete"}[action]
+    assert expected_action in args[1] and "Example" in args[2] and "Slot 1" in args[2]
+    assert "session slot data will be lost" in args[2]
+    assert "image, canvas, or undo history" in args[2]
+    assert args[4] == QMessageBox.StandardButton.Cancel
+    if answer == QMessageBox.StandardButton.Cancel:
+        assert painter._mask_slots[0] is old
+        assert painter._mask_slot_names[0] == "Example"
+        assert painter._slot_info_lbl.text() == status
+        assert painter._slot_combo.itemText(0) == label
+        assert painter._slot_thumbnail.pixmap().toImage() == thumbnail
+    elif action in ("save", "direct"):
+        np.testing.assert_array_equal(painter._mask_slots[0], masks[0])
+        assert painter._mask_slot_names[0] == "Example"
+    elif action == "clear":
+        assert painter._mask_slots[0] is None
+        assert painter._mask_slot_names[0] == "Example"
+    else:
+        assert len(painter._mask_slots) == len(painter._mask_slot_names)
+        assert old is not painter._mask_slots[0]
+        assert "Example" not in painter._mask_slot_names
+    assert canvas.get_source_image() is image
+    for current, before in zip(canvas._masks, masks):
+        np.testing.assert_array_equal(current, before)
+    assert (tuple(canvas._undo_stack), tuple(canvas._redo_stack)) == history
+
+
+def test_slot_confirmation_escape_and_default(painter, app):
+    painter._mask_slots[0] = np.ones((2, 2), dtype=np.uint8)
+    observed = {}
+    def inspect(dialog):
+        observed["default"] = dialog.standardButton(dialog.defaultButton())
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    _dialog_action(inspect)
+    painter._on_clear_slot_current()
+    assert observed == {"default": QMessageBox.StandardButton.Cancel}
+    assert painter._mask_slots[0] is not None
+
+
+@pytest.mark.parametrize("action", ["save", "clear", "delete"])
+def test_real_dialog_selection_change_expires(painter, action):
+    painter._canvas._masks[0][0, 0] = 1
+    old = np.ones((2, 2), dtype=np.uint8)
+    painter._mask_slots[0] = old
+    def change(dialog):
+        painter._slot_combo.setCurrentIndex(1)
+        dialog.button(QMessageBox.StandardButton.Yes).click()
+    _dialog_action(change)
+    with patch("src.ui.selective_alpha_tool.QMessageBox.warning") as warning:
+        _slot_route(painter, action)()
+    warning.assert_called_once()
+    assert painter._mask_slots[0] is old
+    assert painter._slot_combo.currentIndex() == 1
+
+
+@pytest.mark.parametrize("action", ["save", "direct", "clear", "delete"])
+@pytest.mark.parametrize("change", ["selection", "selection_reverted", "target", "target_contents",
+                                    "name", "insert", "canvas_mask", "canvas_signal", "zone", "image"])
+def test_slot_confirmation_stale_does_not_mutate(painter, action, change):
+    canvas = painter._canvas
+    canvas._masks[0][0, 0] = 1
+    old = np.ones((2, 2), dtype=np.uint8)
+    painter._mask_slots[0] = old
+    def change_during_dialog(*args):
+        if change == "selection":
+            painter._slot_combo.setCurrentIndex(1)
+        elif change == "selection_reverted":
+            painter._slot_combo.setCurrentIndex(1)
+            painter._slot_combo.setCurrentIndex(0)
+        elif change == "target":
+            painter._mask_slots[0] = old.copy()
+        elif change == "target_contents":
+            old[0, 0] = 0
+        elif change == "name":
+            painter._mask_slot_names[0] = "Changed"
+        elif change == "insert":
+            painter._on_slot_add()
+        elif change == "canvas_mask":
+            canvas._masks[0][1, 1] = 1
+            if action in ("clear", "delete"):
+                canvas.mask_changed.emit(0)
+        elif change == "canvas_signal":
+            canvas.mask_changed.emit(0)
+        elif change == "zone":
+            canvas.set_active_zone(1)
+        else:
+            canvas.unload_image()
+        return QMessageBox.StandardButton.Yes
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question", side_effect=change_during_dialog), \
+            patch("src.ui.selective_alpha_tool.QMessageBox.warning") as warning, \
+            patch.object(painter, "_update_slot_combo_item", wraps=painter._update_slot_combo_item) as update:
+        _slot_route(painter, action)()
+    update.assert_not_called()
+    warning.assert_called_once()
+    assert "try again" in warning.call_args.args[2]
+    assert len(painter._mask_slots) == painter._slot_combo.count()
+    assert painter._mask_slots[0] is not None
+    assert painter._mask_slots[0] is old or change == "target"
+
+
+def test_empty_and_invalid_slot_actions_do_not_confirm(painter):
+    canvas = painter._canvas
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question", side_effect=AssertionError), \
+            patch("src.ui.selective_alpha_tool.QMessageBox.information") as info, \
+            patch("src.ui.selective_alpha_tool.QMessageBox.warning") as warning:
+        painter._on_save_to_slot(-1)
+        painter._on_save_to_slot(len(painter._mask_slots))
+        painter._on_clear_slot_current()
+        painter._on_slot_del()
+        canvas._masks[0][0, 0] = 1
+        painter._on_save_to_slot_current()
+        painter._on_save_to_slot(-1)
+        with patch.object(canvas, "get_mask_as_array", return_value=None):
+            painter._on_save_to_slot_current()
+        with patch.object(canvas, "get_mask_as_array", return_value=np.array([[np.nan]])):
+            painter._on_save_to_slot_current()
+        assert info.call_count == warning.call_count == 1
+
+
+@pytest.mark.parametrize("answer", [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Cancel])
+def test_nonselected_direct_save_and_button_route(painter, answer):
+    canvas = painter._canvas
+    canvas._masks[0][0, 0] = 1
+    old = np.full((2, 2), 7, dtype=np.uint8)
+    painter._mask_slots[0] = old
+    painter._on_slot_selected(0)
+    painter._slot_combo.setCurrentIndex(1)
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question", return_value=answer) as confirm, \
+            patch.object(painter, "_update_slot_combo_item", wraps=painter._update_slot_combo_item) as update:
+        painter._on_save_to_slot(0)
+    confirm.assert_called_once()
+    assert update.call_count == (1 if answer == QMessageBox.StandardButton.Yes else 0)
+    assert (painter._mask_slots[0] is old) == (answer == QMessageBox.StandardButton.Cancel)
+    assert painter._slot_combo.currentIndex() == 1
+    assert not painter._slot_dimensions_lbl.text()
+    # The button uses the same save path, without prompting for an empty slot.
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question", side_effect=AssertionError):
+        painter._btn_slot_save.click()
+    assert painter._mask_slots[1] is not None
+
+
+@pytest.mark.parametrize("action", ["clear", "delete"])
+def test_clear_delete_do_not_hash_canvas_masks(painter, action):
+    painter._mask_slots[0] = np.ones((2, 2), dtype=np.uint8)
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes), \
+            patch("src.ui.selective_alpha_tool._mask_digest", wraps=_mask_digest) as digest:
+        _slot_route(painter, action)()
+    assert digest.call_count == 2
+    assert all(call.args[0].shape == (2, 2) for call in digest.call_args_list)
+
+
+@pytest.mark.parametrize("action", ["clear", "delete"])
+def test_occupied_slot_without_image_can_be_changed(painter, action):
+    painter._mask_slots[0] = np.ones((2, 2), dtype=np.uint8)
+    painter._canvas.unload_image()
+    count = len(painter._mask_slots)
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes) as confirm:
+        _slot_route(painter, action)()
+    confirm.assert_called_once()
+    assert painter._mask_slots[0] is None
+    assert len(painter._mask_slots) == count - (action == "delete")
 
 
 def test_thumbnail_allocation_failure_clears_previous_preview(painter):

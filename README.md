@@ -96,6 +96,12 @@ Convert between image formats with optional resize and quality control.
 
 ### 🎨 Selective Alpha Tool
 Paint or erase alpha adjustments, work with visible zones and masks, and undo/redo edits before saving.
+Replacing, clearing, or deleting an occupied single-zone slot requires confirmation;
+Cancel is the default. The stored session slot data is lost on confirmation, but
+the image, canvas, and undo history are unchanged. Empty slots need no confirmation.
+If the slot or canvas changes while the confirmation is open, try the action again.
+This confirmation applies only to single-zone slots; full-layout slot workflows
+are unchanged and do not have this protection.
 Single-zone clipboard paste and full-layout slot paste have independent availability in the canvas menu. Shared zones work through both sidebar and menu paste; copied masks scale to the newly opened image. Failed image loads preserve existing edits and their save target.
 The Painter's session-only **Paste sizing** selector controls clipboard, slot,
 layout, and shared-zone pastes:

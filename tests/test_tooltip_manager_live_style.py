@@ -143,6 +143,40 @@ def test_registered_tooltips_use_selected_mode(app, mode):
     widget.deleteLater()
 
 
+@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+def test_painter_registered_slot_tooltips_confirm_in_every_variant(app, mode):
+    from src.ui.selective_alpha_tool import SelectiveAlphaTool
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    settings = Mock()
+    settings.get.return_value = mode
+    manager = TooltipManager(settings)
+    painter = SelectiveAlphaTool()
+    painter.register_tooltips(manager)
+    try:
+        for key, button in (
+            ("sa_slot_save", painter._btn_slot_save),
+            ("sa_slot_del", painter._btn_slot_del),
+            ("sa_slot_clear", painter._btn_slot_clear),
+        ):
+            for index in range(len(_MODE_TIPS[mode][0][key])):
+                manager._last_shown_key = key
+                manager._shown_idx[key] = index
+                event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+                with patch.object(QToolTip, "showText") as show:
+                    assert manager.eventFilter(button, event)
+                text = show.call_args.args[1].lower()
+                assert "occupied slots require confirmation" in text
+                assert "empty slots do not" in text
+                assert "zero confirmation" not in text
+                assert "no confirmation dialog" not in text
+                assert "confirm mentally" not in text
+    finally:
+        painter.close()
+        painter.deleteLater()
+        app.processEvents()
+
+
 def test_switching_modes_with_current_tooltip_clamps_cycle_index(app):
     settings = Mock()
     manager = TooltipManager(settings)

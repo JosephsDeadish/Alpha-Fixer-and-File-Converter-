@@ -2140,7 +2140,7 @@ _NORMAL: dict[str, list[str]] = {
         "Erase the zone stored in the selected slot.",
         "The slot itself is kept in the dropdown; only its stored data is removed.",
         "No undo — clearing is permanent until you save a new zone into the slot.",
-        "Greyed out when the selected slot is already empty.",
+        "An empty slot can be cleared without confirmation.",
         "Use this to free a slot so it can be reused for a different zone or shape.",
         "Clears the saved zone from the selected slot. Slot remains in the list.",
         "Wipe the stored zone without removing the slot. Re-fill it with the Save button.",
@@ -4367,7 +4367,7 @@ _DUMBED: dict[str, list[str]] = {
         "Save before switching images if you want the zone later.",
         "The slot updates its label after saving so you know what's in it.",
         "Any zone, any time. Save it now, paste it anywhere later.",
-        "Overwrites whatever was there before. No confirmation.",
+        "Overwrites whatever was there before once you confirm.",
         "Click Save to store the current zone into the selected slot.",
         "Simple. Paint zone, pick slot, click Save.",
         "Saves the zone. Permanently (until you clear or overwrite it).",
@@ -4406,11 +4406,11 @@ _DUMBED: dict[str, list[str]] = {
         "Clears the zone stored in the selected slot.",
         "The slot stays in the dropdown. Just the zone inside gets wiped.",
         "No undo. Once cleared, refill it with the Save button.",
-        "Greyed out if the slot is already empty.",
+        "An empty slot can be cleared without confirmation.",
         "Reclaim a slot for a different zone shape or region.",
         "Wipe the zone. Slot stays. Refill with Save.",
         "Clears it. Slot remains. Simple.",
-        "Click, confirm mentally, it's gone. The slot lives on though.",
+        "Clear the saved zone; the slot lives on.",
     ],
     "sa_slot_rename": [
         "Give the slot a custom name. Makes it easier to find later.",
@@ -6660,7 +6660,7 @@ _VULGAR: dict[str, list[str]] = {
         "Different from Clear — Clear wipes the mask but keeps the slot. This removes both.",
         "Use this when your mask dropdown is full of slots you'll never use again.",
         "Remaining slots renumber themselves after deletion.",
-        "One click. Slot deleted. Mask deleted. Done. Very tidy.",
+        "Delete the slot and its saved zone. Very tidy.",
         "You're not clearing it. You're deleting it. There's a difference. This is the deletion one.",
     ],
     "sa_slot_combo": [
@@ -6675,7 +6675,7 @@ _VULGAR: dict[str, list[str]] = {
     ],
     "sa_slot_save": [
         "Saves the active zone's painted area into the selected slot. Overwrites whatever was there.",
-        "Zero confirmation dialog. It just saves. Immediately. No take-backs.",
+        "Replacing a saved zone asks for confirmation. No take-backs after that.",
         "Slot label updates after saving so you can see what's in there now.",
         "Save before switching images if you give a damn about reusing this zone.",
         "Any zone, any time, any image. Save here, paste anywhere. That's the feature.",
@@ -6706,10 +6706,10 @@ _VULGAR: dict[str, list[str]] = {
     "sa_slot_clear": [
         "Nukes the zone in the selected slot. The slot itself lives on. Just the zone dies.",
         "Permanent. No undo. You wanted it gone, now it's gone. Congratulations.",
-        "Greyed out when the slot is already empty. Can't clear nothing.",
+        "An empty slot can be cleared without confirmation.",
         "Use this when your saved zones are piling up and you need fresh storage.",
         "Wipe the zone, keep the slot. Refill later with the Save button.",
-        "One click and the data is gone. The slot stays. Very decisive.",
+        "Clear the data; the slot stays. Very decisive.",
         "Clears the zone. Slot number stays, data dies. Circle of life.",
         "You clicked Clear. It cleared. That's the whole feature. Enjoy.",
     ],
@@ -7290,6 +7290,13 @@ _FALLBACK_VULGAR = [
     "You've hovered here for like 3 full seconds. That's 3 seconds you could have spent clicking.",
     "Genuinely have no idea how you found this one. Impressive. Still need you to click it.",
 ]
+
+for _tips in (_NORMAL, _DUMBED, _VULGAR):
+    for _slot_action in ("sa_slot_save", "sa_slot_del", "sa_slot_clear"):
+        _tips[_slot_action] = [
+            f"{tip}\nOccupied slots require confirmation; empty slots do not."
+            for tip in _tips[_slot_action]
+        ]
 
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),
