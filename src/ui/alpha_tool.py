@@ -648,7 +648,7 @@ class AlphaFixerTab(QWidget):
             "Collapsed. Activate to show controls for adding and editing atlas sections."
         )
         self._atlas_edit_toggle.setToolTip(
-            "Show controls for adding, moving, resizing, splitting, removing, and rescanning atlas sections."
+            "Show controls for adding, moving, resizing, splitting, duplicating, removing, and rescanning atlas sections."
         )
         ca_layout.addWidget(self._atlas_edit_toggle)
         self._atlas_manual_widget = QWidget()
@@ -660,7 +660,7 @@ class AlphaFixerTab(QWidget):
         self._atlas_cell_combo = QComboBox()
         self._atlas_cell_combo.setAccessibleName("Atlas rectangle")
         self._atlas_cell_combo.setToolTip(
-            "Select an automatic or manual atlas rectangle to move, resize, or remove."
+            "Select an automatic or manual atlas rectangle to move, resize, split, duplicate, or remove."
         )
         self._atlas_cell_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -704,6 +704,10 @@ class AlphaFixerTab(QWidget):
         self._btn_atlas_update = QPushButton("Update selected")
         self._btn_atlas_split_vertical = QPushButton("Split vertically")
         self._btn_atlas_split_horizontal = QPushButton("Split horizontally")
+        self._btn_atlas_duplicate = QPushButton("Duplicate selected")
+        for button in (self._btn_atlas_split_vertical, self._btn_atlas_split_horizontal,
+                       self._btn_atlas_duplicate):
+            button.setEnabled(False)
         self._btn_atlas_remove = QPushButton("Remove selected")
         self._btn_atlas_clear = QPushButton("Clear manual")
         self._btn_atlas_rescan = QPushButton("Rescan automatic")
@@ -754,6 +758,12 @@ class AlphaFixerTab(QWidget):
              "Split the selected rectangle top/bottom using its saved geometry. "
              "Uncommitted field changes must first be applied with Update selected. "
              "The bottom half gets any extra pixel; height must be at least 2."),
+            (self._btn_atlas_duplicate, "Duplicate selected atlas rectangle",
+             "Copy the saved geometry into a manual rectangle, shifted by its width right "
+             "then left, or its height down then up, using the first position within the image. "
+             "If none fits, the copy exactly overlaps the source. Placement does not avoid "
+             "other rectangles, so it may overlap them. Adjust the copy with Update selected. "
+             "Uncommitted field changes must first be applied with Update selected. Preview only."),
             (self._btn_atlas_remove, "Remove selected atlas rectangle",
              "Remove only the selected rectangle. Automatic removals are remembered for this image."),
             (self._btn_atlas_clear, "Clear manual atlas cells",
@@ -773,11 +783,12 @@ class AlphaFixerTab(QWidget):
         atlas_edit_layout.addWidget(self._btn_atlas_update, 3, 1)
         atlas_edit_layout.addWidget(self._btn_atlas_split_vertical, 4, 0)
         atlas_edit_layout.addWidget(self._btn_atlas_split_horizontal, 4, 1)
-        atlas_edit_layout.addWidget(self._btn_atlas_remove, 5, 0)
-        atlas_edit_layout.addWidget(self._btn_atlas_clear, 5, 1)
-        atlas_edit_layout.addWidget(self._btn_atlas_rescan, 6, 0, 1, 2)
-        atlas_edit_layout.addWidget(self._btn_atlas_restore, 7, 0, 1, 2)
-        atlas_edit_layout.addWidget(self._atlas_tuning_widget, 8, 0, 1, 2)
+        atlas_edit_layout.addWidget(self._btn_atlas_duplicate, 5, 0, 1, 2)
+        atlas_edit_layout.addWidget(self._btn_atlas_remove, 6, 0)
+        atlas_edit_layout.addWidget(self._btn_atlas_clear, 6, 1)
+        atlas_edit_layout.addWidget(self._btn_atlas_rescan, 7, 0, 1, 2)
+        atlas_edit_layout.addWidget(self._btn_atlas_restore, 8, 0, 1, 2)
+        atlas_edit_layout.addWidget(self._atlas_tuning_widget, 9, 0, 1, 2)
         ca_layout.addWidget(self._atlas_manual_widget)
         self._atlas_manual_widget.hide()
         self._atlas_edit_toggle.toggled.connect(self._set_atlas_editor_expanded)
@@ -1288,6 +1299,7 @@ class AlphaFixerTab(QWidget):
             (self._btn_atlas_update, "Update"),
             (self._btn_atlas_split_vertical, "Split vertical"),
             (self._btn_atlas_split_horizontal, "Split horizontal"),
+            (self._btn_atlas_duplicate, "Duplicate"),
             (self._btn_atlas_remove, "Remove"),
             (self._btn_atlas_clear, "Clear"),
             (self._btn_atlas_rescan, "Rescan"),
@@ -1368,6 +1380,7 @@ class AlphaFixerTab(QWidget):
         self._btn_atlas_update.clicked.connect(self._update_manual_atlas_cell)
         self._btn_atlas_split_vertical.clicked.connect(lambda: self._split_atlas_cell(vertical=True))
         self._btn_atlas_split_horizontal.clicked.connect(lambda: self._split_atlas_cell(vertical=False))
+        self._btn_atlas_duplicate.clicked.connect(self._duplicate_atlas_cell)
         self._btn_atlas_remove.clicked.connect(self._remove_manual_atlas_cell)
         self._btn_atlas_clear.clicked.connect(self._clear_current_manual_atlas_cells)
         self._btn_atlas_rescan.clicked.connect(self._rescan_atlas)
@@ -1460,11 +1473,12 @@ class AlphaFixerTab(QWidget):
                 layout.addWidget(self._atlas_field_widgets[key], row, 0)
             for row, button in enumerate((
                 self._btn_atlas_add, self._btn_atlas_update,
-                self._btn_atlas_split_vertical, self._btn_atlas_split_horizontal, self._btn_atlas_remove,
+                self._btn_atlas_split_vertical, self._btn_atlas_split_horizontal,
+                self._btn_atlas_duplicate, self._btn_atlas_remove,
                 self._btn_atlas_clear, self._btn_atlas_rescan, self._btn_atlas_restore,
             ), start=6):
                 layout.addWidget(button, row, 0)
-            layout.addWidget(self._atlas_tuning_widget, 14, 0)
+            layout.addWidget(self._atlas_tuning_widget, 15, 0)
             layout.setColumnStretch(0, 1)
             layout.setColumnStretch(1, 0)
             return
@@ -1478,11 +1492,12 @@ class AlphaFixerTab(QWidget):
         layout.addWidget(self._btn_atlas_update, 3, 1)
         layout.addWidget(self._btn_atlas_split_vertical, 4, 0)
         layout.addWidget(self._btn_atlas_split_horizontal, 4, 1)
-        layout.addWidget(self._btn_atlas_remove, 5, 0)
-        layout.addWidget(self._btn_atlas_clear, 5, 1)
-        layout.addWidget(self._btn_atlas_rescan, 6, 0, 1, 2)
-        layout.addWidget(self._btn_atlas_restore, 7, 0, 1, 2)
-        layout.addWidget(self._atlas_tuning_widget, 8, 0, 1, 2)
+        layout.addWidget(self._btn_atlas_duplicate, 5, 0, 1, 2)
+        layout.addWidget(self._btn_atlas_remove, 6, 0)
+        layout.addWidget(self._btn_atlas_clear, 6, 1)
+        layout.addWidget(self._btn_atlas_rescan, 7, 0, 1, 2)
+        layout.addWidget(self._btn_atlas_restore, 8, 0, 1, 2)
+        layout.addWidget(self._atlas_tuning_widget, 9, 0, 1, 2)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
 
@@ -2137,14 +2152,51 @@ class AlphaFixerTab(QWidget):
         cell = self._valid_atlas_split_selection()
         self._btn_atlas_split_vertical.setEnabled(cell is not None and cell[2] >= 2)
         self._btn_atlas_split_horizontal.setEnabled(cell is not None and cell[3] >= 2)
+        self._btn_atlas_duplicate.setEnabled(cell is not None)
+
+    def _atlas_geometry_fields_dirty(self, cell: tuple[int, int, int, int]) -> bool:
+        for key, value in zip(("x", "y", "width", "height"), cell):
+            spin = self._atlas_cell_spins[key]
+            if spin.value() != value or spin.lineEdit().text() != spin.textFromValue(spin.value()):
+                return True
+        return False
+
+    def _duplicate_atlas_cell(self) -> None:
+        cell = self._valid_atlas_split_selection()
+        if cell is None:
+            return
+        if self._atlas_geometry_fields_dirty(cell):
+            self._status_lbl.setText(
+                "Atlas fields have uncommitted changes. Use Update selected before duplicating, "
+                "or reset the fields to the selected rectangle's geometry."
+            )
+            return
+        x, y, width, height = cell
+        image_width, image_height = self._atlas_image_size()
+        candidates = ((x + width, y), (x - width, y),
+                      (x, y + height), (x, y - height))
+        position = next(((cx, cy) for cx, cy in candidates
+                         if 0 <= cx and 0 <= cy and cx + width <= image_width
+                         and cy + height <= image_height), None)
+        overlap = position is None
+        new_x, new_y = position if position is not None else (x, y)
+        self._atlas_manual_cells.append((new_x, new_y, width, height))
+        self._save_manual_atlas_cells()
+        self._refresh_atlas_cells()
+        self._refresh_atlas_editor(len(self._atlas_auto_cells) + len(self._atlas_manual_cells) - 1)
+        self._apply_alpha_vis_to_compare()
+        self._refresh_preview_helper_status()
+        placement = ("The copy exactly overlaps its source; adjust with Update selected."
+                     if overlap else "The copy may overlap other rectangles; adjust with Update selected.")
+        if overlap:
+            placement += " Placement does not avoid other rectangles."
+        self._status_lbl.setText(f"Duplicated selected atlas rectangle as a manual cell (preview only). {placement}")
 
     def _split_atlas_cell(self, *, vertical: bool) -> None:
         cell = self._valid_atlas_split_selection()
         if cell is None:
             return
-        controls = tuple(self._atlas_cell_spins[key].value()
-                         for key in ("x", "y", "width", "height"))
-        if controls != cell:
+        if self._atlas_geometry_fields_dirty(cell):
             self._status_lbl.setText(
                 "Atlas fields have uncommitted changes. Use Update selected before splitting, "
                 "or reset the fields to the selected rectangle's geometry."

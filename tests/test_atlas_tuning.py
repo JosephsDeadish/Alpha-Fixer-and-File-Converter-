@@ -1,4 +1,5 @@
 """Atlas scan tuning with generated images and responsive controls."""
+from copy import deepcopy
 from unittest.mock import patch
 
 import numpy as np
@@ -115,6 +116,188 @@ def test_rescan_retains_matching_edits_removals_and_manual_cells(alpha):
         assert detect.call_count == 2
         assert alpha._atlas_auto_cells == [(3, 3, 6, 6)]
         assert alpha._atlas_manual_cells == [(5, 5, 4, 4)]
+
+
+@pytest.mark.parametrize("source,copy", [
+    ((0, 0, 5, 5), (5, 0, 5, 5)),
+    ((5, 0, 5, 5), (0, 0, 5, 5)),
+    ((3, 0, 5, 5), (3, 5, 5, 5)),
+    ((3, 5, 5, 5), (3, 0, 5, 5)),
+    ((3, 3, 5, 5), (3, 3, 5, 5)),
+    ((0, 0, 1, 1), (1, 0, 1, 1)),
+])
+def test_duplicate_manual_placement_and_selection(alpha, source, copy):
+    raw = _pil_to_qimage(Image.new("RGBA", (10, 10)))
+    alpha._on_compare_ready(raw, raw)
+    other = (5, 0, 5, 5)
+    alpha._atlas_manual_cells = [source, other]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor(0)
+    with patch.object(alpha, "_apply_alpha_vis_to_compare",
+                      wraps=alpha._apply_alpha_vis_to_compare) as refresh:
+        alpha._btn_atlas_duplicate.click()
+    assert refresh.call_count == 1
+    assert alpha._atlas_manual_cells == [source, other, copy]
+    assert alpha._atlas_cells == [source, other, copy]
+    assert alpha._atlas_cell_combo.currentIndex() == 2
+    assert alpha._selected_atlas_cell() == copy
+    assert "overlap" in alpha._status_lbl.text().lower()
+    assert "other rectangles" in alpha._status_lbl.text().lower()
+    if source == copy:
+        assert "exactly overlaps its source" in alpha._status_lbl.text().lower()
+        alpha._atlas_cell_spins["width"].setValue(4)
+        alpha._btn_atlas_update.click()
+        assert alpha._atlas_manual_cells[-1] == (3, 3, 4, 5)
+        assert alpha._atlas_manual_cells[0] == source
+
+
+def test_duplicate_rejects_dirty_and_invalid_selection(alpha):
+    raw = _pil_to_qimage(Image.new("RGBA", (10, 10)))
+    alpha._on_compare_ready(raw, raw)
+    alpha._atlas_manual_cells = [(1, 1, 4, 4), (9, 0, 2, 2)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor(0)
+    alpha._atlas_cell_spins["width"].setValue(3)
+    alpha._btn_atlas_duplicate.click()
+    assert alpha._atlas_manual_cells == [(1, 1, 4, 4), (9, 0, 2, 2)]
+    assert alpha._atlas_cell_spins["width"].value() == 3
+    assert "uncommitted" in alpha._status_lbl.text().lower()
+    assert "update selected" in alpha._status_lbl.text().lower()
+    alpha._btn_atlas_update.click()
+    alpha._btn_atlas_duplicate.click()
+    assert alpha._atlas_manual_cells[-1] == (4, 1, 3, 4)
+    alpha._atlas_cell_combo.setCurrentIndex(1)
+    assert not alpha._btn_atlas_duplicate.isEnabled()
+    saved = list(alpha._atlas_manual_cells)
+    alpha._duplicate_atlas_cell()
+    alpha._atlas_cell_combo.setCurrentIndex(-1)
+    assert not alpha._btn_atlas_duplicate.isEnabled()
+    alpha._duplicate_atlas_cell()
+    alpha._preview_path = None
+    alpha._refresh_atlas_editor(0)
+    assert not alpha._btn_atlas_duplicate.isEnabled()
+    alpha._duplicate_atlas_cell()
+    assert alpha._atlas_manual_cells == saved
+
+
+def test_duplicate_preserves_uncommitted_typed_text(app, alpha):
+    alpha._atlas_manual_cells = [(1, 1, 4, 4)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor(0)
+    alpha._atlas_edit_toggle.setChecked(True)
+    alpha.show()
+    for _ in range(60):
+        app.processEvents()
+    spin = alpha._atlas_cell_spins["width"]
+    spin.setFocus()
+    assert app.focusWidget() is spin
+    spin.lineEdit().selectAll()
+    QTest.keyClicks(spin.lineEdit(), "3")
+    assert spin.value() == 4
+    alpha._duplicate_atlas_cell()
+    assert alpha._atlas_manual_cells == [(1, 1, 4, 4)]
+    assert spin.lineEdit().text() == "3"
+    assert "uncommitted" in alpha._status_lbl.text().lower()
+    QTest.keyClick(spin, Qt.Key.Key_Tab)
+    alpha._btn_atlas_duplicate.setFocus()
+    QTest.keyClick(alpha._btn_atlas_duplicate, Qt.Key.Key_Space)
+    assert alpha._atlas_manual_cells == [(1, 1, 4, 4)]
+    assert spin.value() == 3
+    assert "uncommitted" in alpha._status_lbl.text().lower()
+
+
+def test_duplicate_edited_automatic_survives_rescan_and_image_switch(alpha, tmp_path):
+    first = alpha._preview_path
+    second = tmp_path / "second.png"
+    Image.new("RGBA", (22, 14)).save(second)
+    alpha._file_list.addItem(first)
+    alpha._file_list.addItem(str(second))
+    alpha._file_list.setCurrentRow(0)
+    alpha._preview_debounce.stop()
+    with Image.open(first) as image:
+        raw = _pil_to_qimage(image)
+    alpha._on_compare_ready(raw, raw)
+    alpha._atlas_threshold_spin.setValue(20)
+    alpha._atlas_detect_check.setChecked(True)
+    alpha._atlas_cell_spins["width"].setValue(7)
+    alpha._btn_atlas_update.click()
+    alpha._atlas_cell_combo.setCurrentIndex(1)
+    alpha._btn_atlas_remove.click()
+    alpha._atlas_cell_combo.setCurrentIndex(0)
+    auto = list(alpha._atlas_auto_cells)
+    sources = list(alpha._atlas_auto_source_cells)
+    edits = deepcopy(alpha._atlas_auto_edits_by_path)
+    removals = deepcopy(alpha._atlas_auto_removed_by_path)
+    alpha._btn_atlas_duplicate.click()
+    assert alpha._atlas_manual_cells == [(9, 2, 7, 8)]
+    assert alpha._atlas_cell_combo.currentIndex() == 1
+    assert alpha._atlas_auto_cells == auto
+    assert alpha._atlas_auto_source_cells == sources
+    assert alpha._atlas_auto_edits_by_path == edits
+    assert alpha._atlas_auto_removed_by_path == removals
+    alpha._btn_atlas_rescan.click()
+    assert alpha._atlas_auto_cells == auto
+    assert alpha._atlas_manual_cells == [(9, 2, 7, 8)]
+    alpha._file_list.setCurrentRow(1)
+    alpha._preview_debounce.stop()
+    alpha._on_compare_ready(_pil_to_qimage(Image.new("RGBA", (22, 14))),
+                            _pil_to_qimage(Image.new("RGBA", (22, 14))))
+    assert alpha._atlas_manual_cells == []
+    alpha._file_list.setCurrentRow(0)
+    alpha._preview_debounce.stop()
+    alpha._on_compare_ready(raw, raw)
+    assert alpha._atlas_auto_cells == auto
+    assert alpha._atlas_manual_cells == [(9, 2, 7, 8)]
+    assert alpha._atlas_auto_edits_by_path == edits
+    assert alpha._atlas_auto_removed_by_path == removals
+
+
+def test_duplicate_disabled_while_image_is_loading(alpha, tmp_path):
+    alpha._atlas_manual_cells = [(1, 1, 4, 4)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor(0)
+    assert alpha._btn_atlas_duplicate.isEnabled()
+    second = tmp_path / "loading.png"
+    Image.new("RGBA", (22, 14)).save(second)
+    alpha._file_list.addItem(str(second))
+    alpha._file_list.setCurrentRow(0)
+    alpha._preview_debounce.stop()
+    assert not alpha._btn_atlas_duplicate.isEnabled()
+    alpha._duplicate_atlas_cell()
+    assert alpha._atlas_manual_cells == []
+
+
+@pytest.mark.parametrize("size", [(480, 400), (2400, 1400)])
+def test_duplicate_keyboard_and_reflow(app, alpha, size):
+    alpha._atlas_manual_cells = [(0, 0, 4, 4)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor(0)
+    alpha._atlas_edit_toggle.setChecked(True)
+    alpha.setStyleSheet("QWidget { font-size: 24px; }")
+    alpha.resize(*size)
+    alpha.show()
+    for _ in range(60):
+        app.processEvents()
+    button = alpha._btn_atlas_duplicate
+    assert button.isVisible() and button.isEnabled()
+    assert "duplicate selected atlas rectangle" in button.accessibleName().lower()
+    for text in (button.toolTip(), button.accessibleDescription()):
+        assert "exactly overlaps the source" in text.lower()
+        assert "does not avoid other rectangles" in text.lower()
+        assert "uncommitted" in text.lower()
+    assert button.width() >= button.minimumSizeHint().width()
+    alpha._btn_atlas_split_horizontal.setFocus()
+    QTest.keyClick(alpha._btn_atlas_split_horizontal, Qt.Key.Key_Tab)
+    assert app.focusWidget() is button
+    for _ in range(20):
+        app.processEvents()
+    viewport = alpha._content_scroll.viewport()
+    assert viewport.rect().contains(button.mapTo(viewport, QPoint()))
+    assert viewport.rect().contains(button.mapTo(viewport, button.rect().bottomRight()))
+    QTest.keyClick(button, Qt.Key.Key_Space)
+    assert alpha._atlas_manual_cells == [(0, 0, 4, 4), (4, 0, 4, 4)]
+    QTest.keyClick(button, Qt.Key.Key_Tab)
+    assert app.focusWidget() is alpha._btn_atlas_remove
 
 
 def test_tuning_controls_survive_responsive_reflow_and_are_reachable(app, alpha):

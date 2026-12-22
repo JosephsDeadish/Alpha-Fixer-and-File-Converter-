@@ -688,6 +688,7 @@ def test_split_enabled_only_for_valid_selection_and_axis(alpha):
     widget, _ = alpha
     vertical, horizontal = widget._btn_atlas_split_vertical, widget._btn_atlas_split_horizontal
     assert not vertical.isEnabled() and not horizontal.isEnabled()
+    assert not widget._btn_atlas_duplicate.isEnabled()
     with Image.new("RGBA", (10, 10)) as image:
         raw = _pil_to_qimage(image)
     widget._preview_path = "split-axis.png"

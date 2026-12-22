@@ -82,7 +82,8 @@ def controls(widget):
         widget._suffix_edit, widget._alpha_vis_check,
         widget._atlas_detect_check, widget._atlas_opaque_check, widget._atlas_edit_toggle,
         widget._atlas_cell_combo, *widget._atlas_cell_spins.values(),
-        widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_remove,
+        widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_duplicate,
+        widget._btn_atlas_remove,
         widget._btn_atlas_clear, widget._btn_atlas_rescan,
         widget._atlas_threshold_spin, widget._atlas_tolerance_spin, widget._atlas_min_size_spin,
         widget._compare, widget._btn_run,
@@ -215,6 +216,8 @@ def test_split_buttons_keyboard_order_and_layout(app, alpha, size):
     assert app.focusWidget() is horizontal
     visible(alpha, horizontal)
     QTest.keyClick(horizontal, Qt.Key.Key_Tab)
+    assert app.focusWidget() is alpha._btn_atlas_duplicate
+    QTest.keyClick(alpha._btn_atlas_duplicate, Qt.Key.Key_Tab)
     assert app.focusWidget() is alpha._btn_atlas_remove
     horizontal.setFocus()
     QTest.keyClick(horizontal, Qt.Key.Key_Space)

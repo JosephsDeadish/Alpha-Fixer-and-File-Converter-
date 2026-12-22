@@ -55,6 +55,15 @@ SVG, XNB, and TIM can be saved after processing.
   detections. Unmatched suppressions remain saved until a later matching restore;
   a failed restore scan keeps all suppression records. Atlas edits have
   no undo; remove overlapping cells manually as needed.
+- **Duplicate selected** copies the saved automatic or manual rectangle into
+  a new manual cell without changing the source or automatic edit/removal
+  records. It tries shifting by one rectangle width right, then left, then one
+  height down, then up, using the first position within the image. Placement
+  does not avoid other rectangles and may overlap them. If none fits, the copy
+  exactly overlaps the source; the status reports this. Use **Update selected**
+  to adjust the selected copy. As with splitting, apply or reset uncommitted
+  geometry fields before duplicating. Copies persist per image during the
+  session, including across rescans and image switches; they are preview-only.
 - The atlas section editor also offers session-only **Alpha threshold**,
   **Seam tolerance**, and **Minimum cell size** controls. Lower alpha thresholds
   require cleaner transparent gutters; seam tolerance is the percentage of
