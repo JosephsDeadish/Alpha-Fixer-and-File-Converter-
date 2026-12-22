@@ -119,6 +119,34 @@ def test_oversized_animated_import_explains_pixel_limit(video, tmp_path, monkeyp
     assert "reduce its frame count or dimensions" in video._import_detail_box.toPlainText()
 
 
+def test_oversized_animated_import_does_not_block_later_valid_image(
+        video, tmp_path, monkeypatch):
+    oversized = tmp_path / "oversized.gif"
+    frames = [Image.new("RGBA", (8, 6), color) for color in ("red", "green", "blue")]
+    try:
+        frames[0].save(oversized, save_all=True, append_images=frames[1:],
+                       duration=[80, 90, 100], loop=0)
+    finally:
+        for frame in frames:
+            frame.close()
+    valid = tmp_path / "valid.png"
+    image = Image.new("RGBA", (2, 2), "blue")
+    image.save(valid)
+    image.close()
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 100)
+
+    video._load_image_paths([str(oversized), str(valid)])
+
+    assert len(video._clips) == 1
+    assert video._clips[0].source_path == str(valid)
+    assert "Added 1 clip" in video._import_status_lbl.text()
+    assert "1 failed" in video._import_status_lbl.text()
+    assert "oversized.gif" in video._import_detail_box.toPlainText()
+    with video._clips[0].get_frame(0) as loaded:
+        assert loaded.size == (2, 2)
+        assert loaded.getpixel((0, 0)) == (0, 0, 255, 255)
+
+
 def test_trim_to_single_frame_stops_playback_but_keeps_export_available(video):
     add_clip(video)
     video._btn_play.setChecked(True)
