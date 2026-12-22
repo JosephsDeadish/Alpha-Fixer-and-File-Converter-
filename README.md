@@ -45,6 +45,15 @@ SVG, XNB, and TIM can be saved after processing.
   small rectangles. Adjust these controls, then choose **Rescan automatic**;
   changing them does not process files or immediately rescan. Automatic
   detections remain estimates, especially with opaque fallback enabled.
+- The automatic scan evidence describes the last scan's **unedited** detected
+  rectangles, independently of active boxes, edits, removals and manual cells.
+  Row and column bands are estimated from overlapping rectangle projections;
+  touching bands remain distinct and may have no gap. Gaps between bands are
+  inferred, not verified seams. Counts are not an
+  exact grid or a confidence probability: irregular or incomplete layouts and
+  entirely missing bands cannot be established from the rectangles alone.
+  Pending setting changes are noted until the next scan. The summary does not
+  identify which detection method produced the rectangles.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

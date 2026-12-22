@@ -172,3 +172,142 @@ def test_tuning_tab_order_follows_editor_to_preview_visual_order(app, alpha):
     for control in reversed(sequence[:-1]):
         QTest.keyClick(app.focusWidget(), Qt.Key.Key_Backtab)
         assert app.focusWidget() is control
+
+
+def test_evidence_tracks_unedited_scan_through_edits_and_pending_settings(alpha):
+    alpha._atlas_threshold_spin.setValue(20)
+    with patch("src.core.alpha_processor.detect_atlas_cells",
+               wraps=detect_atlas_cells) as detect:
+        alpha._atlas_detect_check.setChecked(True)
+        evidence = alpha._atlas_evidence_lbl.text()
+        assert "2 unedited detected rectangles" in evidence
+        assert "estimated 1 row band and 2 column bands" in evidence
+        assert "0 between row bands and 1 between column bands" in evidence
+        assert "not verified seams" in evidence
+        assert "irregular or incomplete" in evidence
+        assert alpha._atlas_evidence_lbl.accessibleName()
+        assert alpha._atlas_evidence_lbl.accessibleDescription() == evidence
+
+        for key, value in zip(("x", "y", "width", "height"), (3, 3, 6, 6)):
+            alpha._atlas_cell_spins[key].setValue(value)
+        alpha._btn_atlas_update.click()
+        alpha._atlas_cell_combo.setCurrentIndex(1)
+        alpha._btn_atlas_remove.click()
+        alpha._btn_atlas_add.click()
+        alpha._btn_atlas_clear.click()
+        assert alpha._atlas_evidence_lbl.text() == evidence
+        assert len(alpha._atlas_auto_cells) == 1
+
+        alpha._atlas_min_size_spin.setValue(9)
+        assert detect.call_count == 1
+        assert evidence in alpha._atlas_evidence_lbl.text()
+        assert "changed since that scan" in alpha._atlas_evidence_lbl.text()
+        alpha._btn_atlas_rescan.click()
+        assert detect.call_count == 2
+        assert "0 detected rectangles" in alpha._atlas_evidence_lbl.text()
+        assert "inconclusive" in alpha._status_lbl.text()
+        alpha._atlas_min_size_spin.setValue(4)
+        alpha._btn_atlas_rescan.click()
+        assert alpha._atlas_evidence_lbl.text() == evidence
+        assert alpha._atlas_auto_cells == [(3, 3, 6, 6)]
+
+
+def test_incomplete_generated_grid_and_single_axis_bands(alpha):
+    data = np.zeros((22, 32, 4), dtype=np.uint8)
+    for y, x in ((2, 2), (2, 12), (2, 22), (12, 2), (12, 22)):
+        data[y:y + 8, x:x + 8] = (30, 60, 90, 255)
+    raw = _pil_to_qimage(Image.fromarray(data, "RGBA"))
+    alpha._on_compare_ready(raw, raw)
+    alpha._atlas_detect_check.setChecked(True)
+    text = alpha._atlas_evidence_lbl.text()
+    assert "5 unedited detected rectangles" in text
+    assert "estimated 2 row bands and 3 column bands" in text
+    assert "1 between row bands and 2 between column bands" in text
+    assert "irregular or incomplete" in text
+
+    text = alpha._summarize_atlas_evidence([(0, 0, 4, 4), (0, 8, 4, 4)])
+    assert "estimated 2 row bands and 1 column band" in text
+    assert "1 between row bands and 0 between column bands" in text
+    text = alpha._summarize_atlas_evidence(
+        [(0, 0, 6, 4), (4, 3, 6, 4), (10, 15, 4, 4)]
+    )
+    assert "estimated 2 row bands and 2 column bands" in text
+    assert "1 between row bands and 0 between column bands" in text
+
+
+def test_opaque_grid_evidence_does_not_claim_detection_method(alpha):
+    data = np.zeros((20, 20, 4), dtype=np.uint8)
+    data[:10, :10] = (255, 0, 0, 255)
+    data[:10, 10:] = (0, 255, 0, 255)
+    data[10:, :10] = (0, 0, 255, 255)
+    data[10:, 10:] = (255, 255, 0, 255)
+    raw = _pil_to_qimage(Image.fromarray(data, "RGBA"))
+    alpha._on_compare_ready(raw, raw)
+    alpha._atlas_detect_check.setChecked(True)
+    assert "0 detected rectangles" in alpha._atlas_evidence_lbl.text()
+    alpha._atlas_opaque_check.setChecked(True)
+    text = alpha._atlas_evidence_lbl.text()
+    assert "4 unedited detected rectangles" in text
+    assert "estimated 2 row bands and 2 column bands" in text
+    assert "0 between row bands and 0 between column bands" in text
+    assert "opaque" not in text.lower()
+
+
+def test_evidence_clears_on_disable_switch_failure_and_no_image(alpha):
+    alpha._atlas_threshold_spin.setValue(20)
+    alpha._atlas_detect_check.setChecked(True)
+    assert not alpha._atlas_evidence_lbl.isHidden()
+    alpha._atlas_detect_check.setChecked(False)
+    assert alpha._atlas_evidence_lbl.isHidden()
+    alpha._atlas_detect_check.setChecked(True)
+    with patch("src.core.alpha_processor.detect_atlas_cells", side_effect=ValueError("test")):
+        alpha._rescan_atlas()
+    assert alpha._atlas_evidence_lbl.isHidden()
+    assert "failed" in alpha._status_lbl.text()
+    alpha._rescan_atlas()
+    assert not alpha._atlas_evidence_lbl.isHidden()
+    alpha._on_selection_changed(-1)
+    assert alpha._atlas_evidence_lbl.isHidden()
+    alpha._status_lbl.setText("Waiting for preview")
+    alpha._rescan_atlas()
+    assert "rescan complete" not in alpha._status_lbl.text().lower()
+    alpha._preview_path = "different.png"
+    alpha._on_compare_failed("test failure")
+    assert alpha._atlas_evidence_lbl.isHidden()
+
+
+def test_evidence_replaced_on_image_switch_and_cleared_with_queue(alpha, tmp_path):
+    alpha._atlas_threshold_spin.setValue(20)
+    alpha._atlas_detect_check.setChecked(True)
+    assert "2 unedited detected rectangles" in alpha._atlas_evidence_lbl.text()
+    source = tmp_path / "new-grid.png"
+    data = np.zeros((22, 12, 4), dtype=np.uint8)
+    data[2:10, 2:10] = (20, 40, 60, 255)
+    data[12:20, 2:10] = (20, 40, 60, 255)
+    Image.fromarray(data, "RGBA").save(source)
+    alpha._file_list.addItem(str(source))
+    alpha._file_list.setCurrentRow(0)
+    assert alpha._atlas_evidence_lbl.isHidden()
+    alpha._preview_debounce.stop()
+    alpha._on_compare_ready(_pil_to_qimage(Image.fromarray(data, "RGBA")),
+                            _pil_to_qimage(Image.fromarray(data, "RGBA")))
+    assert "estimated 2 row bands and 1 column band" in alpha._atlas_evidence_lbl.text()
+    alpha._clear_atlas_edits()
+    assert "estimated 2 row bands and 1 column band" in alpha._atlas_evidence_lbl.text()
+    alpha._file_list.clear()
+    assert alpha._atlas_evidence_lbl.isHidden()
+
+
+def test_evidence_wraps_accessibly_in_compact_layout(app, alpha):
+    alpha._atlas_threshold_spin.setValue(20)
+    alpha._atlas_detect_check.setChecked(True)
+    alpha.setStyleSheet("QWidget { font-size: 24px; }")
+    alpha.resize(480, 400)
+    alpha.show()
+    for _ in range(60):
+        app.processEvents()
+    label = alpha._atlas_evidence_lbl
+    assert label.isVisible()
+    assert label.wordWrap()
+    assert label.height() >= label.heightForWidth(label.width())
+    assert label.accessibleDescription() == label.text()

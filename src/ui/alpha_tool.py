@@ -627,6 +627,13 @@ class AlphaFixerTab(QWidget):
         self._preview_helper_lbl.setProperty("toolGuidance", True)
         self._preview_helper_lbl.setWordWrap(True)
         ca_layout.addWidget(self._preview_helper_lbl)
+        self._atlas_evidence_lbl = QLabel()
+        self._atlas_evidence_lbl.setObjectName("atlasDetectionEvidence")
+        self._atlas_evidence_lbl.setAccessibleName("Automatic atlas detection evidence")
+        self._atlas_evidence_lbl.setProperty("toolGuidance", True)
+        self._atlas_evidence_lbl.setWordWrap(True)
+        self._atlas_evidence_lbl.hide()
+        ca_layout.addWidget(self._atlas_evidence_lbl)
         self._atlas_edit_toggle = QToolButton()
         self._atlas_edit_toggle.setText("Atlas section editing")
         self._atlas_edit_toggle.setToolButtonStyle(
@@ -765,6 +772,8 @@ class AlphaFixerTab(QWidget):
         self._atlas_auto_cells: list[tuple[int, int, int, int]] = []
         self._atlas_auto_source_cells: list[tuple[int, int, int, int]] = []
         self._atlas_scan_detected_count = 0
+        self._atlas_evidence_text = ""
+        self._atlas_scan_settings = None
         self._atlas_manual_cells: list[tuple[int, int, int, int]] = []
         self._atlas_manual_by_path: dict[str, list[tuple[int, int, int, int]]] = {}
         self._atlas_auto_edits_by_path: dict[
@@ -1333,6 +1342,9 @@ class AlphaFixerTab(QWidget):
                 self._atlas_detect_check.isChecked()
             )
         )
+        for spin in (self._atlas_threshold_spin, self._atlas_tolerance_spin,
+                     self._atlas_min_size_spin):
+            spin.valueChanged.connect(self._refresh_atlas_evidence)
         self._atlas_cell_combo.currentIndexChanged.connect(self._on_atlas_cell_selected)
         self._btn_atlas_add.clicked.connect(self._add_manual_atlas_cell)
         self._btn_atlas_update.clicked.connect(self._update_manual_atlas_cell)
@@ -1918,6 +1930,7 @@ class AlphaFixerTab(QWidget):
         self._atlas_auto_cells = []
         self._atlas_auto_source_cells = []
         self._atlas_scan_detected_count = 0
+        self._clear_atlas_evidence()
         self._atlas_error = False
         item = self._file_list.item(row)
         if item and os.path.isfile(item.text()):
@@ -1946,6 +1959,58 @@ class AlphaFixerTab(QWidget):
 
     def _refresh_atlas_cells(self) -> None:
         self._atlas_cells = list(self._atlas_auto_cells) + list(self._atlas_manual_cells)
+
+    def _atlas_settings_snapshot(self) -> tuple[int, int, int, bool]:
+        return (self._atlas_threshold_spin.value(), self._atlas_tolerance_spin.value(),
+                self._atlas_min_size_spin.value(), self._atlas_opaque_check.isChecked())
+
+    @staticmethod
+    def _summarize_atlas_evidence(cells: list[tuple[int, int, int, int]]) -> str:
+        """Summarize overlapping projected intervals, without inspecting pixels again."""
+        def bands_and_gaps(axis: int) -> tuple[int, int]:
+            intervals = sorted((cell[axis], cell[axis] + cell[axis + 2]) for cell in cells)
+            bands, gaps = 1, 0
+            end = intervals[0][1]
+            for start, stop in intervals[1:]:
+                if start >= end:
+                    bands += 1
+                    gaps += start > end
+                    end = stop
+                else:
+                    end = max(end, stop)
+            return bands, gaps
+
+        columns, column_gaps = bands_and_gaps(0)
+        rows, row_gaps = bands_and_gaps(1)
+        return (
+            f"Last automatic scan evidence: {len(cells)} unedited detected "
+            f"rectangle{'s' if len(cells) != 1 else ''}; "
+            f"estimated {rows} row band{'s' if rows != 1 else ''} and "
+            f"{columns} column band{'s' if columns != 1 else ''}. "
+            f"Inferred gaps between detected cell bands: {row_gaps} between row bands and "
+            f"{column_gaps} between column bands; these are not verified seams. "
+            "Bands can touch without a gap. "
+            "Uncertain estimates, not an exact grid or a confidence probability: "
+            "the layout may be irregular or incomplete. "
+            "Active boxes can differ after edits or removals; manual cells are separate."
+        )
+
+    def _clear_atlas_evidence(self) -> None:
+        self._atlas_evidence_text = ""
+        self._atlas_scan_settings = None
+        self._refresh_atlas_evidence()
+
+    def _refresh_atlas_evidence(self, *_args) -> None:
+        text = ""
+        if self._atlas_scan_settings is not None:
+            text = self._atlas_evidence_text
+            if self._atlas_scan_settings != self._atlas_settings_snapshot():
+                text = ((text + " ") if text else "Last automatic scan found no clear cells. ") + (
+                    "Scan settings have changed since that scan; rescan automatic to apply them."
+                )
+        self._atlas_evidence_lbl.setText(text)
+        self._atlas_evidence_lbl.setAccessibleDescription(text)
+        self._atlas_evidence_lbl.setVisible(bool(text))
 
     def _atlas_image_size(self) -> tuple[int, int] | None:
         raw = self._compare.before_image()
@@ -2790,13 +2855,15 @@ class AlphaFixerTab(QWidget):
             self._atlas_auto_cells = []
             self._atlas_auto_source_cells = []
             self._atlas_scan_detected_count = 0
+            self._clear_atlas_evidence()
             self._refresh_atlas_cells()
             self._refresh_atlas_editor()
             self._apply_alpha_vis_to_compare()
             self._refresh_preview_helper_status()
             return
         raw = self._compare.before_image()
-        if raw is None:
+        if raw is None or raw.isNull():
+            self._clear_atlas_evidence()
             self._refresh_preview_helper_status()
             return
         try:
@@ -2806,6 +2873,7 @@ class AlphaFixerTab(QWidget):
             src = raw.convertToFormat(QImage.Format.Format_ARGB32)
             w, h = src.width(), src.height()
             if w == 0 or h == 0:
+                self._clear_atlas_evidence()
                 return
             ptr = src.bits()
             ptr.setsize(h * w * 4)
@@ -2819,6 +2887,13 @@ class AlphaFixerTab(QWidget):
                 rgb=bgra[:, :, [2, 1, 0]] if self._atlas_opaque_check.isChecked() else None,
             )
             self._atlas_scan_detected_count = len(detected)
+            self._atlas_evidence_text = (
+                self._summarize_atlas_evidence(detected) if detected else
+                "Last automatic scan evidence: 0 detected rectangles; the scan is inconclusive, "
+                "not proof that there is no atlas."
+            )
+            self._atlas_scan_settings = self._atlas_settings_snapshot()
+            self._refresh_atlas_evidence()
             path_key = self._atlas_path_key(self._preview_path) if self._preview_path else None
             edits = self._atlas_auto_edits_by_path.get(path_key, {}) if path_key else {}
             removed = self._atlas_auto_removed_by_path.get(path_key, set()) if path_key else set()
@@ -2833,6 +2908,7 @@ class AlphaFixerTab(QWidget):
             self._atlas_auto_cells = []
             self._atlas_auto_source_cells = []
             self._atlas_scan_detected_count = 0
+            self._clear_atlas_evidence()
             self._refresh_atlas_cells()
             self._atlas_error = True
             self._status_lbl.setText("Atlas detection failed; see the log for details.")
@@ -2869,7 +2945,7 @@ class AlphaFixerTab(QWidget):
             self._atlas_detect_check.setChecked(True)
         else:
             self._on_atlas_detect_toggled(True)
-        if not self._atlas_error and self._preview_path:
+        if not self._atlas_error and self._preview_path and self._atlas_scan_settings is not None:
             no_matches = not self._atlas_scan_detected_count
             self._status_lbl.setText(
                 "Atlas rescan complete: fresh automatic results replace the previous scan; "
@@ -2982,6 +3058,7 @@ class AlphaFixerTab(QWidget):
             self._atlas_auto_cells = []
             self._atlas_auto_source_cells = []
             self._atlas_scan_detected_count = 0
+            self._clear_atlas_evidence()
             self._refresh_atlas_cells()
         self._apply_alpha_vis_to_compare()
         self._refresh_preview_helper_status()
@@ -3066,6 +3143,7 @@ class AlphaFixerTab(QWidget):
         self._atlas_auto_cells = []
         self._atlas_auto_source_cells = []
         self._atlas_scan_detected_count = 0
+        self._clear_atlas_evidence()
         self._refresh_atlas_cells()
         self._refresh_atlas_editor()
         self._refresh_preview_helper_status()
