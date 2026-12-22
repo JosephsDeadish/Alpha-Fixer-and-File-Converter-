@@ -22,8 +22,10 @@ boundary automatically.
 """
 
 import logging
+import hashlib
 import os
 import time
+import weakref
 from typing import Optional
 
 # File extensions that do not support a full per-pixel alpha channel.
@@ -49,6 +51,7 @@ from PyQt6.QtWidgets import (
     QFileDialog, QMessageBox, QScrollArea, QSizePolicy,
     QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox, QSplitter,
     QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication, QToolButton,
+    QDialog, QDialogButtonBox,
 )
 
 from ..core.selective_alpha_processor import (
@@ -89,6 +92,94 @@ def _np_to_qimage(arr: np.ndarray) -> QImage:
     h, w = arr.shape[:2]
     qi = QImage(arr.tobytes(), w, h, QImage.Format.Format_RGBA8888)
     return qi.copy()
+
+
+def _mask_digest(mask: np.ndarray) -> bytes:
+    """Fingerprint a mask without allocating another full-sized image."""
+    digest = hashlib.blake2b()
+    digest.update(repr((mask.shape, mask.dtype.str)).encode("ascii"))
+    for chunk in np.nditer(mask, flags=["external_loop", "buffered", "zerosize_ok"],
+                           order="C", buffersize=65536):
+        digest.update(chunk.tobytes())
+    return digest.digest()
+
+
+def _mask_preview_pixmap(mask: np.ndarray) -> QPixmap:
+    """Render a bounded, nearest-neighbour binary coverage thumbnail."""
+    h, w = mask.shape
+    scale = min(1.0, 256 / max(h, w))
+    out_w, out_h = max(1, round(w * scale)), max(1, round(h * scale))
+    ys = np.minimum((np.arange(out_h) * h // out_h), h - 1)
+    xs = np.minimum((np.arange(out_w) * w // out_w), w - 1)
+    pixels = np.ascontiguousarray((mask[np.ix_(ys, xs)] != 0).astype(np.uint8) * 255)
+    image = QImage(pixels.data, out_w, out_h, pixels.strides[0],
+                   QImage.Format.Format_Grayscale8).copy()
+    return QPixmap.fromImage(image)
+
+
+def _mask_coverage(before: np.ndarray, after: np.ndarray) -> tuple[int, int, int, int]:
+    old_count = new_count = added = removed = 0
+    for old, new in np.nditer(
+            [before, after], flags=["external_loop", "buffered", "zerosize_ok"],
+            order="C", buffersize=65536):
+        old_set, new_set = old != 0, new != 0
+        old_count += int(np.count_nonzero(old_set))
+        new_count += int(np.count_nonzero(new_set))
+        added += int(np.count_nonzero(new_set & ~old_set))
+        removed += int(np.count_nonzero(old_set & ~new_set))
+    return old_count, new_count, added, removed
+
+
+class _MaskPastePreview(QDialog):
+    def __init__(self, parent, zone_idx, before, proposed, sizing_label):
+        super().__init__(parent)
+        self.setWindowTitle("Preview single-zone paste")
+        self.setAccessibleName("Preview single-zone mask paste")
+        self.setModal(True)
+        layout = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        old_count, new_count, added, removed = _mask_coverage(before, proposed)
+        explanation = QLabel(
+            f"Zone {zone_idx + 1} — {sizing_label}\n"
+            "Apply replaces this zone's mask. Its alpha and all other zones stay unchanged. "
+            "Undo once to restore the previous mask. White is masked; black is unmasked. "
+            "These are downsampled overviews; small features may not appear.\n"
+            f"Exact coverage: before {old_count:,}, after {new_count:,} pixels; "
+            f"added {added:,}, removed {removed:,}."
+        )
+        explanation.setWordWrap(True)
+        body.addWidget(explanation)
+        for title, mask, count in (("Destination mask (before)", before, old_count),
+                                   ("Proposed mask (after)", proposed, new_count)):
+            label = QLabel(f"{title}: {count:,} masked pixels")
+            body.addWidget(label)
+            image = QLabel()
+            image.setAccessibleName(title)
+            image.setAccessibleDescription(
+                f"{count:,} masked pixels. White is masked; black is unmasked. "
+                "Downsampled overview; small features may not appear."
+            )
+            image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            image.setPixmap(_mask_preview_pixmap(mask))
+            body.addWidget(image)
+        scroll.setWidget(content)
+        layout.addWidget(scroll)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self._cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        self._cancel_button.setDefault(True)
+        layout.addWidget(buttons)
+        self.resize(420, 600)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._cancel_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
 
 def _selective_alpha_capability_summary() -> str:
@@ -540,12 +631,20 @@ class SelectiveAlphaCanvas(QWidget):
             mask = self._prepare_mask(arr, sizing=sizing)
         except (ValueError, TypeError):
             return False
-        self._push_history()
+        self._commit_prepared_mask(zone_idx, mask)
+        return True
+
+    def _commit_prepared_mask(self, zone_idx: int, mask: np.ndarray) -> None:
+        snapshot = self._history_snapshot()
+        self._undo_stack.append(snapshot)
+        if len(self._undo_stack) > _MAX_HISTORY:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
         self._masks[zone_idx] = mask
         self._composite_dirty = True
+        self._emit_undo_redo_state()
         self.mask_changed.emit(zone_idx)
         self.update()
-        return True
 
     def get_masks_as_bool(self) -> list[np.ndarray]:
         return [m.astype(bool) for m in self._masks]
@@ -2368,6 +2467,19 @@ class SelectiveAlphaTool(QWidget):
             self._paste_sizing_combo.addItem(label, value)
         ze_vlay.addWidget(sizing_label)
         ze_vlay.addWidget(self._paste_sizing_combo)
+        self._paste_preview_check = QCheckBox("Preview single-zone paste")
+        self._paste_preview_check.setAccessibleName("Preview single-zone paste")
+        preview_help = (
+            "Optional for clipboard, single-zone slots and shared single-zone pastes. "
+            "Full-layout and shared-layout pastes are not previewed. Session only; default off."
+        )
+        self._paste_preview_check.setAccessibleDescription(preview_help)
+        self._paste_preview_check.setToolTip(preview_help)
+        ze_vlay.addWidget(self._paste_preview_check)
+        preview_note = QLabel("Preview is for single zones only; full and shared layouts paste immediately.")
+        preview_note.setWordWrap(True)
+        ze_vlay.addWidget(preview_note)
+        self._paste_preview_open = False
 
         zv.addWidget(ze_frame)
         lv.addWidget(zones_box)
@@ -3357,6 +3469,75 @@ class SelectiveAlphaTool(QWidget):
             self._sound.play_mask_copy()
         self._refresh_session_status()
 
+    def _paste_single_zone(self, zone_idx: int, source, source_getter, invalid_message: str) -> bool:
+        canvas = self._canvas
+        if self._paste_preview_open:
+            return False
+        if not self._paste_preview_check.isChecked():
+            if canvas.set_mask_from_array(zone_idx, source, sizing=self._paste_sizing_combo.currentData()):
+                return True
+            QMessageBox.warning(self, "Invalid Zone", invalid_message)
+            return False
+        if not canvas.has_image() or not 0 <= zone_idx < NUM_ZONES:
+            return False
+        self._paste_preview_open = True
+        dialog = None
+        changed = [False]
+
+        def mark_changed(*_args):
+            changed[0] = True
+
+        try:
+            image_ref = weakref.ref(canvas.get_source_image())
+            active_zone = canvas.get_active_zone()
+            destination = canvas._masks[zone_idx]
+            alphas = tuple(canvas._zone_alphas)
+            undo, redo = tuple(canvas._undo_stack), tuple(canvas._redo_stack)
+            sizing = self._paste_sizing_combo.currentData()
+            canvas._validate_mask(source)
+            source_digest = _mask_digest(source)
+            destination_digest = _mask_digest(destination)
+            prepared = canvas._prepare_mask(source, sizing=sizing)
+            dialog = _MaskPastePreview(self, zone_idx, destination, prepared,
+                                       self._paste_sizing_combo.currentText())
+            canvas.mask_changed.connect(mark_changed)
+            try:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            finally:
+                canvas.mask_changed.disconnect(mark_changed)
+            if not accepted:
+                return False
+            try:
+                stale = (changed[0] or image_ref() is None
+                         or canvas.get_source_image() is not image_ref()
+                         or canvas.get_active_zone() != active_zone
+                         or canvas._masks[zone_idx] is not destination
+                         or tuple(canvas._zone_alphas) != alphas
+                         or len(canvas._undo_stack) != len(undo)
+                         or len(canvas._redo_stack) != len(redo)
+                         or any(a is not b for a, b in zip(canvas._undo_stack, undo))
+                         or any(a is not b for a, b in zip(canvas._redo_stack, redo))
+                         or self._paste_sizing_combo.currentData() != sizing
+                         or _mask_digest(destination) != destination_digest
+                         or source_getter() is not source
+                         or _mask_digest(source) != source_digest)
+            except (IndexError, TypeError, AttributeError, ValueError):
+                stale = True
+            if stale:
+                QMessageBox.warning(self, "Paste preview expired",
+                                    "The image, zone, or source changed. Please preview the paste again.")
+                return False
+            canvas._commit_prepared_mask(zone_idx, prepared)
+            return True
+        except (ValueError, TypeError, AttributeError, RuntimeError, MemoryError, OverflowError) as exc:
+            logger.warning("Cannot preview zone paste: %s", exc)
+            QMessageBox.warning(self, "Invalid Zone", invalid_message)
+            return False
+        finally:
+            if dialog is not None:
+                dialog.deleteLater()
+            self._paste_preview_open = False
+
     def _on_paste_mask(self, zone_idx: int) -> None:
         """Paste the clipboard zone into *zone_idx*, replacing its current zone."""
         if self._mask_clipboard is None:
@@ -3367,10 +3548,9 @@ class SelectiveAlphaTool(QWidget):
             return
         if not self._canvas.has_image():
             return
-        # Attempt to paste; set_mask_from_array validates dimensions.
-        if not self._canvas.set_mask_from_array(
-                zone_idx, self._mask_clipboard, sizing=self._paste_sizing_combo.currentData()):
-            QMessageBox.warning(self, "Invalid Zone", "The clipboard zone is not a valid two-dimensional zone.")
+        if not self._paste_single_zone(
+                zone_idx, self._mask_clipboard, lambda: self._mask_clipboard,
+                "The clipboard zone is not a valid two-dimensional zone."):
             return
         if self._sound is not None:
             self._sound.play_mask_paste()
@@ -3418,9 +3598,9 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         active_zone = self._canvas.get_active_zone()
-        if not self._canvas.set_mask_from_array(
-                active_zone, self._mask_slots[slot_idx], sizing=self._paste_sizing_combo.currentData()):
-            QMessageBox.warning(self, "Invalid Zone", "The saved zone is not a valid two-dimensional zone.")
+        if not self._paste_single_zone(
+                active_zone, self._mask_slots[slot_idx], lambda: self._mask_slots[slot_idx],
+                "The saved zone is not a valid two-dimensional zone."):
             return
         if self._sound is not None:
             self._sound.play_mask_paste()
@@ -3578,9 +3758,9 @@ class SelectiveAlphaTool(QWidget):
                                     "Please open an image before pasting a zone.")
             return
         _alpha_val, bool_mask = self._shared_zones[0]
-        if not self._canvas.set_mask_from_array(
-                self._canvas._active_zone, bool_mask, sizing=self._paste_sizing_combo.currentData()):
-            QMessageBox.warning(self, "Invalid Zone", "The shared zone contains invalid zone data.")
+        if not self._paste_single_zone(
+                self._canvas._active_zone, bool_mask, lambda: self._shared_zones[0][1],
+                "The shared zone contains invalid zone data."):
             return
         if self._sound is not None:
             self._sound.play_mask_paste()

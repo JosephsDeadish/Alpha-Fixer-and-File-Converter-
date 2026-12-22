@@ -100,7 +100,17 @@ Single-zone pastes replace the destination zone's mask while keeping its alpha
 value; full-layout/shared-layout operations retain their existing alpha-value
 behavior. Undo restores the previous masks and any alpha values changed by the
 paste. Selecting a sizing mode does not modify the source clipboard or saved
-slots. Paste preview and replace/combine choices remain future enhancements.
+slots. The optional **Preview single-zone paste** checkbox defaults off and
+lasts only for the session. For clipboard, single-zone slots and shared
+single-zone pastes (including canvas-menu actions), it shows the current and
+proposed masks with the selected sizing; white means masked. These are
+downsampled overviews and may miss small features; exact masked-pixel and
+added/removed counts are shown. Apply replaces
+only the destination mask, keeps its alpha and other zones unchanged, and
+creates one undo step. Cancel changes nothing. If the image, zone, source or
+sizing changes while the dialog is open, preview again. Full-layout and
+shared-layout pastes are not previewed and still apply immediately.
+Combine choices remain a future enhancement.
 
 ### 🎞 GIF Builder
 Arrange image/GIF/video frames, preview animation, adjust frame timing, and export a GIF. When ffprobe finds multiple video or audio streams, choose the streams to import or keep the automatic preference; GIF output remains silent. Preview playback respects per-frame delays from its first tick and during live timing edits; removing frames immediately stops playback when fewer than two remain.
