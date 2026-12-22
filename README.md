@@ -55,6 +55,19 @@ Convert between image formats with optional resize and quality control.
 ### 🎨 Selective Alpha Tool
 Paint or erase alpha adjustments, work with visible zones and masks, and undo/redo edits before saving.
 Single-zone clipboard paste and full-layout slot paste have independent availability in the canvas menu. Shared zones work through both sidebar and menu paste; copied masks scale to the newly opened image. Failed image loads preserve existing edits and their save target.
+The Painter's session-only **Paste sizing** selector controls clipboard, slot,
+layout, and shared-zone pastes:
+- **Stretch** (default): resize to the entire image, allowing aspect-ratio changes.
+- **Fit**: preserve aspect ratio and center the mask with empty padding.
+- **Fill/crop**: preserve aspect ratio, fill the image, and crop excess at the center.
+- **Center**: keep the original mask size and center it, padding or cropping as needed.
+
+Sizing applies to the copied mask's full canvas, not just its painted bounds.
+Single-zone pastes replace the destination zone's mask while keeping its alpha
+value; full-layout/shared-layout operations retain their existing alpha-value
+behavior. Undo restores the previous masks and any alpha values changed by the
+paste. Selecting a sizing mode does not modify the source clipboard or saved
+slots. Paste preview and replace/combine choices remain future enhancements.
 
 ### 🎞 GIF Builder
 Arrange image/GIF/video frames, preview animation, adjust frame timing, and export a GIF. When ffprobe finds multiple video or audio streams, choose the streams to import or keep the automatic preference; GIF output remains silent. Preview playback respects per-frame delays from its first tick and during live timing edits; removing frames immediately stops playback when fewer than two remain.

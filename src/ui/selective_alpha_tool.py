@@ -490,21 +490,54 @@ class SelectiveAlphaCanvas(QWidget):
                 or np.any(arr < 0) or np.any(arr > 255)):
             raise ValueError("Expected a non-empty two-dimensional numeric mask.")
 
-    def _prepare_mask(self, arr: np.ndarray) -> np.ndarray:
+    def _prepare_mask(self, arr: np.ndarray, *, sizing: str = "stretch") -> np.ndarray:
         """Validate and detach a mask before committing any editing state."""
         self._validate_mask(arr)
+        if sizing not in ("stretch", "fit", "fill", "center"):
+            raise ValueError("Invalid mask paste sizing.")
         h, w = self._img_h, self._img_w
         if arr.shape == (h, w):
             return arr.astype(np.uint8)
-        with Image.fromarray(arr.astype(np.uint8)) as src:
-            with src.resize((w, h), Image.Resampling.NEAREST) as resized:
-                return np.array(resized, dtype=np.uint8)
+        src_h, src_w = arr.shape
+        if sizing == "center":
+            scaled_w, scaled_h = src_w, src_h
+        elif sizing == "stretch":
+            scaled_w, scaled_h = w, h
+        elif (w * src_h <= h * src_w) == (sizing == "fit"):
+            scaled_w = w
+            scaled_h = max(1, (src_h * w + (src_w - 1 if sizing == "fill" else 0)) // src_w)
+        else:
+            scaled_h = h
+            scaled_w = max(1, (src_w * h + (src_h - 1 if sizing == "fill" else 0)) // src_h)
+        if sizing == "fill":
+            # Sample only the visible crop, not the potentially enormous scaled image.
+            x = np.arange(w, dtype=np.int64) + (scaled_w - w) // 2
+            y = np.arange(h, dtype=np.int64) + (scaled_h - h) // 2
+            x = ((2 * x + 1) * src_w) // (2 * scaled_w)
+            y = ((2 * y + 1) * src_h) // (2 * scaled_h)
+            return arr[np.ix_(y, x)].astype(np.uint8)
+        if sizing == "center":
+            scaled = arr.astype(np.uint8)
+        else:
+            with Image.fromarray(arr.astype(np.uint8)) as src:
+                with src.resize((scaled_w, scaled_h), Image.Resampling.NEAREST) as resized:
+                    scaled = np.array(resized, dtype=np.uint8)
+        if sizing == "stretch":
+            return scaled
+        result = np.zeros((h, w), dtype=np.uint8)
+        copy_h, copy_w = min(h, scaled_h), min(w, scaled_w)
+        src_y, src_x = (scaled_h - copy_h) // 2, (scaled_w - copy_w) // 2
+        dst_y, dst_x = (h - copy_h) // 2, (w - copy_w) // 2
+        result[dst_y:dst_y + copy_h, dst_x:dst_x + copy_w] = (
+            scaled[src_y:src_y + copy_h, src_x:src_x + copy_w]
+        )
+        return result
 
-    def set_mask_from_array(self, zone_idx: int, arr: np.ndarray) -> bool:
+    def set_mask_from_array(self, zone_idx: int, arr: np.ndarray, *, sizing: str = "stretch") -> bool:
         if not self.has_image() or not 0 <= zone_idx < NUM_ZONES:
             return False
         try:
-            mask = self._prepare_mask(arr)
+            mask = self._prepare_mask(arr, sizing=sizing)
         except (ValueError, TypeError):
             return False
         self._push_history()
@@ -521,11 +554,11 @@ class SelectiveAlphaCanvas(QWidget):
         """Return a snapshot of all masks as a list of array copies."""
         return [m.copy() for m in self._masks]
 
-    def set_all_masks(self, snapshot: list[np.ndarray], *, alpha_zones=()) -> bool:
+    def set_all_masks(self, snapshot: list[np.ndarray], *, alpha_zones=(), sizing: str = "stretch") -> bool:
         """Restore all masks from a *snapshot* produced by get_all_masks().
 
-        If a mask has different dimensions than the current image, it is
-        automatically scaled to fit using PIL nearest-neighbour resize (item 39).
+        Different-sized masks are stretched by default; paste callers may choose
+        another sizing mode. Resizing uses nearest-neighbour sampling.
         """
         if (not self.has_image() or not isinstance(snapshot, (list, tuple))
                 or not 0 < len(snapshot) <= NUM_ZONES):
@@ -533,7 +566,7 @@ class SelectiveAlphaCanvas(QWidget):
         h, w = self._img_h, self._img_w
         try:
             masks = [
-                np.zeros((h, w), dtype=np.uint8) if m is None else self._prepare_mask(m)
+                np.zeros((h, w), dtype=np.uint8) if m is None else self._prepare_mask(m, sizing=sizing)
                 for m in snapshot
             ]
             masks.extend(np.zeros((h, w), dtype=np.uint8)
@@ -548,12 +581,13 @@ class SelectiveAlphaCanvas(QWidget):
         self.update()
         return True
 
-    def populate_zones_from_detection(self, zones: list, *, undo_alphas=False) -> bool:
+    def populate_zones_from_detection(self, zones: list, *, undo_alphas=False, sizing: str = "stretch") -> bool:
         """Fill zone masks from *zones* = [(alpha_val, bool_mask), ...]."""
         zones = zones[:NUM_ZONES]
         return self.set_all_masks(
             [mask for _, mask in zones],
             alpha_zones=range(len(zones)) if undo_alphas else (),
+            sizing=sizing,
         )
 
     # ── undo / redo ───────────────────────────────────────────────────────
@@ -2308,6 +2342,33 @@ class SelectiveAlphaTool(QWidget):
         ze_row3.addWidget(self._ze_paste_btn)
         ze_vlay.addLayout(ze_row3)
 
+        sizing_label = QLabel("Paste sizing:")
+        self._paste_sizing_combo = QComboBox()
+        sizing_label.setBuddy(self._paste_sizing_combo)
+        self._paste_sizing_combo.setAccessibleName("Paste sizing")
+        sizing_help = (
+            "Choose how pasted or imported zones fit the image. Fit adds zero padding; "
+            "Fill crops; Center uses the original size. Odd extra pixels go on the "
+            "right or bottom. Single-zone paste replaces the mask but keeps its alpha; "
+            "full layouts and shared imports also restore their stored alpha values. "
+            "This choice lasts only for this session."
+        )
+        self._paste_sizing_combo.setAccessibleDescription(sizing_help)
+        self._paste_sizing_combo.setToolTip(sizing_help)
+        self._paste_sizing_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._paste_sizing_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        for label, value in (
+            ("Stretch to image", "stretch"),
+            ("Fit preserve aspect centered", "fit"),
+            ("Fill preserve aspect centered", "fill"),
+            ("Center original size", "center"),
+        ):
+            self._paste_sizing_combo.addItem(label, value)
+        ze_vlay.addWidget(sizing_label)
+        ze_vlay.addWidget(self._paste_sizing_combo)
+
         zv.addWidget(ze_frame)
         lv.addWidget(zones_box)
 
@@ -2549,7 +2610,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_paste_all_zones.setEnabled(False)
         self._btn_paste_all_zones.setToolTip(
             "Paste all zones from the selected slot back onto the current image.\n"
-            "Masks are scaled automatically if the image size changed; saved alpha values are restored."
+            "Paste sizing controls mask placement; saved alpha values are restored."
         )
         self._btn_paste_all_zones.clicked.connect(self._on_paste_all_zones)
         az_act_row.addWidget(self._btn_paste_all_zones)
@@ -3307,7 +3368,8 @@ class SelectiveAlphaTool(QWidget):
         if not self._canvas.has_image():
             return
         # Attempt to paste; set_mask_from_array validates dimensions.
-        if not self._canvas.set_mask_from_array(zone_idx, self._mask_clipboard):
+        if not self._canvas.set_mask_from_array(
+                zone_idx, self._mask_clipboard, sizing=self._paste_sizing_combo.currentData()):
             QMessageBox.warning(self, "Invalid Zone", "The clipboard zone is not a valid two-dimensional zone.")
             return
         if self._sound is not None:
@@ -3356,7 +3418,8 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         active_zone = self._canvas.get_active_zone()
-        if not self._canvas.set_mask_from_array(active_zone, self._mask_slots[slot_idx]):
+        if not self._canvas.set_mask_from_array(
+                active_zone, self._mask_slots[slot_idx], sizing=self._paste_sizing_combo.currentData()):
             QMessageBox.warning(self, "Invalid Zone", "The saved zone is not a valid two-dimensional zone.")
             return
         if self._sound is not None:
@@ -3488,7 +3551,8 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         alphas = self._az_slot_alphas[idx]
-        if not self._canvas.set_all_masks(self._az_slots[idx], alpha_zones=alphas):
+        if not self._canvas.set_all_masks(
+                self._az_slots[idx], alpha_zones=alphas, sizing=self._paste_sizing_combo.currentData()):
             QMessageBox.warning(self, "Invalid Zone Layout", "The saved layout contains invalid zone data.")
             return
         for zone, alpha in alphas.items():
@@ -3514,7 +3578,8 @@ class SelectiveAlphaTool(QWidget):
                                     "Please open an image before pasting a zone.")
             return
         _alpha_val, bool_mask = self._shared_zones[0]
-        if not self._canvas.set_mask_from_array(self._canvas._active_zone, bool_mask):
+        if not self._canvas.set_mask_from_array(
+                self._canvas._active_zone, bool_mask, sizing=self._paste_sizing_combo.currentData()):
             QMessageBox.warning(self, "Invalid Zone", "The shared zone contains invalid zone data.")
             return
         if self._sound is not None:
@@ -3702,7 +3767,8 @@ class SelectiveAlphaTool(QWidget):
             return
 
         # populate_zones_from_detection handles undo snapshotting.
-        if not self._canvas.populate_zones_from_detection(self._shared_zones, undo_alphas=True):
+        if not self._canvas.populate_zones_from_detection(
+                self._shared_zones, undo_alphas=True, sizing=self._paste_sizing_combo.currentData()):
             QMessageBox.warning(self, "Invalid Zone Layout", "The shared zones contain invalid zone data.")
             return
 
