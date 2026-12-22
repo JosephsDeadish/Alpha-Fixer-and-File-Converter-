@@ -4,8 +4,8 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QModelIndex, QPoint, QSize, Qt, QTimer
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtCore import QEvent, QMimeData, QModelIndex, QPoint, QPointF, QSize, Qt, QTimer
+from PyQt6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QFont, QIcon, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
@@ -119,6 +119,186 @@ def builder(app):
     app.processEvents()
 
 
+def send_internal_drag(widget, position, drop=True):
+    """Deliver real Qt drag events; source is supplied by the native drag in production."""
+    mime = QMimeData()
+
+    class Enter(QDragEnterEvent):
+        def source(self):
+            return widget
+
+    class Move(QDragMoveEvent):
+        def source(self):
+            return widget
+
+    class Drop(QDropEvent):
+        def source(self):
+            return widget
+
+    args = (Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier)
+    enter = Enter(position, *args)
+    widget.dragEnterEvent(enter)
+    assert enter.isAccepted()
+    move = Move(position, *args)
+    widget.dragMoveEvent(move)
+    assert move.isAccepted()
+    assert widget._drop_row is not None
+    assert not widget._drop_marker.isNull()
+    if drop:
+        event = Drop(QPointF(position), *args)
+        widget.dropEvent(event)
+        assert event.isAccepted()
+        assert widget._drop_row is None
+
+
+@pytest.mark.parametrize(
+    "selected,target,after,expected",
+    [
+        ((2,), 0, False, (2, 0, 1, 3)),
+        ((0,), 3, True, (1, 2, 3, 0)),
+        ((0,), 2, True, (1, 2, 0, 3)),
+        ((3,), 1, False, (0, 3, 1, 2)),
+        ((0, 2), 3, True, (1, 3, 0, 2)),
+        ((1, 2), 0, False, (1, 2, 0, 3)),
+        ((1, 2), 2, True, (0, 1, 2, 3)),
+    ],
+)
+def test_offscreen_drop_order_selection_and_undo(builder, app, selected, target, after, expected):
+    dialog, entries = builder
+    widget = dialog._frame_list
+    dialog.resize(1000, 800)
+    dialog.show()
+    app.processEvents()
+    widget.setCurrentItem(widget.item(selected[0]))
+    widget.clearSelection()
+    for row in selected:
+        widget.item(row).setSelected(True)
+    dialog._preview_idx = 3
+    rect = widget.visualItemRect(widget.item(target))
+    point = QPoint(rect.right() - 1 if after else rect.left() + 1, rect.center().y())
+    send_internal_drag(widget, point)
+    ordered = [entries[index] for index in expected]
+    assert dialog._frames == ordered
+    assert [widget.entry_for_item(widget.item(i)) for i in range(widget.count())] == ordered
+    app.processEvents()
+    rects = [widget.visualItemRect(widget.item(i)) for i in range(widget.count())]
+    assert len({(rect.x(), rect.y()) for rect in rects}) == widget.count()
+    assert {widget.entry_for_item(item) for item in widget.selectedItems()} == {
+        entries[index] for index in selected
+    }
+    assert widget.entry_for_item(widget.currentItem()) is entries[selected[0]]
+    assert dialog._frames[dialog._preview_idx] is entries[3]
+    if expected != tuple(range(4)):
+        assert len(dialog._undo_stack) == 1
+        dialog._undo()
+        assert dialog._frames == entries
+        assert {widget.entry_for_item(item) for item in widget.selectedItems()} == {
+            entries[index] for index in selected
+        }
+        dialog._redo()
+        assert dialog._frames == ordered
+        assert [widget.entry_for_item(widget.item(i)) for i in range(widget.count())] == ordered
+    else:
+        assert not dialog._undo_stack
+
+
+def test_offscreen_scrolled_grid_and_edge_autoscroll(frame_list, app):
+    widget, entries = frame_list
+    extra = make_entries(30)
+    entries.extend(extra)
+    for entry in extra:
+        item = QListWidgetItem(entry.source_path)
+        widget.set_entry(item, entry)
+        widget.addItem(item)
+    widget.resize(330, 300)
+    widget.show()
+    app.processEvents()
+    widget.setCurrentRow(0)
+    bar = widget.verticalScrollBar()
+    assert bar.maximum() > 0
+    bar.setValue(bar.maximum() // 2)
+    app.processEvents()
+    target = next(i for i in range(1, widget.count())
+                  if widget.viewport().rect().contains(
+                      widget.visualItemRect(widget.item(i)).center()))
+    rect = widget.visualItemRect(widget.item(target))
+    send_internal_drag(widget, QPoint(rect.left() + 1, rect.center().y()))
+    expected = entries[1:target] + [entries[0]] + entries[target:]
+    assert [widget.entry_for_item(widget.item(i)) for i in range(widget.count())] == expected
+
+    bar.setValue(bar.maximum() // 2)
+    app.processEvents()
+    send_internal_drag(widget, QPoint(10, widget.viewport().height() - 2), drop=False)
+    before = bar.value()
+    QTest.qWait(120)
+    assert bar.value() > before
+    assert widget._drop_row is not None
+    widget.resize(480, 300)
+    app.processEvents()
+    rect = widget.visualItemRect(widget.item(target))
+    point = rect.center()
+    point.setX(rect.left() + 1)
+    send_internal_drag(widget, point)
+    expected = [entry for entry in expected if entry is not entries[0]]
+    expected.insert(expected.index(entries[target]), entries[0])
+    assert [widget.entry_for_item(widget.item(i)) for i in range(widget.count())] == expected
+    widget._clear_drop_indicator()
+
+
+def test_offscreen_grid_starts_drag_from_mouse_motion(frame_list, app):
+    widget, _ = frame_list
+    widget.resize(330, 300)
+    widget.show()
+    app.processEvents()
+    start = widget.visualItemRect(widget.item(0)).center()
+    end = start + QPoint(QApplication.startDragDistance() + 10, 0)
+    with patch.object(widget, "startDrag", return_value=None) as start_drag:
+        QTest.mousePress(widget.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        event = QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(end), QPointF(widget.viewport().mapToGlobal(end)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(widget.viewport(), event)
+        QTest.mouseRelease(widget.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    start_drag.assert_called_once()
+
+
+def test_offscreen_drop_updates_playback_and_export(builder, app, tmp_path):
+    dialog, entries = builder
+    widget = dialog._frame_list
+    for entry, delay in zip(entries, (80, 120, 160, 200)):
+        entry.delay_ms = delay
+    dialog.resize(1000, 800)
+    dialog.show()
+    app.processEvents()
+    widget.setCurrentRow(0)
+    rect = widget.visualItemRect(widget.item(3))
+    send_internal_drag(widget, QPoint(rect.right() - 1, rect.center().y()))
+    expected = entries[1:] + entries[:1]
+    assert dialog._frames == expected
+    dialog._btn_play.setChecked(True)
+    assert dialog._preview_timer.interval() == 80
+    dialog._advance_preview()
+    assert dialog._frames[dialog._preview_idx] is entries[1]
+    assert dialog._preview_timer.interval() == 120
+    output = tmp_path / "reordered.gif"
+    with patch("src.ui.gif_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output), "")), \
+            patch("src.ui.gif_builder.QMessageBox.information"):
+        dialog._export()
+        wait_for_gif_export(dialog)
+    with Image.open(output) as image:
+        colors, delays = [], []
+        for index in range(image.n_frames):
+            image.seek(index)
+            colors.append(image.convert("RGBA").getpixel((0, 0)))
+            delays.append(image.info["duration"])
+    assert colors == [entry._pil.getpixel((0, 0)) for entry in expected]
+    assert delays == [120, 160, 200, 80]
+
+
 def test_real_internal_drag_keeps_multi_frame_order_playback_and_export_synchronized(
         builder, app, tmp_path):
     if app.platformName() != "xcb":
@@ -136,8 +316,7 @@ def test_real_internal_drag_keeps_multi_frame_order_playback_and_export_synchron
     frame_list.item(2).setSelected(True)
     source_position = frame_list.visualItemRect(frame_list.item(1)).center()
     last_item = frame_list.visualItemRect(frame_list.item(3))
-    # The gap immediately before the final item is an accepted list drop zone.
-    drop_position = QPoint(last_item.left() - 2, last_item.center().y())
+    drop_position = QPoint(last_item.right() - 2, last_item.center().y())
     moved_rows = []
     inserted_rows = []
     removed_rows = []
@@ -210,7 +389,7 @@ def test_real_internal_drag_keeps_multi_frame_order_playback_and_export_synchron
     assert actual_delays == [80, 200, 120, 160]
     assert dialog._frames == expected
     undo_count = len(dialog._undo_stack)
-    assert undo_count == len(moved_rows)
+    assert undo_count == 1
     assert all(edit.label == "Reorder frames" for edit in dialog._undo_stack)
 
     for _ in range(undo_count):

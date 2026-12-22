@@ -152,6 +152,14 @@ Pillow-backed still/animated-image imports check cancellation between decoded pa
 GIF Builder imports are limited to 8,388,608 retained frame-pixels across the timeline and undo/redo history. Animated-image and video expansions check this budget as frames are decoded; an oversized source is rejected without blocking later files in the same batch.
 
 ### 🎬 Video Builder
+
+The Video Builder keeps its preview and a horizontal, zoomable timeline visible
+while its media and inspector controls scroll. Click a clip on the timeline to
+select it and seek, or drag its thumbnail strip to reorder it; the insertion
+marker shows the drop location. The ruler and durations use the output FPS. Drag the
+workspace divider to resize the preview; divider positions are remembered
+separately for wide and compact layouts. The import summary reports the most
+recent import, while the timeline summary reports the current total.
 Build a timeline from images, animations, and video clips, trim clips, and export GIF or MP4. Video import and MP4 export use the bundled FFmpeg runtime.
 GIF Builder and Alpha Painter stage saves beside the destination and replace it only after encoding succeeds, preserving existing files on save failure. Video Builder also stages final output on the destination filesystem for cross-drive exports. Painter filenames without an extension use the selected save format (PNG by default), and its original-deletion prompt defaults to Keep Original.
 All three tools confirm replacing an existing file when an automatically added or changed extension produces a different destination; declining leaves the file untouched.

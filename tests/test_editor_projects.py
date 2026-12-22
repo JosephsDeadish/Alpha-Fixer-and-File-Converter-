@@ -424,6 +424,7 @@ def test_video_gif_split_still_settings_roundtrip(dialogs, tmp_path):
     assert len(document["entries"][0]["split"]) == 8
     loaded = dialogs("video")
     open_project(loaded, path)
+    assert loaded._timeline._clips == loaded._clips
     assert [c._split_timing for c in loaded._clips] == [c._split_timing for c in widget._clips]
     assert [c._split_audio_range() for c in loaded._clips] == [c._split_audio_range() for c in widget._clips]
     assert loaded._clips[2].still_duration_frames == 91
@@ -465,6 +466,8 @@ def test_video_clock_timecode_project_roundtrip_and_recovery(dialogs, tmp_path):
     save(widget, path)
     loaded = dialogs("video")
     open_project(loaded, path)
+    assert loaded._timeline._clips == loaded._clips
+    assert loaded._timeline._playhead == loaded._scrubber.value()
     assert loaded._clips[0].trim_start == 1
     assert loaded._clips[0].trim_end == 2
     assert loaded._trim_start_timecode.text() == format_clock_timecode(1, clip.fps)
@@ -479,6 +482,8 @@ def test_video_clock_timecode_project_roundtrip_and_recovery(dialogs, tmp_path):
     recovered = dialogs("video")
     assert recovered._project.load(recovery_path, recovery=True)
     wait(recovered)
+    assert recovered._timeline._clips == recovered._clips
+    assert recovered._timeline._playhead == recovered._scrubber.value()
     assert recovered._clips[0].trim_start == 0
     assert recovered._trim_start_timecode.text() == "00:00:00.000"
     assert recovered._playhead_timecode.text() == "00:00:00.050"

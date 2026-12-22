@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import datetime
 import copy
-from collections import deque
+from collections import deque, OrderedDict
 from functools import lru_cache, wraps
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
@@ -62,10 +62,10 @@ from .video_preview_audio import PreviewAudioController, QtAudioBackend, clip_au
 from .clock_timecode import ClockTimecodeEdit
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QSignalBlocker, pyqtSignal,
+    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QSignalBlocker, pyqtSignal, QRect, QPoint,
 )
 from PyQt6.QtGui import (
-    QImage, QPixmap, QKeySequence, QShortcut, QIcon,
+    QImage, QPixmap, QKeySequence, QShortcut, QIcon, QPainter, QColor, QPen,
     QDragEnterEvent, QDropEvent, QDragMoveEvent,
 )
 from PyQt6.QtWidgets import (
@@ -74,7 +74,7 @@ from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QGroupBox, QGridLayout, QSpinBox, QDoubleSpinBox,
     QMessageBox, QProgressDialog, QSplitter, QWidget, QApplication,
     QFrame, QPlainTextEdit, QTextEdit, QLineEdit, QAbstractSpinBox,
-    QScrollArea, QSizePolicy, QLayout, QBoxLayout,
+    QScrollArea, QSizePolicy, QLayout, QBoxLayout, QToolButton,
 )
 
 _VIDEO_EXTS = {
@@ -3204,6 +3204,318 @@ class _ClipListWidget(QListWidget):
         super().dropEvent(event)
 
 
+class _HorizontalTimeline(QWidget):
+    """A frame-based view of the builder's existing clip sequence."""
+
+    seek_requested = pyqtSignal(int, int)
+    reorder_requested = pyqtSignal(int, int)
+    _MAX_WIDTH = 1000000
+    _THUMB_SIZE = QSize(80, 45)
+    _THUMB_LIMIT = 128
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._clips = []
+        self._fps = 25
+        self._playhead = 0
+        self._selected = -1
+        self._zoom = 80
+        self._thumbnails = OrderedDict()
+        self._thumbnail_pending = OrderedDict()
+        self._thumbnail_missing = set()
+        self._thumbnail_timer = QTimer(self)
+        self._thumbnail_timer.setSingleShot(True)
+        self._thumbnail_timer.timeout.connect(self._render_next_thumbnail)
+        self._pressed_row = None
+        self._pressed_clip = None
+        self._press_pos = None
+        self._insertion = None
+        self._drag_view_x = None
+        self._drag_scroll_timer = QTimer(self)
+        self._drag_scroll_timer.setInterval(40)
+        self._drag_scroll_timer.timeout.connect(self._scroll_drag)
+        self.setAccessibleName("Video timeline")
+        self.setToolTip("Click to select and seek; drag a clip to reorder. Use the scrollbar and zoom to navigate.")
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setMinimumHeight(72)
+
+    def set_state(self, clips, fps, playhead, selected):
+        self._clips = list(clips)
+        if (self._pressed_row is not None
+                and (self._pressed_row >= len(self._clips)
+                     or self._clips[self._pressed_row] is not self._pressed_clip)):
+            self._cancel_drag()
+        self._thumbnail_missing = {
+            key for key in self._thumbnail_missing
+            if key[0]() in self._clips and key[0]().trim_start == key[1]
+        }
+        self._fps = max(1, fps)
+        self._playhead = playhead
+        self._selected = selected
+        self._resize_track()
+        self.update()
+
+    def set_zoom(self, value):
+        self._zoom = value
+        self._resize_track()
+        self.update()
+
+    @staticmethod
+    def _thumbnail_key(clip):
+        return weakref.ref(clip), clip.trim_start
+
+    def _store_thumbnail(self, key, pixmap):
+        if pixmap.isNull():
+            return
+        self._thumbnails[key] = pixmap.scaled(
+            self._THUMB_SIZE, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation)
+        self._thumbnails.move_to_end(key)
+        self._thumbnail_missing.discard(key)
+        while len(self._thumbnails) > self._THUMB_LIMIT:
+            self._thumbnails.popitem(last=False)
+        self.update()
+
+    def cache_preview(self, clip, pixmap):
+        key = self._thumbnail_key(clip)
+        if key not in self._thumbnails:
+            self._store_thumbnail(key, pixmap)
+
+    def _render_thumbnail(self, clip):
+        """Use already-decoded source data; never open a reader for a thumbnail."""
+        from PIL import Image
+
+        getter = clip._get_frame
+        image = None
+        owned = False
+        if isinstance(getter, _ImageFrameGetter):
+            image = getter._img
+        elif isinstance(getter, _SequenceFrameGetter) and getter._frames:
+            image = getter._frames[min(clip.trim_start, len(getter._frames) - 1)]
+        elif isinstance(getter, _VideoFrameGetter):
+            array = (getter._prefetched_frame if clip.trim_start == 0 else None)
+            if array is None and getter._last_idx == clip.trim_start:
+                array = getter._last_frame
+            if array is not None:
+                try:
+                    image = Image.fromarray(array)
+                except Exception:
+                    return None
+                owned = True
+        if image is None:
+            return None
+        try:
+            width, height = image.size
+            scale = min(80 / max(1, width), 45 / max(1, height), 1)
+            thumbnail = image.resize((max(1, round(width * scale)),
+                                      max(1, round(height * scale))),
+                                     Image.Resampling.BILINEAR)
+            try:
+                return _pil_to_pixmap(thumbnail)
+            finally:
+                thumbnail.close()
+        except Exception:
+            return None
+        finally:
+            if owned:
+                image.close()
+
+    def prime_video_thumbnail(self, clip):
+        if isinstance(clip._get_frame, _VideoFrameGetter):
+            pixmap = self._render_thumbnail(clip)
+            if pixmap is not None:
+                self._store_thumbnail(self._thumbnail_key(clip), pixmap)
+
+    def _queue_thumbnail(self, clip):
+        key = self._thumbnail_key(clip)
+        if key not in self._thumbnails and key not in self._thumbnail_missing:
+            self._thumbnail_pending[key] = None
+            while len(self._thumbnail_pending) > self._THUMB_LIMIT:
+                self._thumbnail_pending.popitem(last=False)
+            if not self._thumbnail_timer.isActive():
+                self._thumbnail_timer.start(0)
+
+    def _render_next_thumbnail(self):
+        if not self._thumbnail_pending:
+            return
+        key, _ = self._thumbnail_pending.popitem(last=False)
+        clip = key[0]()
+        if clip is not None and clip in self._clips and clip.trim_start == key[1]:
+            pixmap = self._render_thumbnail(clip)
+            if pixmap is None:
+                self._thumbnail_missing.add(key)
+                if len(self._thumbnail_missing) > self._THUMB_LIMIT:
+                    self._thumbnail_missing.pop()
+            else:
+                self._store_thumbnail(key, pixmap)
+        if self._thumbnail_pending:
+            self._thumbnail_timer.start(0)
+
+    def _scale(self):
+        frames = sum(c.active_frames for c in self._clips)
+        desired = self._zoom / self._fps
+        return min(desired, (self._MAX_WIDTH - 16) / max(1, frames))
+
+    def _resize_track(self):
+        frames = sum(c.active_frames for c in self._clips)
+        width = min(self._MAX_WIDTH, max(240, int(frames * self._scale()) + 16))
+        height = max(72, self.fontMetrics().height() * 2 + 27)
+        if self.size() != QSize(width, height):
+            self.resize(width, height)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self.palette().base())
+        painter.setPen(self.palette().text().color())
+        scale = self._scale()
+        # Choose a readable ruler interval and draw only the exposed portion.
+        interval = 1
+        while interval * self._fps * scale < 65:
+            interval *= 2
+        left = max(0, int((event.rect().left() - 8) / (self._fps * scale * interval)))
+        right = int((event.rect().right() - 8) / (self._fps * scale * interval)) + 1
+        for tick in range(left, right + 1):
+            seconds = tick * interval
+            x = 8 + int(seconds * self._fps * scale)
+            painter.drawLine(x, 15, x, 21)
+            painter.drawText(x + 2, 13, f"{seconds}s")
+        start = 0
+        top = 23
+        height = self.height() - top - 4
+        for index, clip in enumerate(self._clips):
+            end = start + clip.active_frames
+            x1, x2 = 8 + int(start * scale), 8 + int(end * scale)
+            rect = QRect(x1, top, max(1, x2 - x1), height)
+            if rect.intersects(event.rect()):
+                painter.fillRect(rect, self.palette().highlight() if index == self._selected
+                                 else self.palette().alternateBase())
+                key = self._thumbnail_key(clip)
+                pixmap = self._thumbnails.get(key)
+                if pixmap is None:
+                    self._queue_thumbnail(clip)
+                else:
+                    self._thumbnails.move_to_end(key)
+                    painter.save()
+                    painter.setClipRect(rect.intersected(event.rect()))
+                    step = max(1, pixmap.width())
+                    first = max(0, (event.rect().left() - x1) // step)
+                    last = min((rect.width() + step - 1) // step,
+                               (event.rect().right() - x1) // step + 1)
+                    for tile in range(first, last):
+                        painter.drawPixmap(x1 + tile * step, top + 1, pixmap)
+                    painter.restore()
+                painter.setPen(self.palette().text().color())
+                painter.drawRect(rect.adjusted(0, 0, -1, -1))
+                painter.save()
+                painter.setClipRect(rect.adjusted(3, 1, -2, -1))
+                name = Path(clip.source_path or "").name or f"Clip {index + 1}"
+                painter.fillRect(rect.adjusted(1, 1, -1, -1), QColor(0, 0, 0, 130))
+                painter.setPen(QColor("white"))
+                painter.drawText(rect.adjusted(4, 2, -2, -2), int(Qt.AlignmentFlag.AlignTop),
+                                 f"{name}\n{clip.active_frames / self._fps:.2f} s")
+                painter.restore()
+            start = end
+        if start:
+            x = 8 + int(self._playhead * scale)
+            painter.setPen(QPen(QColor("#e5484d"), 2))
+            painter.drawLine(x, 0, x, self.height())
+        if self._insertion is not None:
+            frame = sum(c.active_frames for c in self._clips[:self._insertion])
+            x = 8 + int(frame * scale)
+            painter.setPen(QPen(self.palette().highlight().color(), 3))
+            painter.drawLine(x, top, x, self.height() - 2)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._clips:
+            frame = self._frame_at(event.position().x())
+            self._pressed_row = self._row_at(frame)
+            self._pressed_clip = self._clips[self._pressed_row]
+            self._press_pos = event.position().toPoint()
+            self._insertion = None
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def _frame_at(self, x):
+        return max(0, min(sum(c.active_frames for c in self._clips) - 1,
+                          int((x - 8) / self._scale())))
+
+    def _row_at(self, frame):
+        end = 0
+        for row, clip in enumerate(self._clips):
+            end += clip.active_frames
+            if frame < end:
+                return row
+        return max(0, len(self._clips) - 1)
+
+    def _insertion_at(self, x):
+        frame = (x - 8) / self._scale()
+        start = 0
+        for row, clip in enumerate(self._clips):
+            if frame < start + clip.active_frames / 2:
+                return row
+            start += clip.active_frames
+        return len(self._clips)
+
+    def mouseMoveEvent(self, event):
+        if self._pressed_row is not None:
+            if (self._insertion is not None or
+                    (event.position().toPoint() - self._press_pos).manhattanLength()
+                    >= QApplication.startDragDistance()):
+                self._insertion = self._insertion_at(event.position().x())
+                viewport = self.parentWidget()
+                self._drag_view_x = self.mapTo(viewport, event.position().toPoint()).x()
+                self._drag_scroll_timer.start()
+                self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._pressed_row is not None:
+            row, insertion = self._pressed_row, self._insertion
+            self._cancel_drag()
+            if insertion is None:
+                frame = self._frame_at(event.position().x())
+                self.seek_requested.emit(self._row_at(frame), frame)
+            else:
+                self.reorder_requested.emit(row, insertion)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _scroll_drag(self):
+        if self._insertion is None or self._drag_view_x is None:
+            return
+        viewport = self.parentWidget()
+        scroll = viewport.parentWidget()
+        if not isinstance(scroll, QScrollArea):
+            return
+        margin = 30
+        direction = (-1 if self._drag_view_x < margin else
+                     1 if self._drag_view_x >= viewport.width() - margin else 0)
+        bar = scroll.horizontalScrollBar()
+        old = bar.value()
+        bar.setValue(old + direction * 24)
+        if old != bar.value():
+            x = self.mapFrom(viewport, QPoint(self._drag_view_x, 0)).x()
+            self._insertion = self._insertion_at(x)
+            self.update()
+
+    def _cancel_drag(self):
+        self._drag_scroll_timer.stop()
+        self._pressed_row = self._pressed_clip = self._press_pos = self._insertion = None
+        self._drag_view_x = None
+        self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self._pressed_row is not None:
+            self._cancel_drag()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class VideoToolDialog(QDialog):
     """Lightweight video editor dialog.
 
@@ -3276,6 +3588,7 @@ class VideoToolDialog(QDialog):
         from src.core.settings_manager import SettingsManager
         from src.core.video_presets import VideoExportPresets
         self._export_presets = VideoExportPresets(self._resolve_settings() or SettingsManager())
+        self._workspace_settings = self._export_presets.settings
         self._build_ui()
         self.queue_status_changed.connect(self._refresh_session_status)
         mgr = self._resolve_tooltip_mgr()
@@ -3466,6 +3779,7 @@ class VideoToolDialog(QDialog):
         left_layout.addWidget(self._clip_order_hint)
 
         self._clip_list = _ClipListWidget()
+        self._clip_list.setMinimumHeight(90)
         self._clip_list.files_dropped.connect(self._on_files_dropped)
         self._clip_list.order_changed.connect(self._sync_clips_from_list)
         self._clip_list.currentRowChanged.connect(self._on_clip_selected)
@@ -3682,7 +3996,7 @@ class VideoToolDialog(QDialog):
 
         self._preview_lbl = QLabel()
         self._preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._preview_lbl.setMinimumSize(160, 120)
+        self._preview_lbl.setMinimumSize(100, 60)
         self._preview_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self._preview_lbl.setWordWrap(True)
         self._preview_pixmap = None
@@ -3799,6 +4113,9 @@ class VideoToolDialog(QDialog):
         right_layout = QVBoxLayout(right_inner)
         right_layout.setContentsMargins(2, 0, 2, 0)
         right_layout.setSpacing(5)
+
+        for group in (grp_trim, grp_timing, grp_stream):
+            right_layout.addWidget(group)
 
         grp_adj = QGroupBox("Visual Adjustments")
         adj_vl = QVBoxLayout(grp_adj)
@@ -4017,6 +4334,20 @@ class VideoToolDialog(QDialog):
         right_layout.addWidget(grp_export)
         right_layout.addStretch()
 
+        for group, name in ((grp_stream, "Streams"), (grp_adj, "Adjustments"),
+                            (grp_filter, "Filter"), (grp_export, "Export")):
+            toggle = QToolButton()
+            toggle.setText(name)
+            toggle.setCheckable(True)
+            toggle.setChecked(True)
+            toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            toggle.setArrowType(Qt.ArrowType.DownArrow)
+            toggle.toggled.connect(group.setVisible)
+            toggle.toggled.connect(
+                lambda expanded, button=toggle: button.setArrowType(
+                    Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow))
+            right_layout.insertWidget(right_layout.indexOf(group), toggle)
+
         splitter.addWidget(right_inner)
         splitter.setSizes([240, 420, 260])
         self._responsive_rows = [
@@ -4036,6 +4367,50 @@ class VideoToolDialog(QDialog):
         self._focus_timer.setSingleShot(True)
         self._focus_timer.timeout.connect(self._reveal_focused_control)
         self._content_scroll = self.findChild(QScrollArea, "dialogContentScroll")
+        # Keep the picture and timeline outside the scrolling control surface.
+        outer = self.layout()
+        outer.removeWidget(self._content_scroll)
+        self._workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._workspace_splitter.setChildrenCollapsible(False)
+        self._workspace_splitter.addWidget(self._content_scroll)
+        picture = QGroupBox("Preview")
+        picture_layout = QVBoxLayout(picture)
+        picture_layout.setContentsMargins(4, 4, 4, 4)
+        picture_layout.addWidget(self._preview_lbl)
+        self._workspace_splitter.addWidget(picture)
+        self._workspace_splitter.setSizes([760, 500])
+        outer.addWidget(self._workspace_splitter, 1)
+
+        timeline_panel = QWidget()
+        timeline_layout = QVBoxLayout(timeline_panel)
+        timeline_layout.setContentsMargins(0, 0, 0, 0)
+        timeline_layout.setSpacing(2)
+        timeline_header = QHBoxLayout()
+        timeline_header.addWidget(QLabel("Timeline"))
+        timeline_header.addStretch()
+        zoom_label = QLabel("Zoom")
+        self._timeline_zoom = _make_hslider(20, 300, 80)
+        self._timeline_zoom.setAccessibleName("Timeline zoom")
+        self._timeline_zoom.setMaximumWidth(150)
+        zoom_label.setBuddy(self._timeline_zoom)
+        timeline_header.addWidget(zoom_label)
+        timeline_header.addWidget(self._timeline_zoom)
+        timeline_layout.addLayout(timeline_header)
+        self._timeline_scroll = QScrollArea()
+        self._timeline_scroll.setWidgetResizable(False)
+        self._timeline_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._timeline = _HorizontalTimeline()
+        self._timeline_scroll.setWidget(self._timeline)
+        self._timeline_scroll.setFixedHeight(100)
+        self._timeline_zoom.valueChanged.connect(self._timeline.set_zoom)
+        self._timeline.seek_requested.connect(self._seek_timeline)
+        self._timeline.reorder_requested.connect(self._move_clip_to)
+        timeline_layout.addWidget(self._timeline_scroll)
+        outer.addWidget(timeline_panel)
+        self._workspace_splitter.splitterMoved.connect(self._save_workspace_sizes)
+        self._splitter.splitterMoved.connect(self._save_control_sizes)
+        self._restore_workspace_sizes()
         self._content_scroll.viewport().installEventFilter(self)
         self._export_content.installEventFilter(self)
         QApplication.instance().focusChanged.connect(self._schedule_focus_reveal)
@@ -4072,6 +4447,26 @@ class VideoToolDialog(QDialog):
         self._update_ui_state()
         self._export_preset_combo.currentIndexChanged.connect(self._update_export_preset_actions)
         self._reload_export_presets()
+        # Reparenting the inspector must not place its trim controls after
+        # transport in the keyboard traversal order.
+        tab_order = (
+            self._clip_list, self._trim_start_slider, self._trim_start_spin,
+            self._trim_start_seconds, self._trim_end_slider, self._trim_end_spin,
+            self._trim_end_seconds, self._trim_start_timecode, self._trim_end_timecode,
+            self._clip_speed_slider, self._still_duration_spin, self._scrubber,
+            self._playhead_spin, self._playhead_seconds, self._playhead_timecode,
+            self._btn_rewind, self._btn_play, self._preview_audio_check,
+            self._preview_mute_check, self._preview_volume_slider, self._fps_slider,
+            self._brightness_slider, self._contrast_slider, self._saturation_slider,
+            self._sharpness_slider, self._black_slider, self._white_slider,
+            self._btn_reset_adjustments, self._filter_combo, self._export_preset_combo,
+            self._btn_apply_export_preset, self._btn_delete_export_preset,
+            self._export_preset_name, self._btn_save_export_preset,
+            self._export_fmt_combo, self._audio_enable_check, self._audio_mute_check,
+            self._audio_volume_slider, self._btn_export,
+        )
+        for first, second in zip(tab_order, tab_order[1:]):
+            QWidget.setTabOrder(first, second)
 
     def _export_preferences(self):
         return {
@@ -4158,10 +4553,68 @@ class VideoToolDialog(QDialog):
         self._update_history_controls()
         self._export_preset_status.setText(f"Applied “{name}”. Timeline edits and automatic canvas unchanged.")
 
+    def _stored_splitter_sizes(self, key, count):
+        try:
+            sizes = json.loads(self._workspace_settings.get(key, "[]"))
+            if (isinstance(sizes, list) and len(sizes) == count
+                    and all(type(value) is int and 0 < value < 100000 for value in sizes)):
+                return sizes
+        except (TypeError, ValueError):
+            pass
+        return None
+
+    @staticmethod
+    def _splitter_key(prefix, splitter):
+        suffix = "horizontal" if splitter.orientation() == Qt.Orientation.Horizontal else "vertical"
+        return f"video_workspace_{prefix}_{suffix}"
+
+    def _save_workspace_sizes(self, *_):
+        sizes = self._workspace_splitter.sizes()
+        if all(sizes):
+            self._workspace_settings.set(
+                self._splitter_key("preview", self._workspace_splitter), json.dumps(sizes))
+
+    def _save_control_sizes(self, *_):
+        sizes = self._splitter.sizes()
+        if all(sizes):
+            self._workspace_settings.set(
+                self._splitter_key("controls", self._splitter), json.dumps(sizes))
+
+    def _restore_workspace_sizes(self):
+        sizes = self._stored_splitter_sizes(
+            self._splitter_key("preview", self._workspace_splitter), 2)
+        if sizes:
+            self._workspace_splitter.setSizes(sizes)
+        sizes = self._stored_splitter_sizes(self._splitter_key("controls", self._splitter), 3)
+        if sizes:
+            self._splitter.setSizes(sizes)
+
+    def _seek_timeline(self, row, frame):
+        if self.is_exporting():
+            return
+        self._clip_list.setCurrentRow(row)
+        self._scrubber.setValue(frame)
+
+    def _sync_timeline(self):
+        self._timeline.set_state(self._clips, self._fps_slider.value(),
+                                 self._scrubber.value(), self._clip_list.currentRow())
+
     def _reflow_controls(self) -> None:
+        self._timeline._resize_track()
+        self._timeline_scroll.setFixedHeight(max(
+            100, self._timeline.height()
+            + self._timeline_scroll.horizontalScrollBar().sizeHint().height()
+            + 2 * self._timeline_scroll.frameWidth()))
+        orientation = (Qt.Orientation.Horizontal if self.width() >= 900
+                       else Qt.Orientation.Vertical)
+        if self._workspace_splitter.orientation() != orientation:
+            self._workspace_splitter.setOrientation(orientation)
+            self._workspace_splitter.setSizes(
+                [1600, 400] if orientation == Qt.Orientation.Horizontal else [500, 220])
+            self._restore_workspace_sizes()
         available = self._content_scroll.viewport().width()
         for control in self._export_content.findChildren(QWidget):
-            if isinstance(control, (QPushButton, QCheckBox, QComboBox, QAbstractSpinBox,
+            if isinstance(control, (QPushButton, QCheckBox, QComboBox, QLineEdit, QAbstractSpinBox,
                                     ClockTimecodeEdit, QSlider)):
                 control.setMaximumHeight(16777215)
                 control.setMinimumHeight(control.minimumSizeHint().height())
@@ -4177,10 +4630,14 @@ class VideoToolDialog(QDialog):
                 else QBoxLayout.Direction.TopToBottom
             )
         required = sum(self._splitter.widget(i).minimumSizeHint().width() for i in range(3))
-        self._splitter.setOrientation(
-            Qt.Orientation.Horizontal if required + 2 * self._splitter.handleWidth() <= available
-            else Qt.Orientation.Vertical
-        )
+        orientation = (Qt.Orientation.Horizontal
+                       if required + 2 * self._splitter.handleWidth() <= available
+                       else Qt.Orientation.Vertical)
+        if self._splitter.orientation() != orientation:
+            self._splitter.setOrientation(orientation)
+            sizes = self._stored_splitter_sizes(self._splitter_key("controls", self._splitter), 3)
+            if sizes:
+                self._splitter.setSizes(sizes)
         for row in self._responsive_rows:
             widgets = [row.itemAt(i).widget() for i in range(row.count())
                        if row.itemAt(i).widget() is not None]
@@ -4201,6 +4658,29 @@ class VideoToolDialog(QDialog):
         current = QApplication.focusWidget()
         if current is None or not self._export_content.isAncestorOf(current):
             return
+        # A reflowed group can briefly retain its old allocation even when
+        # its children need more room. Grow the vertical inspector before
+        # scrolling, otherwise its descendants are clipped by their parents.
+        inspector = self._splitter.widget(2)
+        if (self._splitter.orientation() == Qt.Orientation.Vertical
+                and inspector.isAncestorOf(current)):
+            parent = current.parentWidget()
+            overflow = 0
+            while parent is not None:
+                bottom = current.mapTo(parent, current.rect().bottomLeft()).y()
+                if bottom >= parent.height():
+                    overflow = max(overflow, bottom - parent.height() + 1)
+                    if isinstance(parent, QGroupBox):
+                        parent.setMinimumHeight(max(parent.minimumHeight(),
+                                                    parent.minimumSizeHint().height(),
+                                                    bottom + 1))
+                if parent is inspector:
+                    break
+                parent = parent.parentWidget()
+            if overflow:
+                inspector.setMinimumHeight(inspector.height() + overflow + self.fontMetrics().height())
+                self._focus_timer.start(0)
+                return
         viewport = self._content_scroll.viewport()
         rect = current.rect()
         rect.moveTopLeft(current.mapTo(viewport, rect.topLeft()))
@@ -4607,6 +5087,7 @@ class VideoToolDialog(QDialog):
     def _insert_clip(self, clip: "_ClipEntry", label: str, row: Optional[int] = None) -> int:
         insert_row = len(self._clips) if row is None else max(0, min(len(self._clips), row))
         self._clips.insert(insert_row, clip)
+        self._timeline.prime_video_thumbnail(clip)
         item = QListWidgetItem(label)
         self._clip_list.set_clip(item, clip)
         self._clip_list.insertItem(insert_row, item)
@@ -4653,7 +5134,7 @@ class VideoToolDialog(QDialog):
             self._set_import_status("")
             self._set_next_step_text("")
             return
-        parts = [f"Added {added} clip{'s' if added != 1 else ''}"]
+        parts = [f"Added {added} clip{'s' if added != 1 else ''} in this import"]
         if recovered:
             recovery_summary = _summarize_recovery_notes(recovered)
             parts.append(f"{len(recovered)} recovered")
@@ -4990,6 +5471,7 @@ class VideoToolDialog(QDialog):
             f"Timeline: {len(self._clips)} clip{'s' if len(self._clips) != 1 else ''}  •  "
             f"{seconds:.2f} s  •  {total_frames} frames{extra}"
         )
+        self._sync_timeline()
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     def get_queue_status_text(self) -> str:
@@ -5476,6 +5958,14 @@ class VideoToolDialog(QDialog):
         if row < 0 or not 0 <= target < self._clip_list.count():
             return
         destination = target if target < row else target + 1
+        self._move_clip_to(row, destination)
+
+    def _move_clip_to(self, row: int, destination: int) -> None:
+        if (self.is_exporting() or not 0 <= row < self._clip_list.count()
+                or not 0 <= destination <= self._clip_list.count()
+                or destination in (row, row + 1)):
+            return
+        self._clip_list.setCurrentRow(row)
         self._clip_list.model().moveRows(
             QModelIndex(), row, 1, QModelIndex(), destination
         )
@@ -5865,6 +6355,7 @@ class VideoToolDialog(QDialog):
         self._playhead_seconds.setValue(self._scrubber.value() / fps)
         self._playhead_seconds.blockSignals(blocked)
         self._playhead_timecode.setFrame(self._scrubber.value(), fps)
+        self._sync_timeline()
 
     def _global_frame_to_clip(self, global_idx: int):
         idx = global_idx
@@ -5920,6 +6411,7 @@ class VideoToolDialog(QDialog):
                 Qt.TransformationMode.SmoothTransformation,
             )
             self._preview_pixmap = pix
+            self._timeline.cache_preview(self._clips[ci], pix)
             self._fit_preview_pixmap()
         except Exception as exc:
             self._preview_pixmap = None
@@ -6434,6 +6926,7 @@ class VideoToolDialog(QDialog):
         if hasattr(self, "_project") and not self._project.allow_close(self.close):
             event.ignore()
             return
+        self._workspace_settings.sync()
         self._release_clips()
         super().closeEvent(event)
 
@@ -6447,5 +6940,6 @@ class VideoToolDialog(QDialog):
             return
         if hasattr(self, "_project") and not self._project.allow_close(lambda: self.done(result)):
             return
+        self._workspace_settings.sync()
         self._release_clips()
         super().done(result)

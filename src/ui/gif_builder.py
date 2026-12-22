@@ -13,7 +13,7 @@ Opening the dialog:
 UX highlights (Round-90):
   • Drag frames inside the grid to reorder them, or use Move Earlier / Move Later
     for precise moves. External file drops are also accepted.
-  • Frame order stays in sync via item UserRole data + rowsMoved signal.
+  • Frame order stays in sync via item UserRole data and reorder notifications.
   • Global delay + FPS controlled by a smooth drag-slider; per-frame delay
     also uses a slider (no arrow-button spinboxes).
   • Scrubber slider lets you jump to any frame without playing.
@@ -36,11 +36,11 @@ from src.core.editor_projects import MAX_TOTAL_PIXELS
 from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QThread, pyqtSignal,
+    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QThread, QPoint, QRect, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QImage, QPixmap, QDragEnterEvent, QDropEvent, QDragMoveEvent,
-    QIcon, QKeySequence, QShortcut, QContextMenuEvent,
+    QIcon, QKeySequence, QShortcut, QContextMenuEvent, QDrag, QPainter, QPen,
 )
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -601,6 +601,12 @@ class _FrameListWidget(QListWidget):
             weakref.WeakValueDictionary()
         )
         self._next_entry_token = 0
+        self._drop_position = None
+        self._drop_row = None
+        self._drop_marker = QRect()
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setInterval(40)
+        self._scroll_timer.timeout.connect(self._scroll_drag)
         # External file drops are handled by the overridden drag/drop events.
         self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -613,9 +619,14 @@ class _FrameListWidget(QListWidget):
         self.setUniformItemSizes(True)
         self._update_frame_grid_size()
         self.setViewMode(QListWidget.ViewMode.IconMode)
+        self.setMovement(QListWidget.Movement.Snap)
         self.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.setWrapping(True)
         self.setWordWrap(True)
+        self.setAutoScroll(False)
+        self.verticalScrollBar().valueChanged.connect(
+            lambda _: self._update_drop_indicator() if self._drop_position is not None else None
+        )
         # Fire order_changed whenever rows move (internal drag-reorder)
         self.model().rowsMoved.connect(lambda *_: self.order_changed.emit())
         self.setAccessibleName("GIF frame grid")
@@ -662,17 +673,143 @@ class _FrameListWidget(QListWidget):
             self.frame_context_requested.emit(self.entry_for_item(item), position)
         event.accept()
 
+    def startDrag(self, supported_actions: Qt.DropAction) -> None:
+        indexes = self.selectedIndexes()
+        if not indexes or not supported_actions & Qt.DropAction.MoveAction:
+            return
+        # The base implementation may remove source rows after a custom drop.
+        drag = QDrag(self)
+        drag.setMimeData(self.model().mimeData(indexes))
+        icon = self.item(indexes[0].row()).icon()
+        if not icon.isNull():
+            pixmap = icon.pixmap(self.iconSize())
+            drag.setPixmap(pixmap)
+            scale = pixmap.devicePixelRatio()
+            drag.setHotSpot(QPoint(round(pixmap.width() / scale / 2),
+                                   round(pixmap.height() / scale / 2)))
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._clear_drop_indicator()
+            drag.deleteLater()
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
+        elif event.source() is self and event.possibleActions() & Qt.DropAction.MoveAction:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
         else:
-            super().dragEnterEvent(event)
+            event.ignore()
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:
         if event.mimeData().hasUrls():
+            self._clear_drop_indicator()
             event.acceptProposedAction()
+        elif event.source() is self and event.possibleActions() & Qt.DropAction.MoveAction:
+            self._drop_position = event.position().toPoint()
+            self._update_drop_indicator()
+            if not self._scroll_timer.isActive():
+                self._scroll_timer.start()
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
         else:
-            super().dragMoveEvent(event)
+            self._clear_drop_indicator()
+            event.ignore()
+
+    def _update_drop_indicator(self) -> None:
+        """Resolve a viewport position against the actual, scrolled item rectangles."""
+        if self._drop_position is None or not self.count():
+            self._drop_row, self._drop_marker = None, QRect()
+            self.viewport().update()
+            return
+        rows = []
+        for index in range(self.count()):
+            rect = self.visualItemRect(self.item(index))
+            if not rows or rect.center().y() != rows[-1][0][1].center().y():
+                rows.append([])
+            rows[-1].append((index, rect))
+        pos = self._drop_position
+        if pos.y() < rows[0][0][1].top():
+            group, slot = rows[0], 0
+        elif pos.y() > rows[-1][0][1].bottom():
+            group, slot = rows[-1], len(rows[-1])
+        else:
+            group = min(rows, key=lambda row: abs(pos.y() - row[0][1].center().y()))
+            rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            slot = next((i for i, (_, rect) in enumerate(group)
+                         if (pos.x() > rect.center().x() if rtl
+                             else pos.x() < rect.center().x())), len(group))
+        self._drop_row = group[0][0] + slot
+        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        rect = group[min(slot, len(group) - 1)][1]
+        at_start = slot < len(group)
+        x = (rect.right() if rtl else rect.left()) if at_start else (
+            rect.left() if rtl else rect.right()
+        )
+        self._drop_marker = QRect(x - 2, rect.top(), 4, rect.height())
+        self.viewport().update()
+
+    def _clear_drop_indicator(self) -> None:
+        self._scroll_timer.stop()
+        self._drop_position = self._drop_row = None
+        self._drop_marker = QRect()
+        self.viewport().update()
+
+    def _scroll_drag(self) -> None:
+        if self._drop_position is None:
+            return
+        bar = self.verticalScrollBar()
+        margin = min(36, self.viewport().height() // 3)
+        y = self._drop_position.y()
+        direction = -1 if y < margin else 1 if y >= self.viewport().height() - margin else 0
+        if direction:
+            bar.setValue(bar.value() + direction * max(1, bar.singleStep()))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._drop_position is not None:
+            self._update_drop_indicator()
+            QTimer.singleShot(0, self._update_drop_indicator)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self._drop_marker.isNull():
+            painter = QPainter(self.viewport())
+            painter.fillRect(self._drop_marker, self.palette().highlight())
+            painter.setPen(QPen(self.palette().highlightedText(), 1))
+            painter.drawRect(self._drop_marker.adjusted(0, 0, -1, -1))
+
+    def dragLeaveEvent(self, event) -> None:
+        self._clear_drop_indicator()
+        super().dragLeaveEvent(event)
+
+    def _move_selection_to(self, destination: int) -> None:
+        items = [self.item(i) for i in range(self.count())]
+        selected = [item for item in items if item.isSelected()]
+        if not selected:
+            return
+        remaining = [item for item in items if not item.isSelected()]
+        destination -= sum(item.isSelected() for item in items[:destination])
+        desired = remaining[:destination] + selected + remaining[destination:]
+        if desired == items:
+            return
+        current = self.currentItem()
+        blocked = self.blockSignals(True)
+        try:
+            for target, item in enumerate(desired):
+                source = self.row(item)
+                if source != target:
+                    self.model().moveRows(
+                        QModelIndex(), source, 1, QModelIndex(),
+                        target if source > target else target + 1,
+                    )
+            self.setCurrentItem(current, QItemSelectionModel.SelectionFlag.NoUpdate)
+            for item in items:
+                item.setSelected(item in selected)
+        finally:
+            self.blockSignals(blocked)
+        self.order_changed.emit()
 
     def dropEvent(self, event: QDropEvent) -> None:
         if event.mimeData().hasUrls():
@@ -684,8 +821,18 @@ class _FrameListWidget(QListWidget):
             if paths:
                 self.files_dropped.emit(paths)
                 event.acceptProposedAction()
-                return
-        super().dropEvent(event)
+            else:
+                event.ignore()
+        elif event.source() is self and event.possibleActions() & Qt.DropAction.MoveAction:
+            self._drop_position = event.position().toPoint()
+            self._update_drop_indicator()
+            if self._drop_row is not None:
+                self._move_selection_to(self._drop_row)
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+        self._clear_drop_indicator()
 
 
 def _make_hslider(lo: int, hi: int, val: int,
