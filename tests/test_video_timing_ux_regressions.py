@@ -115,8 +115,51 @@ def test_oversized_animated_import_explains_pixel_limit(video, tmp_path, monkeyp
 
     assert not video._clips
     assert "1 failed" in video._import_status_lbl.text()
-    assert "animated image size ×1" in video._import_status_lbl.toolTip()
-    assert "reduce its frame count or dimensions" in video._import_detail_box.toPlainText()
+    assert "retained image size ×1" in video._import_status_lbl.toolTip()
+    assert "smaller images/fewer frames" in video._import_detail_box.toPlainText()
+
+
+@pytest.mark.parametrize("drop", [False, True], ids=["file-dialog", "drag-drop"])
+def test_image_pixel_budget_is_shared_across_imported_clips(
+        video, tmp_path, monkeypatch, drop):
+    first = tmp_path / "first.gif"
+    first_frames = [Image.new("RGBA", (4, 4), color)
+                    for color in ("red", "green", "blue")]
+    try:
+        first_frames[0].save(first, save_all=True, append_images=first_frames[1:],
+                             duration=100, loop=0, optimize=False)
+    finally:
+        for frame in first_frames:
+            frame.close()
+    oversized = tmp_path / "second.gif"
+    second_frames = [Image.new("RGBA", (4, 4), color)
+                     for color in ("yellow", "purple")]
+    try:
+        second_frames[0].save(oversized, save_all=True, append_images=second_frames[1:],
+                              duration=100, loop=0, optimize=False)
+    finally:
+        for frame in second_frames:
+            frame.close()
+    valid = tmp_path / "valid.png"
+    still = Image.new("RGBA", (2, 2), "white")
+    still.save(valid)
+    still.close()
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 70)
+    paths = [str(first), str(oversized), str(valid)]
+
+    if drop:
+        video._on_files_dropped(paths, 0)
+    else:
+        video._load_image_paths(paths)
+
+    assert len(video._clips) == 2
+    assert [clip.source_path for clip in video._clips] == [str(first), str(valid)]
+    assert "Added 2 clips" in video._import_status_lbl.text()
+    assert "1 failed" in video._import_status_lbl.text()
+    assert "second.gif" in video._import_detail_box.toPlainText()
+    assert "retained image size ×1" in video._import_status_lbl.toolTip()
+    with video._clips[-1].get_frame(0) as loaded:
+        assert loaded.size == (2, 2)
 
 
 def test_oversized_animated_import_does_not_block_later_valid_image(

@@ -1780,7 +1780,7 @@ def _classify_video_import_failure(name: str, detail: str) -> str:
     if "multiple video streams were detected" in lower or "preferred-stream=" in lower:
         return "multi-stream container"
     if "pixel import limit" in lower:
-        return "animated image size"
+        return "retained image size"
     if "cue sidecar" in lower or "cue/bin companion" in lower or "disc sidecar files were detected" in lower:
         return "disc sidecar"
     if "attached-picture/cover-art stream" in lower or "attached cover art" in lower:
@@ -1819,7 +1819,7 @@ def _classify_video_import_failure(name: str, detail: str) -> str:
 def _video_failure_guidance(category: str) -> str:
     guidance = {
         "video dependency": "Install or bundle imageio, imageio-ffmpeg, ffmpeg, and ffprobe for full video probing and import.",
-        "animated image size": "This animated GIF/TIFF sequence exceeds the 8,388,608-pixel retained-image limit; reduce its frame count or dimensions before importing.",
+        "retained image size": "Still images and GIF/TIFF sequences share an 8,388,608-pixel retained-image limit; remove earlier image clips or use smaller images/fewer frames.",
         "segmented container": "Multipart or segmented sources need every part present together; if automatic concat repair still fails, try a manual ffmpeg concat/remux first.",
         "program stream layout": "DVD/PSP/PS1/PS2-era program streams often carry broken navigation/index data, alternate tracks, or nontrivial stream layouts; remux, transcode, cue/bin sidecars, or audio-drop retries may be required.",
         "transport stream timing": "Transport streams often fail because of discontinuities, missing timestamps, or damaged capture timing; a clean remux/transcode usually works better than direct indexing.",
@@ -2938,26 +2938,47 @@ def _decode_video_clip(
     return None
 
 
-def _load_image_as_clip(path: str) -> Optional["_ClipEntry"]:
-    return _load_identified_clip(path, lambda: _decode_image_as_clip(path))
+def _load_image_as_clip(
+        path: str, *, pixel_limit: Optional[int] = None) -> Optional["_ClipEntry"]:
+    return _load_identified_clip(
+        path, lambda: _decode_image_as_clip(path, pixel_limit=pixel_limit)
+    )
 
 
-class _ImageSequencePixelLimitError(ValueError):
-    """Image sequence exceeds the amount that can be retained safely."""
+def _retained_image_pixel_count(clip: "_ClipEntry") -> int:
+    """Count eagerly retained still and sequence pixels for one clip."""
+    if clip.clip_type not in ("image", "gif"):
+        return 0
+    if clip.decoded_pixel_count is not None:
+        return clip.decoded_pixel_count
+    if clip.frame_size:
+        return clip.frame_size[0] * clip.frame_size[1]
+    return 0
 
 
-def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
+def _timeline_image_pixel_count(clips: list["_ClipEntry"]) -> int:
+    """Count eagerly retained still and sequence pixels in the Video timeline."""
+    return sum(_retained_image_pixel_count(clip) for clip in clips)
+
+
+class _ImageImportPixelLimitError(ValueError):
+    """Image sources exceed the amount that can be retained safely."""
+
+
+def _decode_image_as_clip(
+        path: str, *, pixel_limit: Optional[int] = None) -> Optional["_ClipEntry"]:
     """Wrap a still image or animated GIF file as a clip."""
     frames = []
     decoded_pixel_count = 0
+    pixel_limit = MAX_TOTAL_PIXELS if pixel_limit is None else max(0, pixel_limit)
 
     def append_sequence_frame(image) -> None:
         nonlocal decoded_pixel_count
         width, height = image.size
         frame_pixels = width * height
-        if frame_pixels > MAX_TOTAL_PIXELS - decoded_pixel_count:
-            raise _ImageSequencePixelLimitError(
-                f"Animated image exceeds the {MAX_TOTAL_PIXELS:,}-pixel import limit"
+        if frame_pixels > pixel_limit - decoded_pixel_count:
+            raise _ImageImportPixelLimitError(
+                f"Image sources exceed the {MAX_TOTAL_PIXELS:,}-pixel import limit"
             )
         frames.append(image.convert("RGBA"))
         decoded_pixel_count += frame_pixels
@@ -3020,10 +3041,33 @@ def _decode_image_as_clip(path: str) -> Optional["_ClipEntry"]:
                         decoded_pixel_count=decoded_pixel_count,
                     )
 
+        # Check ordinary still-image dimensions from the file header before decoding
+        # pixels. Custom game/vector formats may not be Pillow-readable, so those
+        # receive the same check after their format-specific loader returns.
+        try:
+            with Image.open(path) as source_image:
+                width, height = source_image.size
+            if width * height > pixel_limit:
+                raise _ImageImportPixelLimitError(
+                    f"Image sources exceed the {MAX_TOTAL_PIXELS:,}-pixel import limit"
+                )
+        except _ImageImportPixelLimitError:
+            raise
+        except Exception:
+            pass
+
         from ..core.alpha_processor import load_image
         img = load_image(path)
-        return _ClipEntry(path, 1, _ImageFrameGetter(img), 25.0, frame_size=img.size, clip_type="image")
-    except _ImageSequencePixelLimitError:
+        if img.width * img.height > pixel_limit:
+            img.close()
+            raise _ImageImportPixelLimitError(
+                f"Image sources exceed the {MAX_TOTAL_PIXELS:,}-pixel import limit"
+            )
+        return _ClipEntry(
+            path, 1, _ImageFrameGetter(img), 25.0, frame_size=img.size,
+            clip_type="image", decoded_pixel_count=img.width * img.height,
+        )
+    except _ImageImportPixelLimitError:
         for frame in frames:
             frame.close()
         raise
@@ -5074,6 +5118,7 @@ class VideoToolDialog(QDialog):
         fallback_loaded: list[tuple[str, str]] = []
         failed_videos: list[tuple[str, str]] = []
         next_row = max(0, min(len(self._clips), insert_row))
+        retained_pixels = _timeline_image_pixel_count(self._clips)
         added = 0
         for path in paths:
             ext = Path(path).suffix.lower()
@@ -5088,12 +5133,24 @@ class VideoToolDialog(QDialog):
                 if clip.load_note:
                     fallback_loaded.append((Path(path).name, clip.load_note))
             elif ext in _IMAGE_EXTS:
-                clip = _load_image_as_clip(path)
+                try:
+                    pixel_limit = max(
+                        0, MAX_TOTAL_PIXELS - retained_pixels
+                    )
+                    clip = (
+                        _load_image_as_clip(path)
+                        if pixel_limit == MAX_TOTAL_PIXELS
+                        else _load_image_as_clip(path, pixel_limit=pixel_limit)
+                    )
+                except _ImageImportPixelLimitError as exc:
+                    failed_videos.append((Path(path).name, str(exc)))
+                    continue
                 if clip is None:
                     skipped.append(Path(path).name)
                     continue
                 label = _format_clip_label(clip, path, "🖼")
                 next_row = self._insert_clip(clip, label, next_row)
+                retained_pixels += _retained_image_pixel_count(clip)
                 added += 1
             else:
                 probe = _probe_media_details(path)
@@ -5281,11 +5338,19 @@ class VideoToolDialog(QDialog):
         skipped = []
         failures = []
         next_row = len(self._clips) if insert_row is None else max(0, min(len(self._clips), insert_row))
+        retained_pixels = _timeline_image_pixel_count(self._clips)
         added = 0
         for path in paths:
             try:
-                clip = _load_image_as_clip(path)
-            except _ImageSequencePixelLimitError as exc:
+                pixel_limit = max(
+                    0, MAX_TOTAL_PIXELS - retained_pixels
+                )
+                clip = (
+                    _load_image_as_clip(path)
+                    if pixel_limit == MAX_TOTAL_PIXELS
+                    else _load_image_as_clip(path, pixel_limit=pixel_limit)
+                )
+            except _ImageImportPixelLimitError as exc:
                 failures.append((Path(path).name, str(exc)))
                 continue
             if clip is None:
@@ -5293,6 +5358,7 @@ class VideoToolDialog(QDialog):
                 continue
             label = _format_clip_label(clip, path, "🖼")
             next_row = self._insert_clip(clip, label, next_row)
+            retained_pixels += _retained_image_pixel_count(clip)
             added += 1
         self._update_scrubber()
         self._update_preview()

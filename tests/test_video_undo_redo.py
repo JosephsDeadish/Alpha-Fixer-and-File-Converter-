@@ -642,11 +642,11 @@ def test_mixed_drop_partial_failure_is_single_edit_and_reentrant_safe(builder, m
     observed = []
     from src.ui.video_tool import _load_image_as_clip
 
-    def load(path):
+    def load(path, **kwargs):
         observed.append(path)
         builder._undo()
         builder._clear_all()
-        return _load_image_as_clip(path)
+        return _load_image_as_clip(path, **kwargs)
 
     with patch("src.ui.video_tool._load_image_as_clip", side_effect=load):
         builder._on_files_dropped([str(media[0]), "missing.png", str(media[1])], 0)

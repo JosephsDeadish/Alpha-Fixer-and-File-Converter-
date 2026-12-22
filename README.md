@@ -110,11 +110,12 @@ Video timelines are capped at 10,000,000 output frames, source FPS at 0.1–1000
 and still duration at 1–3600 frames. GIF inherited delay is 10–3000 ms; stored
 individual source/override holds support 1–3,600,000 ms. Recovery discovery lists
 at most 1000 files per editor type. These bounds apply to project persistence, not
-the general import/export workflow except for Video Builder's animated GIF and
-multipage TIFF sequences, which enforce the same 8,388,608-pixel budget during
-decode to bound retained image memory and report frame-count/dimension guidance
-when exceeded. Other oversized sessions report a save error rather than silently
-omitting frames.
+the general import/export workflow except for Video Builder, which applies the
+same 8,388,608-pixel budget to total still-image and animated GIF/multipage TIFF
+pixels retained across the timeline. Image sequences are checked during decode,
+so repeated or batch imports cannot accumulate unbounded decoded frames;
+over-budget files are reported without blocking later files in the batch. Other
+oversized sessions report a save error rather than silently omitting frames.
 Floating comparisons release their windows when redocked or closed. Alpha helper switches stay synchronized only with the currently open comparison, and Converter restores GIF speed controls on redock without resetting playback speed. Clearing a Converter preview also closes its floating comparison.
 Open floating comparisons also follow new preview images, processing state, statistics, overlays, and divider theme changes. GIF frames continue to mirror the current source animation after preview refreshes without starting a second decoder; floating zoom and divider position remain independent.
 Settings asks before replacing a named custom theme on save or import, with No selected by default; declining keeps the saved theme and active appearance unchanged. Theme deletion also defaults to No. JSON theme exports use staged writes and confirm overwrites after an automatic extension is added.
