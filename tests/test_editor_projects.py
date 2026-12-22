@@ -1042,12 +1042,12 @@ def test_gif_import_event_loop_blocks_partial_project_io(dialogs, tmp_path, acti
                   project._save(path) if action == "save" else project.load(path))
         observed.append((widget._importing, len(widget._frames), result, project._job is None))
 
-    def load_with_nested_events(media_path):
+    def load_with_nested_events(media_path, cancel_check=None):
         if media_path == str(source):
             # Import progress dialogs pump timers after earlier files were appended.
             QTimer.singleShot(0, attempt_project_io)
             QApplication.processEvents()
-        return loader(media_path)
+        return loader(media_path, cancel_check=cancel_check)
 
     with patch.object(gif_builder, "_load_pillow_rgba", side_effect=load_with_nested_events), \
             patch("src.ui.editor_project.QMessageBox.question", return_value=QMessageBox.StandardButton.Discard), \
