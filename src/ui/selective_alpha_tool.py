@@ -104,14 +104,15 @@ def _mask_digest(mask: np.ndarray) -> bytes:
     return digest.digest()
 
 
-def _mask_preview_pixmap(mask: np.ndarray) -> QPixmap:
+def _mask_preview_pixmap(mask: np.ndarray, max_size: int = 256) -> QPixmap:
     """Render a bounded, nearest-neighbour binary coverage thumbnail."""
     h, w = mask.shape
-    scale = min(1.0, 256 / max(h, w))
+    scale = min(1.0, max_size / max(h, w))
     out_w, out_h = max(1, round(w * scale)), max(1, round(h * scale))
     ys = np.minimum((np.arange(out_h) * h // out_h), h - 1)
     xs = np.minimum((np.arange(out_w) * w // out_w), w - 1)
-    pixels = np.ascontiguousarray((mask[np.ix_(ys, xs)] != 0).astype(np.uint8) * 255)
+    sampled = mask[np.ix_(ys, xs)].astype(np.uint8, copy=False)
+    pixels = np.ascontiguousarray((sampled != 0).astype(np.uint8) * 255)
     image = QImage(pixels.data, out_w, out_h, pixels.strides[0],
                    QImage.Format.Format_Grayscale8).copy()
     return QPixmap.fromImage(image)
@@ -2598,6 +2599,23 @@ class SelectiveAlphaTool(QWidget):
         )
         sv.addWidget(self._slot_info_lbl)
 
+        self._slot_dimensions_lbl = QLabel()
+        self._slot_dimensions_lbl.setWordWrap(True)
+        self._slot_dimensions_lbl.setAccessibleName("Saved single-zone mask dimensions")
+        sv.addWidget(self._slot_dimensions_lbl)
+        self._slot_thumbnail = QLabel()
+        self._slot_thumbnail.setAccessibleName("Saved single-zone mask thumbnail")
+        self._slot_thumbnail.setAccessibleDescription(
+            "Mask coverage thumbnail, not the image or zone alpha. White is masked; "
+            "black is unmasked. Downsampling may hide small details."
+        )
+        self._slot_thumbnail.hide()
+        sv.addWidget(self._slot_thumbnail, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._slot_thumbnail_note = QLabel()
+        self._slot_thumbnail_note.setWordWrap(True)
+        self._slot_thumbnail_note.setProperty("toolGuidance", True)
+        sv.addWidget(self._slot_thumbnail_note)
+
         # Row 1: Save | Paste
         act_row = QHBoxLayout()
         act_row.setSpacing(4)
@@ -3701,17 +3719,55 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_slot_selected(self, idx: int) -> None:
         """Update info label and paste button state when the combo selection changes."""
+        preview_ok = self._update_slot_thumbnail(idx)
         if idx < 0 or idx >= len(self._mask_slots):
             return
         if self._mask_slots[idx] is None:
             self._slot_info_lbl.setText(self._empty_single_zone_slot_text())
             self._btn_slot_paste.setEnabled(False)
         else:
-            self._slot_info_lbl.setText(
-                self._filled_single_zone_slot_text(self._mask_slot_info[idx])
-            )
+            text = self._filled_single_zone_slot_text(self._mask_slot_info[idx])
+            if not preview_ok:
+                text += " Saved mask preview unavailable."
+            self._slot_info_lbl.setText(text)
             self._btn_slot_paste.setEnabled(True)
         self._sync_paste_actions()
+
+    def _update_slot_thumbnail(self, idx: int) -> bool:
+        self._slot_dimensions_lbl.clear()
+        self._slot_thumbnail.clear()
+        self._slot_thumbnail.hide()
+        self._slot_thumbnail_note.clear()
+        if not 0 <= idx < len(self._mask_slots):
+            return False
+        mask = self._mask_slots[idx]
+        if mask is None:
+            return False
+        try:
+            if (not isinstance(mask, np.ndarray) or mask.ndim != 2
+                    or not all(mask.shape) or mask.dtype.kind not in "buif"):
+                return False
+            # Validate in bounded chunks instead of allocating full-sized boolean arrays.
+            if mask.dtype.kind not in "bu" or mask.dtype.itemsize > 1:
+                for chunk in np.nditer(mask, flags=["external_loop", "buffered"],
+                                       order="C", buffersize=65536):
+                    if (not np.isfinite(chunk).all() or np.any(chunk < 0)
+                            or np.any(chunk > 255)):
+                        return False
+            pixmap = _mask_preview_pixmap(mask, 128)
+            if pixmap.isNull():
+                return False
+        except (ValueError, TypeError, MemoryError, OverflowError):
+            return False
+        height, width = mask.shape
+        self._slot_dimensions_lbl.setText(f"Saved mask: {width:,} × {height:,} pixels")
+        self._slot_thumbnail.setPixmap(pixmap)
+        self._slot_thumbnail.show()
+        note = "Mask coverage only: white is masked; black is unmasked."
+        if max(height, width) > 128:
+            note += " Downsampled thumbnail; small details may be hidden."
+        self._slot_thumbnail_note.setText(note)
+        return True
 
     def _on_save_to_slot_current(self) -> None:
         """Save active zone into the currently selected slot."""

@@ -253,6 +253,139 @@ def test_preview_thumbnail_allocation_is_bounded(app):
     assert pixmap.width() <= 256 and pixmap.height() <= 256
 
 
+def test_saved_slot_thumbnail_save_replace_select_clear_delete_and_paste(painter):
+    first = np.array([[0, 3, 0], [1, 0, 255]], dtype=np.uint8)
+    second = np.ones((4, 2), dtype=np.uint8)
+    with patch.object(painter._canvas, "get_mask_as_array", return_value=first):
+        painter._on_save_to_slot_current()
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 3 × 2 pixels"
+    image = painter._slot_thumbnail.pixmap().toImage()
+    assert (image.width(), image.height()) == (3, 2)
+    for y in range(2):
+        for x in range(3):
+            assert image.pixelColor(x, y).red() == (255 if first[y, x] else 0)
+    painter._on_slot_add()
+    assert not painter._slot_dimensions_lbl.text()
+    assert painter._slot_thumbnail.pixmap().isNull()
+    with patch.object(painter._canvas, "get_mask_as_array", return_value=second):
+        painter._on_save_to_slot_current()
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 2 × 4 pixels"
+    painter._slot_combo.setCurrentIndex(0)
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 3 × 2 pixels"
+    expected = painter._canvas._prepare_mask(first, sizing="stretch")
+    painter._on_paste_from_slot_current()
+    np.testing.assert_array_equal(painter._canvas._masks[0], expected)
+    with patch.object(painter._canvas, "get_mask_as_array", return_value=second):
+        painter._on_save_to_slot_current()
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 2 × 4 pixels"
+    painter._on_clear_slot_current()
+    assert not painter._slot_dimensions_lbl.text()
+    assert painter._slot_thumbnail.pixmap().isNull()
+    painter._slot_combo.setCurrentIndex(1)
+    painter._on_slot_del()
+    assert not painter._slot_dimensions_lbl.text()
+    assert painter._slot_thumbnail.pixmap().isNull()
+
+
+@pytest.mark.parametrize("bad", [
+    [1, 2], np.empty((0, 3)), np.ones((2, 2, 2)),
+    np.array([[np.nan]]), np.array([[-1]]), np.array([[256]]),
+    np.array([["x"]]),
+])
+def test_invalid_saved_slot_has_no_stale_thumbnail(painter, bad):
+    painter._mask_slots[0] = np.ones((2, 3), dtype=np.uint8)
+    painter._on_slot_selected(0)
+    assert painter._slot_dimensions_lbl.text()
+    painter._mask_slots[0] = bad
+    painter._on_slot_selected(0)
+    assert not painter._slot_dimensions_lbl.text()
+    assert painter._slot_thumbnail.pixmap().isNull()
+    assert not painter._slot_thumbnail_note.text()
+    assert "Saved mask preview unavailable" in painter._slot_info_lbl.text()
+    assert painter._btn_slot_paste.isEnabled()
+    with patch("src.ui.selective_alpha_tool.QMessageBox.warning") as warning:
+        painter._on_paste_from_slot_current()
+    warning.assert_called_once()
+
+
+def test_slot_deletion_and_nonselected_replacement_refresh_correct_slot(painter):
+    with patch.object(painter._canvas, "get_mask_as_array",
+                      return_value=np.ones((3, 5), dtype=np.uint8)):
+        painter._on_save_to_slot(0)
+    painter._slot_combo.setCurrentIndex(1)
+    with patch.object(painter._canvas, "get_mask_as_array",
+                      return_value=np.ones((7, 2), dtype=np.uint8)):
+        painter._on_save_to_slot_current()
+    with patch.object(painter._canvas, "get_mask_as_array",
+                      return_value=np.ones((4, 6), dtype=np.uint8)):
+        painter._on_save_to_slot(0)
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 2 × 7 pixels"
+    painter._slot_combo.setCurrentIndex(0)
+    painter._on_slot_del()
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 2 × 7 pixels"
+
+
+def test_thumbnail_allocation_failure_clears_previous_preview(painter):
+    painter._mask_slots[0] = np.ones((2, 3), dtype=np.uint8)
+    painter._on_slot_selected(0)
+    with patch("src.ui.selective_alpha_tool._mask_preview_pixmap", side_effect=MemoryError):
+        painter._on_slot_selected(0)
+    assert not painter._slot_dimensions_lbl.text()
+    assert painter._slot_thumbnail.pixmap().isNull()
+    assert not painter._slot_thumbnail_note.text()
+    assert "Saved mask preview unavailable" in painter._slot_info_lbl.text()
+    assert "unreadable" not in painter._slot_info_lbl.text()
+
+
+def test_saved_slot_thumbnail_is_bounded_and_explained(painter):
+    source = np.zeros((10000, 500), dtype=np.uint8)
+    source[0, 0] = 5
+    painter._mask_slots[0] = source
+    painter._on_slot_selected(0)
+    assert painter._slot_dimensions_lbl.text() == "Saved mask: 500 × 10,000 pixels"
+    thumbnail = painter._slot_thumbnail.pixmap()
+    assert thumbnail.width() <= 128 and thumbnail.height() <= 128
+    assert thumbnail.toImage().pixelColor(0, 0).red() == 255
+    assert "Downsampled" in painter._slot_thumbnail_note.text()
+    assert "small details" in painter._slot_thumbnail_note.text()
+    description = painter._slot_thumbnail.accessibleDescription()
+    assert painter._slot_thumbnail.accessibleName()
+    assert "White is masked" in description and "black is unmasked" in description
+    assert "not the image or zone alpha" in description
+    assert "Downsampling may hide small details" in description
+
+
+def test_fractional_mask_thumbnail_matches_paste_conversion(painter):
+    source = np.array([[0.5, 1.5], [0.0, 255.0]])
+    painter._mask_slots[0] = source
+    painter._on_slot_selected(0)
+    thumbnail = painter._slot_thumbnail.pixmap().toImage()
+    for y in range(2):
+        for x in range(2):
+            assert thumbnail.pixelColor(x, y).red() == (255 if int(source[y, x]) else 0)
+    painter._on_paste_from_slot_current()
+    expected = painter._canvas._prepare_mask(source, sizing="stretch")
+    np.testing.assert_array_equal(painter._canvas._masks[0], expected)
+
+
+@pytest.mark.parametrize("font_size", [9, 20])
+def test_saved_slot_thumbnail_compact_and_large_font(painter, app, font_size):
+    painter._mask_slots[0] = np.ones((8, 16), dtype=np.uint8)
+    painter._mask_slot_names[0] = "A very long saved single-zone slot name " * 8
+    painter._update_slot_combo_item(0)
+    painter._on_slot_selected(0)
+    painter.setFont(QFont("Sans", font_size))
+    painter.resize(760, 700)
+    painter.show()
+    painter._single_slots_toggle.setChecked(True)
+    app.processEvents()
+    for widget in (painter._slot_combo, painter._slot_dimensions_lbl, painter._slot_thumbnail,
+                   painter._slot_thumbnail_note):
+        assert widget.isVisible()
+        assert widget.parentWidget().rect().contains(widget.geometry())
+    assert "Downsampled" not in painter._slot_thumbnail_note.text()
+
+
 @pytest.mark.parametrize("route", ["clipboard", "clipboard_button", "slot", "slot_button",
                                    "shared", "shared_context"])
 @pytest.mark.parametrize("sizing", ["stretch", "fit", "fill", "center"])

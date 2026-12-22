@@ -216,6 +216,11 @@ Alpha range/channel and Converter format/resize inputs are associated with their
 Settings appearance/history inputs and Video adjustment sliders are also associated with their labels. Settings sound/trail sliders have descriptive accessible names, independent of tooltip display preferences.
 Painter brush/eraser sizes, overlay opacity, active zone alpha and slot selectors have label associations and distinct accessible names. Active-zone naming/color controls and History search fields also have explicit names that remain available when tooltips are off.
 Painter slot action names distinguish single-zone masks from full-layout snapshots, including separate save/paste/rename/clear actions.
+The selected saved single-zone slot also shows its exact pixel dimensions and a
+bounded mask-coverage thumbnail (white masked, black unmasked), not the image or
+zone alpha. Coverage reflects the same 8-bit conversion as paste. Downsampling
+can hide small details; invalid masks have no preview, and full-layout slots have
+no thumbnail.
 Tool guidance follows theme text colors and UI scaling.
 GIF and Video Builder guidance and import/recovery messages use the same readable, scalable theme styling. Success, warning and error messages keep descriptive text and diagnostics, with theme-colored borders rather than fixed low-contrast text colors.
 Painter workflow hints, single-zone/full-layout slot messages and shared-zone import guidance also follow the active theme and UI font size. Filled and empty slots remain distinguished by their text and paste-button availability.
