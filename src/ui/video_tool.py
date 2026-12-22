@@ -5110,6 +5110,11 @@ class VideoToolDialog(QDialog):
             new_clip._split_timing = clip._split_timing
         return new_clip
 
+    def _retained_image_pixel_count(self) -> int:
+        retained = set(self._clips)
+        retained.update(getattr(self, "_history_entries", ()))
+        return _timeline_image_pixel_count(retained)
+
     @_video_edit("Import media")
     def _on_files_dropped(self, paths: list[str], insert_row: int) -> None:
         if self.is_exporting():
@@ -5118,7 +5123,7 @@ class VideoToolDialog(QDialog):
         fallback_loaded: list[tuple[str, str]] = []
         failed_videos: list[tuple[str, str]] = []
         next_row = max(0, min(len(self._clips), insert_row))
-        retained_pixels = _timeline_image_pixel_count(self._clips)
+        retained_pixels = self._retained_image_pixel_count()
         added = 0
         for path in paths:
             ext = Path(path).suffix.lower()
@@ -5338,7 +5343,7 @@ class VideoToolDialog(QDialog):
         skipped = []
         failures = []
         next_row = len(self._clips) if insert_row is None else max(0, min(len(self._clips), insert_row))
-        retained_pixels = _timeline_image_pixel_count(self._clips)
+        retained_pixels = self._retained_image_pixel_count()
         added = 0
         for path in paths:
             try:

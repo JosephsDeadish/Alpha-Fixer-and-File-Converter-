@@ -162,6 +162,47 @@ def test_image_pixel_budget_is_shared_across_imported_clips(
         assert loaded.size == (2, 2)
 
 
+def test_image_pixel_budget_counts_undo_retained_sequences(video, tmp_path, monkeypatch):
+    first = tmp_path / "first.gif"
+    first_frames = [Image.new("RGBA", (4, 4), color)
+                    for color in ("red", "green", "blue")]
+    try:
+        first_frames[0].save(first, save_all=True, append_images=first_frames[1:],
+                             duration=100, loop=0, optimize=False)
+    finally:
+        for frame in first_frames:
+            frame.close()
+    second = tmp_path / "second.gif"
+    second_frames = [Image.new("RGBA", (4, 4), color)
+                     for color in ("yellow", "purple")]
+    try:
+        second_frames[0].save(second, save_all=True, append_images=second_frames[1:],
+                              duration=100, loop=0, optimize=False)
+    finally:
+        for frame in second_frames:
+            frame.close()
+    monkeypatch.setattr("src.ui.video_tool.MAX_TOTAL_PIXELS", 70)
+    video._load_image_paths([str(first)])
+    original = video._clips[0]
+    video._remove_selected()
+
+    video._load_image_paths([str(second)])
+
+    assert not video._clips
+    assert "1 failed" in video._import_status_lbl.text()
+    assert "retained image size ×1" in video._import_status_lbl.toolTip()
+    video._undo()
+    assert video._clips == [original]
+    video._redo()
+    assert not video._clips
+    video._reset_video_history()
+
+    video._load_image_paths([str(second)])
+
+    assert len(video._clips) == 1
+    assert video._clips[0].source_path == str(second)
+
+
 def test_oversized_animated_import_does_not_block_later_valid_image(
         video, tmp_path, monkeypatch):
     oversized = tmp_path / "oversized.gif"
