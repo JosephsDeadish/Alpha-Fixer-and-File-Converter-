@@ -10,8 +10,8 @@ logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def staged_output_path(destination, *, preserve_existing_mode=False):
-    """Replace a destination only after successfully writing a sibling file."""
+def staged_output_path(destination, *, preserve_existing_mode=False, overwrite=True):
+    """Publish a complete sibling file, optionally refusing an existing destination."""
     path = Path(destination)
     directory_fd = None
     if os.name == "posix" and os.unlink in os.supports_dir_fd:
@@ -31,14 +31,18 @@ def staged_output_path(destination, *, preserve_existing_mode=False):
         try:
             handle.close()
             yield str(staged)
-            if preserve_existing_mode and os.name == "posix":
+            if preserve_existing_mode and overwrite and os.name == "posix":
                 try:
                     mode = stat.S_IMODE(path.stat().st_mode)
                 except FileNotFoundError:
                     pass
                 else:
                     staged.chmod(mode)
-            os.replace(staged, path)
+            if overwrite:
+                os.replace(staged, path)
+            else:
+                os.link(staged, path)
+                staged.unlink()
         except BaseException:
             # Cleanup may also fail on a disconnected/full filesystem. Preserve
             # the save error (or cancellation), not the secondary cleanup error.

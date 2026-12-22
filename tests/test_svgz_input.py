@@ -2,6 +2,8 @@ import gzip
 import base64
 import io
 import os
+import subprocess
+import sys
 import threading
 from unittest.mock import patch
 
@@ -191,6 +193,16 @@ def test_gif_builder_picker_includes_svgz(app, monkeypatch):
                         lambda *args: (calls.append(args) or ([], "")))
     gif_builder.GifBuilderDialog._on_add_clicked(Picker())
     assert "*.svgz" in calls[0][3]
+    assert "*.svg " not in calls[0][3]
+    assert ".svg" not in gif_builder._SUPPORTED_EXTS
+
+
+def test_gif_builder_rejects_plain_svg_before_rendering(app, tmp_path):
+    source = tmp_path / "large.svg"
+    source.write_bytes(b'<svg width="2000" height="1000"/>')
+    with patch.object(converter, "_load_svg", side_effect=AssertionError("rendered")):
+        with pytest.raises(ValueError, match="Plain SVG is not supported"):
+            gif_builder._load_pillow_rgba(str(source), pixel_limit=1)
 
 
 def test_alpha_worker_preserves_source_and_batch_collisions(app, source, tmp_path):
@@ -226,6 +238,44 @@ def test_conversion_worker_preserves_source_on_symlink_collision(app, source, tm
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize("workflow", ["alpha", "converter", "direct"])
+def test_existing_destination_is_never_replaced(app, source, tmp_path, workflow):
+    destination = tmp_path / "art.png"
+    destination.write_bytes(b"existing destination")
+    original = source.read_bytes()
+    if workflow == "direct":
+        with pytest.raises(FileExistsError):
+            converter.convert_file(str(source), str(destination), "PNG")
+    else:
+        worker = (AlphaWorker([str(source)], overwrite=True, backup_dir=str(tmp_path / "backup"))
+                  if workflow == "alpha"
+                  else ConverterWorker([str(source)], "PNG", ".png"))
+        results = []
+        worker.file_done.connect(lambda *args: results.append(args))
+        worker.run()
+        assert len(results) == 1 and not results[0][1]
+    assert destination.read_bytes() == b"existing destination"
+    assert source.read_bytes() == original
+    assert not list(tmp_path.glob(".alpha_fixer_save_*"))
+
+
+def test_destination_created_during_processing_is_not_replaced(app, source, tmp_path):
+    from src.core import atomic_output
+
+    destination = tmp_path / "art.png"
+    real_link = os.link
+
+    def create_before_publish(staged, output):
+        destination.write_bytes(b"created concurrently")
+        real_link(staged, output)
+
+    with patch.object(atomic_output.os, "link", side_effect=create_before_publish):
+        with pytest.raises(FileExistsError):
+            converter.convert_file(str(source), str(destination), "PNG")
+    assert destination.read_bytes() == b"created concurrently"
+    assert not list(tmp_path.glob(".alpha_fixer_save_*"))
+
+
 def test_compressed_svg_named_svg_is_bounded_and_preserved(app, tmp_path):
     source = tmp_path / "vector.svg"
     original = gzip.compress(SVG)
@@ -239,7 +289,7 @@ def test_compressed_svg_named_svg_is_bounded_and_preserved(app, tmp_path):
     assert source.read_bytes() == original
 
 
-def test_embedded_image_is_rendered_like_uncompressed_svg(app, tmp_path):
+def test_embedded_image_rejected_before_renderer_but_plain_svg_unchanged(app, tmp_path):
     with Image.new("RGBA", (2, 2), (10, 100, 230, 255)) as image:
         buffer = io.BytesIO()
         image.save(buffer, format="PNG")
@@ -250,9 +300,53 @@ def test_embedded_image_is_rendered_like_uncompressed_svg(app, tmp_path):
     plain, compressed = tmp_path / "image.svg", tmp_path / "image.svgz"
     plain.write_bytes(svg)
     compressed.write_bytes(gzip.compress(svg))
-    with converter._load_svg(str(plain)) as one, converter._load_svg(str(compressed)) as two:
+    with converter._load_svg(str(plain)) as one:
         assert one.getpixel((0, 0)) == (10, 100, 230, 255)
-        assert two.tobytes() == one.tobytes()
+    with patch.object(converter, "_has_qt_svg", side_effect=AssertionError("renderer reached")):
+        with pytest.raises(ValueError, match="external resources"):
+            converter._load_svg(str(compressed))
+
+
+@pytest.mark.parametrize("attribute,media_type", [
+    ("href", "png"),
+    ("xlink:href", "jpeg"),
+    ("href", "gif"),
+    ("xlink:href", "webp"),
+])
+def test_embedded_rasters_never_reach_qt(app, tmp_path, attribute, media_type):
+    source = tmp_path / "embedded.svgz"
+    payload = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x7f\xff\xff\xff" * 2)
+    source.write_bytes(gzip.compress(
+        b'<svg xmlns="http://www.w3.org/2000/svg" '
+        b'xmlns:xlink="http://www.w3.org/1999/xlink" width="1" height="1">'
+        + b'<image ' + attribute.encode() + b'="data:image/' + media_type.encode()
+        + b';base64,' + payload + b'"/></svg>'))
+    with patch.object(converter, "_has_qt_svg", side_effect=AssertionError("renderer reached")):
+        with pytest.raises(ValueError, match="external resources"):
+            converter._load_svg(str(source))
+
+
+def test_unterminated_css_urls_are_rejected_in_bounded_time():
+    xml = (b'<svg xmlns="http://www.w3.org/2000/svg"><style>'
+           + b'url(' * 100000 + b'</style></svg>')
+    script = (
+        "import sys; from src.core.file_converter import _validate_svgz_resources; "
+        "data=sys.stdin.buffer.read();\n"
+        "try: _validate_svgz_resources(data)\n"
+        "except ValueError: sys.exit(0)\n"
+        "sys.exit(1)"
+    )
+    subprocess.run([sys.executable, "-c", script], input=xml, check=True, timeout=5)
+
+
+def test_internal_css_fragment_still_renders(app, tmp_path):
+    source = tmp_path / "gradient.svgz"
+    source.write_bytes(gzip.compress(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2">'
+        b'<defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs>'
+        b'<rect width="2" height="2" fill="url(#g)"/></svg>'))
+    with converter._load_svg(str(source)) as image:
+        assert image.getpixel((0, 0)) == (255, 0, 0, 255)
 
 
 @pytest.mark.parametrize("body", [

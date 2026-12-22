@@ -164,7 +164,8 @@ class AlphaWorker(QThread):
                 dest_key = os.path.normcase(os.path.realpath(dest))
                 dest_name = os.path.normcase(os.path.abspath(dest))
                 src_key = os.path.normcase(os.path.realpath(src))
-                if _is_compressed_svg(src) and dest_key == src_key:
+                compressed_svg = _is_compressed_svg(src)
+                if compressed_svg and dest_key == src_key:
                     raise ValueError(f"SVGZ source cannot be overwritten: {dest}")
                 if (dest_name in destinations or dest_key in destinations
                         or (dest_key in sources and dest_key != src_key)):
@@ -201,7 +202,8 @@ class AlphaWorker(QThread):
                         img = _tmp
                     ext = Path(src).suffix.lower()
                     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-                    with staged_output_path(dest, preserve_existing_mode=True) as staged:
+                    with staged_output_path(dest, preserve_existing_mode=True,
+                                            overwrite=not compressed_svg) as staged:
                         save_image(img, staged, save_ext)
                     success += 1
                     outputs[src] = dest
@@ -446,8 +448,9 @@ class ConverterWorker(QThread):
                 dest_name = os.path.normcase(os.path.abspath(dest))
                 src_key = os.path.normcase(os.path.realpath(src))
                 logical_key = os.path.normcase(os.path.realpath(logical_src))
+                compressed_svg = _is_compressed_svg(src)
                 with destination_lock:
-                    if (_is_compressed_svg(src)
+                    if (compressed_svg
                             and dest_key in (src_key, logical_key)):
                         raise ValueError(f"SVGZ source cannot be overwritten: {dest}")
                     if dest_key in physical_sources and dest_key != src_key:
@@ -457,8 +460,11 @@ class ConverterWorker(QThread):
                         raise ValueError(f"Destination collision: {dest}")
                     destinations.update((dest_name, dest_key))
                 os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-                with staged_output_path(dest, preserve_existing_mode=True) as staged:
+                with staged_output_path(dest, preserve_existing_mode=True,
+                                        overwrite=not compressed_svg) as staged:
                     extra = {"cancel_check": lambda: self._abort} if actual_target_format == "TIFF" else {}
+                    if compressed_svg:
+                        extra["_output_is_staged"] = True
                     convert_file(
                         src,
                         staged,

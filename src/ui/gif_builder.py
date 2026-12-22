@@ -74,7 +74,7 @@ from .video_tool import (
 # Supported image inputs, including vector files decoded by the shared loader.
 _IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp", ".bmp", ".tiff", ".tif",
-    ".gif", ".ico", ".ppm", ".pcx", ".tga", ".avif", ".svg", ".svgz",
+    ".gif", ".ico", ".ppm", ".pcx", ".tga", ".avif", ".svgz",
 }
 _SUPPORTED_EXTS = _IMAGE_EXTS | _VIDEO_EXTS
 
@@ -222,7 +222,9 @@ def _load_pillow_rgba(
     frames: list[Image.Image] = []
     page_index = 0
     try:
-        if Path(path).suffix.lower() in (".svg", ".svgz"):
+        if Path(path).suffix.lower() == ".svg":
+            raise ValueError("Plain SVG is not supported by GIF Builder.")
+        if Path(path).suffix.lower() == ".svgz":
             from ..core.alpha_processor import load_image
             from ..core.file_converter import SVGPixelLimitError
             try:
@@ -1208,7 +1210,7 @@ class GifBuilderDialog(QDialog):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add Media", "",
             "Media (*.png *.jpg *.jpeg *.jfif *.jpe *.webp *.bmp *.tiff *.tif *.gif "
-            "*.ico *.ppm *.pcx *.tga *.avif *.svg *.svgz *.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm "
+            "*.ico *.ppm *.pcx *.tga *.avif *.svgz *.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm "
             "*.m4v *.mpg *.mpeg *.3gp *.3g2 *.ts *.m2ts *.mts *.vob *.ogv *.ogg "
             "*.rm *.rmvb *.divx *.asf *.f4v *.mxf *.dv *.pmf *.pss *.str *.xa *.iso *.umd *.bin);;All Files (*)",
         )

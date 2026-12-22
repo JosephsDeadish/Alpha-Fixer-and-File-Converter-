@@ -406,14 +406,30 @@ def _validate_svgz_resources(data: bytes) -> None:
         raise ValueError("SVGZ does not support DTDs or external resources.")
 
     def check_css(value: str) -> None:
-        if "\\" in value or re.search(r"@import", value, re.I):
+        lowered = value.lower()
+        if "\\" in value or "@import" in lowered or "data:" in lowered:
             reject()
-        for match in re.finditer(r"url\s*\(\s*(['\"]?)(.*?)\1\s*\)", value, re.I | re.S):
-            if not match.group(2).strip().startswith("#"):
+        pos = 0
+        while True:
+            pos = lowered.find("url", pos)
+            if pos < 0:
+                break
+            start = pos + 3
+            while start < len(value) and value[start].isspace():
+                start += 1
+            if start == len(value) or value[start] != "(":
+                pos = start
+                continue
+            end = value.find(")", start + 1)
+            if end < 0:
                 reject()
-        if re.search(r"url\s*\(", re.sub(
-                r"url\s*\(\s*(['\"]?)(.*?)\1\s*\)", "", value, flags=re.I | re.S), re.I):
-            reject()
+            reference = value[start + 1:end].strip()
+            if len(reference) >= 2 and reference[0] in "'\"" and reference[-1] == reference[0]:
+                reference = reference[1:-1].strip()
+            if (not reference.startswith("#")
+                    or any(char.isspace() or char in "()'\"" for char in reference)):
+                reject()
+            pos = end + 1
 
     def start(name: str, attrs: dict[str, str]) -> None:
         nonlocal in_style
@@ -423,9 +439,7 @@ def _validate_svgz_resources(data: bytes) -> None:
             local = key.split(":")[-1].lower()
             if local == "href":
                 reference = value.strip()
-                if not (reference.startswith("#") or re.match(
-                        r"^data:image/(?:png|jpeg|gif|webp);base64,",
-                        reference, re.I)):
+                if not reference.startswith("#"):
                     reject()
             if key.lower() == "xml:base":
                 reject()
@@ -1076,6 +1090,7 @@ def convert_file(
     keep_metadata: bool = False,
     dds_variant: str = "auto",
     cancel_check: Optional[Callable[[], bool]] = None,
+    _output_is_staged: bool = False,
 ) -> str:
     """
     Convert a single image file.
@@ -1098,13 +1113,22 @@ def convert_file(
     :returns: output_path on success.
     :raises:  Exception on failure.
     """
-    if _is_compressed_svg(input_path):
+    compressed_svg = _is_compressed_svg(input_path)
+    if compressed_svg:
         same_path = (os.path.normcase(os.path.realpath(input_path))
                      == os.path.normcase(os.path.realpath(output_path)))
         if not same_path and os.path.exists(output_path):
             same_path = os.path.samefile(input_path, output_path)
         if same_path:
             raise ValueError("SVGZ source cannot be overwritten by conversion.")
+        if not _output_is_staged:
+            from .atomic_output import staged_output_path
+            os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+            with staged_output_path(output_path, overwrite=False) as staged:
+                convert_file(input_path, staged, target_format, quality, resize,
+                             keep_metadata, dds_variant, cancel_check,
+                             _output_is_staged=True)
+            return output_path
     if (Path(output_path).suffix.lower() in (".tif", ".tiff")
             and Path(input_path).suffix.lower() not in (".dds", ".svg", ".svgz", ".xnb", ".tim")):
         with Image.open(input_path) as source:
