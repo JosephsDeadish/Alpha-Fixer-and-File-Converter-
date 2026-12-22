@@ -79,6 +79,10 @@ def load_tim(path: str) -> Image.Image:
 
     pmode   = flags & 0x07
     has_clut = bool(flags & 0x08)
+    if flags & ~0x0F:
+        raise TimError("TIM file contains unsupported flag bits")
+    if pmode in (_PMODE_4BIT, _PMODE_8BIT) and not has_clut:
+        raise TimError("Indexed TIM image is missing its CLUT")
 
     pos = 8
     clut_colors: list[tuple[int, int, int, int]] = []
@@ -87,60 +91,83 @@ def load_tim(path: str) -> Image.Image:
     if has_clut:
         if pos + 12 > len(data):
             raise TimError("TIM file truncated in CLUT header")
+        clut_start = pos
         clut_block_size = int.from_bytes(data[pos:pos + 4], "little")
-        clut_x = int.from_bytes(data[pos + 4:pos + 6], "little")
-        clut_y = int.from_bytes(data[pos + 6:pos + 8], "little")
         clut_w = int.from_bytes(data[pos + 8:pos + 10], "little")
         clut_h = int.from_bytes(data[pos + 10:pos + 12], "little")
-        pos += 12
+        if clut_block_size < 12:
+            raise TimError("Invalid TIM CLUT block size")
 
         n_entries = clut_w * clut_h
-        if pos + n_entries * 2 > len(data):
+        expected_clut_size = 12 + n_entries * 2
+        if clut_block_size != expected_clut_size:
+            raise TimError("TIM CLUT block size does not match its dimensions")
+        clut_end = clut_start + clut_block_size
+        if clut_end > len(data):
             raise TimError("TIM file truncated in CLUT data")
+
+        if n_entries == 0:
+            raise TimError("TIM CLUT has no colors")
+        if pmode == _PMODE_4BIT and n_entries < 16:
+            raise TimError("4-bit TIM CLUT must contain at least 16 colors")
+        if pmode == _PMODE_8BIT and n_entries < 256:
+            raise TimError("8-bit TIM CLUT must contain at least 256 colors")
+
+        pos += 12
 
         for i in range(n_entries):
             word = int.from_bytes(data[pos + i * 2:pos + i * 2 + 2], "little")
             clut_colors.append(_tim_word_to_rgba(word))
 
-        pos += n_entries * 2
+        pos = clut_end
 
     # ── Image data block ────────────────────────────────────────────────
     if pos + 12 > len(data):
         raise TimError("TIM file truncated in image data header")
 
     img_block_size = int.from_bytes(data[pos:pos + 4], "little")
-    img_x = int.from_bytes(data[pos + 4:pos + 6], "little")
-    img_y = int.from_bytes(data[pos + 6:pos + 8], "little")
     # Width is in 16-bit words; actual pixel count depends on pixel mode.
     img_w_words = int.from_bytes(data[pos + 8:pos + 10], "little")
     img_h = int.from_bytes(data[pos + 10:pos + 12], "little")
+    if img_block_size < 12:
+        raise TimError("Invalid TIM image block size")
+    if img_w_words == 0 or img_h == 0:
+        raise TimError("TIM image dimensions must be nonzero")
+
+    if pmode == _PMODE_4BIT:
+        img_w = img_w_words * 4
+    elif pmode == _PMODE_8BIT:
+        img_w = img_w_words * 2
+    elif pmode == _PMODE_16BIT:
+        img_w = img_w_words
+    elif pmode == _PMODE_24BIT:
+        img_w = (img_w_words * 2) // 3
+        if img_w == 0 or img_w_words != (img_w * 3 + 1) // 2:
+            raise TimError("Invalid 24-bit TIM row width")
+    else:
+        raise TimError(f"Unsupported TIM pixel mode: {pmode}")
+
+    pixel_data_size = img_w_words * 2 * img_h
+    if img_block_size != 12 + pixel_data_size:
+        raise TimError("TIM image block size does not match its dimensions")
     pos += 12
 
-    pixel_data_size = img_block_size - 12
     if pos + pixel_data_size > len(data):
         raise TimError("TIM file truncated in image pixel data")
     pixel_bytes = data[pos:pos + pixel_data_size]
 
     # ── Decode pixel data ───────────────────────────────────────────────
     if pmode == _PMODE_4BIT:
-        img_w = img_w_words * 4  # 4 pixels per 16-bit word
         return _decode_4bit_clut(pixel_bytes, img_w, img_h, clut_colors)
 
     if pmode == _PMODE_8BIT:
-        img_w = img_w_words * 2  # 2 pixels per 16-bit word
         return _decode_8bit_clut(pixel_bytes, img_w, img_h, clut_colors)
 
     if pmode == _PMODE_16BIT:
-        img_w = img_w_words  # 1 pixel per 16-bit word
         return _decode_16bit(pixel_bytes, img_w, img_h)
 
     if pmode == _PMODE_24BIT:
-        # 24-bit: 2 words per 3 bytes of RGB → img_w_words*2/3 pixels
-        # Stored as packed BGR triplets
-        img_w = (img_w_words * 2) // 3
-        return _decode_24bit(pixel_bytes, img_w, img_h)
-
-    raise TimError(f"Unsupported TIM pixel mode: {pmode}")
+        return _decode_24bit(pixel_bytes, img_w, img_h, img_w_words * 2)
 
 
 def _decode_4bit_clut(
@@ -201,16 +228,14 @@ def _decode_16bit(data: bytes, width: int, height: int) -> Image.Image:
     return Image.fromarray(np.stack([r, g, b, a], axis=-1), "RGBA")
 
 
-def _decode_24bit(data: bytes, width: int, height: int) -> Image.Image:
+def _decode_24bit(
+    data: bytes, width: int, height: int, row_stride: int,
+) -> Image.Image:
     """Decode 24-bit BGR TIM pixel data."""
-    n_pixels = width * height
-    needed = n_pixels * 3
-    if len(data) < needed:
-        # Pad with zeros if the data is shorter than expected
-        data = data + bytes(needed - len(data))
-    arr = np.frombuffer(data[:needed], dtype=np.uint8).reshape(height, width, 3)
+    rows = np.frombuffer(data, dtype=np.uint8).reshape(height, row_stride)
+    pixels = rows[:, :width * 3].reshape(height, width, 3)
     # BGR → RGB + full alpha
-    rgba = np.stack([arr[:, :, 2], arr[:, :, 1], arr[:, :, 0],
+    rgba = np.stack([pixels[:, :, 2], pixels[:, :, 1], pixels[:, :, 0],
                      np.full((height, width), 255, dtype=np.uint8)], axis=-1)
     return Image.fromarray(rgba, "RGBA")
 
