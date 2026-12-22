@@ -16,6 +16,7 @@ from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
 from src.core.worker import AlphaWorker
 from src.ui.alpha_tool import AlphaFixerTab, _AlphaPreviewLoader
+from src.ui.preview_pane import _pil_to_qimage
 from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
 
 
@@ -184,6 +185,40 @@ def test_manual_atlas_editor_is_keyboard_accessible_in_compact_layout(app, alpha
         settle(app)
         assert app.focusWidget() is control
         visible(alpha, control)
+
+
+@pytest.mark.parametrize("size", [(480, 400), (2400, 1400)])
+def test_split_buttons_keyboard_order_and_layout(app, alpha, size):
+    with Image.new("RGBA", (8, 8)) as image:
+        raw = _pil_to_qimage(image)
+    alpha._preview_path = "split-layout.png"
+    alpha._on_compare_ready(raw, raw)
+    alpha._atlas_manual_cells = [(0, 0, 6, 6)]
+    alpha._refresh_atlas_cells()
+    alpha._refresh_atlas_editor()
+    alpha._atlas_edit_toggle.setChecked(True)
+    alpha.resize(*size)
+    alpha.show()
+    settle(app)
+    vertical, horizontal = alpha._btn_atlas_split_vertical, alpha._btn_atlas_split_horizontal
+    for button in (vertical, horizontal):
+        assert button.isEnabled()
+        assert "selected atlas rectangle" in button.accessibleName().lower()
+        assert "uncommitted" in button.accessibleDescription().lower()
+        assert button.width() >= button.minimumSizeHint().width()
+        assert button.height() >= button.minimumSizeHint().height()
+    alpha._btn_atlas_update.setFocus()
+    QTest.keyClick(alpha._btn_atlas_update, Qt.Key.Key_Tab)
+    assert app.focusWidget() is vertical
+    visible(alpha, vertical)
+    QTest.keyClick(vertical, Qt.Key.Key_Tab)
+    assert app.focusWidget() is horizontal
+    visible(alpha, horizontal)
+    QTest.keyClick(horizontal, Qt.Key.Key_Tab)
+    assert app.focusWidget() is alpha._btn_atlas_remove
+    horizontal.setFocus()
+    QTest.keyClick(horizontal, Qt.Key.Key_Space)
+    assert alpha._atlas_manual_cells == [(0, 0, 6, 3), (0, 3, 6, 3)]
 
 
 def test_keyboard_adjustments_helpers_output_and_queue(app, alpha):

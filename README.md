@@ -38,6 +38,23 @@ SVG, XNB, and TIM can be saved after processing.
   rectangle appears again, and keeps manual rectangles for that image. A rescan
   with no clear detections is inconclusive, not proof there is no atlas. These
   preview-only outlines do not change output files.
+- **Split vertically** divides the selected rectangle left/right; **Split
+  horizontally** divides it top/bottom. The saved selected geometry is used,
+  not uncommitted field values: splitting is refused until you choose
+  **Update selected** to apply those values or reset the fields to the selected
+  rectangle's geometry.
+  The right or bottom half gets any odd extra pixel; the selected dimension
+  must be at least two pixels. The two halves become manual cells, with the
+  first half selected. Splitting an automatic rectangle suppresses its original
+  detected source, even if its geometry was edited; other edits are retained.
+  Matching source suppressions and manual cells persist across rescans and
+  file switches during the session. **Clear manual** leaves automatic
+  suppressions in place. **Restore removed** rescans and restores matching
+  original automatic detections under the current scan settings, not edits to
+  removed sources, while retaining manual halves, which can overlap the restored
+  detections. Unmatched suppressions remain saved until a later matching restore;
+  a failed restore scan keeps all suppression records. Atlas edits have
+  no undo; remove overlapping cells manually as needed.
 - The atlas section editor also offers session-only **Alpha threshold**,
   **Seam tolerance**, and **Minimum cell size** controls. Lower alpha thresholds
   require cleaner transparent gutters; seam tolerance is the percentage of

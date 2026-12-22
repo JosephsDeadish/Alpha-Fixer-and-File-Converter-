@@ -637,7 +637,214 @@ def test_suppressing_all_detected_atlas_rectangles_is_not_reported_as_inconclusi
     assert widget._atlas_manual_cells == [(5, 5, 4, 4)]
     assert widget._atlas_path_key(str(source)) not in widget._atlas_auto_removed_by_path
     assert not widget._btn_atlas_restore.isEnabled()
-    assert "restored 2 removed automatic detections" in widget._status_lbl.text().lower()
+    assert "restored 2 matching automatic detections" in widget._status_lbl.text().lower()
+
+
+@pytest.mark.parametrize("vertical,cell,halves", [
+    (True, (2, 3, 6, 5), [(2, 3, 3, 5), (5, 3, 3, 5)]),
+    (True, (2, 3, 5, 5), [(2, 3, 2, 5), (4, 3, 3, 5)]),
+    (False, (2, 3, 5, 6), [(2, 3, 5, 3), (2, 6, 5, 3)]),
+    (False, (2, 3, 5, 5), [(2, 3, 5, 2), (2, 5, 5, 3)]),
+])
+def test_split_manual_atlas_uses_selected_geometry(alpha, vertical, cell, halves):
+    widget, _ = alpha
+    with Image.new("RGBA", (24, 24)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "split-manual.png"
+    widget._on_compare_ready(raw, raw)
+    widget._atlas_manual_cells = [(0, 0, 1, 1), cell, (15, 15, 2, 2)]
+    widget._refresh_atlas_cells()
+    widget._refresh_atlas_editor(1)
+    button = widget._btn_atlas_split_vertical if vertical else widget._btn_atlas_split_horizontal
+    assert button.isEnabled()
+    button.click()
+    assert widget._atlas_manual_cells == [(0, 0, 1, 1), *halves, (15, 15, 2, 2)]
+    assert widget._atlas_cell_combo.currentIndex() == 1
+    assert widget._selected_atlas_cell() == halves[0]
+    assert widget._atlas_cells == widget._atlas_manual_cells
+    assert "preview only" in widget._status_lbl.text().lower()
+
+
+def test_split_refuses_uncommitted_geometry(alpha):
+    widget, _ = alpha
+    with Image.new("RGBA", (16, 16)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "pending-split.png"
+    widget._on_compare_ready(raw, raw)
+    widget._atlas_manual_cells = [(1, 1, 6, 6)]
+    widget._refresh_atlas_cells()
+    widget._refresh_atlas_editor()
+    widget._atlas_cell_spins["width"].setValue(5)
+    widget._btn_atlas_split_vertical.click()
+    assert widget._atlas_manual_cells == [(1, 1, 6, 6)]
+    assert widget._atlas_cell_spins["width"].value() == 5
+    assert "update selected" in widget._status_lbl.text().lower()
+    widget._btn_atlas_update.click()
+    widget._btn_atlas_split_vertical.click()
+    assert widget._atlas_manual_cells == [(1, 1, 2, 6), (3, 1, 3, 6)]
+
+
+def test_split_enabled_only_for_valid_selection_and_axis(alpha):
+    widget, _ = alpha
+    vertical, horizontal = widget._btn_atlas_split_vertical, widget._btn_atlas_split_horizontal
+    assert not vertical.isEnabled() and not horizontal.isEnabled()
+    with Image.new("RGBA", (10, 10)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "split-axis.png"
+    widget._on_compare_ready(raw, raw)
+    widget._atlas_manual_cells = [(0, 0, 1, 4), (0, 0, 4, 1), (9, 0, 2, 2)]
+    widget._refresh_atlas_cells()
+    widget._refresh_atlas_editor(0)
+    assert not vertical.isEnabled() and horizontal.isEnabled()
+    widget._atlas_cell_combo.setCurrentIndex(1)
+    assert vertical.isEnabled() and not horizontal.isEnabled()
+    widget._atlas_cell_combo.setCurrentIndex(2)
+    assert not vertical.isEnabled() and not horizontal.isEnabled()
+    widget._split_atlas_cell(vertical=True)
+    assert len(widget._atlas_manual_cells) == 3
+    widget._atlas_cell_combo.setCurrentIndex(-1)
+    assert not vertical.isEnabled() and not horizontal.isEnabled()
+    widget._preview_path = None
+    widget._refresh_atlas_editor(0)
+    assert not vertical.isEnabled() and not horizontal.isEnabled()
+    widget._split_atlas_cell(vertical=False)
+    assert len(widget._atlas_manual_cells) == 3
+
+
+def test_split_edited_detection_rescan_switch_and_restore(alpha, tmp_path):
+    widget, _ = alpha
+    sources = [tmp_path / "split-one.png", tmp_path / "split-two.png"]
+    for source in sources:
+        with Image.new("RGBA", (30, 30)) as image:
+            image.save(source)
+        widget._file_list.addItem(str(source))
+    with Image.new("RGBA", (30, 30)) as image:
+        raw = _pil_to_qimage(image)
+    detected = [(1, 1, 6, 6), (12, 1, 6, 6), (20, 1, 6, 6)]
+    widget._file_list.setCurrentRow(0)
+    widget._preview_debounce.stop()
+    widget._on_compare_ready(raw, raw)
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._atlas_detect_check.setChecked(True)
+    for key, value in (("x", 2), ("y", 3), ("width", 7), ("height", 6)):
+        widget._atlas_cell_spins[key].setValue(value)
+    widget._btn_atlas_update.click()
+    widget._atlas_cell_combo.setCurrentIndex(1)
+    widget._btn_atlas_remove.click()
+    widget._atlas_cell_combo.setCurrentIndex(1)
+    widget._atlas_cell_spins["height"].setValue(5)
+    widget._btn_atlas_update.click()
+    widget._atlas_cell_combo.setCurrentIndex(0)
+    evidence = widget._atlas_evidence_lbl.text()
+    widget._btn_atlas_split_vertical.click()
+    halves = [(2, 3, 3, 6), (5, 3, 4, 6)]
+    key = widget._atlas_path_key(str(sources[0]))
+    assert widget._atlas_auto_removed_by_path[key] == {detected[0], detected[1]}
+    assert widget._atlas_auto_source_cells == [detected[2]]
+    assert widget._atlas_auto_cells == [(20, 1, 6, 5)]
+    assert widget._atlas_manual_cells == halves
+    assert widget._atlas_scan_detected_count == 3
+    assert widget._atlas_evidence_lbl.text() == evidence
+    assert "atlas boxes on (1 cell)" in widget._preview_helper_lbl.text().lower()
+    assert "2 manual cell" in widget._preview_helper_lbl.text().lower()
+
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._rescan_atlas()
+        assert widget._atlas_auto_cells == [(20, 1, 6, 5)]
+        assert widget._atlas_manual_cells == halves
+        widget._file_list.setCurrentRow(1)
+        widget._preview_debounce.stop()
+        widget._on_compare_ready(raw, raw)
+        assert widget._atlas_manual_cells == []
+        widget._file_list.setCurrentRow(0)
+        widget._preview_debounce.stop()
+        widget._on_compare_ready(raw, raw)
+        assert widget._atlas_auto_cells == [(20, 1, 6, 5)]
+        assert widget._atlas_manual_cells == halves
+        widget._btn_atlas_restore.click()
+    assert widget._atlas_auto_source_cells == detected
+    assert widget._atlas_auto_cells == [detected[0], detected[1], (20, 1, 6, 5)]
+    assert widget._atlas_manual_cells == halves
+    assert "overlap" in widget._status_lbl.text().lower()
+    assert "overlap" in widget._btn_atlas_restore.toolTip().lower()
+    assert "suppress" in widget._btn_atlas_clear.toolTip().lower()
+
+
+def test_failed_restore_keeps_split_suppression_then_retries(alpha):
+    widget, _ = alpha
+    with Image.new("RGBA", (16, 16)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "restore-split.png"
+    widget._on_compare_ready(raw, raw)
+    detected = [(1, 1, 6, 6)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._atlas_detect_check.setChecked(True)
+        widget._btn_atlas_split_vertical.click()
+    key = widget._atlas_path_key(widget._preview_path)
+    with patch("src.core.alpha_processor.detect_atlas_cells", side_effect=RuntimeError("scan failed")):
+        widget._btn_atlas_restore.click()
+    assert widget._atlas_auto_removed_by_path[key] == set(detected)
+    assert widget._btn_atlas_restore.isEnabled()
+    assert widget._atlas_manual_cells == [(1, 1, 3, 6), (4, 1, 3, 6)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=[]):
+        widget._btn_atlas_restore.click()
+    assert widget._atlas_auto_removed_by_path[key] == set(detected)
+    assert widget._atlas_auto_cells == []
+    assert "restored 0 matching" in widget._status_lbl.text().lower()
+    assert "1 unmatched suppression record" in widget._status_lbl.text().lower()
+    assert widget._btn_atlas_restore.isEnabled()
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._rescan_atlas()
+        assert widget._atlas_auto_cells == []
+        assert widget._atlas_auto_removed_by_path[key] == set(detected)
+        widget._btn_atlas_restore.click()
+    assert key not in widget._atlas_auto_removed_by_path
+    assert widget._atlas_auto_cells == detected
+    assert widget._atlas_manual_cells == [(1, 1, 3, 6), (4, 1, 3, 6)]
+    assert "restored 1 matching" in widget._status_lbl.text().lower()
+    assert "0 unmatched suppression records" in widget._status_lbl.text().lower()
+
+
+def test_restore_only_clears_redetected_suppressions(alpha):
+    widget, _ = alpha
+    with Image.new("RGBA", (20, 20)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "partial-restore.png"
+    widget._on_compare_ready(raw, raw)
+    detected = [(1, 1, 6, 6), (10, 1, 6, 6)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._atlas_detect_check.setChecked(True)
+        widget._btn_atlas_split_vertical.click()
+        widget._atlas_cell_combo.setCurrentIndex(0)
+        widget._btn_atlas_remove.click()
+    key = widget._atlas_path_key(widget._preview_path)
+    assert widget._atlas_auto_removed_by_path[key] == set(detected)
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=[detected[1]]):
+        widget._btn_atlas_restore.click()
+    assert widget._atlas_auto_removed_by_path[key] == {detected[0]}
+    assert widget._atlas_auto_cells == [detected[1]]
+    assert "restored 1 matching" in widget._status_lbl.text().lower()
+    assert "1 unmatched suppression record" in widget._status_lbl.text().lower()
+    assert widget._btn_atlas_restore.isEnabled()
+
+
+def test_clear_manual_split_halves_keeps_suppression(alpha):
+    widget, _ = alpha
+    with Image.new("RGBA", (16, 16)) as image:
+        raw = _pil_to_qimage(image)
+    widget._preview_path = "clear-split.png"
+    widget._on_compare_ready(raw, raw)
+    detected = [(1, 1, 6, 6)]
+    with patch("src.core.alpha_processor.detect_atlas_cells", return_value=detected):
+        widget._atlas_detect_check.setChecked(True)
+        widget._btn_atlas_split_horizontal.click()
+        widget._btn_atlas_clear.click()
+        widget._rescan_atlas()
+        assert widget._atlas_auto_cells == []
+        assert widget._atlas_manual_cells == []
+        assert widget._btn_atlas_restore.isEnabled()
+        widget._btn_atlas_restore.click()
+    assert widget._atlas_auto_cells == detected
 
 
 def test_saved_preview_helpers_and_batch_preferences(alpha, app):
