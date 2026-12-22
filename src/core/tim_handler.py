@@ -55,11 +55,13 @@ def _tim_word_to_rgba(word: int) -> tuple[int, int, int, int]:
     return r, g, b, a
 
 
-def load_tim(path: str) -> Image.Image:
+def load_tim(path: str, *, palette_index: int | None = None) -> Image.Image:
     """
     Load a PlayStation 1 TIM texture file.
 
     :param path: Path to the .tim file.
+    :param palette_index: Select a full indexed palette in row-major order,
+                          or None to retain the default decoding behavior.
     :returns:    PIL Image in RGBA mode.
     :raises:     TimError on parse failure.
     """
@@ -83,6 +85,11 @@ def load_tim(path: str) -> Image.Image:
         raise TimError("TIM file contains unsupported flag bits")
     if pmode in (_PMODE_4BIT, _PMODE_8BIT) and not has_clut:
         raise TimError("Indexed TIM image is missing its CLUT")
+    if palette_index is not None:
+        if type(palette_index) is not int or palette_index < 0:
+            raise TimError("TIM palette index must be a non-negative integer")
+        if pmode not in (_PMODE_4BIT, _PMODE_8BIT):
+            raise TimError("TIM palette selection requires an indexed image")
 
     pos = 8
     clut_colors: list[tuple[int, int, int, int]] = []
@@ -118,6 +125,17 @@ def load_tim(path: str) -> Image.Image:
         for i in range(n_entries):
             word = int.from_bytes(data[pos + i * 2:pos + i * 2 + 2], "little")
             clut_colors.append(_tim_word_to_rgba(word))
+
+        if palette_index is not None:
+            palette_size = 16 if pmode == _PMODE_4BIT else 256
+            if clut_w % palette_size:
+                raise TimError("TIM CLUT width must contain whole palettes")
+            palettes_per_row = clut_w // palette_size
+            if palette_index >= palettes_per_row * clut_h:
+                raise TimError("TIM palette index out of range")
+            row, column = divmod(palette_index, palettes_per_row)
+            start = row * clut_w + column * palette_size
+            clut_colors = clut_colors[start:start + palette_size]
 
         pos = clut_end
 

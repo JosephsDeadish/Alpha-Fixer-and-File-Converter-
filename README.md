@@ -462,6 +462,34 @@ Bundling a runtime does not make every variant of every file format supported.
 | Audio | MP4 export can preserve supported source audio, mute it, or apply volume. Still images/GIFs contribute silence. Preview playback is intentionally silent; GIF output has no audio. |
 | Optional image codecs | AVIF/JPEG2000 availability is checked against the packaged Pillow build. Missing advertised codecs must block release qualification, not be hidden by a successful PNG fallback. |
 
+### Indexed TIM palette selection (core API)
+
+`src.core.tim_handler.load_tim(path, *, palette_index=None)` returns a Pillow
+RGBA image without modifying the source. Omitting `palette_index` preserves the
+existing behavior: the first 16 or 256 CLUT entries are used for 4- or 8-bit
+images. To choose another palette, for example:
+
+```python
+from src.core.tim_handler import load_tim
+
+image = load_tim("texture.tim", palette_index=1)
+```
+
+An explicit index must be a non-negative integer, and applies only to indexed
+TIMs with an embedded CLUT. This API divides each CLUT row into non-overlapping
+16-entry (4-bit) or 256-entry (8-bit) palettes, numbered left-to-right and then
+top-to-bottom starting at zero. The CLUT width must be a multiple of that
+palette size; partial rows, out-of-range indices, malformed blocks and explicit
+selection on direct-colour images raise `TimError`. This numbering is an API
+convention, not a palette identifier stored in the TIM. Overlapping palettes,
+partial palettes, and external CLUTs are not supported by this selection API.
+The app's existing UI and other callers continue to use the default; export
+does not preserve indexed palettes.
+
+The [TIM layout reference](https://hobbitdur.github.io/FF8ModdingWiki/technical-reference/miscellaneous/tim-file-format/)
+describes the rectangular CLUT and row palettes; [PSX-SPX](https://psx-spx.consoledev.net/graphicsprocessingunitgpu/)
+describes 16×1 and 256×1 GPU CLUTs.
+
 Alpha Painter's active-zone sidebar summary shows the zone name, alpha (0–255),
 and the number and percentage of image pixels with a nonzero mask. This is
 geometric mask coverage, not opacity, effective output, or overlap composition:
