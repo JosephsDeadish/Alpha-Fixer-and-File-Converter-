@@ -8,7 +8,7 @@ Supported output formats: PNG, JPEG, BMP, TIFF, WEBP, TGA, ICO, GIF, DDS,
 SVG input uses bundled QtSvg, with source-run alternatives:
   - cairosvg  (pip install cairosvg)   – needs libcairo system library
   - svglib    (pip install svglib)      – pure Python, may need reportlab
-QtSvg's supported SVG subset is rasterized to RGBA.
+QtSvg's supported SVG subset is rasterized to RGBA. SVGZ input requires QtSvg.
 
 SVG output — two modes depending on installed libraries:
   • vtracer available (included in release bundles):
@@ -29,6 +29,8 @@ import re
 import struct
 import tempfile
 import warnings
+import zlib
+from xml.parsers import expat
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -287,7 +289,7 @@ FORMAT_DESCRIPTIONS = {
     ),
     "SVG": (
         "Scalable Vector Graphics — XML-based vector/lossless format.\n"
-        "SVG input: renders the vector art to a full-colour RGBA raster.\n"
+        "SVG/SVGZ input: renders supported vector art to a full-colour RGBA raster.\n"
         "  Uses QtSvg bundled with the application (SVG feature support follows QtSvg).\n"
         "SVG output — two modes:\n"
         "  • bundled vtracer: traces raster into true vector paths\n"
@@ -356,9 +358,102 @@ def svg_input_available() -> bool:
 
 _svg_app = None
 
+SVGZ_MAX_COMPRESSED_BYTES = 16 * 1024 * 1024
+SVGZ_MAX_DECOMPRESSED_BYTES = 32 * 1024 * 1024
+SVGZ_PREVIEW_PIXEL_LIMIT = 4_000_000
 
-def _load_svg_via_qt(path: str) -> Image.Image:
-    from PyQt6.QtCore import QRectF
+
+class SVGPixelLimitError(ValueError):
+    """A compressed SVG exceeds the caller's retained-pixel budget."""
+
+
+def _is_compressed_svg(path: str) -> bool:
+    if Path(path).suffix.lower() == ".svgz":
+        return True
+    if Path(path).suffix.lower() == ".svg" and os.path.isfile(path):
+        with open(path, "rb") as source:
+            return source.read(2) == b"\x1f\x8b"
+    return False
+
+
+def _read_svgz(path: str) -> bytes:
+    """Read exactly one complete, bounded gzip member, rejecting trailing data."""
+    with open(path, "rb") as source:
+        compressed = source.read(SVGZ_MAX_COMPRESSED_BYTES + 1)
+    if len(compressed) > SVGZ_MAX_COMPRESSED_BYTES:
+        raise ValueError("SVGZ compressed data exceeds the 16 MiB limit.")
+    try:
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        data = decoder.decompress(compressed, SVGZ_MAX_DECOMPRESSED_BYTES + 1)
+    except zlib.error as exc:
+        raise ValueError("Invalid SVGZ gzip stream.") from exc
+    if len(data) > SVGZ_MAX_DECOMPRESSED_BYTES or decoder.unconsumed_tail:
+        raise ValueError("SVGZ decompressed data exceeds the 32 MiB limit.")
+    if not decoder.eof or decoder.unused_data:
+        raise ValueError("Invalid SVGZ gzip stream: truncated or trailing data.")
+    if data.startswith(b"\x1f\x8b"):
+        raise ValueError("Nested gzip streams are not supported for SVGZ.")
+    return data
+
+
+def _validate_svgz_resources(data: bytes) -> None:
+    """Keep byte-based Qt rendering independent of the process working directory."""
+    parser = expat.ParserCreate()
+    styles: list[str] = []
+    in_style = False
+
+    def reject(*_args):
+        raise ValueError("SVGZ does not support DTDs or external resources.")
+
+    def check_css(value: str) -> None:
+        if "\\" in value or re.search(r"@import", value, re.I):
+            reject()
+        for match in re.finditer(r"url\s*\(\s*(['\"]?)(.*?)\1\s*\)", value, re.I | re.S):
+            if not match.group(2).strip().startswith("#"):
+                reject()
+        if re.search(r"url\s*\(", re.sub(
+                r"url\s*\(\s*(['\"]?)(.*?)\1\s*\)", "", value, flags=re.I | re.S), re.I):
+            reject()
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal in_style
+        if name.split(":")[-1].lower() == "style":
+            in_style = True
+        for key, value in attrs.items():
+            local = key.split(":")[-1].lower()
+            if local == "href":
+                reference = value.strip()
+                if not (reference.startswith("#") or re.match(
+                        r"^data:image/(?:png|jpeg|gif|webp);base64,",
+                        reference, re.I)):
+                    reject()
+            if key.lower() == "xml:base":
+                reject()
+            check_css(value)
+
+    def end(name: str) -> None:
+        nonlocal in_style
+        if name.split(":")[-1].lower() == "style":
+            in_style = False
+            check_css("".join(styles))
+            styles.clear()
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = lambda text: styles.append(text) if in_style else None
+    parser.StartDoctypeDeclHandler = reject
+    parser.ExternalEntityRefHandler = reject
+    parser.ProcessingInstructionHandler = lambda target, _data: reject() if target.lower() == "xml-stylesheet" else None
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError as exc:
+        raise ValueError("Invalid SVGZ XML.") from exc
+
+
+def _load_svg_via_qt(path: str, data: Optional[bytes] = None, *,
+                     pixel_limit: Optional[int] = None,
+                     max_size: Optional[int] = None) -> Image.Image:
+    from PyQt6.QtCore import QByteArray, QRectF
     from PyQt6.QtGui import QImage, QPainter
     from PyQt6.QtSvg import QSvgRenderer
     from PyQt6.QtWidgets import QApplication
@@ -367,7 +462,7 @@ def _load_svg_via_qt(path: str) -> Image.Image:
     if QApplication.instance() is None:
         # Retain the application for command-line conversions and text rendering.
         _svg_app = QApplication(["AlphaFixer SVG", "-platform", "offscreen"])
-    renderer = QSvgRenderer(path)
+    renderer = QSvgRenderer(QByteArray(data)) if data is not None else QSvgRenderer(path)
     if not renderer.isValid():
         raise ValueError(f"Invalid or unsupported SVG file: {path}")
     size = renderer.defaultSize()
@@ -376,6 +471,11 @@ def _load_svg_via_qt(path: str) -> Image.Image:
         raise ValueError("SVG must have positive dimensions or a valid viewBox.")
     if Image.MAX_IMAGE_PIXELS and width * height > Image.MAX_IMAGE_PIXELS:
         raise Image.DecompressionBombError("SVG dimensions exceed the safe pixel limit.")
+    if pixel_limit is not None and width * height > pixel_limit:
+        raise SVGPixelLimitError("SVG dimensions exceed the image import pixel limit.")
+    if max_size is not None and max(width, height) > max_size:
+        scale = max_size / max(width, height)
+        width, height = max(1, round(width * scale)), max(1, round(height * scale))
     surface = QImage(width, height, QImage.Format.Format_RGBA8888)
     if surface.isNull():
         raise MemoryError("Cannot allocate SVG rendering surface.")
@@ -400,15 +500,23 @@ def _has_vtracer() -> bool:
         return False
 
 
-def _load_svg(path: str) -> Image.Image:
+def _load_svg(path: str, *, pixel_limit: Optional[int] = None,
+              max_size: Optional[int] = None) -> Image.Image:
     """
     Render an SVG file to an RGBA PIL Image.
 
     Tries (in order):
     1. QtSvg         — bundled with PyQt6
     2. cairosvg / svglib — optional source-run alternatives
-    3. Raises ImportError if no renderer is available.
+    3. Raises ImportError if no renderer is available. Compressed input uses
+       QtSvg only, with bounded decompression and self-contained resources.
     """
+    data = _read_svgz(path) if _is_compressed_svg(path) else None
+    if data is not None:
+        _validate_svgz_resources(data)
+        if not _has_qt_svg():
+            raise ImportError("SVGZ input requires the bundled QtSvg renderer.")
+        return _load_svg_via_qt(path, data, pixel_limit=pixel_limit, max_size=max_size)
     if _has_qt_svg():
         return _load_svg_via_qt(path)
     if _has_cairosvg():
@@ -631,12 +739,14 @@ def _normalize_image_orientation(img: Image.Image) -> None:
                       UserWarning, stacklevel=2)
 
 
-def _open_image(path: str) -> Image.Image:
+def _open_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
     """Open display-oriented pixels in their native mode."""
     ext = Path(path).suffix.lower()
     if ext == ".dds":
         return _load_dds(path)
-    if ext == ".svg":
+    if ext in (".svg", ".svgz"):
+        if _is_compressed_svg(path):
+            return _load_svg(path, pixel_limit=pixel_limit)
         return _load_svg(path)
     if ext == ".xnb":
         from .xnb_handler import load_xnb
@@ -676,7 +786,9 @@ def _open_image(path: str) -> Image.Image:
 def _open_image_for_preview(path: str, max_size: int) -> Image.Image:
     """Open *path* for preview/thumbnail use, preferring lower-memory decoding."""
     ext = Path(path).suffix.lower()
-    if ext in {".dds", ".svg", ".xnb", ".tim"}:
+    if ext in {".svg", ".svgz"} and _is_compressed_svg(path):
+        return _load_svg(path, max_size=max(1, int(max_size)))
+    if ext in {".dds", ".svg", ".svgz", ".xnb", ".tim"}:
         return _open_image(path)
 
     img = Image.open(path)
@@ -986,8 +1098,15 @@ def convert_file(
     :returns: output_path on success.
     :raises:  Exception on failure.
     """
+    if _is_compressed_svg(input_path):
+        same_path = (os.path.normcase(os.path.realpath(input_path))
+                     == os.path.normcase(os.path.realpath(output_path)))
+        if not same_path and os.path.exists(output_path):
+            same_path = os.path.samefile(input_path, output_path)
+        if same_path:
+            raise ValueError("SVGZ source cannot be overwritten by conversion.")
     if (Path(output_path).suffix.lower() in (".tif", ".tiff")
-            and Path(input_path).suffix.lower() not in (".dds", ".svg", ".xnb", ".tim")):
+            and Path(input_path).suffix.lower() not in (".dds", ".svg", ".svgz", ".xnb", ".tim")):
         with Image.open(input_path) as source:
             if source.format == "TIFF":
                 if resize:

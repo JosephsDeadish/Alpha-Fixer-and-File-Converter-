@@ -71,10 +71,10 @@ from .video_tool import (
     _visual_still_fallback_note,
 )
 
-# Supported image input extensions (what PIL can open directly)
+# Supported image inputs, including vector files decoded by the shared loader.
 _IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp", ".bmp", ".tiff", ".tif",
-    ".gif", ".ico", ".ppm", ".pcx", ".tga", ".avif",
+    ".gif", ".ico", ".ppm", ".pcx", ".tga", ".avif", ".svg", ".svgz",
 }
 _SUPPORTED_EXTS = _IMAGE_EXTS | _VIDEO_EXTS
 
@@ -222,6 +222,20 @@ def _load_pillow_rgba(
     frames: list[Image.Image] = []
     page_index = 0
     try:
+        if Path(path).suffix.lower() in (".svg", ".svgz"):
+            from ..core.alpha_processor import load_image
+            from ..core.file_converter import SVGPixelLimitError
+            try:
+                img = load_image(path, pixel_limit=pixel_limit)
+            except SVGPixelLimitError as exc:
+                raise _PillowDecodePixelLimitExceeded from exc
+            with img:
+                if pixel_limit is not None and img.width * img.height > pixel_limit:
+                    raise _PillowDecodePixelLimitExceeded
+                frames.append(img.copy())
+            if cancel_check is not None and cancel_check(1, 1):
+                raise _PillowDecodeCancelled
+            return frames
         with closing(Image.open(path)) as img:
             for page_index in range(getattr(img, "n_frames", 1)):
                 if page_index and img.format == "TIFF":
@@ -1194,7 +1208,7 @@ class GifBuilderDialog(QDialog):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add Media", "",
             "Media (*.png *.jpg *.jpeg *.jfif *.jpe *.webp *.bmp *.tiff *.tif *.gif "
-            "*.ico *.ppm *.pcx *.tga *.avif *.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm "
+            "*.ico *.ppm *.pcx *.tga *.avif *.svg *.svgz *.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm "
             "*.m4v *.mpg *.mpeg *.3gp *.3g2 *.ts *.m2ts *.mts *.vob *.ogv *.ogg "
             "*.rm *.rmvb *.divx *.asf *.f4v *.mxf *.dv *.pmf *.pss *.str *.xa *.iso *.umd *.bin);;All Files (*)",
         )

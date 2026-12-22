@@ -99,7 +99,7 @@ _VIDEO_EXTS = {
 _IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif",
     ".gif", ".dds", ".tga", ".ico", ".ppm", ".pgm", ".pbm", ".pnm",
-    ".pcx", ".avif", ".qoi", ".svg", ".jp2", ".j2k", ".j2c",
+    ".pcx", ".avif", ".qoi", ".svg", ".svgz", ".jp2", ".j2k", ".j2c",
     ".jfif", ".jpe", ".xnb", ".tim",
 }
 _KNOWN_MEDIA_SUFFIXES = _VIDEO_EXTS | _IMAGE_EXTS | {".gif", ".mp4"}
@@ -3077,20 +3077,30 @@ def _decode_image_as_clip(
         # Check ordinary still-image dimensions from the file header before decoding
         # pixels. Custom game/vector formats may not be Pillow-readable, so those
         # receive the same check after their format-specific loader returns.
-        try:
-            with Image.open(path) as source_image:
-                width, height = source_image.size
-            if width * height > pixel_limit:
-                raise _ImageImportPixelLimitError(
-                    f"Image sources exceed the {MAX_TOTAL_PIXELS:,}-pixel import limit"
-                )
-        except _ImageImportPixelLimitError:
-            raise
-        except Exception:
-            pass
+        if ext not in (".svg", ".svgz"):
+            try:
+                with Image.open(path) as source_image:
+                    width, height = source_image.size
+                if width * height > pixel_limit:
+                    raise _ImageImportPixelLimitError(
+                        f"Image sources exceed the {MAX_TOTAL_PIXELS:,}-pixel import limit"
+                    )
+            except _ImageImportPixelLimitError:
+                raise
+            except Exception:
+                pass
 
         from ..core.alpha_processor import load_image
-        img = load_image(path)
+        from ..core.file_converter import SVGPixelLimitError
+        try:
+            if ext in (".svg", ".svgz"):
+                img = load_image(path, pixel_limit=pixel_limit)
+            else:
+                img = load_image(path)
+        except SVGPixelLimitError as exc:
+            raise _ImageImportPixelLimitError(
+                f"Image sources exceed the {MAX_TOTAL_PIXELS:,}-pixel import limit"
+            ) from exc
         if img.width * img.height > pixel_limit:
             img.close()
             raise _ImageImportPixelLimitError(

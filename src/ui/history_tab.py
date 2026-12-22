@@ -345,7 +345,13 @@ def _load_thumb(path: str) -> QIcon:
     try:
         if not path or not os.path.isfile(path):
             return QIcon()
-        px = QPixmap(path)
+        from src.core.file_converter import _is_compressed_svg, _open_image_for_preview
+        if _is_compressed_svg(path):
+            from PIL.ImageQt import ImageQt
+            with _open_image_for_preview(path, _THUMB_SIZE * 2) as img:
+                px = QPixmap.fromImage(ImageQt(img))
+        else:
+            px = QPixmap(path)
         if px.isNull():
             # Try Pillow for formats Qt cannot decode directly (e.g. DDS, TGA).
             try:

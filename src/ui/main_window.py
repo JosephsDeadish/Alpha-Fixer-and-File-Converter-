@@ -3023,6 +3023,15 @@ class MainWindow(QMainWindow):
 
     def _pixmap_from_custom_background_image(self, path: str) -> QPixmap:
         """Load a static image background, including SVG fallback rendering."""
+        try:
+            from ..core.file_converter import _is_compressed_svg, _open_image_for_preview
+            if _is_compressed_svg(path):
+                from PIL.ImageQt import ImageQt
+
+                with _open_image_for_preview(path, 2048) as image:
+                    return QPixmap.fromImage(ImageQt(image))
+        except Exception:
+            return QPixmap()
         px = QPixmap(path)
         if not px.isNull():
             return px

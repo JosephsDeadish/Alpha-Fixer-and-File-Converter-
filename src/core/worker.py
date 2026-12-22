@@ -38,7 +38,7 @@ from .alpha_processor import (
 )
 from .file_converter import (
     convert_file, build_output_path, output_format_discards_alpha,
-    get_tiff_page_count, tiff_first_page_note,
+    get_tiff_page_count, tiff_first_page_note, _is_compressed_svg,
 )
 from .presets import AlphaPreset
 from src.ui._ui_utils import staged_output_path
@@ -142,6 +142,7 @@ class AlphaWorker(QThread):
             # no suffix that would create a new name).
             if (self._backup_dir and self._overwrite
                     and not self._output_dir and not self._suffix
+                    and Path(src).suffix.lower() != ".svgz"
                     and os.path.normcase(os.path.realpath(src)) not in destinations):
                 try:
                     bk_path = self._resolve_backup_path(src, idx)
@@ -163,6 +164,8 @@ class AlphaWorker(QThread):
                 dest_key = os.path.normcase(os.path.realpath(dest))
                 dest_name = os.path.normcase(os.path.abspath(dest))
                 src_key = os.path.normcase(os.path.realpath(src))
+                if _is_compressed_svg(src) and dest_key == src_key:
+                    raise ValueError(f"SVGZ source cannot be overwritten: {dest}")
                 if (dest_name in destinations or dest_key in destinations
                         or (dest_key in sources and dest_key != src_key)):
                     raise ValueError(f"Destination collision: {dest}")
@@ -206,10 +209,13 @@ class AlphaWorker(QThread):
                     # the user knows their alpha changes were silently discarded.
                     warn = ""
                     if save_ext != ext:
-                        warn = (
-                            f"{ext[1:].upper()} does not preserve alpha — "
-                            f"saved as {save_ext[1:].upper()} to keep transparency."
-                        )
+                        if _is_compressed_svg(src):
+                            warn = "SVGZ input is rasterized and saved as PNG; the source is preserved."
+                        else:
+                            warn = (
+                                f"{ext[1:].upper()} does not preserve alpha — "
+                                f"saved as {save_ext[1:].upper()} to keep transparency."
+                            )
                     elif ext in (".jpg", ".jpeg", ".jfif", ".jpe", ".bmp"):
                         warn = (
                             f"{ext[1:].upper()} does not support an alpha channel — "
@@ -260,6 +266,8 @@ class AlphaWorker(QThread):
 
     def _effective_output_ext(self, src: str) -> str:
         ext = Path(src).suffix.lower()
+        if _is_compressed_svg(src):
+            return ".png"
         in_place_overwrite = self._overwrite and not self._output_dir and not self._suffix
         if ext in _ALPHA_PROMOTE_FORMATS and not in_place_overwrite:
             return ".png"
@@ -439,6 +447,9 @@ class ConverterWorker(QThread):
                 src_key = os.path.normcase(os.path.realpath(src))
                 logical_key = os.path.normcase(os.path.realpath(logical_src))
                 with destination_lock:
+                    if (_is_compressed_svg(src)
+                            and dest_key in (src_key, logical_key)):
+                        raise ValueError(f"SVGZ source cannot be overwritten: {dest}")
                     if dest_key in physical_sources and dest_key != src_key:
                         raise ValueError(f"Destination collision: {dest}")
                     if dest_name in destinations or dest_key in destinations or (

@@ -2,7 +2,7 @@
 Alpha channel processor.
 
 Readable formats: PNG, JPEG, BMP, TIFF, GIF, WEBP, TGA, ICO, DDS, PBM, PGM,
-                  PNM, PPM, PCX, AVIF, QOI, SVG, JPEG2000, XNB, TIM.
+                  PNM, PPM, PCX, AVIF, QOI, SVG, SVGZ, JPEG2000, XNB, TIM.
 Writable formats: PNG, JPEG, BMP, TIFF, GIF, WEBP, TGA, ICO, DDS, PBM, PGM,
                   PNM, PPM, PCX, AVIF, QOI, SVG, JPEG2000, XNB, TIM.
 """
@@ -31,12 +31,12 @@ CONVERT_TO_RGBA = {".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".pbm", ".pgm", ".p
 SUPPORTED_READ = {
     ".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif",
     ".gif", ".webp", ".tga", ".ico", ".dds",
-    ".pbm", ".pgm", ".pnm", ".ppm", ".pcx", ".avif", ".qoi", ".svg", ".jp2", ".j2k", ".j2c",
+    ".pbm", ".pgm", ".pnm", ".ppm", ".pcx", ".avif", ".qoi", ".svg", ".svgz", ".jp2", ".j2k", ".j2c",
     ".jfif", ".jpe",
     ".xnb", ".tim",
 }
 
-SUPPORTED_WRITE = set(SUPPORTED_READ)
+SUPPORTED_WRITE = SUPPORTED_READ - {".svgz"}
 
 
 @lru_cache(maxsize=1)
@@ -876,15 +876,17 @@ def detect_atlas_cells(
 # Core alpha processing
 # ---------------------------------------------------------------------------
 
-def load_image(path: str) -> Image.Image:
+def load_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
     ext = Path(path).suffix.lower()
     if ext == ".dds":
         return _load_dds(path)
-    if ext == ".svg":
+    if ext in (".svg", ".svgz"):
         # _load_svg is defined in file_converter and renders vector art to RGBA.
         # Import lazily to avoid a circular import (file_converter imports from
         # alpha_processor for _save_dds / _load_dds).
-        from .file_converter import _load_svg  # noqa: PLC0415
+        from .file_converter import _is_compressed_svg, _load_svg  # noqa: PLC0415
+        if _is_compressed_svg(path):
+            return _load_svg(path, pixel_limit=pixel_limit)
         return _load_svg(path)
     if ext == ".xnb":
         from .xnb_handler import load_xnb  # noqa: PLC0415

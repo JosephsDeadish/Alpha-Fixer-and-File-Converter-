@@ -1332,6 +1332,7 @@ class _ConverterPreviewLoader(QThread):
             from PIL import Image
             from src.core.file_converter import (
                 SUPPORTED_OUTPUT_FORMATS, _image_metadata, _open_image, tiff_first_page_note,
+                _is_compressed_svg, SVGZ_PREVIEW_PIXEL_LIMIT, SVGPixelLimitError,
             )
 
             def metadata_labels(image):
@@ -1354,7 +1355,13 @@ class _ConverterPreviewLoader(QThread):
                     labels.append("DPI")
                 return ", ".join(labels)
 
-            img = _open_image(self._path)
+            compressed_svg = _is_compressed_svg(self._path)
+            if compressed_svg:
+                if self._resize and self._resize[0] * self._resize[1] > SVGZ_PREVIEW_PIXEL_LIMIT:
+                    raise SVGPixelLimitError("SVGZ preview exceeds the 4,000,000-pixel limit.")
+                img = _open_image(self._path, pixel_limit=SVGZ_PREVIEW_PIXEL_LIMIT)
+            else:
+                img = _open_image(self._path)
             orig_mode = img.mode
             orig_w, orig_h = img.size
             src_file_size = os.path.getsize(self._path)

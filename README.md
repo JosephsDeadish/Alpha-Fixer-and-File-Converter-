@@ -8,7 +8,7 @@ bundle specifications exclude Tkinter; no toolkit migration is required.
 ## Tools
 
 ### 🖼 Alpha Fixer
-Fix, adjust, and batch-process alpha channels on image files (PNG, DDS, JPG, JPEG/JFIF/JPE, BMP, TIFF, GIF, WEBP, TGA, ICO, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG, JPEG2000, XNB, TIM).
+Fix, adjust, and batch-process alpha channels on image files (PNG, DDS, JPG, JPEG/JFIF/JPE, BMP, TIFF, GIF, WEBP, TGA, ICO, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG/SVGZ input, JPEG2000, XNB, TIM).
 
 SVG, XNB, and TIM can be saved after processing.
 
@@ -90,7 +90,7 @@ SVG, XNB, and TIM can be saved after processing.
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.
 
-**Supported formats:** PNG, JPEG (including `.jfif` / `.jpe`), BMP, TIFF, WEBP, TGA, ICO, GIF, DDS, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG, JPEG2000, XNB, TIM
+**Supported formats:** PNG, JPEG (including `.jfif` / `.jpe`), BMP, TIFF, WEBP, TGA, ICO, GIF, DDS, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG (also SVGZ input), JPEG2000, XNB, TIM
 
 **Features:**
 - Convert any supported format to any other
@@ -451,6 +451,7 @@ Bundling a runtime does not make every variant of every file format supported.
 | Area | Actual behavior / limit |
 |---|---|
 | SVG input | Bundled QtSvg rasterizes its supported SVG subset to RGBA. Browser-only scripting, external web resources, and arbitrary SVG/CSS features are not promised. Oversized raster surfaces are rejected before allocation. |
+| SVGZ input | Gzip-compressed SVG is accepted in the converter, alpha adjuster, their previews/thumbnails, GIF and Video Builders, and custom backgrounds. It requires QtSvg; the optional SVG fallback renderers are not used. Only one complete gzip member is accepted, with no trailing bytes; compressed input is limited to 16 MiB and decompressed XML to 32 MiB. Truncated, malformed, concatenated and nested gzip streams are rejected. DTDs, external resources and CSS imports are rejected; internal fragment references and base64 PNG, JPEG, GIF and WebP data URLs in `href` are allowed (not CSS `url(data:...)`). Standard SVG behavior is unchanged, except gzip content named `.svg` receives the same checks. Raster dimensions remain subject to Pillow's `MAX_IMAGE_PIXELS`; builder pixel budgets are checked before surface allocation. Thumbnails render at bounded dimensions; alpha/converter comparison previews reject inputs or requested preview resizes above 4,000,000 pixels. Alpha adjustment saves compressed sources as PNG even in overwrite mode; conversion and adjustment preserve the compressed source, but an existing destination PNG may be replaced under normal output rules. SVGZ output and Alpha Painter import are not supported. |
 | SVG output | Bundled vtracer produces approximate vector paths, suited to logos and pixel art. Source runs without vtracer can embed a PNG instead; that fallback is not a vectorization feature and will not remain sharp beyond its original resolution. |
 | DDS | The raw decoder supports RGB/RGBA, DXGI R8G8_UNORM, and typed BC1/BC2/BC3 UNORM and UNORM_SRGB, alongside its existing BC4/BC5 support. Typeless BC1/BC2/BC3 formats are rejected only when the raw fallback is reached; Pillow or ImageMagick/wand retains first chance to decode them. BC6H/BC7 and other DX10 variants depend on the actual decoder. This does not add complete multi-surface support: arrays, cubemaps, and volumes remain unsupported by the raw loader, and mipmapped inputs use the base level. |
 | Disc-image video | ISO/UMD/BIN/CUE inputs are experimental and require demuxable video that FFmpeg can find. This is not a console disc filesystem extractor or universal PSP/PS1/PS2 player. |

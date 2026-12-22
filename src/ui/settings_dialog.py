@@ -758,6 +758,15 @@ class SettingsDialog(QDialog):
         def _background_preview_pixmap(path: str) -> QPixmap:
             if not path or not os.path.isfile(path):
                 return QPixmap()
+            try:
+                from ..core.file_converter import _is_compressed_svg, _open_image_for_preview
+                if _is_compressed_svg(path):
+                    from PIL.ImageQt import ImageQt
+
+                    with _open_image_for_preview(path, 2048) as image:
+                        return QPixmap.fromImage(ImageQt(image))
+            except Exception:
+                return QPixmap()
             pixmap = QPixmap(path)
             if not pixmap.isNull():
                 return pixmap

@@ -140,8 +140,12 @@ class _AlphaPreviewLoader(QThread):
                 apply_rgba_adjust,
             )
             from .preview_pane import _pil_to_qimage
+            from ..core.file_converter import _is_compressed_svg, SVGZ_PREVIEW_PIXEL_LIMIT
 
-            orig = load_image(self._path)  # always RGBA PIL image
+            if _is_compressed_svg(self._path):
+                orig = load_image(self._path, pixel_limit=SVGZ_PREVIEW_PIXEL_LIMIT)
+            else:
+                orig = load_image(self._path)  # always RGBA PIL image
             processed = None
             try:
                 # If the user has already moved to a different file, bail out now
@@ -1768,7 +1772,7 @@ class AlphaFixerTab(QWidget):
         last_dir = self._settings.get("last_input_dir", "")
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add Files", last_dir,
-            "Images (*.png *.dds *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif *.webp *.tga *.ico *.gif *.ppm *.pcx *.avif *.qoi *.svg *.jp2);;All Files (*)",
+            "Images (*.png *.dds *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif *.webp *.tga *.ico *.gif *.ppm *.pcx *.avif *.qoi *.svg *.svgz *.jp2);;All Files (*)",
         )
         if paths:
             self._settings.set("last_input_dir", os.path.dirname(paths[0]))
