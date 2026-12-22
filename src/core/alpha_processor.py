@@ -83,6 +83,22 @@ def _try_load_dds_via_wand(path: str, *, context: str = "") -> Optional[Image.Im
         return None
 
 
+_DXGI_TYPELESS_BC_FORMATS = {
+    70: "BC1",
+    73: "BC2",
+    76: "BC3",
+}
+
+
+def _reject_typeless_bc_format(dxgi_format: int) -> None:
+    format_name = _DXGI_TYPELESS_BC_FORMATS.get(dxgi_format)
+    if format_name:
+        raise ValueError(
+            f"Unsupported typeless DDS format {format_name} (DXGI={dxgi_format}); "
+            "choose a typed UNORM or UNORM_SRGB format."
+        )
+
+
 # ---------------------------------------------------------------------------
 # DDS helpers (via Wand / ImageMagick)
 # ---------------------------------------------------------------------------
@@ -143,6 +159,7 @@ def _load_dds_raw(path: str) -> Image.Image:
         dx10_misc_flag = int.from_bytes(data[136:140], "little")
         dx10_array_size = max(1, int.from_bytes(data[140:144], "little"))
         pixel_data_offset = 148
+    _reject_typeless_bc_format(dx10_dxgi_format)
 
     legacy_cubemap = bool(caps2 & 0x00000200)
     legacy_volume = bool(caps2 & 0x00200000)
@@ -187,12 +204,12 @@ def _load_dds_raw(path: str) -> Image.Image:
 
     # Map DX10 DXGI formats to equivalent FourCC names for the decoder
     _DXGI_TO_FOURCC = {
-        70: "DXT1",   # DXGI_FORMAT_BC1_UNORM
-        71: "DXT1",   # DXGI_FORMAT_BC1_UNORM_SRGB (approximate)
-        72: "DXT3",   # DXGI_FORMAT_BC2_UNORM (DXT2/DXT3)
-        73: "DXT3",
-        74: "DXT5",   # DXGI_FORMAT_BC3_UNORM (DXT4/DXT5)
-        75: "DXT5",
+        71: "DXT1",   # DXGI_FORMAT_BC1_UNORM
+        72: "DXT1",   # DXGI_FORMAT_BC1_UNORM_SRGB
+        74: "DXT3",   # DXGI_FORMAT_BC2_UNORM
+        75: "DXT3",   # DXGI_FORMAT_BC2_UNORM_SRGB
+        77: "DXT5",   # DXGI_FORMAT_BC3_UNORM
+        78: "DXT5",   # DXGI_FORMAT_BC3_UNORM_SRGB
         80: "BC4",    # DXGI_FORMAT_BC4_UNORM
         81: "BC4",    # DXGI_FORMAT_BC4_SNORM
         83: "BC5",    # DXGI_FORMAT_BC5_UNORM
@@ -208,6 +225,7 @@ def _load_dds_raw(path: str) -> Image.Image:
     _DXGI_UNCOMPRESSED_LAYOUTS: dict[int, tuple[int, int, int, int, int, int]] = {
         28: (0x41, 32, 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000),  # R8G8B8A8_UNORM
         29: (0x41, 32, 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000),  # R8G8B8A8_UNORM_SRGB
+        49: (0x40, 16, 0x000000FF, 0x0000FF00, 0x00000000, 0x00000000),  # R8G8_UNORM
         61: (0x20000, 8, 0x000000FF, 0x00000000, 0x00000000, 0x00000000),  # R8_UNORM
         85: (0x40, 16, 0x0000F800, 0x000007E0, 0x0000001F, 0x00000000),  # B5G6R5_UNORM
         86: (0x41, 16, 0x00007C00, 0x000003E0, 0x0000001F, 0x00008000),  # B5G5R5A1_UNORM
@@ -264,8 +282,10 @@ def _load_dds_raw(path: str) -> Image.Image:
     # Uncompressed formats                                                 #
     # ------------------------------------------------------------------ #
     expected = width * height * (bits // 8)
-    if len(pixel_data) < expected or bits not in (32, 24, 16, 8):
+    if bits not in (32, 24, 16, 8):
         raise ValueError(f"Unsupported DDS pixel format (bits={bits})")
+    if len(pixel_data) < expected:
+        raise ValueError("Truncated DDS pixel data")
     _DDPF_LUMINANCE = 0x20000
 
     def _scale_mask(masked_values: np.ndarray, mask: int) -> np.ndarray:
@@ -332,20 +352,25 @@ def _load_dds_raw(path: str) -> Image.Image:
 # --------------------------------------------------------------------------- #
 
 def _rgb565_to_rgb(color: int) -> tuple[int, int, int]:
-    r = ((color >> 11) & 0x1F) << 3
-    g = ((color >> 5) & 0x3F) << 2
-    b = (color & 0x1F) << 3
+    r5 = (color >> 11) & 0x1F
+    g6 = (color >> 5) & 0x3F
+    b5 = color & 0x1F
+    r = (r5 << 3) | (r5 >> 2)
+    g = (g6 << 2) | (g6 >> 4)
+    b = (b5 << 3) | (b5 >> 2)
     return r, g, b
 
 
-def _decode_dxt1_block(block: bytes, offset: int) -> np.ndarray:
-    """Decode one 4×4 DXT1 (BC1) block → RGBA uint8 array shape (4,4,4)."""
+def _decode_dxt1_block(
+    block: bytes, offset: int, *, force_four_color: bool = False
+) -> np.ndarray:
+    """Decode a 4×4 DXT color block; BC2/BC3 force the four-color palette."""
     c0 = int.from_bytes(block[offset:offset + 2], "little")
     c1 = int.from_bytes(block[offset + 2:offset + 4], "little")
     r0, g0, b0 = _rgb565_to_rgb(c0)
     r1, g1, b1 = _rgb565_to_rgb(c1)
 
-    if c0 > c1:
+    if c0 > c1 or force_four_color:
         palette = [
             (r0, g0, b0, 255),
             (r1, g1, b1, 255),
@@ -436,7 +461,7 @@ def _decompress_dds_blocks(
             elif fmt == "DXT3":
                 # 8 bytes explicit 4-bit alpha, then 8 bytes DXT1 colour
                 alpha_raw = int.from_bytes(data[offset:offset + 8], "little")
-                color_pixels = _decode_dxt1_block(data, offset + 8)
+                color_pixels = _decode_dxt1_block(data, offset + 8, force_four_color=True)
                 for row in range(4):
                     for col in range(4):
                         a4 = (alpha_raw >> (4 * (row * 4 + col))) & 0xF
@@ -447,7 +472,7 @@ def _decompress_dds_blocks(
             elif fmt == "DXT5":
                 # 8 bytes compressed alpha, then 8 bytes DXT1 colour
                 alpha_block = _decode_bc4_alpha_block(data, offset)
-                color_pixels = _decode_dxt1_block(data, offset + 8)
+                color_pixels = _decode_dxt1_block(data, offset + 8, force_four_color=True)
                 color_pixels[:, :, 3] = alpha_block
                 rgba[by * 4:by * 4 + 4, bx * 4:bx * 4 + 4] = color_pixels
                 offset += 16

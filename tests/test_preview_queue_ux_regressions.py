@@ -863,7 +863,9 @@ def test_painter_guidance_preserves_slot_states_across_themes_and_scales(painter
         assert not painter._az_slot_info_lbl.styleSheet()
         painter._canvas.cursor_moved.emit(123, 456)
         assert painter._coord_lbl.text() == "x:123  y:456"
-        assert painter._status_lbl.text()
+        assert not painter._status_lbl.text()
+        assert painter._status_lbl.isHidden()
+        assert painter._status_lbl.accessibleDescription()
         assert painter._status_lbl.wordWrap()
 
 

@@ -363,6 +363,7 @@ If any of these are missing, `main.py` will detect the problem at startup and pr
 For **source development/building**, also install [ImageMagick](https://imagemagick.org/).
 Packaged users do not need a separate ImageMagick installation.
 BC6H / BC7 / other advanced DX10 DDS variants are currently only supported when Pillow or ImageMagick/wand can decode them directly; the pure-Python fallback now fails clearly instead of fabricating placeholder pixels.
+The raw DDS fallback supports DXGI R8G8_UNORM and typed BC1/BC2/BC3 UNORM and UNORM_SRGB formats. BC1/BC2/BC3 typeless DXGI formats are rejected by the raw fallback because their color interpretation is unspecified; Pillow or ImageMagick/wand may still decode them first. sRGB payloads decoded by the raw fallback retain stored channel values without color-space conversion.
 
 ## Running
 
@@ -451,7 +452,7 @@ Bundling a runtime does not make every variant of every file format supported.
 |---|---|
 | SVG input | Bundled QtSvg rasterizes its supported SVG subset to RGBA. Browser-only scripting, external web resources, and arbitrary SVG/CSS features are not promised. Oversized raster surfaces are rejected before allocation. |
 | SVG output | Bundled vtracer produces approximate vector paths, suited to logos and pixel art. Source runs without vtracer can embed a PNG instead; that fallback is not a vectorization feature and will not remain sharp beyond its original resolution. |
-| DDS | Raw RGB/RGBA and compressed DXT1/DXT3/DXT5 paths are checked. BC6H/BC7 and other DX10 variants depend on the actual decoder. Arrays, cubemaps, and volumes are not preserved as complete multi-surface assets; the raw loader rejects them, and mipmapped inputs use the base level. |
+| DDS | The raw decoder supports RGB/RGBA, DXGI R8G8_UNORM, and typed BC1/BC2/BC3 UNORM and UNORM_SRGB, alongside its existing BC4/BC5 support. Typeless BC1/BC2/BC3 formats are rejected only when the raw fallback is reached; Pillow or ImageMagick/wand retains first chance to decode them. BC6H/BC7 and other DX10 variants depend on the actual decoder. This does not add complete multi-surface support: arrays, cubemaps, and volumes remain unsupported by the raw loader, and mipmapped inputs use the base level. |
 | Disc-image video | ISO/UMD/BIN/CUE inputs are experimental and require demuxable video that FFmpeg can find. This is not a console disc filesystem extractor or universal PSP/PS1/PS2 player. |
 | XNB | Texture2D formats supported by the reader are converted to an 8-bit image; export writes RGBA8888 Color textures, not arbitrary XNA assets or original texture encodings. |
 | TIM | Export uses 16-bit direct colour and TIM's limited transparent/semi-transparent states; arbitrary alpha and original indexed palettes are not preserved. Mixed mode is unsupported. |

@@ -2075,6 +2075,7 @@ _NORMAL: dict[str, list[str]] = {
     ],
     "sa_import_to_az_slot": [
         "Save shared zones and alpha values to the selected full-layout slot.",
+        "Store the shared zone layout for later pasting without changing the canvas now.",
     ],
     "sa_slot_combo": [
         "Select which single-zone slot to save into or paste from.",
@@ -4357,6 +4358,7 @@ _DUMBED: dict[str, list[str]] = {
     ],
     "sa_import_to_az_slot": [
         "Save shared masks and alpha values to the selected full-layout slot.",
+        "Keep the shared layout in this slot for later. The canvas stays as it is.",
     ],
     "sa_slot_combo": [
         "Pick which zone slot to save into or paste from.",
@@ -6661,6 +6663,10 @@ _VULGAR: dict[str, list[str]] = {
     ],
     "sa_import_to_az_slot": [
         "Save shared masks and alpha values to the selected full-layout slot.",
+        "Store the shared zones for later without touching the canvas yet.",
+        "Keep the shared layout and its alpha values together in the selected slot.",
+        "Save the shared zones now; paste the full layout when you're damn well ready.",
+        "Pick a full-layout slot and save the shared zones there for reuse.",
     ],
     "sa_slot_del": [
         "Deletes the selected zone slot entirely. Slot and zone both go. Poof. Gone.",

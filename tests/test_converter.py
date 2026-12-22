@@ -3810,6 +3810,204 @@ class TestConvertFile(unittest.TestCase):
             finally:
                 img.close()
 
+    def test_load_dds_supports_dx10_r8g8_unorm_exact_channels(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_dx10_r8g8.dds")
+            _make_dx10_dds(src, 2, 1, 49, bytes([0x12, 0x34, 0x56, 0x78]))
+            img = _load_dds_raw(src)
+            try:
+                self.assertEqual(img.getpixel((0, 0)), (0x12, 0x34, 0, 255))
+                self.assertEqual(img.getpixel((1, 0)), (0x56, 0x78, 0, 255))
+            finally:
+                img.close()
+
+    def test_load_dds_rejects_truncated_dx10_r8g8_pixels(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_dx10_r8g8_truncated.dds")
+            _make_dx10_dds(src, 2, 1, 49, bytes([0x12, 0x34, 0x56]))
+            with self.assertRaisesRegex(ValueError, "Truncated DDS pixel data"):
+                _load_dds_raw(src)
+
+    def test_load_dds_entry_decodes_dx10_r8g8_without_optional_backends(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_dx10_r8g8_entry.dds")
+            _make_dx10_dds(src, 1, 1, 49, bytes([0x12, 0x34]))
+            with mock.patch(
+                "src.core.alpha_processor.Image.open",
+                side_effect=OSError("Pillow DDS decoder unavailable"),
+            ):
+                with mock.patch(
+                    "src.core.alpha_processor._try_load_dds_via_wand",
+                    return_value=None,
+                ):
+                    img = _load_dds(src)
+            try:
+                self.assertEqual(img.getpixel((0, 0)), (0x12, 0x34, 0, 255))
+            finally:
+                img.close()
+
+    def test_load_dds_supports_typed_dx10_bc1_bc2_bc3_formats_exactly(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        red_block = (
+            (0xF800).to_bytes(2, "little")
+            + (0x0000).to_bytes(2, "little")
+            + bytes(4)
+        )
+        cases = [
+            (71, red_block, (255, 0, 0, 255)),
+            (72, red_block, (255, 0, 0, 255)),
+            (74, bytes([0x0F]) * 8 + red_block, (255, 0, 0, 255)),
+            (75, bytes([0x0F]) * 8 + red_block, (255, 0, 0, 255)),
+            (77, bytes([200, 0]) + bytes(6) + red_block, (255, 0, 0, 200)),
+            (78, bytes([200, 0]) + bytes(6) + red_block, (255, 0, 0, 200)),
+        ]
+        for dxgi_format, block, expected in cases:
+            with self.subTest(dxgi_format=dxgi_format), tempfile.TemporaryDirectory() as tmpdir:
+                src = os.path.join(tmpdir, f"input_dx10_{dxgi_format}.dds")
+                _make_dx10_dds(src, 4, 4, dxgi_format, block)
+                img = _load_dds_raw(src)
+                try:
+                    self.assertEqual(img.getpixel((0, 0)), expected)
+                finally:
+                    img.close()
+
+    def test_load_dds_entry_decodes_typed_dx10_bc_formats_without_optional_backends(self):
+        from src.core.alpha_processor import _load_dds
+
+        red_block = (
+            (0xF800).to_bytes(2, "little")
+            + (0x0000).to_bytes(2, "little")
+            + bytes(4)
+        )
+        cases = [
+            (71, red_block, (255, 0, 0, 255)),
+            (72, red_block, (255, 0, 0, 255)),
+            (74, bytes([0x0F]) * 8 + red_block, (255, 0, 0, 255)),
+            (75, bytes([0x0F]) * 8 + red_block, (255, 0, 0, 255)),
+            (77, bytes([200, 0]) + bytes(6) + red_block, (255, 0, 0, 200)),
+            (78, bytes([200, 0]) + bytes(6) + red_block, (255, 0, 0, 200)),
+        ]
+        for dxgi_format, block, expected in cases:
+            with self.subTest(dxgi_format=dxgi_format), tempfile.TemporaryDirectory() as tmpdir:
+                src = os.path.join(tmpdir, f"input_dx10_entry_{dxgi_format}.dds")
+                _make_dx10_dds(src, 4, 4, dxgi_format, block)
+                with mock.patch(
+                    "src.core.alpha_processor.Image.open",
+                    side_effect=OSError("Pillow DDS decoder unavailable"),
+                ):
+                    with mock.patch(
+                        "src.core.alpha_processor._try_load_dds_via_wand",
+                        return_value=None,
+                    ):
+                        img = _load_dds(src)
+                try:
+                    self.assertEqual(img.getpixel((0, 0)), expected)
+                finally:
+                    img.close()
+
+    def test_load_dds_bc2_bc3_use_four_color_mode_when_endpoints_are_reversed(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        reversed_color_block = (
+            (0x001F).to_bytes(2, "little")
+            + (0xF800).to_bytes(2, "little")
+            + (2).to_bytes(4, "little")
+        )
+        cases = [
+            (74, bytes([0x0F]) * 8 + reversed_color_block, (85, 0, 170, 255)),
+            (75, bytes([0x0F]) * 8 + reversed_color_block, (85, 0, 170, 255)),
+            (77, bytes([255, 0]) + bytes(6) + reversed_color_block, (85, 0, 170, 255)),
+            (78, bytes([255, 0]) + bytes(6) + reversed_color_block, (85, 0, 170, 255)),
+        ]
+        for dxgi_format, block, expected in cases:
+            with self.subTest(dxgi_format=dxgi_format), tempfile.TemporaryDirectory() as tmpdir:
+                src = os.path.join(tmpdir, f"input_dx10_reversed_{dxgi_format}.dds")
+                _make_dx10_dds(src, 4, 4, dxgi_format, block)
+                img = _load_dds_raw(src)
+                try:
+                    self.assertEqual(img.getpixel((0, 0)), expected)
+                finally:
+                    img.close()
+
+    def test_legacy_dxt3_dxt5_use_four_color_mode_when_endpoints_are_reversed(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        reversed_color_block = (
+            (0x001F).to_bytes(2, "little")
+            + (0xF800).to_bytes(2, "little")
+            + (2).to_bytes(4, "little")
+        )
+        cases = [
+            (b"DXT3", bytes([0x0F]) * 8 + reversed_color_block),
+            (b"DXT5", bytes([255, 0]) + bytes(6) + reversed_color_block),
+        ]
+        for fourcc, block in cases:
+            with self.subTest(fourcc=fourcc), tempfile.TemporaryDirectory() as tmpdir:
+                src = os.path.join(tmpdir, f"input_{fourcc.decode().lower()}_reversed.dds")
+                _make_compressed_dds(src, 4, 4, fourcc, block)
+                img = _load_dds_raw(src)
+                try:
+                    self.assertEqual(img.getpixel((0, 0)), (85, 0, 170, 255))
+                finally:
+                    img.close()
+
+    def test_load_dds_bc1_expands_rgb565_channels_to_full_range(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_bc1_rgb565.dds")
+            color = (0x8C51).to_bytes(2, "little")
+            _make_compressed_dds(
+                src,
+                4,
+                4,
+                b"DXT1",
+                color + bytes(2) + bytes(4),
+            )
+            img = _load_dds_raw(src)
+            try:
+                self.assertEqual(img.getpixel((0, 0)), (140, 138, 140, 255))
+            finally:
+                img.close()
+
+    def test_load_dds_rejects_bc_typeless_formats(self):
+        from src.core.alpha_processor import _load_dds_raw
+
+        for dxgi_format in (70, 73, 76):
+            with self.subTest(dxgi_format=dxgi_format), tempfile.TemporaryDirectory() as tmpdir:
+                src = os.path.join(tmpdir, f"input_dx10_typeless_{dxgi_format}.dds")
+                _make_dx10_dds(src, 4, 4, dxgi_format, bytes(16))
+                with self.assertRaisesRegex(ValueError, "typeless DDS format"):
+                    _load_dds_raw(src)
+
+    def test_load_dds_entry_allows_optional_decoder_to_interpret_bc_typeless(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_dx10_typeless.dds")
+            _make_dx10_dds(src, 4, 4, 70, bytes(8))
+            optional_decode = Image.new("RGBA", (4, 4), (1, 2, 3, 255))
+            with mock.patch(
+                "src.core.alpha_processor.Image.open",
+                side_effect=OSError("Pillow DDS decoder unavailable"),
+            ):
+                with mock.patch(
+                    "src.core.alpha_processor._try_load_dds_via_wand",
+                    return_value=optional_decode,
+                ):
+                    img = _load_dds(src)
+            try:
+                self.assertEqual(img.getpixel((0, 0)), (1, 2, 3, 255))
+            finally:
+                img.close()
+
     def test_load_dds_bc7_requires_real_decoder(self):
         from src.core.alpha_processor import _load_dds_raw
 
