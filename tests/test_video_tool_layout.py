@@ -85,6 +85,22 @@ def test_preview_mute_checkbox_has_accessible_name(video):
     assert video._preview_mute_check.accessibleName() == "Mute preview audio"
 
 
+def test_primary_timeline_actions_have_explicit_accessible_names(video):
+    controls = {
+        video._btn_add_video: "Add video clip",
+        video._btn_add_img: "Add images and GIFs",
+        video._btn_remove: "Remove selected clip",
+        video._btn_split: "Split clip at playhead",
+        video._btn_undo: "Undo last Video Builder edit",
+        video._btn_redo: "Redo last Video Builder edit",
+        video._btn_clear: "Clear Video Builder timeline",
+        video._btn_export: "Export Video Builder timeline",
+    }
+
+    for control, expected_name in controls.items():
+        assert control.accessibleName() == expected_name
+
+
 @pytest.mark.parametrize("theme", [DEFAULT_THEME, LIGHT_THEME], ids=["dark", "light"])
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("size", [(480, 400), (640, 480)])

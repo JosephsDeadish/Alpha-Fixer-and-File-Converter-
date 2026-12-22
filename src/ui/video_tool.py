@@ -3265,22 +3265,26 @@ class VideoToolDialog(QDialog):
 
         tb = QHBoxLayout()
         self._btn_add_video = QPushButton("🎞  Add Clip")
+        self._btn_add_video.setAccessibleName("Add video clip")
         self._btn_add_video.setEnabled(self._video_io_available)
         self._btn_add_video.setToolTip("Add a video clip to the timeline. Requires ffmpeg, imageio, and imageio-ffmpeg.")
         self._btn_add_video.clicked.connect(self._add_video)
         tb.addWidget(self._btn_add_video)
 
         self._btn_add_img = QPushButton("🖼  Add Images & GIFs")
+        self._btn_add_img.setAccessibleName("Add images and GIFs")
         self._btn_add_img.setToolTip("Add still images, animated GIFs, or other supported image files.")
         self._btn_add_img.clicked.connect(self._add_images)
         tb.addWidget(self._btn_add_img)
 
         self._btn_remove = QPushButton("🗑  Remove Clip")
+        self._btn_remove.setAccessibleName("Remove selected clip")
         self._btn_remove.setToolTip("Remove the selected clip. Shortcut: Delete")
         self._btn_remove.clicked.connect(lambda _checked: self._remove_selected())
         tb.addWidget(self._btn_remove)
 
         self._btn_split = QPushButton("✂  Split Clip")
+        self._btn_split.setAccessibleName("Split clip at playhead")
         self._btn_split.setToolTip(
             "Split the clip under the current playhead so you can insert media between the two parts. Shortcut: Ctrl+E"
         )
@@ -3291,6 +3295,9 @@ class VideoToolDialog(QDialog):
         self._btn_undo = QPushButton("Undo")
         self._btn_redo = QPushButton("Redo")
         self._btn_clear = QPushButton("Clear Timeline")
+        self._btn_undo.setAccessibleName("Undo last Video Builder edit")
+        self._btn_redo.setAccessibleName("Redo last Video Builder edit")
+        self._btn_clear.setAccessibleName("Clear Video Builder timeline")
         for button, slot in ((self._btn_undo, self._undo), (self._btn_redo, self._redo),
                              (self._btn_clear, self._clear_all)):
             button.clicked.connect(lambda _checked, action=slot: action())
@@ -3914,6 +3921,7 @@ class VideoToolDialog(QDialog):
         ex_vl.addWidget(self._audio_group)
 
         self._btn_export = QPushButton("💾  Export…")
+        self._btn_export.setAccessibleName("Export Video Builder timeline")
         self._btn_export.setToolTip("Render and export the current timeline. Shortcut: Ctrl+S")
         self._btn_export.setMinimumHeight(34)
         self._btn_export.clicked.connect(self._export)
