@@ -131,7 +131,7 @@ def _mask_coverage(before: np.ndarray, after: np.ndarray) -> tuple[int, int, int
 
 
 class _MaskPastePreview(QDialog):
-    def __init__(self, parent, zone_idx, before, proposed, sizing_label):
+    def __init__(self, parent, zone_idx, before, proposed, sizing_label, mode):
         super().__init__(parent)
         self.setWindowTitle("Preview single-zone paste")
         self.setAccessibleName("Preview single-zone mask paste")
@@ -142,9 +142,11 @@ class _MaskPastePreview(QDialog):
         content = QWidget()
         body = QVBoxLayout(content)
         old_count, new_count, added, removed = _mask_coverage(before, proposed)
+        action = ("Apply adds coverage to this zone's mask."
+                  if mode == "add" else "Apply replaces this zone's mask.")
         explanation = QLabel(
-            f"Zone {zone_idx + 1} — {sizing_label}\n"
-            "Apply replaces this zone's mask. Its alpha and all other zones stay unchanged. "
+            f"Zone {zone_idx + 1} — {sizing_label} — {'Add coverage' if mode == 'add' else 'Replace'}\n"
+            f"{action} Its alpha and all other zones stay unchanged. "
             "Undo once to restore the previous mask. White is masked; black is unmasked. "
             "These are downsampled overviews; small features may not appear.\n"
             f"Exact coverage: before {old_count:,}, after {new_count:,} pixels; "
@@ -1827,11 +1829,11 @@ class _ZoneRow(QWidget):
         self._paste_btn.setMinimumHeight(24)
         self._paste_btn.setEnabled(False)
         self._paste_btn.setToolTip(
-            f"Paste the copied zone into {color_name}, replacing its current paint."
+            f"Paste the copied zone into {color_name} using the single-zone paste mode."
         )
         self._paste_btn.setAccessibleName(f"Paste zone from clipboard into {color_name}")
         self._paste_btn.setAccessibleDescription(
-            f"Pastes the zone clipboard into {color_name}, replacing its current paint."
+            f"Pastes the zone clipboard into {color_name} using the single-zone paste mode."
         )
         self._paste_btn.clicked.connect(lambda: self.paste_requested.emit(self._idx))
         cp_row.addWidget(self._paste_btn)
@@ -2448,7 +2450,7 @@ class SelectiveAlphaTool(QWidget):
         sizing_help = (
             "Choose how pasted or imported zones fit the image. Fit adds zero padding; "
             "Fill crops; Center uses the original size. Odd extra pixels go on the "
-            "right or bottom. Single-zone paste replaces the mask but keeps its alpha; "
+            "right or bottom. Single-zone paste keeps its alpha; "
             "full layouts and shared imports also restore their stored alpha values. "
             "This choice lasts only for this session."
         )
@@ -2467,6 +2469,26 @@ class SelectiveAlphaTool(QWidget):
             self._paste_sizing_combo.addItem(label, value)
         ze_vlay.addWidget(sizing_label)
         ze_vlay.addWidget(self._paste_sizing_combo)
+        mode_label = QLabel("Single-zone paste mode:")
+        self._paste_mode_combo = QComboBox()
+        mode_label.setBuddy(self._paste_mode_combo)
+        self._paste_mode_combo.setAccessibleName("Single-zone paste mode")
+        mode_help = (
+            "Replace overwrites the destination mask. Add coverage retains existing "
+            "paint and adds the sized source where the destination is empty. "
+            "Single-zone alpha is unchanged. Full and shared layout pastes are "
+            "unaffected. Session only; default Replace."
+        )
+        self._paste_mode_combo.setAccessibleDescription(mode_help)
+        self._paste_mode_combo.setToolTip(mode_help)
+        self._paste_mode_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._paste_mode_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._paste_mode_combo.addItem("Replace", "replace")
+        self._paste_mode_combo.addItem("Add coverage", "add")
+        ze_vlay.addWidget(mode_label)
+        ze_vlay.addWidget(self._paste_mode_combo)
         self._paste_preview_check = QCheckBox("Preview single-zone paste")
         self._paste_preview_check.setAccessibleName("Preview single-zone paste")
         preview_help = (
@@ -2476,7 +2498,7 @@ class SelectiveAlphaTool(QWidget):
         self._paste_preview_check.setAccessibleDescription(preview_help)
         self._paste_preview_check.setToolTip(preview_help)
         ze_vlay.addWidget(self._paste_preview_check)
-        preview_note = QLabel("Preview is for single zones only; full and shared layouts paste immediately.")
+        preview_note = QLabel("Mode and preview apply only to single zones; full and shared layouts paste unchanged and immediately.")
         preview_note.setWordWrap(True)
         ze_vlay.addWidget(preview_note)
         self._paste_preview_open = False
@@ -2593,7 +2615,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_slot_paste.setEnabled(False)
         self._btn_slot_paste.setToolTip(
             "Paste the zone stored in the selected slot into the currently active zone,\n"
-            "replacing whatever was already painted there."
+            "using the selected single-zone paste mode."
         )
         self._btn_slot_paste.clicked.connect(self._on_paste_from_slot_current)
         act_row.addWidget(self._btn_slot_paste)
@@ -3473,8 +3495,44 @@ class SelectiveAlphaTool(QWidget):
         canvas = self._canvas
         if self._paste_preview_open:
             return False
+        mode = self._paste_mode_combo.currentData()
+        if mode not in ("replace", "add"):
+            QMessageBox.warning(self, "Invalid Zone", "Choose a valid single-zone paste mode.")
+            return False
         if not self._paste_preview_check.isChecked():
-            if canvas.set_mask_from_array(zone_idx, source, sizing=self._paste_sizing_combo.currentData()):
+            if mode == "replace":
+                success = canvas.set_mask_from_array(zone_idx, source, sizing=self._paste_sizing_combo.currentData())
+            elif canvas.has_image() and 0 <= zone_idx < NUM_ZONES:
+                try:
+                    prepared = canvas._prepare_mask(source, sizing=self._paste_sizing_combo.currentData())
+                    self._add_destination_coverage(prepared, canvas._masks[zone_idx])
+                except (ValueError, TypeError):
+                    success = False
+                except (MemoryError, OverflowError) as exc:
+                    logger.warning("Cannot add zone coverage: %s", exc)
+                    success = False
+                else:
+                    destination = canvas._masks[zone_idx]
+                    undo_len, redo_len = len(canvas._undo_stack), len(canvas._redo_stack)
+                    undo_top = canvas._undo_stack[-1] if undo_len else None
+                    redo_top = canvas._redo_stack[-1] if redo_len else None
+                    try:
+                        canvas._commit_prepared_mask(zone_idx, prepared)
+                    except (MemoryError, OverflowError) as exc:
+                        # Do not disguise an exception after editing state has changed.
+                        if (canvas._masks[zone_idx] is not destination
+                                or len(canvas._undo_stack) != undo_len
+                                or len(canvas._redo_stack) != redo_len
+                                or (undo_len and canvas._undo_stack[-1] is not undo_top)
+                                or (redo_len and canvas._redo_stack[-1] is not redo_top)):
+                            raise
+                        logger.warning("Cannot add zone coverage: %s", exc)
+                        success = False
+                    else:
+                        success = True
+            else:
+                success = False
+            if success:
                 return True
             QMessageBox.warning(self, "Invalid Zone", invalid_message)
             return False
@@ -3483,6 +3541,7 @@ class SelectiveAlphaTool(QWidget):
         self._paste_preview_open = True
         dialog = None
         changed = [False]
+        commit_started = False
 
         def mark_changed(*_args):
             changed[0] = True
@@ -3498,13 +3557,19 @@ class SelectiveAlphaTool(QWidget):
             source_digest = _mask_digest(source)
             destination_digest = _mask_digest(destination)
             prepared = canvas._prepare_mask(source, sizing=sizing)
+            if mode == "add":
+                self._add_destination_coverage(prepared, destination)
             dialog = _MaskPastePreview(self, zone_idx, destination, prepared,
-                                       self._paste_sizing_combo.currentText())
+                                       self._paste_sizing_combo.currentText(), mode)
             canvas.mask_changed.connect(mark_changed)
+            self._paste_mode_combo.currentIndexChanged.connect(mark_changed)
+            self._paste_sizing_combo.currentIndexChanged.connect(mark_changed)
             try:
                 accepted = dialog.exec() == QDialog.DialogCode.Accepted
             finally:
                 canvas.mask_changed.disconnect(mark_changed)
+                self._paste_mode_combo.currentIndexChanged.disconnect(mark_changed)
+                self._paste_sizing_combo.currentIndexChanged.disconnect(mark_changed)
             if not accepted:
                 return False
             try:
@@ -3518,6 +3583,7 @@ class SelectiveAlphaTool(QWidget):
                          or any(a is not b for a, b in zip(canvas._undo_stack, undo))
                          or any(a is not b for a, b in zip(canvas._redo_stack, redo))
                          or self._paste_sizing_combo.currentData() != sizing
+                         or self._paste_mode_combo.currentData() != mode
                          or _mask_digest(destination) != destination_digest
                          or source_getter() is not source
                          or _mask_digest(source) != source_digest)
@@ -3525,11 +3591,18 @@ class SelectiveAlphaTool(QWidget):
                 stale = True
             if stale:
                 QMessageBox.warning(self, "Paste preview expired",
-                                    "The image, zone, or source changed. Please preview the paste again.")
+                                    "The image, zone, source, sizing, or mode changed. Please preview the paste again.")
                 return False
+            commit_started = True
             canvas._commit_prepared_mask(zone_idx, prepared)
             return True
         except (ValueError, TypeError, AttributeError, RuntimeError, MemoryError, OverflowError) as exc:
+            if commit_started and (canvas._masks[zone_idx] is not destination
+                                   or len(canvas._undo_stack) != len(undo)
+                                   or len(canvas._redo_stack) != len(redo)
+                                   or any(a is not b for a, b in zip(canvas._undo_stack, undo))
+                                   or any(a is not b for a, b in zip(canvas._redo_stack, redo))):
+                raise
             logger.warning("Cannot preview zone paste: %s", exc)
             QMessageBox.warning(self, "Invalid Zone", invalid_message)
             return False
@@ -3538,8 +3611,16 @@ class SelectiveAlphaTool(QWidget):
                 dialog.deleteLater()
             self._paste_preview_open = False
 
+    @staticmethod
+    def _add_destination_coverage(prepared: np.ndarray, destination: np.ndarray) -> None:
+        # Bound the temporary boolean mask even for large images.
+        for out, old in np.nditer(
+                [prepared, destination], flags=["external_loop", "buffered", "zerosize_ok"],
+                op_flags=[["readwrite"], ["readonly"]], order="C", buffersize=65536):
+            np.copyto(out, old, where=old != 0)
+
     def _on_paste_mask(self, zone_idx: int) -> None:
-        """Paste the clipboard zone into *zone_idx*, replacing its current zone."""
+        """Paste the clipboard zone into *zone_idx* using the selected mode."""
         if self._mask_clipboard is None:
             QMessageBox.information(
                 self, "Nothing to paste",
