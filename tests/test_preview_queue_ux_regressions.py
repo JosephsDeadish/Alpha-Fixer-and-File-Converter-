@@ -8,7 +8,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt6.QtTest import QTest
 from PyQt6.QtGui import QAction, QImage, QColor, QPalette
-from PyQt6.QtWidgets import QApplication, QMenu, QLabel, QWidget
+from PyQt6.QtWidgets import QApplication, QMenu, QLabel, QMessageBox, QWidget
 
 from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
@@ -918,7 +918,9 @@ def test_full_layout_paste_availability_is_independent_of_single_clipboard(paint
     with patch.object(QMenu, "exec", choose_paste):
         painter._canvas._show_context_menu(QPoint(0, 0))
     assert np.all(painter._canvas.get_mask_as_array(0) == 1)
-    painter._on_az_slot_clear()
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes):
+        painter._on_az_slot_clear()
     assert not menu_state(painter._canvas)["Paste All Zones"]
     painter._on_copy_mask(0)
     states = menu_state(painter._canvas)

@@ -100,8 +100,12 @@ Replacing, clearing, or deleting an occupied single-zone slot requires confirmat
 Cancel is the default. The stored session slot data is lost on confirmation, but
 the image, canvas, and undo history are unchanged. Empty slots need no confirmation.
 If the slot or canvas changes while the confirmation is open, try the action again.
-This confirmation applies only to single-zone slots; full-layout slot workflows
-are unchanged and do not have this protection.
+Replacing an occupied full-layout slot from the canvas or shared zones, or
+clearing or deleting it, also requires confirmation. Its saved masks and alpha
+values will be lost; empty slots need no confirmation. The default is Cancel
+(Escape cancels), and the image, canvas, and undo history are unchanged. If the
+slot or source changes during confirmation, the action expires; try again. Slot
+changes cannot be undone.
 Single-zone clipboard paste and full-layout slot paste have independent availability in the canvas menu. Shared zones work through both sidebar and menu paste; copied masks scale to the newly opened image. Failed image loads preserve existing edits and their save target.
 The Painter's session-only **Paste sizing** selector controls clipboard, slot,
 layout, and shared-zone pastes:

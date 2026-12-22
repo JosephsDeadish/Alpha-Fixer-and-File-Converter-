@@ -2002,7 +2002,7 @@ _NORMAL: dict[str, list[str]] = {
         "Release the mouse to finalise. Ctrl+Z undoes the entire drag in one step.",
     ],
     "sa_copy_all_zones": [
-        "Copy every painted zone into the all-zones clipboard in one click.",
+        "Save all canvas masks and alpha values to the selected full-layout slot.",
         "The all-zones clipboard persists across image opens so you can reuse masks on different files.",
         "All zone masks are captured simultaneously — even empty ones record as empty.",
         "Combine with Paste All Zones to duplicate a complete zone layout onto a new image.",
@@ -2054,7 +2054,7 @@ _NORMAL: dict[str, list[str]] = {
         "Click plus, pick the new slot, click Copy All Zones. Done.",
     ],
     "sa_az_slot_clear": [
-        "Erase the zone snapshot stored in the selected all-zones slot.",
+        "Clear the selected full-layout slot's masks and saved alpha values.",
         "The slot itself is kept in the dropdown; only its stored data is removed.",
         "No undo — clearing a slot is permanent until you copy new data into it.",
         "Greyed out when the selected slot is already empty.",
@@ -2064,7 +2064,7 @@ _NORMAL: dict[str, list[str]] = {
         "Congratulations on finding the clear button. It clears. Accurate naming.",
     ],
     "sa_az_slot_del": [
-        "Delete the currently selected all-zones slot from the dropdown list.",
+        "Delete the selected full-layout slot and its contents.",
         "Any zone snapshot stored in the slot will be permanently lost.",
         "The remaining slots are renumbered automatically after deletion.",
         "At least one slot must remain — this button is disabled when only one slot exists.",
@@ -2072,6 +2072,9 @@ _NORMAL: dict[str, list[str]] = {
         "Deletes the selected all-zones slot and its stored snapshot.",
         "Irreversible — once deleted the slot and its data are gone.",
         "Remove unused all-zones slots to keep the dropdown tidy.",
+    ],
+    "sa_import_to_az_slot": [
+        "Save shared zones and alpha values to the selected full-layout slot.",
     ],
     "sa_slot_combo": [
         "Select which single-zone slot to save into or paste from.",
@@ -4293,7 +4296,7 @@ _DUMBED: dict[str, list[str]] = {
         "Moves zone masks around without painting. Drag, rotate, or scale them.",
     ],
     "sa_copy_all_zones": [
-        "Copy all zone masks at once. Every zone, one click.",
+        "Save canvas masks and alpha values to the selected full-layout slot.",
         "Saves the current state of all zones to the all-zones clipboard.",
         "The all-zones clipboard survives opening a new image. Paste later.",
         "Combine with Paste All Zones to clone a layout across images.",
@@ -4333,17 +4336,17 @@ _DUMBED: dict[str, list[str]] = {
         "More slots for more zone layouts. Tap this to get more.",
     ],
     "sa_az_slot_clear": [
-        "Clears the zone snapshot from the selected all-zones slot.",
+        "Clear saved masks and alpha values from this full-layout slot.",
         "The slot stays in the dropdown. Just the data inside gets wiped.",
         "No undo. Once cleared, it's gone until you refill it.",
         "Greyed out if the slot is already empty.",
         "Use it to reclaim a slot for a different image's zone layout.",
         "Wipe the snapshot. Slot stays. Refill with Copy All Zones.",
         "Clears it. The slot remains. Simple.",
-        "Click, confirm mentally, it's gone. The slot lives on though.",
+        "Confirm before clearing an occupied slot. The slot lives on.",
     ],
     "sa_az_slot_del": [
-        "Delete the selected all-zones slot from the dropdown.",
+        "Delete this full-layout slot and its contents.",
         "The stored zone snapshot is permanently removed along with the slot.",
         "Remaining slots are renumbered after deletion.",
         "Disabled when only one slot remains — at least one is required.",
@@ -4351,6 +4354,9 @@ _DUMBED: dict[str, list[str]] = {
         "Deletes the slot and its snapshot. No undo.",
         "Removes the slot entirely. Different from Clear, which keeps the slot.",
         "Tidy up the dropdown by removing all-zones slots you're done with.",
+    ],
+    "sa_import_to_az_slot": [
+        "Save shared masks and alpha values to the selected full-layout slot.",
     ],
     "sa_slot_combo": [
         "Pick which zone slot to save into or paste from.",
@@ -6594,7 +6600,7 @@ _VULGAR: dict[str, list[str]] = {
         "The mask moves, rotates, or scales. Your cursor determines the mode. Your patience determines the result.",
     ],
     "sa_copy_all_zones": [
-        "Copy every zone mask at once. All of them. One click. Done.",
+        "Save canvas masks and alpha values to the selected full-layout slot.",
         "The all-zones clipboard persists when you load a different image. Intentional and useful.",
         "All zone masks. Even the empty ones. Especially the empty ones.",
         "Pair with Paste All Zones to clone your entire zone layout onto a new canvas.",
@@ -6634,24 +6640,27 @@ _VULGAR: dict[str, list[str]] = {
         "More slots for more zone hoarding. You absolute collector.",
     ],
     "sa_az_slot_clear": [
-        "Nukes the zone snapshot in the selected all-zones slot. The slot itself survives. Just the data dies.",
+        "Clear saved masks and alpha values from the full-layout slot.",
         "Permanent. No undo. You wanted it gone, now it's gone. Congratulations.",
         "Greyed out when the slot is already empty. Can't clear nothing.",
         "Use this when you've hoarded too many zone layouts and need to reclaim one.",
         "Wipe the snapshot, keep the slot. Refill later with Copy All Zones.",
-        "One click and the data is gone. The slot stays. Very decisive.",
+        "Confirm clearing an occupied slot. The slot stays.",
         "Clears the all-zones snapshot. Slot number stays, data dies. Circle of life.",
         "You clicked Clear. It cleared. That's the whole feature. Enjoy.",
     ],
     "sa_az_slot_del": [
-        "Deletes the selected all-zones slot entirely. Slot and snapshot both die. No survivors.",
+        "Delete the full-layout slot and its contents.",
         "Permanent. No undo. You wanted it gone, now it's really gone. The slot too.",
         "Disabled when only one slot remains. Can't delete the last one. Rules.",
         "Different from Clear — Clear wipes the data but keeps the slot. This removes both.",
         "Use this when your all-zones dropdown is full of slots you'll never use again.",
         "Remaining slots renumber themselves after you murder this one.",
-        "One click. Slot deleted. Snapshot deleted. Done. Very tidy.",
+        "Confirm deleting an occupied slot and its snapshot. Very tidy.",
         "You're not clearing it. You're deleting it. There's a difference. This is the deletion one.",
+    ],
+    "sa_import_to_az_slot": [
+        "Save shared masks and alpha values to the selected full-layout slot.",
     ],
     "sa_slot_del": [
         "Deletes the selected zone slot entirely. Slot and zone both go. Poof. Gone.",
@@ -7295,6 +7304,14 @@ for _tips in (_NORMAL, _DUMBED, _VULGAR):
     for _slot_action in ("sa_slot_save", "sa_slot_del", "sa_slot_clear"):
         _tips[_slot_action] = [
             f"{tip}\nOccupied slots require confirmation; empty slots do not."
+            for tip in _tips[_slot_action]
+        ]
+    for _slot_action in ("sa_copy_all_zones", "sa_import_to_az_slot",
+                         "sa_az_slot_clear", "sa_az_slot_del"):
+        _tips[_slot_action] = [
+            f"{tip}\nOccupied slots require confirmation; empty slots do not. "
+            "Replacing, clearing, or deleting an occupied slot loses its saved masks "
+            "and alpha values; these changes cannot be undone."
             for tip in _tips[_slot_action]
         ]
 

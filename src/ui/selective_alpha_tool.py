@@ -3953,12 +3953,27 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_copy_all_zones(self) -> None:
         """Copy all painted zones into the currently selected full-layout slot."""
-        if not self._canvas.has_image():
+        if getattr(self, "_az_confirmation_open", False) or not self._canvas.has_image():
             return
-        snapshot = self._canvas.get_all_masks()
         idx = self._az_slot_combo.currentIndex()
+        if not self._valid_az_slot_index(idx):
+            return
+        try:
+            snapshot = self._canvas.get_all_masks()
+            if len(snapshot) != NUM_ZONES:
+                raise ValueError("Invalid canvas layout")
+            for mask in snapshot:
+                self._canvas._validate_mask(mask)
+            alphas = dict(enumerate(self._canvas._zone_alphas))
+            if len(alphas) != NUM_ZONES or any(not 0 <= a <= 255 for a in alphas.values()):
+                raise ValueError("Invalid canvas alpha values")
+        except (ValueError, TypeError, AttributeError, MemoryError, OverflowError):
+            QMessageBox.warning(self, "Invalid Zone Layout", "The canvas layout could not be saved.")
+            return
+        if self._az_slots[idx] is not None and not self._confirm_az_slot_change(idx, "Replace", snapshot):
+            return
         self._az_slots[idx] = snapshot
-        self._az_slot_alphas[idx] = dict(enumerate(self._canvas._zone_alphas))
+        self._az_slot_alphas[idx] = alphas
         self._az_slot_info[idx] = "all zones"
         self._update_az_slot_combo_item(idx)
         self._on_az_slot_selected(idx)
@@ -4019,6 +4034,115 @@ class SelectiveAlphaTool(QWidget):
 
     # ---- full-layout slot helpers ----------------------------------------
 
+    def _valid_az_slot_index(self, idx: int) -> bool:
+        count = len(self._az_slots)
+        return (0 <= idx < count
+                and len(self._az_slot_names) == len(self._az_slot_info)
+                == len(self._az_slot_alphas) == self._az_slot_combo.count() == count)
+
+    def _confirm_az_slot_change(self, idx: int, action: str, canvas_snapshot=None,
+                                shared_snapshot=None) -> bool:
+        """Confirm an occupied layout change and reject changes during the modal loop."""
+        if getattr(self, "_az_confirmation_open", False):
+            return False
+        canvas = self._canvas
+
+        def fingerprint(layout):
+            return tuple(None if mask is None else _mask_digest(mask) for mask in layout)
+
+        try:
+            slot_list, names_list = self._az_slots, self._az_slot_names
+            info_list, alpha_list = self._az_slot_info, self._az_slot_alphas
+            slots = tuple(self._az_slots)
+            names, info = tuple(self._az_slot_names), tuple(self._az_slot_info)
+            slot_alphas = tuple(dict(a) for a in self._az_slot_alphas)
+            target = slots[idx]
+            target_masks = tuple(target)
+            target_digest = fingerprint(target_masks)
+            selected = self._az_slot_combo.currentIndex()
+            image, source = canvas.get_source_image(), canvas._src_arr
+            masks = tuple(canvas._masks)
+            mask_list = canvas._masks
+            alphas = tuple(canvas._zone_alphas)
+            undo, redo = tuple(canvas._undo_stack), tuple(canvas._redo_stack)
+            shared = tuple(self._shared_zones) if shared_snapshot is not None else None
+            shared_list = self._shared_zones if shared is not None else None
+            shared_alphas = tuple(alpha for alpha, _ in shared) if shared is not None else None
+            shared_masks = tuple(mask for _, mask in shared) if shared is not None else None
+            shared_digest = fingerprint(mask for _, mask in shared) if shared is not None else None
+            canvas_digest = fingerprint(canvas_snapshot) if canvas_snapshot is not None else None
+        except (IndexError, TypeError, ValueError, AttributeError, MemoryError, OverflowError):
+            QMessageBox.warning(self, "Slot action unavailable",
+                                "The slot or source could not be safely checked. Nothing was changed.")
+            return False
+
+        changed = [False]
+
+        def mark_changed(*_args):
+            changed[0] = True
+
+        model = self._az_slot_combo.model()
+        signals = (canvas.mask_changed, canvas.zone_alpha_changed,
+                   self._az_slot_combo.currentIndexChanged, model.rowsInserted,
+                   model.rowsRemoved, model.modelReset, model.dataChanged)
+        for signal in signals:
+            signal.connect(mark_changed)
+        self._az_confirmation_open = True
+        try:
+            name = names[idx] or f"Slot {idx + 1}"
+            reply = QMessageBox.question(
+                self, f"{action} full-layout slot?",
+                f'{action} full-layout slot "{name}" (Slot {idx + 1})?\n\n'
+                "The existing session slot masks and saved alpha values will be lost. "
+                "Slot changes cannot be undone. This does not change the image, canvas, or undo history.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+        finally:
+            self._az_confirmation_open = False
+            for signal in signals:
+                signal.disconnect(mark_changed)
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            valid = (
+                not changed[0]
+                and self._az_slots is slot_list and self._az_slot_names is names_list
+                and self._az_slot_info is info_list and self._az_slot_alphas is alpha_list
+                and len(self._az_slots) == len(slots)
+                and all(a is b for a, b in zip(self._az_slots, slots))
+                and tuple(self._az_slot_names) == names
+                and tuple(self._az_slot_info) == info
+                and tuple(self._az_slot_alphas) == slot_alphas
+                and self._az_slot_combo.currentIndex() == selected
+                and len(target) == len(target_masks)
+                and all(a is b for a, b in zip(target, target_masks))
+                and fingerprint(target) == target_digest
+                and canvas.get_source_image() is image and canvas._src_arr is source
+                and canvas._masks is mask_list
+                and len(canvas._masks) == len(masks)
+                and all(a is b for a, b in zip(canvas._masks, masks))
+                and tuple(canvas._zone_alphas) == alphas
+                and len(canvas._undo_stack) == len(undo) and len(canvas._redo_stack) == len(redo)
+                and all(a is b for a, b in zip(canvas._undo_stack, undo))
+                and all(a is b for a, b in zip(canvas._redo_stack, redo))
+                and (canvas_digest is None or fingerprint(canvas._masks) == canvas_digest)
+                and (shared is None or (
+                    self._shared_zones is shared_list
+                    and len(self._shared_zones) == len(shared)
+                    and all(a is b for a, b in zip(self._shared_zones, shared))
+                    and tuple(alpha for alpha, _ in self._shared_zones) == shared_alphas
+                    and all(mask is old for (_, mask), old in zip(self._shared_zones, shared_masks))
+                    and fingerprint(mask for _, mask in self._shared_zones) == shared_digest))
+            )
+        except (IndexError, TypeError, ValueError, AttributeError, MemoryError, OverflowError):
+            valid = False
+        if not valid:
+            QMessageBox.warning(self, "Slot action expired",
+                                "The slot or source changed while confirmation was open. "
+                                "Nothing was changed by this action; please try again.")
+        return valid
+
     def _update_az_slot_combo_item(self, idx: int) -> None:
         """Refresh the combo text for a single full-layout slot index."""
         custom = self._az_slot_names[idx] if idx < len(self._az_slot_names) else ""
@@ -4045,8 +4169,12 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_az_slot_clear(self) -> None:
         """Erase the snapshot stored in the currently selected full-layout slot."""
+        if getattr(self, "_az_confirmation_open", False):
+            return
         idx = self._az_slot_combo.currentIndex()
-        if idx < 0 or idx >= len(self._az_slots):
+        if not self._valid_az_slot_index(idx):
+            return
+        if self._az_slots[idx] is not None and not self._confirm_az_slot_change(idx, "Clear"):
             return
         self._az_slots[idx] = None
         self._az_slot_alphas[idx] = {}
@@ -4070,10 +4198,12 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_az_slot_del(self) -> None:
         """Delete the currently selected full-layout slot from the list."""
-        if len(self._az_slots) <= 1:
+        if getattr(self, "_az_confirmation_open", False) or len(self._az_slots) <= 1:
             return
         idx = self._az_slot_combo.currentIndex()
-        if idx < 0 or idx >= len(self._az_slots):
+        if not self._valid_az_slot_index(idx):
+            return
+        if self._az_slots[idx] is not None and not self._confirm_az_slot_change(idx, "Delete"):
             return
         self._az_slots.pop(idx)
         self._az_slot_alphas.pop(idx)
@@ -4229,24 +4359,31 @@ class SelectiveAlphaTool(QWidget):
         Converts the (alpha_value, bool_mask) pairs from the Alpha tool into the
         snapshot format expected by _az_slots and stores them in the active slot.
         """
-        if not self._shared_zones:
+        if getattr(self, "_az_confirmation_open", False) or not self._shared_zones:
             return
-        import numpy as np_imp
         idx = self._az_slot_combo.currentIndex()
-        if idx < 0 or idx >= len(self._az_slots):
+        if not self._valid_az_slot_index(idx):
             return
         # Build a NUM_ZONES-length snapshot list (same format as get_all_masks())
-        num_z = len(self._shared_zones)
-        snapshot: list = [None] * NUM_ZONES
-        for i, (_alpha_val, bool_mask) in enumerate(self._shared_zones):
-            if i >= NUM_ZONES:
-                break
-            mask_u8 = (bool_mask.astype(np_imp.uint8) * 255)
-            snapshot[i] = mask_u8
+        try:
+            num_z = len(self._shared_zones)
+            snapshot: list = [None] * NUM_ZONES
+            alphas = {}
+            for i, (alpha, mask) in enumerate(self._shared_zones):
+                self._canvas._validate_mask(mask)
+                if not 0 <= alpha <= 255:
+                    raise ValueError("Invalid shared alpha")
+                if i < NUM_ZONES:
+                    snapshot[i] = mask.astype(np.uint8) * 255
+                    alphas[i] = alpha
+        except (ValueError, TypeError, AttributeError, MemoryError, OverflowError):
+            QMessageBox.warning(self, "Invalid Zone Layout", "The shared zones could not be saved.")
+            return
+        if self._az_slots[idx] is not None and not self._confirm_az_slot_change(
+                idx, "Replace", shared_snapshot=snapshot):
+            return
         self._az_slots[idx] = snapshot
-        self._az_slot_alphas[idx] = {
-            i: alpha for i, (alpha, _) in enumerate(self._shared_zones[:NUM_ZONES])
-        }
+        self._az_slot_alphas[idx] = alphas
         self._az_slot_info[idx] = f"{num_z} zone(s) from Alpha tool"
         self._update_az_slot_combo_item(idx)
         self._on_az_slot_selected(idx)

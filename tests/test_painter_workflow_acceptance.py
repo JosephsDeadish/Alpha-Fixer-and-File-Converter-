@@ -586,7 +586,8 @@ def test_full_layout_slot_restores_alpha_and_supports_undo(painter, tmp_path, so
     assert canvas._zone_alphas[:2] == [73, 196]
 
 
-def test_full_layout_slot_alpha_metadata_follows_slot_lifecycle(painter, tmp_path):
+@patch("src.ui.selective_alpha_tool.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes)
+def test_full_layout_slot_alpha_metadata_follows_slot_lifecycle(_confirm, painter, tmp_path):
     open_image(painter, tmp_path, (8, 6))
     canvas = painter._canvas
     canvas.set_zone_alpha_label(0, 10)
