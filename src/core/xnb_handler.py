@@ -26,6 +26,8 @@ Supported surface formats on read:
   • HalfVector4       (format ID 18) → RGBA
   • HdrBlendable      (format ID 19) → treated as HalfVector4
   • Bgra32            (MonoGame format ID 21) → BGRA8888
+  • Dxt3SRgb / Dxt5SRgb (MonoGame format IDs 34 / 35)
+  • Dxt1a             (MonoGame format ID 70)
 
 On write, Color (RGBA8888) is used regardless of the source mode.
 
@@ -84,6 +86,20 @@ _FMT_HALFVECTOR4    = 18
 _FMT_HDRBLENDABLE   = 19
 # MonoGame extension: B8G8R8A8 byte layout.
 _FMT_BGRA32         = 21
+# MonoGame compressed-format extensions. sRGB variants store the same BC
+# blocks; their RGB bytes are already sRGB encoded and need no decode transform.
+_FMT_DXT3_SRGB      = 34
+_FMT_DXT5_SRGB      = 35
+_FMT_DXT1A          = 70
+
+_DXT_SURFACE_FORMATS = {
+    _FMT_DXT1: ("DXT1", "DXT1", 8),
+    _FMT_DXT3: ("DXT3", "DXT3", 16),
+    _FMT_DXT5: ("DXT5", "DXT5", 16),
+    _FMT_DXT3_SRGB: ("DXT3 sRGB", "DXT3", 16),
+    _FMT_DXT5_SRGB: ("DXT5 sRGB", "DXT5", 16),
+    _FMT_DXT1A: ("DXT1a", "DXT1", 8),
+}
 
 
 def _read_7bit_int(buf: bytes, pos: int) -> tuple[int, int]:
@@ -242,14 +258,17 @@ def _decode_texture2d(
         rgba = np.stack([r, g, b, a], axis=-1)
         return Image.fromarray(rgba, "RGBA")
 
-    if surface_fmt == _FMT_DXT1:
-        return _decompress_dds_blocks(data, width, height, "DXT1")
-
-    if surface_fmt == _FMT_DXT3:
-        return _decompress_dds_blocks(data, width, height, "DXT3")
-
-    if surface_fmt == _FMT_DXT5:
-        return _decompress_dds_blocks(data, width, height, "DXT5")
+    if surface_fmt in _DXT_SURFACE_FORMATS:
+        dxt_format, decoder_format, block_size = _DXT_SURFACE_FORMATS[surface_fmt]
+        expected_size = ((width + 3) // 4) * ((height + 3) // 4) * block_size
+        if width <= 0 or height <= 0 or len(data) != expected_size:
+            raise XnbError(
+                f"Invalid XNB {dxt_format} texture dimensions or block data size"
+            )
+        # DXT1a uses BC1's per-block punch-through mode; the existing DXT1
+        # decoder preserves its transparent selector. DXT3/5 sRGB use the
+        # same stored block values as their linear counterparts.
+        return _decompress_dds_blocks(data, width, height, decoder_format)
 
     if surface_fmt == _FMT_ALPHA8:
         arr = np.frombuffer(data, dtype=np.uint8).reshape(height, width)

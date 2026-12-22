@@ -1699,9 +1699,9 @@ class TestConversionMetadata(unittest.TestCase):
                 raster.save(source, exif=exif.tobytes(), quality=100)
             patcher = None
 
-            def wrapped_open(path):
+            def wrapped_open(path, **kwargs):
                 nonlocal patcher
-                image = _open_image(path)
+                image = _open_image(path, **kwargs)
                 patcher = mock.patch.object(Image.Exif, "tobytes", side_effect=RuntimeError("copy failed"))
                 patcher.start()
                 return image
@@ -4099,30 +4099,126 @@ class TestConvertFile(unittest.TestCase):
             finally:
                 img.close()
 
-    def test_load_dds_rejects_dx10_texture_arrays(self):
-        from src.core.alpha_processor import _load_dds_raw
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            src = os.path.join(tmpdir, "input_array.dds")
-            _make_dx10_dds(src, 4, 4, 80, bytes([180, 0]) + bytes(6), array_size=2)
-            with self.assertRaisesRegex(ValueError, "texture array"):
-                _load_dds_raw(src)
-
-    def test_load_dds_uses_wand_fallback_for_texture_arrays_when_available(self):
+    def test_load_dds_requires_explicit_dx10_array_layer(self):
         from src.core import alpha_processor as ap
 
         with tempfile.TemporaryDirectory() as tmpdir:
             src = os.path.join(tmpdir, "input_array.dds")
-            _make_dx10_dds(src, 4, 4, 80, bytes([180, 0]) + bytes(6), array_size=2)
-            fallback_img = Image.new("RGBA", (4, 4), (4, 5, 6, 255))
+            layer = bytes([180, 0]) + bytes(6)
+            _make_dx10_dds(src, 4, 4, 80, layer * 2, array_size=2)
             with mock.patch.object(ap, "_has_wand", return_value=True):
-                with mock.patch.object(ap, "_load_dds_via_wand", return_value=fallback_img):
-                    img = ap._load_dds_raw(src)
-            try:
-                self.assertEqual(img.size, (4, 4))
-                self.assertEqual(img.getpixel((0, 0)), (4, 5, 6, 255))
-            finally:
-                img.close()
+                with mock.patch.object(ap, "_load_dds_via_wand") as wand:
+                    for load in (ap._load_dds, ap._load_dds_raw):
+                        with self.subTest(loader=load), self.assertRaisesRegex(ValueError, "Choose a layer"):
+                            load(src)
+                    wand.assert_not_called()
+
+    def test_load_dds_selects_dx10_array_layer_after_each_layers_mips(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_array_mips.dds")
+            red = bytes((255, 0, 0, 255)) * 4
+            red_mip = bytes((255, 0, 0, 255))
+            blue = bytes((0, 0, 255, 255)) * 4
+            blue_mip = bytes((0, 0, 255, 255))
+            _make_dx10_dds(
+                src, 2, 2, 28, red + red_mip + blue + blue_mip,
+                array_size=2, mipmap_count=2,
+            )
+            original = Path(src).read_bytes()
+            with _load_dds(src, array_layer=1) as img:
+                self.assertEqual(img.size, (2, 2))
+                self.assertEqual(img.getpixel((0, 0)), (0, 0, 255, 255))
+            self.assertEqual(Path(src).read_bytes(), original)
+
+    def test_convert_file_can_select_dx10_array_layer_and_reject_bad_layer(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_array.dds")
+            output = os.path.join(tmpdir, "selected.png")
+            _make_dx10_dds(
+                src, 1, 1, 28,
+                bytes((255, 0, 0, 255)) + bytes((0, 255, 0, 255)),
+                array_size=2,
+            )
+            with self.assertRaisesRegex(ValueError, "Choose a layer"):
+                _load_dds(src)
+            with self.assertRaisesRegex(ValueError, "out of range"):
+                _load_dds(src, array_layer=2)
+            convert_file(src, output, "PNG", dds_array_layer=1)
+            with Image.open(output) as img:
+                self.assertEqual(img.convert("RGBA").getpixel((0, 0)), (0, 255, 0, 255))
+
+    def test_dds_layer_option_rejects_non_array_sources_for_nonzero_layer(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "single_surface.dds")
+            _make_raw_dds(src, 1, 1, 32, bytes((0, 0, 255, 255)))
+            with self.assertRaisesRegex(ValueError, "only layer in this file"):
+                _load_dds(src, array_layer=1)
+
+    def test_load_dds_selects_dx10_bc1_array_layer_without_optional_decoder(self):
+        from src.core import alpha_processor as ap
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_bc1_array.dds")
+            red = (0xF800).to_bytes(2, "little") + bytes(2) + bytes(4)
+            blue = (0x001F).to_bytes(2, "little") + bytes(2) + bytes(4)
+            _make_dx10_dds(src, 4, 4, 71, red + blue, array_size=2)
+            with mock.patch.object(ap, "_has_wand", side_effect=AssertionError("must not use wand")):
+                with ap._load_dds(src, array_layer=1) as img:
+                    self.assertEqual(img.getpixel((0, 0)), (0, 0, 255, 255))
+
+    def test_load_dds_rejects_truncated_dx10_array_mip_payload(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_truncated_array.dds")
+            _make_dx10_dds(src, 2, 2, 28, bytes(16), array_size=2, mipmap_count=2)
+            with self.assertRaisesRegex(ValueError, "Truncated DDS array payload"):
+                _load_dds(src, array_layer=0)
+
+    def test_load_dds_rejects_non_2d_dx10_array_even_with_layer_selected(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_volume_array.dds")
+            _make_dx10_dds(
+                src, 1, 1, 28, bytes(8), array_size=2,
+                resource_dimension=4, depth=2,
+            )
+            with self.assertRaisesRegex(ValueError, "Only non-cubemap DX10 2D"):
+                _load_dds(src, array_layer=0)
+
+    def test_load_dds_rejects_invalid_dx10_array_header_sizes(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "bad_header_array.dds")
+            _make_dx10_dds(src, 1, 1, 28, bytes(8), array_size=2)
+            malformed = bytearray(Path(src).read_bytes())
+            malformed[4:8] = (123).to_bytes(4, "little")
+            Path(src).write_bytes(malformed)
+            with self.assertRaisesRegex(ValueError, "Invalid DDS header size"):
+                _load_dds(src, array_layer=0)
+
+    def test_load_dds_bounds_array_memory_and_rejects_unimplemented_codecs(self):
+        from src.core import alpha_processor as ap
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            oversized = os.path.join(tmpdir, "oversized_array.dds")
+            _make_dx10_dds(oversized, 4097, 4097, 28, b"", array_size=2)
+            with self.assertRaisesRegex(ValueError, "supported limit"):
+                ap._load_dds(oversized, array_layer=0)
+
+            bc7 = os.path.join(tmpdir, "bc7_array.dds")
+            _make_dx10_dds(bc7, 4, 4, 98, b"", array_size=2)
+            with mock.patch.object(ap, "_has_wand", side_effect=AssertionError("must not use wand")):
+                with self.assertRaisesRegex(ValueError, "Unsupported DX10 array format"):
+                    ap._load_dds(bc7, array_layer=0)
 
     def test_load_dds_rejects_legacy_cubemaps(self):
         from src.core.alpha_processor import _load_dds_raw

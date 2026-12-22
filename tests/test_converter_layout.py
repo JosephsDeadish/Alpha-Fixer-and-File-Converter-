@@ -2,12 +2,14 @@
 import json
 from pathlib import Path
 import shutil
+import struct
 from unittest.mock import patch
 
 import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -87,7 +89,8 @@ def controls(widget):
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._compare, widget._btn_run,
         widget._fmt_combo, widget._advanced_toggle,
-        widget._keep_metadata_check, widget._resize_check,
+        widget._dds_array_layer_check, widget._keep_metadata_check,
+        widget._tim_palette_check, widget._resize_check,
         widget._width_spin, widget._height_spin, widget._lock_aspect_check,
         widget._btn_retry_failed, widget._btn_keep_failed, widget._btn_skip_failed,
         widget._btn_export_failures,
@@ -451,6 +454,107 @@ def test_collapsed_run_exports_generated_image_with_retained_options(
         assert output.getpixel((0, 0))[3] == 120
     assert not converter._advanced_toggle.isChecked()
     assert not converter._grp_resize.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("extension", "check_name", "spin_name", "reason"),
+    [
+        ("tim", "_tim_palette_check", "_tim_palette_spin", "TIM palette"),
+        ("dds", "_dds_array_layer_check", "_dds_array_layer_spin", "DDS layer"),
+    ],
+)
+def test_explicit_input_selection_disables_stale_preview_and_recovers(
+        app, converter, extension, check_name, spin_name, reason):
+    source = Path(f"build/converter-layout-tests/input.{extension}")
+    source.write_bytes(b"fixture")
+    check = getattr(converter, check_name)
+    spin = getattr(converter, spin_name)
+    check.setChecked(False)
+    with patch("src.ui.converter_tool._ConverterPreviewLoader") as loader, \
+            patch.object(converter, "_on_preview_ready") as ready:
+        converter._file_list.addItem(str(source))
+        converter._file_list.setCurrentRow(converter._file_list.count() - 1)
+        old_request = converter._preview_request_id
+        assert loader.call_count == 1
+        check.setChecked(True)
+        assert spin.isEnabled()
+        assert converter._preview_loader is None
+        assert "Preview unavailable" in converter._output_info_lbl.text()
+        assert reason in converter._output_info_lbl.text()
+        converter._on_preview_ready_if_current(
+            old_request, str(source), QImage(), QImage(), "", ""
+        )
+        ready.assert_not_called()
+        spin.setValue(1)
+        assert loader.call_count == 1
+        check.setChecked(False)
+        assert not spin.isEnabled()
+        assert loader.call_count == 2
+        converter._file_list.setCurrentRow(0)
+        check.setChecked(True)
+        assert converter._current_preview_path.endswith("generated.png")
+        assert loader.call_count == 3
+
+
+def test_ui_passes_selected_tim_palette_to_batch(app, converter):
+    source = Path("build/converter-layout-tests/input.tim")
+    palette = [0x001F] * 16 + [0x03E0] * 16
+    source.write_bytes(
+        struct.pack("<II", 0x10, 8)
+        + struct.pack("<IHHHH", 76, 0, 0, 16, 2)
+        + struct.pack("<32H", *palette)
+        + struct.pack("<IHHHH", 14, 0, 0, 1, 1)
+        + b"\0\0"
+    )
+    converter._file_list.clear()
+    converter._file_list.addItem(str(source))
+    converter._file_list.setCurrentRow(0)
+    assert not converter._tim_palette_check.isChecked()
+    assert "every TIM input" in converter._tim_palette_check.accessibleDescription()
+    converter._tim_palette_check.setChecked(True)
+    converter._tim_palette_spin.setValue(1)
+    assert "TIM input palette 1" in converter._advanced_status.text()
+    converter._resize_check.setChecked(False)
+    converter._out_dir_edit.setText("build/converter-layout-tests/output")
+
+    class ImmediateWorker(ConverterWorker):
+        def start(self):
+            self.run()
+
+    with patch("src.ui.converter_tool.ConverterWorker", ImmediateWorker), \
+            patch.object(converter, "_offer_delete_originals"):
+        converter._run()
+    with Image.open("build/converter-layout-tests/output/input.png") as image:
+        assert image.getpixel((0, 0)) == (0, 248, 0, 255)
+
+
+@pytest.mark.parametrize(
+    ("dds_selected", "tim_selected"),
+    [(True, False), (False, True), (True, True)],
+)
+def test_gif_builder_blocks_explicit_input_selections(
+        app, converter, dds_selected, tim_selected):
+    gif_index = next(i for i in range(converter._fmt_combo.count())
+                     if converter._fmt_combo.itemData(i)[0] == "GIF")
+    converter._fmt_combo.setCurrentIndex(gif_index)
+    converter._dds_array_layer_check.setChecked(dds_selected)
+    converter._tim_palette_check.setChecked(tim_selected)
+    converter._advanced_toggle.setChecked(False)
+    assert "disable them" in converter._advanced_status.text()
+
+    with patch("src.ui.converter_tool.QMessageBox.warning") as warning, \
+            patch.object(converter, "_open_gif_builder") as open_builder:
+        converter._run()
+        open_builder.assert_not_called()
+        message = warning.call_args.args[2]
+        assert ("DDS array layer" in message) is dds_selected
+        assert ("TIM palette" in message) is tim_selected
+        assert "Disable" in message
+        converter._dds_array_layer_check.setChecked(False)
+        converter._tim_palette_check.setChecked(False)
+        assert "GIF Builder uses its own settings" in converter._advanced_status.text()
+        converter._run()
+        open_builder.assert_called_once_with(["build/converter-layout-tests/generated.png"])
 
 
 @pytest.mark.parametrize("theme", [DEFAULT_THEME, LIGHT_THEME], ids=["dark", "light"])

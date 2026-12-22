@@ -333,6 +333,8 @@ class ConverterWorker(QThread):
         suffix: str = "",
         source_aliases: Optional[dict[str, str]] = None,
         parent=None,
+        dds_array_layer: Optional[int] = None,
+        tim_palette_index: Optional[int] = None,
     ):
         super().__init__(parent)
         self._files = list(files)
@@ -344,6 +346,8 @@ class ConverterWorker(QThread):
         self._resize = resize
         self._keep_metadata = keep_metadata
         self._dds_variant = dds_variant
+        self._dds_array_layer = dds_array_layer
+        self._tim_palette_index = tim_palette_index
         self._suffix = suffix
         self._source_aliases = dict(source_aliases or {})
         self._abort = False
@@ -352,8 +356,15 @@ class ConverterWorker(QThread):
         self._abort = True
 
     @staticmethod
-    def _source_has_meaningful_alpha(path: str) -> bool:
-        img = load_image(path)
+    def _source_has_meaningful_alpha(
+        path: str, dds_array_layer: Optional[int] = None,
+        tim_palette_index: Optional[int] = None,
+    ) -> bool:
+        if tim_palette_index is not None and Path(path).suffix.lower() == ".tim":
+            from .tim_handler import load_tim
+            img = load_tim(path, palette_index=tim_palette_index)
+        else:
+            img = load_image(path, dds_array_layer=dds_array_layer)
         alpha_band = None
         try:
             if "A" not in img.getbands():
@@ -372,7 +383,9 @@ class ConverterWorker(QThread):
         if not output_format_discards_alpha(self._target_format):
             return self._target_format, self._target_ext, ""
         try:
-            has_alpha = self._source_has_meaningful_alpha(src)
+            has_alpha = self._source_has_meaningful_alpha(
+                src, self._dds_array_layer, self._tim_palette_index
+            )
         except MemoryError:
             raise
         except Exception as exc:
@@ -473,6 +486,8 @@ class ConverterWorker(QThread):
                         resize=self._resize,
                         keep_metadata=self._keep_metadata,
                         dds_variant=self._dds_variant,
+                        dds_array_layer=self._dds_array_layer,
+                        tim_palette_index=self._tim_palette_index,
                         **extra,
                     )
                     if actual_target_format == "TIFF" and self._abort:

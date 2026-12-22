@@ -47,6 +47,99 @@ def test_load_monogame_bgra32_xnb_preserves_rgba_pixels(tmp_path):
         image.close()
 
 
+def _dxt_color_block(color0, color1):
+    selectors = sum(index << (2 * pixel) for pixel, index in enumerate((0, 1, 2, 3)))
+    return struct.pack("<HHI", color0, color1, selectors)
+
+
+def test_load_monogame_dxt1a_xnb_preserves_punchthrough_alpha(tmp_path):
+    # BC1 color0 < color1 selects the three-color-plus-transparent mode.
+    block = _dxt_color_block(0x001F, 0xF800)
+    image = _write_and_load(tmp_path, _xnb_texture(4, 4, 70, block))
+    try:
+        assert image.getpixel((0, 0)) == (0, 0, 255, 255)
+        assert image.getpixel((1, 0)) == (255, 0, 0, 255)
+        assert image.getpixel((2, 0)) == (127, 0, 127, 255)
+        assert image.getpixel((3, 0)) == (0, 0, 0, 0)
+    finally:
+        image.close()
+
+
+@pytest.mark.parametrize(
+    ("surface_format", "block", "expected_pixels"),
+    [
+        (
+            34,
+            struct.pack(
+                "<Q",
+                sum(
+                    alpha << (4 * pixel)
+                    for pixel, alpha in enumerate((0, 5, 10, 15))
+                ),
+            )
+            + _dxt_color_block(0xF800, 0x07E0),
+            [
+                (255, 0, 0, 0),
+                (0, 255, 0, 85),
+                (170, 85, 0, 170),
+                (85, 170, 0, 255),
+            ],
+        ),
+        (
+            35,
+            bytes((200, 20))
+            + sum(
+                index << (3 * pixel)
+                for pixel, index in enumerate((0, 1, 2, 7))
+            ).to_bytes(6, "little")
+            + _dxt_color_block(0xF800, 0x07E0),
+            [
+                (255, 0, 0, 200),
+                (0, 255, 0, 20),
+                (170, 85, 0, 174),
+                (85, 170, 0, 45),
+            ],
+        ),
+    ],
+)
+def test_load_monogame_srgb_dxt_xnb_preserves_color_and_alpha(
+    tmp_path, surface_format, block, expected_pixels
+):
+    image = _write_and_load(tmp_path, _xnb_texture(4, 4, surface_format, block))
+    try:
+        assert [image.getpixel((x, 0)) for x in range(4)] == expected_pixels
+    finally:
+        image.close()
+
+
+@pytest.mark.parametrize(
+    ("surface_format", "valid_block"),
+    [
+        (70, _dxt_color_block(0x001F, 0xF800)),
+        (34, b"\x00" * 8 + _dxt_color_block(0xF800, 0x07E0)),
+        (35, b"\xff\x00" + b"\x00" * 6 + _dxt_color_block(0xF800, 0x07E0)),
+    ],
+)
+@pytest.mark.parametrize("malformed", ["truncated", "trailing"])
+def test_load_monogame_dxt_variants_reject_malformed_blocks(
+    tmp_path, surface_format, valid_block, malformed
+):
+    if malformed == "truncated":
+        pixels = valid_block[:-1]
+    else:
+        pixels = valid_block + b"\x00"
+
+    with pytest.raises(XnbError, match="block data size"):
+        _write_and_load(tmp_path, _xnb_texture(4, 4, surface_format, pixels))
+
+
+def test_load_monogame_dxt1a_rejects_nonpositive_dimensions(tmp_path):
+    malformed = _xnb_texture(0, 4, 70, b"")
+
+    with pytest.raises(XnbError, match="texture dimensions"):
+        _write_and_load(tmp_path, malformed)
+
+
 @pytest.mark.parametrize(
     ("surface_format", "pixels"),
     [

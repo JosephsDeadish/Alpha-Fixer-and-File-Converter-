@@ -222,6 +222,10 @@ FORMAT_DESCRIPTIONS = {
         "DirectDraw Surface — GPU-native texture format.\n"
         "Used by DirectX games and engines (Unreal, Unity, etc.).\n"
         "Supports GPU texture workflows and includes an output variant selector in the converter.\n"
+        "DX10 2D array inputs require an explicit layer selection; this reads one layer only "
+        "(up to 16,777,216 pixels) and does not export the other layers or mipmaps. "
+        "Only BC1–BC5 UNORM and supported uncompressed array formats are handled; cubemaps, "
+        "volume textures, BC6H/BC7 arrays, padded rows, and other DXGI formats are rejected.\n"
         "Choose automatic RGB/RGBA handling, force 24-bit RGB / 32-bit RGBA raw output,\n"
         "or use BC1/DXT1, BC2/DXT3, or BC3/DXT5 compressed output when ImageMagick/wand is available."
     ),
@@ -759,11 +763,17 @@ def _normalize_image_orientation(img: Image.Image) -> None:
                       UserWarning, stacklevel=2)
 
 
-def _open_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
+def _open_image(
+    path: str,
+    *,
+    pixel_limit: Optional[int] = None,
+    dds_array_layer: Optional[int] = None,
+    tim_palette_index: Optional[int] = None,
+) -> Image.Image:
     """Open display-oriented pixels in their native mode."""
     ext = Path(path).suffix.lower()
     if ext == ".dds":
-        return _load_dds(path)
+        return _load_dds(path, array_layer=dds_array_layer)
     if ext in (".svg", ".svgz"):
         if pixel_limit is not None or _is_compressed_svg(path):
             return _load_svg(path, pixel_limit=pixel_limit)
@@ -773,7 +783,7 @@ def _open_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
         return load_xnb(path)
     if ext == ".tim":
         from .tim_handler import load_tim
-        return load_tim(path)
+        return load_tim(path, palette_index=tim_palette_index)
     img = Image.open(path)
     try:
         if img.format == "TIFF":
@@ -1097,6 +1107,8 @@ def convert_file(
     dds_variant: str = "auto",
     cancel_check: Optional[Callable[[], bool]] = None,
     _output_is_staged: bool = False,
+    dds_array_layer: Optional[int] = None,
+    tim_palette_index: Optional[int] = None,
 ) -> str:
     """
     Convert a single image file.
@@ -1116,6 +1128,8 @@ def convert_file(
     :param resize:         Optional (width, height) tuple.
     :param keep_metadata:  Copy supported EXIF/ICC/DPI, updating raster dimensions.
                            Pixels are display-oriented regardless of this option.
+    :param dds_array_layer: Explicit zero-based DX10 2D array layer for DDS input.
+    :param tim_palette_index: Optional zero-based palette for indexed TIM input.
     :returns: output_path on success.
     :raises:  Exception on failure.
     """
@@ -1133,7 +1147,8 @@ def convert_file(
             with staged_output_path(output_path, overwrite=False) as staged:
                 convert_file(input_path, staged, target_format, quality, resize,
                              keep_metadata, dds_variant, cancel_check,
-                             _output_is_staged=True)
+                             _output_is_staged=True, dds_array_layer=dds_array_layer,
+                             tim_palette_index=tim_palette_index)
             return output_path
     if (Path(output_path).suffix.lower() in (".tif", ".tiff")
             and Path(input_path).suffix.lower() not in (".dds", ".svg", ".svgz", ".xnb", ".tim")):
@@ -1151,7 +1166,8 @@ def convert_file(
                     finally:
                         source.close()
                 return output_path
-    src_img = _open_image(input_path)
+    src_img = _open_image(input_path, dds_array_layer=dds_array_layer,
+                          tim_palette_index=tim_palette_index)
     try:
         img = src_img
         page_note = tiff_first_page_note(src_img.info.get("tiff_page_count", 1))

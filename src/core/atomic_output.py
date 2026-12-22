@@ -57,7 +57,21 @@ def _publish_noreplace(staged, path):
                        errno.EOPNOTSUPP, errno.EMLINK, errno.EINVAL}
         if exc.errno not in unsupported and getattr(exc, "winerror", None) not in (1, 50):
             raise
-        _rename_noreplace(staged, path)
+        try:
+            _rename_noreplace(staged, path)
+        except OSError as rename_exc:
+            unsupported_rename = {errno.ENOSYS, errno.ENOTSUP,
+                                  errno.EOPNOTSUPP, errno.EINVAL}
+            winerror = getattr(rename_exc, "winerror", None)
+            if not (winerror in (1, 50) if winerror is not None
+                    else rename_exc.errno in unsupported_rename):
+                raise
+            raise OSError(
+                rename_exc.errno,
+                "Atomic no-replace publication is not supported on this "
+                "filesystem or platform; choose another output filesystem",
+                str(path),
+            ) from rename_exc
     else:
         staged.unlink()
 

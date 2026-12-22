@@ -603,6 +603,38 @@ class ConverterTab(QWidget):
         )
         ge_layout.addWidget(self._dds_variant_combo, 1, 1)
 
+        self._dds_array_layer_check = QCheckBox("DDS array layer:")
+        self._dds_array_layer_check.setAccessibleName("Select DDS DX10 2D array layer")
+        self._dds_array_layer_check.setChecked(
+            bool(self._settings.get("converter_dds_array_layer_enabled", False))
+        )
+        self._dds_array_layer_check.setToolTip(
+            "Explicitly choose one layer from a DX10 2D texture array when reading DDS input. "
+            "Disabled by default so arrays are never silently reduced to an arbitrary surface. "
+            "Only BC1–BC5 UNORM and supported uncompressed DXGI formats are handled. "
+            "DDS previews are disabled while a layer is selected; queue thumbnails use Auto. "
+            "GIF Builder cannot use this selection and will not open until it is disabled."
+        )
+        ge_layout.addWidget(self._dds_array_layer_check, 2, 0)
+        self._dds_array_layer_spin = QSpinBox()
+        self._dds_array_layer_spin.setRange(0, 2047)
+        self._dds_array_layer_spin.setValue(
+            int(self._settings.get("converter_dds_array_layer", 0))
+        )
+        self._dds_array_layer_spin.setEnabled(self._dds_array_layer_check.isChecked())
+        self._dds_array_layer_spin.setAccessibleName("DDS array layer index")
+        self._dds_array_layer_spin.setToolTip(
+            "Zero-based DX10 array layer index (maximum 2047)."
+        )
+        ge_layout.addWidget(self._dds_array_layer_spin, 2, 1)
+        self._dds_array_layer_check.toggled.connect(
+            lambda checked: self._settings.set("converter_dds_array_layer_enabled", checked)
+        )
+        self._dds_array_layer_check.toggled.connect(self._dds_array_layer_spin.setEnabled)
+        self._dds_array_layer_spin.valueChanged.connect(
+            lambda value: self._settings.set("converter_dds_array_layer", value)
+        )
+
         self._keep_metadata_check = QCheckBox("Preserve metadata (EXIF/ICC)")
         self._keep_metadata_check.setAccessibleName("Preserve metadata (EXIF/ICC)")
         self._keep_metadata_check.setChecked(
@@ -615,7 +647,27 @@ class ConverterTab(QWidget):
             "Other outputs export page 1 only. Previews show page 1 only.\n"
             "Private TIFF tags and original compression/layout are not guaranteed."
         )
-        ge_layout.addWidget(self._keep_metadata_check, 2, 0, 1, 2)
+        ge_layout.addWidget(self._keep_metadata_check, 3, 0, 1, 2)
+        self._tim_palette_check = QCheckBox("TIM palette: off=Auto")
+        self._tim_palette_check.setAccessibleName("Select TIM input palette")
+        self._tim_palette_check.setToolTip(
+            "Auto uses the default TIM palette. When enabled, the same zero-based "
+            "palette index applies to every TIM input in the batch; non-TIM files "
+            "are unaffected. Direct-color TIM files and files without that palette "
+            "fail individually. TIM previews and thumbnails do not show the selected palette. "
+            "GIF Builder cannot use this selection and will not open until it is disabled."
+        )
+        self._tim_palette_check.setAccessibleDescription(self._tim_palette_check.toolTip())
+        ge_layout.addWidget(self._tim_palette_check, 4, 0)
+        self._tim_palette_spin = QSpinBox()
+        self._tim_palette_spin.setRange(0, 2147483647)
+        self._tim_palette_spin.setEnabled(False)
+        self._tim_palette_spin.setAccessibleName("TIM palette index, zero based")
+        self._tim_palette_spin.setToolTip(
+            "Zero-based palette index, in CLUT row-major order, for every TIM input."
+        )
+        ge_layout.addWidget(self._tim_palette_spin, 4, 1)
+        self._tim_palette_check.toggled.connect(self._tim_palette_spin.setEnabled)
         rv.addWidget(self._grp_encoding)
 
         # Resize (optional)
@@ -739,7 +791,9 @@ class ConverterTab(QWidget):
             (gf_layout, [(lbl_fmt, self._fmt_combo)]),
             (ge_layout, [(lbl_quality, self._quality_spin),
                          (self._lbl_dds_variant, self._dds_variant_combo),
-                         (self._keep_metadata_check,)]),
+                         (self._dds_array_layer_check, self._dds_array_layer_spin),
+                         (self._keep_metadata_check,),
+                         (self._tim_palette_check, self._tim_palette_spin)]),
             (gr_layout, [(self._resize_check,), (lbl_w, self._width_spin),
                          (lbl_h, self._height_spin), (self._lock_aspect_check,)]),
         )
@@ -795,6 +849,10 @@ class ConverterTab(QWidget):
         self._fmt_combo.currentIndexChanged.connect(self._on_format_changed)
         self._quality_spin.valueChanged.connect(self._on_quality_changed)
         self._dds_variant_combo.currentIndexChanged.connect(self._on_dds_variant_changed)
+        self._dds_array_layer_check.toggled.connect(self._on_dds_layer_preview_changed)
+        self._dds_array_layer_spin.valueChanged.connect(self._on_dds_layer_preview_changed)
+        self._tim_palette_check.toggled.connect(self._on_tim_palette_changed)
+        self._tim_palette_spin.valueChanged.connect(self._on_tim_palette_changed)
         self._keep_metadata_check.toggled.connect(
             lambda v: self._settings.set("converter_keep_metadata", v)
         )
@@ -804,7 +862,9 @@ class ConverterTab(QWidget):
                        self._dds_variant_combo.currentIndexChanged,
                        self._keep_metadata_check.toggled, self._resize_check.toggled,
                        self._width_spin.valueChanged, self._height_spin.valueChanged,
-                       self._lock_aspect_check.toggled):
+                       self._lock_aspect_check.toggled, self._tim_palette_check.toggled,
+                       self._tim_palette_spin.valueChanged,
+                       self._dds_array_layer_check.toggled):
             signal.connect(self._refresh_advanced_status)
         # Persist recursive checkbox and suffix on change
         self._recursive_check.toggled.connect(
@@ -864,8 +924,15 @@ class ConverterTab(QWidget):
         if fmt == "DDS":
             current.append(parts[1])
         current.extend(parts[2:])
+        if self._tim_palette_check.isChecked():
+            palette = f"TIM input palette {self._tim_palette_spin.value()} for each TIM file"
+            detail += " " + palette + "; previews unavailable for selected TIM files."
+            current.append(palette)
         self._advanced_status.setText(
-            "GIF Builder uses its own settings; conversion settings retained."
+            ("GIF Builder cannot use explicit DDS layer or TIM palette selections; "
+             "disable them before opening."
+             if self._dds_array_layer_check.isChecked() or self._tim_palette_check.isChecked()
+             else "GIF Builder uses its own settings; conversion settings retained.")
             if fmt == "GIF" else "Advanced settings: " + "; ".join(current) + "."
         )
         self._advanced_status.setToolTip(detail)
@@ -877,6 +944,7 @@ class ConverterTab(QWidget):
             self._keep_metadata_check.isChecked()
             and fmt in ("JPEG", "PNG", "WEBP", "TIFF", "AVIF"),
             self._resize_check.isChecked(),
+            self._tim_palette_check.isChecked(),
         ))
         self._advanced_toggle.setText(
             f"{'▼' if expanded else '▶'}  Advanced"
@@ -1366,6 +1434,18 @@ class ConverterTab(QWidget):
         if variant:
             self._settings.set("last_converter_dds_variant", variant)
 
+    def _on_tim_palette_changed(self, *_args) -> None:
+        item = self._file_list.currentItem()
+        if item and Path(item.text()).suffix.lower() == ".tim":
+            self._preview_debounce.stop()
+            self._refresh_preview(item.text())
+
+    def _on_dds_layer_preview_changed(self, *_args) -> None:
+        item = self._file_list.currentItem()
+        if item and Path(item.text()).suffix.lower() == ".dds":
+            self._preview_debounce.stop()
+            self._refresh_preview(item.text())
+
     def _sync_dds_variant_availability(self) -> None:
         model = self._dds_variant_combo.model()
         disabled_selected = False
@@ -1468,6 +1548,20 @@ class ConverterTab(QWidget):
         """
         if not path or not os.path.isfile(path):
             self._clear_preview_state()
+            return
+        if Path(path).suffix.lower() == ".tim" and self._tim_palette_check.isChecked():
+            self._clear_preview_state()
+            self._output_info_lbl.setText(
+                "<b>Preview unavailable</b><br>Explicit TIM palette selected; "
+                "queue thumbnails use Auto."
+            )
+            return
+        if Path(path).suffix.lower() == ".dds" and self._dds_array_layer_check.isChecked():
+            self._clear_preview_state()
+            self._output_info_lbl.setText(
+                "<b>Preview unavailable</b><br>Explicit DDS layer selected; "
+                "queue thumbnails use Auto."
+            )
             return
 
         # Disconnect any stale previous loader to prevent it from overwriting
@@ -1705,6 +1799,20 @@ class ConverterTab(QWidget):
         # it with the files already in the queue.
         # ------------------------------------------------------------------
         if actual_target_format == "GIF":
+            selected = []
+            if self._dds_array_layer_check.isChecked():
+                selected.append("DDS array layer")
+            if self._tim_palette_check.isChecked():
+                selected.append("TIM palette")
+            if selected:
+                QMessageBox.warning(
+                    self,
+                    "GIF Builder Input Selection",
+                    f"GIF Builder cannot use the selected {' and '.join(selected)}.\n\n"
+                    "Disable the explicit input selection in Advanced to open GIF Builder, "
+                    "or choose another output format to use it.",
+                )
+                return
             self._open_gif_builder(expanded)
             return
 
@@ -1712,6 +1820,14 @@ class ConverterTab(QWidget):
         suffix = self._suffix_edit.text().strip()
         quality = self._quality_spin.value()
         dds_variant = self._dds_variant_combo.currentData() or "auto"
+        dds_array_layer = (
+            self._dds_array_layer_spin.value()
+            if self._dds_array_layer_check.isChecked()
+            else None
+        )
+        tim_palette_index = (
+            self._tim_palette_spin.value() if self._tim_palette_check.isChecked() else None
+        )
         if actual_target_format == "DDS" and dds_variant in {"dxt1", "dxt3", "dxt5"} and not self._dds_compression_available:
             QMessageBox.warning(
                 self,
@@ -1760,6 +1876,8 @@ class ConverterTab(QWidget):
             "resize": list(resize) if resize else None,
             "preserve_metadata": self._keep_metadata_check.isChecked(),
             "dds_variant": self._dds_variant_combo.currentData() or "auto",
+            "dds_array_layer": dds_array_layer,
+            "tim_palette_index": tim_palette_index,
             "suffix": suffix,
             "output_dir": out_dir or "",
             "recursive": self._recursive_check.isChecked(),
@@ -1805,6 +1923,8 @@ class ConverterTab(QWidget):
             resize=resize,
             keep_metadata=self._keep_metadata_check.isChecked(),
             dds_variant=self._dds_variant_combo.currentData() or "auto",
+            dds_array_layer=dds_array_layer,
+            tim_palette_index=tim_palette_index,
             suffix=suffix,
             source_aliases=logical_sources,
         )

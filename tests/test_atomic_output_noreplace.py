@@ -114,20 +114,71 @@ def test_two_fallback_writers_publish_only_one_complete_file(tmp_path, rename_fa
     _assert_clean(tmp_path)
 
 
-@pytest.mark.parametrize("failure", [errno.ENOSYS, errno.EOPNOTSUPP, errno.EIO])
+@pytest.mark.parametrize(
+    "failure", [errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL])
 def test_fallback_failure_cleans_staging_and_does_not_publish(
         tmp_path, monkeypatch, failure):
     monkeypatch.setattr(atomic_output.os, "link", _no_hard_links)
+    original = OSError(failure, "rename failed")
 
     def fail(*args):
-        raise OSError(failure, "rename failed")
+        raise original
+
+    monkeypatch.setattr(atomic_output, "_rename_noreplace", fail)
+    monkeypatch.setattr(atomic_output.os, "replace",
+                        lambda *args: pytest.fail("unexpected overwrite"))
+    destination = tmp_path / "output.png"
+    with pytest.raises(OSError) as exc:
+        with atomic_output.staged_output_path(destination, overwrite=False) as staged:
+            Path(staged).write_bytes(b"new")
+    assert exc.value.errno == failure
+    assert exc.value.filename == str(destination)
+    assert exc.value.__cause__ is original
+    assert "no-replace" in str(exc.value)
+    assert "another output filesystem" in str(exc.value)
+    assert "overwrit" not in str(exc.value)
+    assert ".alpha_fixer_save_" not in str(exc.value)
+    assert not destination.exists()
+    _assert_clean(tmp_path)
+
+
+@pytest.mark.parametrize("failure", [errno.EEXIST, errno.EACCES, errno.EPERM, errno.EIO])
+def test_fallback_ordinary_errors_are_unchanged(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(atomic_output.os, "link", _no_hard_links)
+    original = OSError(failure, "rename failed")
+
+    def fail(*args):
+        raise original
 
     monkeypatch.setattr(atomic_output, "_rename_noreplace", fail)
     destination = tmp_path / "output.png"
     with pytest.raises(OSError) as exc:
         with atomic_output.staged_output_path(destination, overwrite=False) as staged:
             Path(staged).write_bytes(b"new")
-    assert exc.value.errno == failure
+    assert exc.value is original
+    assert not destination.exists()
+    _assert_clean(tmp_path)
+
+
+@pytest.mark.parametrize(("winerror", "unsupported"), [(1, True), (50, True), (5, False), (87, False)])
+def test_fallback_windows_errors(tmp_path, monkeypatch, winerror, unsupported):
+    monkeypatch.setattr(atomic_output.os, "link", _no_hard_links)
+    original = OSError(errno.EINVAL, "windows rename failed")
+    original.winerror = winerror
+
+    def fail(*args):
+        raise original
+
+    monkeypatch.setattr(atomic_output, "_rename_noreplace", fail)
+    destination = tmp_path / "output.png"
+    with pytest.raises(OSError) as exc:
+        with atomic_output.staged_output_path(destination, overwrite=False) as staged:
+            Path(staged).write_bytes(b"new")
+    if unsupported:
+        assert exc.value.__cause__ is original
+        assert "another output filesystem" in str(exc.value)
+    else:
+        assert exc.value is original
     assert not destination.exists()
     _assert_clean(tmp_path)
 
@@ -140,13 +191,17 @@ def test_unsupported_platform_fails_closed(tmp_path, monkeypatch):
         with atomic_output.staged_output_path(destination, overwrite=False) as staged:
             Path(staged).write_bytes(b"new")
     assert exc.value.errno == errno.ENOTSUP
+    assert "another output filesystem" in str(exc.value)
     assert not destination.exists()
     _assert_clean(tmp_path)
 
 
-def test_other_link_failures_are_not_masked(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", [errno.EEXIST, errno.EACCES, errno.EIO])
+def test_other_link_failures_are_not_masked(tmp_path, monkeypatch, failure):
+    original = OSError(failure, "link failed")
+
     def fail(*args):
-        raise OSError(errno.EIO, "link failed")
+        raise original
 
     monkeypatch.setattr(atomic_output.os, "link", fail)
     monkeypatch.setattr(atomic_output, "_rename_noreplace",
@@ -154,7 +209,7 @@ def test_other_link_failures_are_not_masked(tmp_path, monkeypatch):
     with pytest.raises(OSError) as exc:
         with atomic_output.staged_output_path(tmp_path / "output", overwrite=False):
             pass
-    assert exc.value.errno == errno.EIO
+    assert exc.value is original
     _assert_clean(tmp_path)
 
 

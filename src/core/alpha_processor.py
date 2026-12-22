@@ -103,8 +103,40 @@ def _reject_typeless_bc_format(dxgi_format: int) -> None:
 # DDS helpers (via Wand / ImageMagick)
 # ---------------------------------------------------------------------------
 
-def _load_dds(path: str) -> Image.Image:
+_DDS_ARRAY_MAX_LAYERS = 2048
+_DDS_ARRAY_MAX_PIXELS = 16_777_216
+
+
+def _read_dds_header(path: str) -> bytes:
+    with open(path, "rb") as stream:
+        return stream.read(148)
+
+
+def _load_dds(path: str, *, array_layer: Optional[int] = None) -> Image.Image:
     """Load a DDS file, returning an RGBA PIL Image."""
+    if array_layer is not None and (
+        isinstance(array_layer, bool) or not isinstance(array_layer, int) or array_layer < 0
+    ):
+        raise ValueError("DDS array layer must be a non-negative integer.")
+    header = _read_dds_header(path)
+    if len(header) >= 128 and header[:4] == b"DDS " and header[84:88] == b"DX10":
+        if len(header) < 148:
+            raise ValueError("DDS DX10 header truncated")
+        array_size = int.from_bytes(header[140:144], "little")
+        if array_size == 0:
+            raise ValueError("Invalid DDS DX10 array size (must be at least 1).")
+        if array_size > 1:
+            if array_layer is None:
+                raise ValueError(
+                    f"DDS contains {array_size} DX10 array layers. "
+                    "Choose a layer in the converter's DDS array-layer control."
+                )
+            return _load_dds_raw(path, array_layer=array_layer)
+        if array_layer not in (None, 0):
+            raise ValueError("DDS array layer 0 is the only layer in this file.")
+    elif array_layer not in (None, 0):
+        raise ValueError("DDS array layer 0 is the only layer in this file.")
+
     try:
         _tmp = Image.open(path)
         try:
@@ -123,12 +155,14 @@ def _load_dds(path: str) -> Image.Image:
     return _load_dds_raw(path)
 
 
-def _load_dds_raw(path: str) -> Image.Image:
+def _load_dds_raw(path: str, *, array_layer: Optional[int] = None) -> Image.Image:
     """DDS reader supporting uncompressed (BGRA/BGR) and compressed DXT1/3/5,
     BC4/BC5/ATI1/ATI2 surfaces, with optional Wand fallback for BC6H/BC7 and
     unsupported complex DX10 surfaces."""
     with open(path, "rb") as f:
-        data = f.read()
+        data = f.read(148)
+        f.seek(0, os.SEEK_END)
+        file_size = f.tell()
     if len(data) < 128 or data[:4] != b"DDS ":
         raise ValueError("Not a valid DDS file")
     height = int.from_bytes(data[12:16], "little")
@@ -144,6 +178,8 @@ def _load_dds_raw(path: str) -> Image.Image:
     b_mask = int.from_bytes(data[100:104], "little")
     a_mask = int.from_bytes(data[104:108], "little")
     caps2 = int.from_bytes(data[112:116], "little")
+    legacy_cubemap = bool(caps2 & 0x00000200)
+    legacy_volume = bool(caps2 & 0x00200000)
 
     # Check for DX10 extended header (FourCC = "DX10")
     dx10_dxgi_format = 0
@@ -157,21 +193,59 @@ def _load_dds_raw(path: str) -> Image.Image:
         dx10_dxgi_format = int.from_bytes(data[128:132], "little")
         dx10_resource_dimension = int.from_bytes(data[132:136], "little")
         dx10_misc_flag = int.from_bytes(data[136:140], "little")
-        dx10_array_size = max(1, int.from_bytes(data[140:144], "little"))
+        dx10_array_size = int.from_bytes(data[140:144], "little")
         pixel_data_offset = 148
+        if dx10_array_size == 0:
+            raise ValueError("Invalid DDS DX10 array size (must be at least 1).")
+        if dx10_array_size > _DDS_ARRAY_MAX_LAYERS:
+            raise ValueError(
+                f"DDS DX10 array has {dx10_array_size} layers; "
+                f"the supported limit is {_DDS_ARRAY_MAX_LAYERS}."
+            )
+        if dx10_array_size > 1:
+            if len(data) < 148:
+                raise ValueError("DDS DX10 header truncated")
+            if int.from_bytes(data[4:8], "little") != 124 or int.from_bytes(data[76:80], "little") != 32:
+                raise ValueError("Invalid DDS header size for DX10 texture array.")
+            if not (pf_flags & 0x4) or bits != 0:
+                raise ValueError("Invalid DDS pixel format for DX10 texture array.")
+            if width < 1 or height < 1:
+                raise ValueError("Invalid DDS array dimensions.")
+            if width * height > _DDS_ARRAY_MAX_PIXELS:
+                raise ValueError(
+                    f"DDS array layer is too large ({width}×{height}); "
+                    f"the supported limit is {_DDS_ARRAY_MAX_PIXELS:,} pixels."
+                )
+            if dx10_resource_dimension != 3 or dx10_misc_flag & 0x4 or legacy_cubemap:
+                raise ValueError("Only non-cubemap DX10 2D texture arrays are supported.")
+            if legacy_volume or depth > 1:
+                raise ValueError("DX10 3D/volume textures are not supported as array layers.")
+            if array_layer is None:
+                raise ValueError(
+                    f"DDS contains {dx10_array_size} DX10 array layers. "
+                    "Choose a layer in the converter's DDS array-layer control."
+                )
+            if isinstance(array_layer, bool) or not isinstance(array_layer, int):
+                raise ValueError("DDS array layer must be a non-negative integer.")
+            if not 0 <= array_layer < dx10_array_size:
+                raise ValueError(
+                    f"DDS array layer {array_layer} is out of range; "
+                    f"valid layers are 0–{dx10_array_size - 1}."
+                )
+        else:
+            array_layer = 0 if array_layer is None else array_layer
     _reject_typeless_bc_format(dx10_dxgi_format)
 
-    legacy_cubemap = bool(caps2 & 0x00000200)
-    legacy_volume = bool(caps2 & 0x00200000)
     dx10_cubemap = bool(dx10_misc_flag & 0x4)
-    if dx10_array_size > 1:
-        wand_img = _try_load_dds_via_wand(path, context="unsupported DDS texture array")
-        if wand_img is not None:
-            return wand_img
-        raise ValueError(
-            f"Unsupported DDS texture array ({dx10_array_size} slices). "
-            "Install ImageMagick/wand to inspect non-2D DDS arrays."
-        )
+    is_dx10_array = pf_fourcc == b"DX10" and dx10_array_size > 1
+    if is_dx10_array:
+        if not isinstance(array_layer, int) or isinstance(array_layer, bool):
+            raise ValueError("DDS array layer must be a non-negative integer.")
+    else:
+        if array_layer not in (None, 0):
+            raise ValueError("DDS array layer 0 is the only layer in this file.")
+        with open(path, "rb") as f:
+            data = f.read()
     if legacy_cubemap or dx10_cubemap:
         wand_img = _try_load_dds_via_wand(path, context="unsupported DDS cubemap")
         if wand_img is not None:
@@ -250,6 +324,52 @@ def _load_dds_raw(path: str) -> Image.Image:
         "BC5S": "BC5",
     }
     fourcc_str = _FOURCC_ALIASES.get(fourcc_str, fourcc_str)
+
+    if is_dx10_array:
+        if dx10_dxgi_format in (71, 72, 74, 75, 77, 78, 80, 83):
+            block_bytes = 8 if fourcc_str in ("DXT1", "BC4") else 16
+
+            def _mip_size(mip_width: int, mip_height: int) -> int:
+                return max(1, (mip_width + 3) // 4) * max(1, (mip_height + 3) // 4) * block_bytes
+        elif dx10_dxgi_format in _DXGI_UNCOMPRESSED_LAYOUTS:
+            array_bits = _DXGI_UNCOMPRESSED_LAYOUTS[dx10_dxgi_format][1]
+            row_bytes = width * (array_bits // 8)
+            header_pitch = int.from_bytes(data[20:24], "little")
+            if header_pitch not in (0, row_bytes):
+                raise ValueError("Padded DDS array rows are unsupported; expected tightly packed pixel data.")
+
+            def _mip_size(mip_width: int, mip_height: int) -> int:
+                return mip_width * mip_height * (array_bits // 8)
+        else:
+            raise ValueError(
+                f"Unsupported DX10 array format (DXGI={dx10_dxgi_format}). "
+                "Only BC1–BC5 UNORM and supported uncompressed DXGI formats are selectable."
+            )
+
+        mip_levels = max(1, mipmap_count)
+        maximum_mips = max(width, height).bit_length()
+        if mip_levels > maximum_mips:
+            raise ValueError(
+                f"Invalid DDS mipmap count {mip_levels} for dimensions {width}×{height}."
+            )
+        mip_sizes = []
+        mip_width, mip_height = width, height
+        for _ in range(mip_levels):
+            mip_sizes.append(_mip_size(mip_width, mip_height))
+            mip_width = max(1, mip_width // 2)
+            mip_height = max(1, mip_height // 2)
+        layer_stride = sum(mip_sizes)
+        required_end = pixel_data_offset + dx10_array_size * layer_stride
+        if required_end > file_size:
+            raise ValueError(
+                f"Truncated DDS array payload: expected at least {required_end - pixel_data_offset} "
+                f"texture bytes, found {max(0, file_size - pixel_data_offset)}."
+            )
+        with open(path, "rb") as f:
+            f.seek(pixel_data_offset + array_layer * layer_stride)
+            pixel_data = f.read(mip_sizes[0])
+        if len(pixel_data) != mip_sizes[0]:
+            raise ValueError("Truncated DDS array layer payload.")
 
     if (pf_flags & _DDPF_FOURCC or pf_fourcc != b"\x00\x00\x00\x00") and not dx10_uncompressed_layout:
         if fourcc_str in ("DXT1", "DXT3", "DXT5", "BC4", "BC5", "BC6H", "BC7"):
@@ -876,10 +996,15 @@ def detect_atlas_cells(
 # Core alpha processing
 # ---------------------------------------------------------------------------
 
-def load_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
+def load_image(
+    path: str,
+    *,
+    pixel_limit: Optional[int] = None,
+    dds_array_layer: Optional[int] = None,
+) -> Image.Image:
     ext = Path(path).suffix.lower()
     if ext == ".dds":
-        return _load_dds(path)
+        return _load_dds(path, array_layer=dds_array_layer)
     if ext in (".svg", ".svgz"):
         # _load_svg is defined in file_converter and renders vector art to RGBA.
         # Import lazily to avoid a circular import (file_converter imports from
