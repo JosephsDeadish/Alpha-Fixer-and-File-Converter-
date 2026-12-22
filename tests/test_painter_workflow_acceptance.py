@@ -5,8 +5,11 @@ import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, Qt
+from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import (
+    QApplication, QBoxLayout, QComboBox, QLabel, QMessageBox, QPushButton,
+)
 
 from src.core.settings_manager import SettingsManager
 from src.ui.selective_alpha_tool import NUM_ZONES, SelectiveAlphaTool
@@ -182,6 +185,172 @@ def test_sections_reflow_without_horizontal_scrolling(painter, app, pixels, size
     assert painter._slot_combo.isVisible()
     assert painter._btn_import_shared.isVisible()
     assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
+
+
+@pytest.mark.parametrize("pixels,size", [
+    (24, (480, 400)), (32, (480, 400)),
+    (32, (900, 700)), (32, (1100, 800)),
+])
+def test_open_sections_fit_and_keyboard_reaches_actions_and_confirmation(
+        painter, app, tmp_path, pixels, size):
+    open_image(painter, tmp_path)
+    painter._canvas.set_mask_from_array(0, np.ones((24, 32), dtype=np.uint8))
+    painter.setStyleSheet(f"QWidget {{ font-size: {pixels}px; }}")
+    painter.resize(*size)
+    painter.show()
+    app.processEvents()
+    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle,
+                   painter._import_toggle):
+        toggle.click()
+    painter._on_save_to_slot_current()
+    painter.receive_shared_zones([(64, np.ones((24, 32), dtype=np.uint8))])
+    painter._on_import_to_az_slot()
+    painter._on_import_zone_to_clipboard()
+    for _ in range(5):
+        app.processEvents()
+
+    scroll = painter._controls_scroll
+    panel = scroll.widget()
+    assert scroll.horizontalScrollBar().maximum() == 0
+    assert panel.width() == scroll.viewport().width()
+    for widget in panel.findChildren((QLabel, QPushButton, QComboBox)):
+        if not widget.isVisible():
+            continue
+        x = widget.mapTo(panel, QPoint()).x()
+        assert 0 <= x and x + widget.width() <= panel.width(), widget.accessibleName()
+        if isinstance(widget, QLabel) and widget.wordWrap():
+            assert widget.height() >= widget.heightForWidth(widget.width()), widget.text()
+        elif isinstance(widget, QPushButton) and widget is not painter._ze_swatch_btn:
+            assert widget.width() >= widget.minimumSizeHint().width(), widget.accessibleName()
+
+    assert "copied to the zone clipboard" in painter._import_shared_status.text()
+    targets = {
+        painter._slot_combo, painter._btn_slot_add, painter._btn_slot_paste,
+        painter._btn_slot_clear, painter._az_slot_combo, painter._btn_copy_all_zones,
+        painter._btn_paste_all_zones, painter._btn_az_slot_clear,
+        painter._btn_import_shared, painter._btn_import_to_az_slot,
+        painter._btn_import_zone_to_clipboard,
+    }
+    painter._single_slots_toggle.setFocus()
+    for _ in range(200):
+        focused = app.focusWidget()
+        if focused in targets:
+            rect = QRect(focused.mapTo(scroll.viewport(), QPoint()), focused.size())
+            assert scroll.viewport().rect().contains(rect), focused.accessibleName()
+            targets.remove(focused)
+            if not targets:
+                break
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        app.processEvents()
+    assert not targets, [widget.accessibleName() for widget in targets]
+
+    scroll.ensureWidgetVisible(painter._import_shared_status, 0, 0)
+    app.processEvents()
+    status = painter._import_shared_status
+    status_rect = QRect(status.mapTo(scroll.viewport(), QPoint()), status.size())
+    assert scroll.viewport().rect().intersects(status_rect)
+    assert status_rect.left() >= 0 and status_rect.right() < scroll.viewport().width()
+    scroll.verticalScrollBar().setValue(
+        status.mapTo(panel, QPoint()).y() + status.height() - scroll.viewport().height())
+    app.processEvents()
+    status_rect.moveTopLeft(status.mapTo(scroll.viewport(), QPoint()))
+    assert 0 <= status_rect.bottom() < scroll.viewport().height()
+
+
+def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
+    painter.setStyleSheet("QWidget { font-size: 13px; }")
+    painter.resize(480, 400)
+    painter.show()
+    app.processEvents()
+    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle,
+                   painter._import_toggle):
+        toggle.click()
+
+    def settle():
+        for _ in range(10):
+            app.processEvents()
+        scroll = painter._controls_scroll
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert scroll.widget().width() == scroll.viewport().width()
+        for i, button in enumerate(painter._tool_btns.values()):
+            item = painter._tools_grid.itemAtPosition(
+                i // painter._tool_columns, i % painter._tool_columns)
+            assert item is not None and item.widget() is button
+
+    slot_row = painter._responsive_rows[5]
+    settle()
+    assert painter._tool_columns > 1
+    assert slot_row.direction() == QBoxLayout.Direction.LeftToRight
+    painter.setStyleSheet("QWidget { font-size: 32px; }")
+    settle()
+    assert painter._tool_columns == 1
+    painter.resize(900, 700)
+    settle()
+    assert painter._size_compact
+    painter.resize(1100, 800)
+    settle()
+    assert not painter._size_compact
+    assert slot_row.direction() == QBoxLayout.Direction.TopToBottom
+    painter.resize(480, 400)
+    settle()
+    assert slot_row.direction() == QBoxLayout.Direction.LeftToRight
+    painter.setStyleSheet("QWidget { font-size: 13px; }")
+    settle()
+    assert painter._tool_columns > 1
+    assert slot_row.direction() == QBoxLayout.Direction.LeftToRight
+    painter.setStyleSheet("")
+    font = QFont(painter.font())
+    font.setPixelSize(32)
+    painter.setFont(font)
+    settle()
+    assert painter._tool_columns == 1
+    font.setPixelSize(13)
+    painter.setFont(font)
+    settle()
+    assert painter._tool_columns > 1
+
+
+def test_reflow_accounts_for_layout_contents_margins(painter, app):
+    painter.setStyleSheet("QWidget { font-size: 13px; }")
+    painter.resize(480, 400)
+    painter.show()
+    painter._single_slots_toggle.click()
+    for _ in range(10):
+        app.processEvents()
+
+    row = painter._responsive_rows[5]
+    assert row.direction() == QBoxLayout.Direction.LeftToRight
+    assert painter._tool_columns == 4
+    assert not painter._size_compact
+
+    row_needed = (painter._btn_slot_add.sizeHint().width()
+                  + painter._btn_slot_del.sizeHint().width() + row.spacing())
+    row_margin = (row.geometry().width() - row_needed) // 2 + 1
+    row.setContentsMargins(row_margin, 0, row_margin, 0)
+    tools = painter._tools_grid
+    button_width = max(button.sizeHint().width() for button in painter._tool_btns.values())
+    tools_needed = 4 * button_width + 3 * tools.spacing()
+    tools_margin = (tools.geometry().width() - tools_needed) // 2 + 1
+    tools.setContentsMargins(tools_margin, 0, tools_margin, 0)
+    sizes = painter._size_grid
+    size_needed = (max(label.sizeHint().width() for label in painter._size_labels)
+                   + max(painter._brush_spin.sizeHint().width(),
+                         painter._eraser_spin.sizeHint().width()) + sizes.spacing())
+    size_margin = (sizes.geometry().width() - size_needed) // 2 + 1
+    sizes.setContentsMargins(size_margin, 0, size_margin, 0)
+    for _ in range(15):
+        app.processEvents()
+
+    assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
+    assert row.direction() == QBoxLayout.Direction.TopToBottom
+    assert painter._tool_columns == 3
+    assert painter._size_compact
+    for layout in (row, painter._tools_grid, painter._size_grid):
+        content = layout.geometry().marginsRemoved(layout.contentsMargins())
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            if item.widget() is not None and item.widget().isVisible():
+                assert content.contains(item.geometry()), item.widget().accessibleName()
 
 
 def test_canvas_visibility_control_and_no_tool_summary(painter, app, tmp_path):

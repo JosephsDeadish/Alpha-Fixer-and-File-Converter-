@@ -2471,6 +2471,7 @@ class SelectiveAlphaTool(QWidget):
         ze_vlay.addWidget(sizing_label)
         ze_vlay.addWidget(self._paste_sizing_combo)
         mode_label = QLabel("Single-zone paste mode:")
+        mode_label.setWordWrap(True)
         self._paste_mode_combo = QComboBox()
         mode_label.setBuddy(self._paste_mode_combo)
         self._paste_mode_combo.setAccessibleName("Single-zone paste mode")
@@ -2490,7 +2491,7 @@ class SelectiveAlphaTool(QWidget):
         self._paste_mode_combo.addItem("Add coverage", "add")
         ze_vlay.addWidget(mode_label)
         ze_vlay.addWidget(self._paste_mode_combo)
-        self._paste_preview_check = QCheckBox("Preview single-zone paste")
+        self._paste_preview_check = QCheckBox("Preview paste")
         self._paste_preview_check.setAccessibleName("Preview single-zone paste")
         preview_help = (
             "Optional for clipboard, single-zone slots and shared single-zone pastes. "
@@ -2972,6 +2973,9 @@ class SelectiveAlphaTool(QWidget):
         self._size_grid = sg
         self._size_labels = (brush_label, eraser_label)
         self._size_compact = False
+        self._adapt_timer = QTimer(self)
+        self._adapt_timer.setSingleShot(True)
+        self._adapt_timer.timeout.connect(self._adapt_controls)
         left_scroll.viewport().installEventFilter(self)
         left_panel.installEventFilter(self)
         for control in left_panel.findChildren(QWidget):
@@ -3140,7 +3144,7 @@ class SelectiveAlphaTool(QWidget):
         def set_expanded(expanded):
             content.setVisible(expanded)
             toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-            QTimer.singleShot(0, self._adapt_controls)
+            self._adapt_timer.start(0)
 
         toggle.toggled.connect(set_expanded)
         layout.addWidget(toggle)
@@ -3154,20 +3158,30 @@ class SelectiveAlphaTool(QWidget):
         if not hasattr(self, "_responsive_rows"):
             return
         width = self._controls_scroll.viewport().width()
-        # Account for the nested group/frame margins around the widest rows.
-        available = max(1, width - 48)
+        panel = self._controls_scroll.widget()
+
+        def available_for(layout):
+            # Use the space actually consumed by the row's ancestors, including
+            # style-dependent group/frame margins, rather than a fixed allowance.
+            margins = layout.contentsMargins()
+            return max(
+                1, width - max(0, panel.width() - layout.geometry().width())
+                - margins.left() - margins.right()
+            )
+
         changed = False
         for row in self._responsive_rows:
             widgets = [row.itemAt(i).widget() for i in range(row.count())]
             needed = sum(w.sizeHint().width() for w in widgets if w is not None)
             needed += max(0, len(widgets) - 1) * max(0, row.spacing())
-            direction = (QBoxLayout.Direction.LeftToRight if needed <= available
+            direction = (QBoxLayout.Direction.LeftToRight if needed <= available_for(row)
                          else QBoxLayout.Direction.TopToBottom)
             if row.direction() != direction:
                 row.setDirection(direction)
                 changed = True
         buttons = list(self._tool_btns.values())
         button_width = max(button.sizeHint().width() for button in buttons)
+        available = available_for(self._tools_grid)
         columns = max(1, min(4, (available + self._tools_grid.spacing()) //
                              (button_width + self._tools_grid.spacing())))
         if columns != self._tool_columns:
@@ -3179,7 +3193,7 @@ class SelectiveAlphaTool(QWidget):
         size_needed = (max(label.sizeHint().width() for label in self._size_labels) +
                        max(self._brush_spin.sizeHint().width(), self._eraser_spin.sizeHint().width()) +
                        self._size_grid.spacing())
-        size_compact = size_needed > available
+        size_compact = size_needed > available_for(self._size_grid)
         if size_compact != self._size_compact:
             for index, (label, spin) in enumerate(zip(
                     self._size_labels, (self._brush_spin, self._eraser_spin))):
@@ -4886,9 +4900,13 @@ class SelectiveAlphaTool(QWidget):
     def eventFilter(self, obj, event) -> bool:
         """Keep canvas overlays pinned and focused sidebar controls reachable."""
         if obj is self._controls_scroll.viewport() and event.type() == QEvent.Type.Resize:
-            QTimer.singleShot(0, self._adapt_controls)
+            self._adapt_timer.start(0)
         if obj is self._controls_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
+            self._adapt_timer.start(0)
             QTimer.singleShot(0, self._reveal_focused_control)
+        if (obj is self._controls_scroll.widget()
+                and event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange)):
+            self._adapt_timer.start(0)
         if event.type() == QEvent.Type.FocusIn and self._controls_scroll.widget().isAncestorOf(obj):
             QTimer.singleShot(0, self._reveal_focused_control)
         if obj is getattr(self, "_canvas", None) and event.type() == QEvent.Type.Resize:

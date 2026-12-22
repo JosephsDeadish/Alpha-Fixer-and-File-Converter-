@@ -1112,11 +1112,14 @@ global shortcuts. Compact/theme/font and keyboard regressions are offscreen
 checks, not physical display or screen-reader certification.
 
 Painter's controls shrink proportionally on compact windows rather than forcing
-the window beyond the available width, preserving usable canvas space. Oversized
-controls remain scrollable in both directions; keyboard focus reveals complete
-spin boxes, including their arrows. Compact/font regressions also verify mask
-slots, edits and undo history are preserved. Physical display and screen-reader
-qualification remain separate from these offscreen checks.
+the window beyond the available width, preserving usable canvas space. Rows and
+tool grids reflow when the viewport or font changes; paste-mode guidance wraps,
+and opened single-zone, full-layout and shared-zone sections fit the tested
+compact and wide viewports at up to 32px fonts. Vertical scrolling and keyboard
+focus keep actions, confirmations and complete spin boxes reachable; horizontal
+scrolling remains available if content cannot fit. Offscreen regressions also
+verify that mask slots, edits and undo history are preserved. Physical display
+and native screen-reader qualification remain separate from these checks.
 
 Settings custom-sound buttons use natural font-scaled sizes and explicit
 accessible names. Sound controls follow visual keyboard order; focused controls
