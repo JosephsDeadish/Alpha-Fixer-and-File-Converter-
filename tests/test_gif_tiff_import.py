@@ -1,7 +1,7 @@
 """Independent TIFF pages and atomic malformed-source imports in GIF Builder."""
 from pathlib import Path
 import shutil
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 import pytest
 from PIL import Image, TiffImagePlugin, features
@@ -180,6 +180,7 @@ def test_gif_multistream_import_applies_manual_selection_or_skips_cleanly(
             preferred_audio_stream_index=4,
             load_note=[],
             pixel_limit=MAX_TOTAL_PIXELS,
+            cancel_check=ANY,
         )
         assert len(builder._frames) == 1
         assert "video stream #3" in builder._import_detail_box.toPlainText()
@@ -283,6 +284,7 @@ def test_gif_selected_stream_still_fallback_keeps_manual_selection(builder, tmp_
         "preferred_audio_stream_index": 4,
         "load_note": [],
         "pixel_limit": MAX_TOTAL_PIXELS,
+        "cancel_check": ANY,
     }
     extract_still.assert_called_once_with(str(source), selected_probe)
     assert len(builder._frames) == 1
@@ -447,6 +449,58 @@ def test_video_frame_pixel_limit_closes_partial_expansion(tmp_path):
             image.getpixel((0, 0))
 
 
+def test_selected_video_decode_cancellation_closes_partial_expansion(tmp_path):
+    from src.ui.video_tool import _VideoDecodeCancelled, _load_video_frames
+
+    source_frames = []
+    decoded_frames = []
+
+    class Clip:
+        total_frames = 3
+        fps = 24.0
+        load_note = None
+        closed = False
+
+        @staticmethod
+        def get_frame(_index):
+            frame = Image.new("RGB", (3, 2), "red")
+            source_frames.append(frame)
+            return frame
+
+        def close(self):
+            self.closed = True
+
+    clip = Clip()
+    convert = Image.Image.convert
+
+    def track_conversion(image, mode, *args, **kwargs):
+        decoded = convert(image, mode, *args, **kwargs)
+        decoded_frames.append(decoded)
+        return decoded
+
+    checks = []
+
+    def cancel_after_first(frame_index, frame_count):
+        checks.append((frame_index, frame_count))
+        return True
+
+    with patch("src.ui.video_tool._load_video_clip", return_value=clip), \
+            patch.object(Image.Image, "convert", track_conversion), \
+            pytest.raises(_VideoDecodeCancelled):
+        _load_video_frames(
+            str(tmp_path / "cancelled.mkv"),
+            preferred_video_stream_index=0,
+            cancel_check=cancel_after_first,
+        )
+
+    assert checks == [(1, 3)]
+    assert clip.closed
+    assert len(source_frames) == len(decoded_frames) == 1
+    for image in source_frames + decoded_frames:
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+
+
 def test_video_reader_pixel_limit_closes_partial_expansion():
     import numpy as np
 
@@ -486,6 +540,78 @@ def test_video_reader_pixel_limit_closes_partial_expansion():
     assert len(decoded_frames) == 1
     with pytest.raises(ValueError, match="closed"):
         decoded_frames[0].getpixel((0, 0))
+
+
+def test_video_reader_decode_cancellation_closes_partial_expansion():
+    import numpy as np
+
+    from src.ui.video_tool import _VideoDecodeCancelled, _load_video_frames
+
+    class Reader:
+        closed = False
+
+        @staticmethod
+        def get_meta_data():
+            return {"fps": 24.0, "nframes": 3}
+
+        @staticmethod
+        def get_data(index):
+            if index >= 3:
+                raise IndexError
+            return np.zeros((3, 2, 3), dtype=np.uint8)
+
+        def close(self):
+            self.closed = True
+
+    reader = Reader()
+    decoded_frames = []
+    convert = Image.Image.convert
+
+    def track_conversion(image, mode, *args, **kwargs):
+        decoded = convert(image, mode, *args, **kwargs)
+        decoded_frames.append(decoded)
+        return decoded
+
+    checks = []
+
+    def cancel_after_first(frame_index, frame_count):
+        checks.append((frame_index, frame_count))
+        return True
+
+    with patch("src.ui.video_tool._open_video_reader", return_value=reader), \
+            patch.object(Image.Image, "convert", track_conversion), \
+            pytest.raises(_VideoDecodeCancelled):
+        _load_video_frames("cancelled.mp4", cancel_check=cancel_after_first)
+
+    assert checks == [(1, 3)]
+    assert reader.closed
+    assert len(decoded_frames) == 1
+    with pytest.raises(ValueError, match="closed"):
+        decoded_frames[0].getpixel((0, 0))
+
+
+def test_gif_builder_cancellation_stops_video_batch(builder, tmp_path):
+    from src.ui.video_tool import _VideoDecodeCancelled
+
+    video_path = tmp_path / "long.mp4"
+    later_path = tmp_path / "later.png"
+    video_path.touch()
+    with Image.new("RGBA", (2, 2), "blue") as image:
+        image.save(later_path)
+
+    def decode(_path, **kwargs):
+        assert kwargs["cancel_check"](1, 3)
+        raise _VideoDecodeCancelled
+
+    with patch("src.ui.gif_builder._probe_media_details", return_value=None), \
+            patch("src.ui.gif_builder._load_video_frames", side_effect=decode) as load_video, \
+            patch("src.ui.gif_builder.QProgressDialog.wasCanceled", side_effect=[False, True]):
+        builder.add_media_paths([str(video_path), str(later_path)])
+
+    load_video.assert_called_once()
+    assert builder._frames == []
+    assert "cancelled by user" in builder._import_detail_box.toPlainText()
+    assert "later.png (cancelled by user)" in builder._import_detail_box.toPlainText()
 
 
 def test_tiff_pages_enter_editor_as_independently_editable_frames(builder, folder):

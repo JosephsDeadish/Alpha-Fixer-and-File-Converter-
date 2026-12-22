@@ -51,6 +51,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QTextEdit, QComboBox, QDialogButtonBox, QMenu,
 )
 from .video_tool import (
+    _VideoDecodeCancelled,
     _VideoDecodePixelLimitExceeded,
     _VIDEO_EXTS,
     _classify_video_import_failure,
@@ -1282,6 +1283,14 @@ class GifBuilderDialog(QDialog):
                         if selected_streams:
                             stream_note = "Selected " + " and ".join(selected_streams) + "."
             try:
+                def check_video_cancelled(frame_index: int, frame_count: int) -> bool:
+                    suffix = f" / {frame_count}" if frame_count else ""
+                    progress.setLabelText(
+                        f"Loading {Path(path).name} — video frame {frame_index}{suffix}"
+                    )
+                    QApplication.processEvents()
+                    return progress.wasCanceled()
+
                 if treat_as_video:
                     load_notes = []
                     if (
@@ -1294,10 +1303,12 @@ class GifBuilderDialog(QDialog):
                             preferred_audio_stream_index=preferred_audio_stream_index,
                             load_note=load_notes,
                             pixel_limit=MAX_TOTAL_PIXELS - retained_pixels,
+                            cancel_check=check_video_cancelled,
                         )
                     else:
                         pil_frames, fps = _load_video_frames(
                             path, pixel_limit=MAX_TOTAL_PIXELS - retained_pixels,
+                            cancel_check=check_video_cancelled,
                         )
                     frame_delay_ms = max(10, int(round(1000.0 / max(1.0, fps))))
                     recovery_note = "; ".join(note for note in load_notes if note)
@@ -1315,7 +1326,7 @@ class GifBuilderDialog(QDialog):
                     )
                     frame_delay_ms = None
                     recovery_note = ""
-            except _PillowDecodeCancelled:
+            except (_PillowDecodeCancelled, _VideoDecodeCancelled):
                 skipped.extend(
                     f"{Path(cancelled_path).name} (cancelled by user)"
                     for cancelled_path in paths[i:]

@@ -2244,6 +2244,10 @@ class _VideoDecodePixelLimitExceeded(Exception):
     """Raised when expanding a video would exceed an importer's pixel budget."""
 
 
+class _VideoDecodeCancelled(Exception):
+    """Raised when the user cancels an in-progress video frame expansion."""
+
+
 def _load_video_frames(
     path: str,
     *,
@@ -2251,6 +2255,7 @@ def _load_video_frames(
     preferred_audio_stream_index: Optional[int] = None,
     load_note: Optional[list[str]] = None,
     pixel_limit: Optional[int] = None,
+    cancel_check: Optional[Callable[[int, int], bool]] = None,
 ) -> tuple[list["PIL.Image.Image"], float]:
     """Decode a whole video into RGBA frames for reuse in GIF Builder."""
     from PIL import Image
@@ -2269,7 +2274,8 @@ def _load_video_frames(
             ))
         frames: list[Image.Image] = []
         try:
-            for frame_index in range(max(0, int(clip.total_frames))):
+            total_frames = max(0, int(clip.total_frames))
+            for frame_index in range(total_frames):
                 try:
                     frame = clip.get_frame(frame_index)
                 except IndexError:
@@ -2286,6 +2292,8 @@ def _load_video_frames(
                     frames.append(frame.convert("RGBA"))
                 finally:
                     frame.close()
+                if cancel_check is not None and cancel_check(frame_index + 1, total_frames):
+                    raise _VideoDecodeCancelled
             if not frames:
                 raise ValueError("No readable frames found in the selected video stream.")
             if load_note is not None and clip.load_note:
@@ -2307,6 +2315,10 @@ def _load_video_frames(
         except Exception:
             fps = 25.0
         fps = fps if fps > 0 else 25.0
+        try:
+            total_frames = max(0, int(meta.get("nframes") or 0))
+        except (TypeError, ValueError, OverflowError):
+            total_frames = 0
         frame_index = 0
         while True:
             try:
@@ -2329,6 +2341,8 @@ def _load_video_frames(
             finally:
                 pil.close()
             frame_index += 1
+            if cancel_check is not None and cancel_check(frame_index, total_frames):
+                raise _VideoDecodeCancelled
         if not frames:
             raise ValueError("No readable frames found in video.")
         return frames, fps
