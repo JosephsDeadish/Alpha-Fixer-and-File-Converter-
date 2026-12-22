@@ -823,7 +823,8 @@ def test_painter_named_inputs_keep_zone_switching_and_keyboard_edits(painter, ap
 def test_painter_guidance_preserves_slot_states_across_themes_and_scales(painter, app, tmp_path):
     open_painter_image(painter, tmp_path)
     labels = [label for label in painter.findChildren(QLabel) if label.property("toolGuidance")]
-    assert len(labels) == 10
+    assert len(labels) >= 11
+    assert painter._slot_thumbnail_note in labels
     capability = painter._capability_lbl
     capability_text = capability.text(), capability.toolTip()
     painter.show()

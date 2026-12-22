@@ -4032,8 +4032,16 @@ class TestTooltipManager(unittest.TestCase):
                             for tip in mode[key]
                             for phrase in ("another zone", "other zone", "different zone")
                         ))
+                        first_tip = mode[key][0].lower()
+                        self.assertIn("zone clipboard", first_tip)
+                        self.assertIn("one zone", first_tip)
+                        self.assertIn("replaces", first_tip)
                     else:
                         self.assertIn("replace", text)
+                        first_tip = mode[key][0].lower()
+                        for phrase in ("zone clipboard", "replace", "add coverage",
+                                       "existing paint", "source"):
+                            self.assertIn(phrase, first_tip)
                     self.assertNotIn("copy mask", text)
                     self.assertNotIn("paste mask", text)
 
