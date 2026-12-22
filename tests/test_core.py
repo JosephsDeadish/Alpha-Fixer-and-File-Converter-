@@ -9329,7 +9329,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("_load_video_frames,", src)
         self.assertIn("_SUPPORTED_EXTS = _IMAGE_EXTS | _VIDEO_EXTS", src)
         self.assertIn("if treat_as_video:", src)
-        self.assertIn("pil_frames, fps = _load_video_frames(path)", src)
+        self.assertIn("pixel_limit=MAX_TOTAL_PIXELS - retained_pixels", src)
         self.assertIn("frame_delay_ms = max(10, int(round(1000.0 / max(1.0, fps))))", src)
 
     def test_history_html_export_includes_title_and_caption(self):

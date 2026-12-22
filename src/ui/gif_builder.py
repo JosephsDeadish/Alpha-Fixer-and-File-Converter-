@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.core.gif_export import GifExportSettings, GifExportWorker
+from src.core.editor_projects import MAX_TOTAL_PIXELS
 from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
 
 from PyQt6.QtCore import (
@@ -50,6 +51,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QTextEdit, QComboBox, QDialogButtonBox, QMenu,
 )
 from .video_tool import (
+    _VideoDecodePixelLimitExceeded,
     _VIDEO_EXTS,
     _classify_video_import_failure,
     _coerce_optional_stream_index,
@@ -201,9 +203,14 @@ class _PillowDecodeCancelled(Exception):
     """Raised when an in-progress animated/image decode is cancelled."""
 
 
+class _PillowDecodePixelLimitExceeded(Exception):
+    """Raised when a source would exceed the retained-frame pixel budget."""
+
+
 def _load_pillow_rgba(
     path: str,
     cancel_check: Optional[Callable[[int, int], bool]] = None,
+    pixel_limit: Optional[int] = None,
 ) -> list["PIL.Image.Image"]:
     """Decode independent RGBA pages/frames, publishing only a complete source.
 
@@ -222,12 +229,20 @@ def _load_pillow_rgba(
                     img.info.clear()
                     img.palette = None
                 img.seek(page_index)
+                if pixel_limit is not None:
+                    pixel_limit -= img.width * img.height
+                    if pixel_limit < 0:
+                        raise _PillowDecodePixelLimitExceeded
                 frames.append(img.convert("RGBA"))
                 if cancel_check is not None and cancel_check(
                     page_index + 1, getattr(img, "n_frames", 1)
                 ):
                     raise _PillowDecodeCancelled
     except _PillowDecodeCancelled:
+        for frame in frames:
+            frame.close()
+        raise
+    except _PillowDecodePixelLimitExceeded:
         for frame in frames:
             frame.close()
         raise
@@ -1217,6 +1232,7 @@ class GifBuilderDialog(QDialog):
         alpha_source_count = 0
         largest_frame: tuple[int, int] = (0, 0)
         recovered_sources: list[tuple[str, str]] = []
+        retained_pixels = self._retained_frame_pixel_count()
         for i, path in enumerate(paths):
             progress.setValue(i)
             if progress.wasCanceled():
@@ -1277,9 +1293,12 @@ class GifBuilderDialog(QDialog):
                             preferred_video_stream_index=preferred_video_stream_index,
                             preferred_audio_stream_index=preferred_audio_stream_index,
                             load_note=load_notes,
+                            pixel_limit=MAX_TOTAL_PIXELS - retained_pixels,
                         )
                     else:
-                        pil_frames, fps = _load_video_frames(path)
+                        pil_frames, fps = _load_video_frames(
+                            path, pixel_limit=MAX_TOTAL_PIXELS - retained_pixels,
+                        )
                     frame_delay_ms = max(10, int(round(1000.0 / max(1.0, fps))))
                     recovery_note = "; ".join(note for note in load_notes if note)
                 else:
@@ -1290,7 +1309,10 @@ class GifBuilderDialog(QDialog):
                         progress.setValue(i)
                         return progress.wasCanceled()
 
-                    pil_frames = _load_pillow_rgba(path, cancel_check=check_page_cancelled)
+                    pil_frames = _load_pillow_rgba(
+                        path, cancel_check=check_page_cancelled,
+                        pixel_limit=MAX_TOTAL_PIXELS - retained_pixels,
+                    )
                     frame_delay_ms = None
                     recovery_note = ""
             except _PillowDecodeCancelled:
@@ -1299,6 +1321,18 @@ class GifBuilderDialog(QDialog):
                     for cancelled_path in paths[i:]
                 )
                 break
+            except _PillowDecodePixelLimitExceeded:
+                failures.append((
+                    Path(path).name,
+                    f"Image frames exceed the {MAX_TOTAL_PIXELS:,}-pixel retained-image limit.",
+                ))
+                continue
+            except _VideoDecodePixelLimitExceeded:
+                failures.append((
+                    Path(path).name,
+                    f"Video frames exceed the {MAX_TOTAL_PIXELS:,}-pixel retained-image limit.",
+                ))
+                continue
             except Exception as exc:
                 detail = str(exc)
                 if treat_as_video:
@@ -1337,6 +1371,15 @@ class GifBuilderDialog(QDialog):
                     for cancelled_path in paths[i:]
                 )
                 break
+            source_pixels = sum(frame.width * frame.height for frame in pil_frames)
+            if source_pixels > MAX_TOTAL_PIXELS - retained_pixels:
+                for frame in pil_frames:
+                    frame.close()
+                failures.append((
+                    Path(path).name,
+                    f"Image frames exceed the {MAX_TOTAL_PIXELS:,}-pixel retained-image limit.",
+                ))
+                continue
             if recovery_note:
                 recovered_sources.append((Path(path).name, recovery_note))
             loaded_sources += 1
@@ -1394,6 +1437,7 @@ class GifBuilderDialog(QDialog):
                 item.setToolTip(f"{path}\nFrame {frame_idx + 1} / {len(pil_frames)}")
                 self._frame_list.set_entry(item, entry)
                 self._frame_list.addItem(item)
+            retained_pixels += source_pixels
         progress.setValue(len(paths))
         self._update_count()
         self._update_scrubber()
@@ -1656,6 +1700,10 @@ class GifBuilderDialog(QDialog):
         self._trim_frame_history()
         self._release_unused_history()
         self._update_history_controls()
+
+    def _retained_frame_pixel_count(self) -> int:
+        retained = set(self._frames) | self._history_entries
+        return sum(entry._pil.width * entry._pil.height for entry in retained)
 
     def _trim_frame_history(self) -> None:
         while len(self._undo_stack) + len(self._redo_stack) > _HISTORY_LIMIT:

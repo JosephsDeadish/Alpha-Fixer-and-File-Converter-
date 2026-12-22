@@ -8,7 +8,14 @@ from PIL import Image, TiffImagePlugin, features
 from PyQt6 import sip
 from PyQt6.QtWidgets import QApplication, QDialog
 
-from src.ui.gif_builder import GifBuilderDialog, _GifStreamPickerDialog, _load_pillow_rgba
+from src.core.editor_projects import MAX_TOTAL_PIXELS
+from src.ui import gif_builder
+from src.ui.gif_builder import (
+    GifBuilderDialog,
+    _GifStreamPickerDialog,
+    _PillowDecodePixelLimitExceeded,
+    _load_pillow_rgba,
+)
 
 
 @pytest.fixture
@@ -172,6 +179,7 @@ def test_gif_multistream_import_applies_manual_selection_or_skips_cleanly(
             preferred_video_stream_index=3,
             preferred_audio_stream_index=4,
             load_note=[],
+            pixel_limit=MAX_TOTAL_PIXELS,
         )
         assert len(builder._frames) == 1
         assert "video stream #3" in builder._import_detail_box.toPlainText()
@@ -423,6 +431,47 @@ def test_animated_webp_enters_editor_with_source_timing_and_undo_redo(builder, f
     assert len(entries) == builder._frame_list.count() == 4
     assert [entry.frame_index for entry in entries] == [0, 1, 2, 0]
     assert [entry.delay_ms for entry in entries] == [80, 140, 230, None]
+
+
+def test_animated_source_pixel_limit_rejects_source_and_continues_batch(builder, folder):
+    animation = make_animated_webp(folder)
+    still_path = folder / "small.png"
+    with Image.new("RGBA", (3, 2), (40, 50, 60, 255)) as still:
+        still.save(still_path)
+
+    with patch.object(gif_builder, "MAX_TOTAL_PIXELS", 100):
+        builder.add_media_paths([str(animation), str(still_path)])
+
+    assert len(builder._frames) == builder._frame_list.count() == 1
+    assert builder._frames[0]._pil.size == (3, 2)
+    assert "100-pixel retained-image limit" in builder._import_detail_box.toPlainText()
+
+
+def test_pixel_limit_counts_frames_retained_for_undo(builder, folder):
+    large_path, small_path = folder / "large.png", folder / "small.png"
+    with Image.new("RGBA", (8, 8), (20, 40, 60, 255)) as image:
+        image.save(large_path)
+    with Image.new("RGBA", (3, 3), (60, 40, 20, 255)) as image:
+        image.save(small_path)
+
+    with patch.object(gif_builder, "MAX_TOTAL_PIXELS", 70):
+        builder.add_media_paths([str(large_path)])
+        builder._clear_all()
+        builder.add_media_paths([str(small_path)])
+        assert builder._frames == []
+        assert "70-pixel retained-image limit" in builder._import_detail_box.toPlainText()
+
+        builder._reset_frame_history()
+        builder.add_media_paths([str(small_path)])
+
+    assert len(builder._frames) == 1
+    assert builder._frames[0]._pil.size == (3, 3)
+
+
+def test_pillow_animation_pixel_limit_rejects_without_partial_frames(folder):
+    path = make_animated_webp(folder)
+    with pytest.raises(_PillowDecodePixelLimitExceeded):
+        _load_pillow_rgba(str(path), pixel_limit=100)
     assert [entry.source_delay_ms for entry in entries] == [80, 140, 230, None]
     assert [entry.source_kind for entry in entries] == ["animated WebP"] * 3 + ["image"]
     assert [entry._pil.getpixel((1, 1)) for entry in entries] == [

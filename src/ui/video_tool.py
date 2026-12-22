@@ -2240,12 +2240,17 @@ def _probe_video_clip(path: str) -> tuple[float, int, Optional[tuple[int, int]],
         reader.close()
 
 
+class _VideoDecodePixelLimitExceeded(Exception):
+    """Raised when expanding a video would exceed an importer's pixel budget."""
+
+
 def _load_video_frames(
     path: str,
     *,
     preferred_video_stream_index: Optional[int] = None,
     preferred_audio_stream_index: Optional[int] = None,
     load_note: Optional[list[str]] = None,
+    pixel_limit: Optional[int] = None,
 ) -> tuple[list["PIL.Image.Image"], float]:
     """Decode a whole video into RGBA frames for reuse in GIF Builder."""
     from PIL import Image
@@ -2274,6 +2279,10 @@ def _load_video_frames(
                         raise
                     break
                 try:
+                    if pixel_limit is not None:
+                        pixel_limit -= frame.width * frame.height
+                        if pixel_limit < 0:
+                            raise _VideoDecodePixelLimitExceeded
                     frames.append(frame.convert("RGBA"))
                 finally:
                     frame.close()
@@ -2308,6 +2317,12 @@ def _load_video_frames(
                 if frame_index == 0:
                     raise
                 break
+            if pixel_limit is not None:
+                pixel_limit -= int(frame.shape[0]) * int(frame.shape[1])
+                if pixel_limit < 0:
+                    for decoded in frames:
+                        decoded.close()
+                    raise _VideoDecodePixelLimitExceeded
             pil = Image.fromarray(frame)
             try:
                 frames.append(pil.convert("RGBA"))
@@ -2317,6 +2332,10 @@ def _load_video_frames(
         if not frames:
             raise ValueError("No readable frames found in video.")
         return frames, fps
+    except Exception:
+        for frame in frames:
+            frame.close()
+        raise
     finally:
         reader.close()
 
