@@ -447,6 +447,47 @@ def test_video_frame_pixel_limit_closes_partial_expansion(tmp_path):
             image.getpixel((0, 0))
 
 
+def test_video_reader_pixel_limit_closes_partial_expansion():
+    import numpy as np
+
+    from src.ui.video_tool import _VideoDecodePixelLimitExceeded, _load_video_frames
+
+    class Reader:
+        closed = False
+
+        @staticmethod
+        def get_meta_data():
+            return {"fps": 24.0}
+
+        @staticmethod
+        def get_data(index):
+            if index >= 3:
+                raise IndexError
+            return np.zeros((3, 2, 3), dtype=np.uint8)
+
+        def close(self):
+            self.closed = True
+
+    reader = Reader()
+    decoded_frames = []
+    convert = Image.Image.convert
+
+    def track_conversion(image, mode, *args, **kwargs):
+        decoded = convert(image, mode, *args, **kwargs)
+        decoded_frames.append(decoded)
+        return decoded
+
+    with patch("src.ui.video_tool._open_video_reader", return_value=reader), \
+            patch.object(Image.Image, "convert", track_conversion), \
+            pytest.raises(_VideoDecodePixelLimitExceeded):
+        _load_video_frames("oversized.mp4", pixel_limit=10)
+
+    assert reader.closed
+    assert len(decoded_frames) == 1
+    with pytest.raises(ValueError, match="closed"):
+        decoded_frames[0].getpixel((0, 0))
+
+
 def test_tiff_pages_enter_editor_as_independently_editable_frames(builder, folder):
     path = make_tiff(folder)
     builder.add_media_paths([str(path)])
