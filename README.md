@@ -38,6 +38,13 @@ SVG, XNB, and TIM can be saved after processing.
   rectangle appears again, and keeps manual rectangles for that image. A rescan
   with no clear detections is inconclusive, not proof there is no atlas. These
   preview-only outlines do not change output files.
+- The atlas section editor also offers session-only **Alpha threshold**,
+  **Seam tolerance**, and **Minimum cell size** controls. Lower alpha thresholds
+  require cleaner transparent gutters; seam tolerance is the percentage of
+  a whole row or column that must meet that threshold. Minimum cell size filters
+  small rectangles. Adjust these controls, then choose **Rescan automatic**;
+  changing them does not process files or immediately rescan. Automatic
+  detections remain estimates, especially with opaque fallback enabled.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

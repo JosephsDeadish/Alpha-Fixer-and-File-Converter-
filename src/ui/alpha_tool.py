@@ -699,6 +699,39 @@ class AlphaFixerTab(QWidget):
         self._btn_atlas_clear = QPushButton("Clear manual")
         self._btn_atlas_rescan = QPushButton("Rescan automatic")
         self._btn_atlas_restore = QPushButton("Restore removed")
+        self._atlas_tuning_widget = QWidget(self._atlas_manual_widget)
+        tuning_layout = QVBoxLayout(self._atlas_tuning_widget)
+        tuning_layout.setContentsMargins(0, 0, 0, 0)
+        tuning_layout.setSpacing(3)
+        tuning_hint = QLabel(
+            "Scan settings are session-only. Adjust, then rescan automatic. "
+            "Detected cells are estimates; seam tolerance is not a confidence probability. "
+            "File output is unchanged."
+        )
+        tuning_hint.setWordWrap(True)
+        tuning_layout.addWidget(tuning_hint)
+        for attr, label_text, minimum, maximum, default, suffix, tip in (
+            ("_atlas_threshold_spin", "Alpha threshold:", 0, 255, 12, "",
+             "Pixels with alpha at or below this value count as transparent for seam detection."),
+            ("_atlas_tolerance_spin", "Seam tolerance (%):", 1, 100, 98, "%",
+             "Minimum percentage of pixels in a row or column at or below the alpha "
+             "threshold for that line to count as a transparent seam. This is not a confidence probability."),
+            ("_atlas_min_size_spin", "Minimum cell size (pixels):", 1, 8192, 4, "",
+             "Minimum width and minimum height in pixels for an automatic cell, including the opaque fallback."),
+        ):
+            label = QLabel(label_text)
+            spin = QSpinBox()
+            spin.setRange(minimum, maximum)
+            spin.setValue(default)
+            spin.setSuffix(suffix)
+            spin.setKeyboardTracking(False)
+            spin.setAccessibleName(label_text.rstrip(":"))
+            spin.setAccessibleDescription(tip + " Adjust, then rescan automatic.")
+            spin.setToolTip(tip)
+            label.setBuddy(spin)
+            tuning_layout.addWidget(label)
+            tuning_layout.addWidget(spin)
+            setattr(self, attr, spin)
         for button, name, tip in (
             (self._btn_atlas_add, "Add manual atlas cell",
              "Create a cell using the X, Y, width, and height pixel values."),
@@ -721,6 +754,7 @@ class AlphaFixerTab(QWidget):
         atlas_edit_layout.addWidget(self._btn_atlas_clear, 4, 1)
         atlas_edit_layout.addWidget(self._btn_atlas_rescan, 5, 0, 1, 2)
         atlas_edit_layout.addWidget(self._btn_atlas_restore, 6, 0, 1, 2)
+        atlas_edit_layout.addWidget(self._atlas_tuning_widget, 7, 0, 1, 2)
         ca_layout.addWidget(self._atlas_manual_widget)
         self._atlas_manual_widget.hide()
         self._atlas_edit_toggle.toggled.connect(self._set_atlas_editor_expanded)
@@ -1233,6 +1267,10 @@ class AlphaFixerTab(QWidget):
             (self._btn_atlas_restore, "Restore"),
         )
         self._full_control_texts = {control: control.text() for control, _ in self._compact_texts}
+        QWidget.setTabOrder(self._btn_atlas_restore, self._atlas_threshold_spin)
+        QWidget.setTabOrder(self._atlas_threshold_spin, self._atlas_tolerance_spin)
+        QWidget.setTabOrder(self._atlas_tolerance_spin, self._atlas_min_size_spin)
+        QWidget.setTabOrder(self._atlas_min_size_spin, self._compare)
         self._layout_timer = QTimer(self)
         self._layout_timer.setSingleShot(True)
         self._layout_timer.timeout.connect(self._reflow_controls)
@@ -1393,6 +1431,7 @@ class AlphaFixerTab(QWidget):
                 self._btn_atlas_clear, self._btn_atlas_rescan, self._btn_atlas_restore,
             ), start=6):
                 layout.addWidget(button, row, 0)
+            layout.addWidget(self._atlas_tuning_widget, 12, 0)
             layout.setColumnStretch(0, 1)
             layout.setColumnStretch(1, 0)
             return
@@ -1408,6 +1447,7 @@ class AlphaFixerTab(QWidget):
         layout.addWidget(self._btn_atlas_clear, 4, 1)
         layout.addWidget(self._btn_atlas_rescan, 5, 0, 1, 2)
         layout.addWidget(self._btn_atlas_restore, 6, 0, 1, 2)
+        layout.addWidget(self._atlas_tuning_widget, 7, 0, 1, 2)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
 
@@ -2773,8 +2813,9 @@ class AlphaFixerTab(QWidget):
             alpha = bgra[:, :, 3].copy()
             detected = detect_atlas_cells(
                 alpha,
-                alpha_threshold=12,
-                seam_tolerance=0.98,
+                min_size=self._atlas_min_size_spin.value(),
+                alpha_threshold=self._atlas_threshold_spin.value(),
+                seam_tolerance=self._atlas_tolerance_spin.value() / 100.0,
                 rgb=bgra[:, :, [2, 1, 0]] if self._atlas_opaque_check.isChecked() else None,
             )
             self._atlas_scan_detected_count = len(detected)
