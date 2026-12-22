@@ -282,6 +282,7 @@ def test_gif_selected_stream_still_fallback_keeps_manual_selection(builder, tmp_
         "preferred_video_stream_index": 3,
         "preferred_audio_stream_index": 4,
         "load_note": [],
+        "pixel_limit": MAX_TOTAL_PIXELS,
     }
     extract_still.assert_called_once_with(str(source), selected_probe)
     assert len(builder._frames) == 1
@@ -402,6 +403,50 @@ def test_animated_webp_frames_preserve_order_composited_alpha_and_timing(folder)
             frame.close()
 
 
+def test_video_frame_pixel_limit_closes_partial_expansion(tmp_path):
+    from src.ui.video_tool import _VideoDecodePixelLimitExceeded, _load_video_frames
+
+    source_frames = []
+    decoded_frames = []
+
+    class Clip:
+        total_frames = 3
+        fps = 24.0
+        load_note = None
+
+        @staticmethod
+        def get_frame(_index):
+            frame = Image.new("RGB", (3, 2), "red")
+            source_frames.append(frame)
+            return frame
+
+        def close(self):
+            pass
+
+    clip = Clip()
+    convert = Image.Image.convert
+
+    def track_conversion(image, mode, *args, **kwargs):
+        decoded = convert(image, mode, *args, **kwargs)
+        decoded_frames.append(decoded)
+        return decoded
+
+    with patch("src.ui.video_tool._load_video_clip", return_value=clip), \
+            patch.object(Image.Image, "convert", track_conversion), \
+            pytest.raises(_VideoDecodePixelLimitExceeded):
+        _load_video_frames(
+            str(tmp_path / "oversized.mkv"),
+            preferred_video_stream_index=0,
+            pixel_limit=10,
+        )
+
+    assert len(source_frames) == 2
+    assert len(decoded_frames) == 1
+    for image in source_frames + decoded_frames:
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+
+
 def test_tiff_pages_enter_editor_as_independently_editable_frames(builder, folder):
     path = make_tiff(folder)
     builder.add_media_paths([str(path)])
@@ -431,6 +476,15 @@ def test_animated_webp_enters_editor_with_source_timing_and_undo_redo(builder, f
     assert len(entries) == builder._frame_list.count() == 4
     assert [entry.frame_index for entry in entries] == [0, 1, 2, 0]
     assert [entry.delay_ms for entry in entries] == [80, 140, 230, None]
+    assert [entry.source_delay_ms for entry in entries] == [80, 140, 230, None]
+    assert [entry.source_kind for entry in entries] == ["animated WebP"] * 3 + ["image"]
+    assert [entry._pil.getpixel((1, 1)) for entry in entries] == [
+        (255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 255), (40, 50, 60, 255),
+    ]
+    builder._undo()
+    assert builder._frames == []
+    builder._redo()
+    assert tuple(builder._frames) == entries
 
 
 def test_animated_source_pixel_limit_rejects_source_and_continues_batch(builder, folder):
@@ -472,15 +526,6 @@ def test_pillow_animation_pixel_limit_rejects_without_partial_frames(folder):
     path = make_animated_webp(folder)
     with pytest.raises(_PillowDecodePixelLimitExceeded):
         _load_pillow_rgba(str(path), pixel_limit=100)
-    assert [entry.source_delay_ms for entry in entries] == [80, 140, 230, None]
-    assert [entry.source_kind for entry in entries] == ["animated WebP"] * 3 + ["image"]
-    assert [entry._pil.getpixel((1, 1)) for entry in entries] == [
-        (255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 255), (40, 50, 60, 255),
-    ]
-    builder._undo()
-    assert builder._frames == []
-    builder._redo()
-    assert tuple(builder._frames) == entries
 
 
 def test_truncated_later_page_closes_all_decoded_pages_and_source(folder):
