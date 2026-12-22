@@ -25,6 +25,7 @@ Supported surface formats on read:
   • HalfVector2       (format ID 17) → RG
   • HalfVector4       (format ID 18) → RGBA
   • HdrBlendable      (format ID 19) → treated as HalfVector4
+  • Bgra32            (MonoGame format ID 21) → BGRA8888
 
 On write, Color (RGBA8888) is used regardless of the source mode.
 
@@ -81,6 +82,8 @@ _FMT_HALFVECTOR4    = 18
 # HdrBlendable shares format ID 19 in the XNA 4.0 spec; MonoGame maps it
 # to the same decoder as HalfVector4 (four float16 channels).
 _FMT_HDRBLENDABLE   = 19
+# MonoGame extension: B8G8R8A8 byte layout.
+_FMT_BGRA32         = 21
 
 
 def _read_7bit_int(buf: bytes, pos: int) -> tuple[int, int]:
@@ -204,6 +207,13 @@ def _decode_texture2d(
         # RGBA8888
         arr = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
         # XNA stores BGRA not RGBA – swap R and B
+        return Image.fromarray(arr[:, :, [2, 1, 0, 3]], "RGBA")
+
+    if surface_fmt == _FMT_BGRA32:
+        expected_size = width * height * 4
+        if width <= 0 or height <= 0 or len(data) != expected_size:
+            raise XnbError("Invalid XNB Bgra32 texture dimensions or pixel data size")
+        arr = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
         return Image.fromarray(arr[:, :, [2, 1, 0, 3]], "RGBA")
 
     if surface_fmt == _FMT_BGR565:

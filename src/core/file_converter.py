@@ -364,7 +364,7 @@ SVGZ_PREVIEW_PIXEL_LIMIT = 4_000_000
 
 
 class SVGPixelLimitError(ValueError):
-    """A compressed SVG exceeds the caller's retained-pixel budget."""
+    """An SVG exceeds the caller's retained-pixel budget."""
 
 
 def _is_compressed_svg(path: str) -> bool:
@@ -524,6 +524,8 @@ def _load_svg(path: str, *, pixel_limit: Optional[int] = None,
     2. cairosvg / svglib — optional source-run alternatives
     3. Raises ImportError if no renderer is available. Compressed input uses
        QtSvg only, with bounded decompression and self-contained resources.
+    Pixel-limited or scaled rendering also requires QtSvg; the optional
+    alternatives cannot guarantee bounded rasterization.
     """
     data = _read_svgz(path) if _is_compressed_svg(path) else None
     if data is not None:
@@ -532,7 +534,11 @@ def _load_svg(path: str, *, pixel_limit: Optional[int] = None,
             raise ImportError("SVGZ input requires the bundled QtSvg renderer.")
         return _load_svg_via_qt(path, data, pixel_limit=pixel_limit, max_size=max_size)
     if _has_qt_svg():
+        if pixel_limit is not None or max_size is not None:
+            return _load_svg_via_qt(path, pixel_limit=pixel_limit, max_size=max_size)
         return _load_svg_via_qt(path)
+    if pixel_limit is not None or max_size is not None:
+        raise ImportError("Bounded SVG rendering requires the bundled QtSvg renderer.")
     if _has_cairosvg():
         import cairosvg
         png_bytes = cairosvg.svg2png(url=path)
@@ -759,7 +765,7 @@ def _open_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
     if ext == ".dds":
         return _load_dds(path)
     if ext in (".svg", ".svgz"):
-        if _is_compressed_svg(path):
+        if pixel_limit is not None or _is_compressed_svg(path):
             return _load_svg(path, pixel_limit=pixel_limit)
         return _load_svg(path)
     if ext == ".xnb":

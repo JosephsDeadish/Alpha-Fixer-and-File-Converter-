@@ -885,7 +885,7 @@ def load_image(path: str, *, pixel_limit: Optional[int] = None) -> Image.Image:
         # Import lazily to avoid a circular import (file_converter imports from
         # alpha_processor for _save_dds / _load_dds).
         from .file_converter import _is_compressed_svg, _load_svg  # noqa: PLC0415
-        if _is_compressed_svg(path):
+        if pixel_limit is not None or _is_compressed_svg(path):
             return _load_svg(path, pixel_limit=pixel_limit)
         return _load_svg(path)
     if ext == ".xnb":

@@ -1,12 +1,65 @@
 """Atomic sibling staging shared by core exporters and UI save actions."""
 from contextlib import contextmanager
+import ctypes
+import errno
 import logging
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
 
 logger = logging.getLogger(__name__)
+
+
+def _rename_noreplace(source, destination):
+    """Atomically rename without replacement, or fail if unavailable.
+
+    Filesystems must implement the platform primitive; there is deliberately
+    no check-then-rename or copy fallback when they do not.
+    """
+    if sys.platform == "win32":
+        # Unlike POSIX rename, Python's Windows rename refuses existing targets.
+        os.rename(source, destination)
+        return
+
+    if sys.platform not in ("linux", "darwin"):
+        raise OSError(errno.ENOTSUP, "Atomic no-replace rename is unavailable")
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "linux":
+        name = "renameat2"
+        arguments = (-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+        argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                    ctypes.c_char_p, ctypes.c_uint)
+    else:
+        name = "renamex_np"
+        arguments = (os.fsencode(source), os.fsencode(destination), 4)
+        argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    try:
+        rename = getattr(libc, name)
+    except AttributeError as exc:
+        raise OSError(errno.ENOTSUP, "Atomic no-replace rename is unavailable") from exc
+    rename.argtypes = argtypes
+    rename.restype = ctypes.c_int
+    if rename(*arguments) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(source), None, str(destination))
+
+
+def _publish_noreplace(staged, path):
+    try:
+        os.link(staged, path)
+    except OSError as exc:
+        # Some filesystems disallow hard links but support exclusive rename.
+        # Do not mask collisions, I/O errors, or unrelated permission failures.
+        unsupported = {errno.EPERM, errno.ENOSYS, errno.ENOTSUP,
+                       errno.EOPNOTSUPP, errno.EMLINK, errno.EINVAL}
+        if exc.errno not in unsupported and getattr(exc, "winerror", None) not in (1, 50):
+            raise
+        _rename_noreplace(staged, path)
+    else:
+        staged.unlink()
 
 
 @contextmanager
@@ -41,8 +94,7 @@ def staged_output_path(destination, *, preserve_existing_mode=False, overwrite=T
             if overwrite:
                 os.replace(staged, path)
             else:
-                os.link(staged, path)
-                staged.unlink()
+                _publish_noreplace(staged, path)
         except BaseException:
             # Cleanup may also fail on a disconnected/full filesystem. Preserve
             # the save error (or cancellation), not the secondary cleanup error.
