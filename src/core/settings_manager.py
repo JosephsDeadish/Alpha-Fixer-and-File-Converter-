@@ -442,6 +442,9 @@ class SettingsManager:
         "sa_show_zero_alpha": False,
         # Show alpha value text at zone centroids on canvas
         "sa_show_alpha_labels": False,
+        "sa_alpha_label_size": 10,
+        "sa_alpha_label_background": False,
+        "sa_alpha_label_selected_only": False,
         # Last-used drawing tool key
         "sa_last_tool": "freehand",
         # Customizable keyboard shortcuts (item 20): JSON dict of {shortcut_id: key_sequence_str}
@@ -865,6 +868,7 @@ class SettingsManager:
         "last_converter_quality": (1, 100),
         "sa_brush_size": (1, 200),
         "sa_eraser_size": (1, 200),
+        "sa_alpha_label_size": (8, 24),
     }
 
     EXPORT_KEYS = [
@@ -907,7 +911,9 @@ class SettingsManager:
         "custom_presets",
         # Selective Alpha Tool
         "sa_zone_alphas", "sa_zone_colors", "sa_brush_size", "sa_eraser_size",
-        "sa_autocorrect", "sa_show_zero_alpha", "sa_show_alpha_labels", "sa_last_tool",
+        "sa_autocorrect", "sa_show_zero_alpha", "sa_show_alpha_labels",
+        "sa_alpha_label_size", "sa_alpha_label_background", "sa_alpha_label_selected_only",
+        "sa_last_tool",
     ]
 
     def export_settings(self, path: str) -> None:

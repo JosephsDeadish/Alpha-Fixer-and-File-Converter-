@@ -96,6 +96,12 @@ Convert between image formats with optional resize and quality control.
 
 ### 🎨 Selective Alpha Tool
 Paint or erase alpha adjustments, work with visible zones and masks, and undo/redo edits before saving.
+Use **Show α values** on the canvas to display labels on visible zones.
+Under **Alpha Zones → Labels**, choose a base label size, a solid black
+background, or labels for the active zone only. Labels are off by default,
+the background is off, and hidden zones stay hidden. Label size follows zoom
+within bounds and respects the application font size. These saved preferences
+affect the canvas preview only, not exported pixels or edit history.
 Replacing, clearing, or deleting an occupied single-zone slot requires confirmation;
 Cancel is the default. The stored session slot data is lost on confirmation, but
 the image, canvas, and undo history are unchanged. Empty slots need no confirmation.

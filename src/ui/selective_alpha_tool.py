@@ -23,6 +23,7 @@ boundary automatically.
 
 import logging
 import hashlib
+import math
 import os
 import time
 import weakref
@@ -42,7 +43,7 @@ from PyQt6.QtCore import (
     Qt, QEvent, QPoint, QPointF, QRectF, QTimer, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QColor, QFont, QImage, QPainter, QPen,
+    QColor, QFont, QFontMetrics, QImage, QPainter, QPen,
     QBrush, QKeySequence, QShortcut, QPixmap, QIcon,
 )
 from PyQt6.QtWidgets import (
@@ -303,6 +304,9 @@ class SelectiveAlphaCanvas(QWidget):
         self._autocorrect:        bool = False
         self._show_zero_alpha:    bool = False
         self._show_alpha_labels:  bool = False
+        self._alpha_label_size: int = 10
+        self._alpha_label_background: bool = False
+        self._alpha_label_selected_only: bool = False
         self._paste_available:    bool = False
         self._paste_all_available: bool = False
         self._alpha_paste_available: bool = False
@@ -386,6 +390,18 @@ class SelectiveAlphaCanvas(QWidget):
         self._composite_dirty = True   # need to recompute label-point geometry
         self.update()
 
+    def set_alpha_label_size(self, size: int) -> None:
+        self._alpha_label_size = max(8, min(24, int(size)))
+        self.update()
+
+    def set_alpha_label_background(self, enabled: bool) -> None:
+        self._alpha_label_background = bool(enabled)
+        self.update()
+
+    def set_alpha_label_selected_only(self, enabled: bool) -> None:
+        self._alpha_label_selected_only = bool(enabled)
+        self.update()
+
     def set_paste_available(self, v: bool) -> None:
         self._paste_available = bool(v)
 
@@ -415,6 +431,8 @@ class SelectiveAlphaCanvas(QWidget):
     def set_active_zone(self, idx: int) -> None:
         if 0 <= idx < NUM_ZONES:
             self._active_zone = idx
+            if self._show_alpha_labels and self._alpha_label_selected_only:
+                self.update()
 
     def get_active_zone(self) -> int:
         return self._active_zone
@@ -872,22 +890,39 @@ class SelectiveAlphaCanvas(QWidget):
     def _draw_alpha_labels(self, painter: QPainter) -> None:
         """Draw alpha-value text over each visible zone (in widget space).
         
-        Labels are drawn with a black outline and white text (matching the
-        style of the Alpha & RGBA Adjuster tool's highlight overlay).
+        Labels use white text with either a black outline or a solid background.
         """
         if not self._show_alpha_labels:
             return
         z, px, py = self._zoom, self._pan_x, self._pan_y
-        # Font scales with zoom; keep legible range
-        px_size = max(8, min(16, int(10 * max(z, 0.5))))
-        font = QFont("Arial", px_size, QFont.Weight.Bold)
-        big_font = QFont("Arial", max(10, int(14 * max(z, 0.5))), QFont.Weight.Bold)
+        # Point sizes stay bounded at extreme zooms and never undercut UI scaling.
+        ui_fonts = (self.font(), QApplication.font())
+        device = painter.device()
+
+        def point_size(font):
+            if font.pointSizeF() > 0:
+                return math.ceil(font.pointSizeF())
+            return math.ceil(max(0, font.pixelSize()) * 72 / max(1, device.logicalDpiY()))
+
+        ui_min = max(8, *(point_size(font) for font in ui_fonts))
+        min_height = max(QFontMetrics(font, device).height() for font in ui_fonts)
+        while QFontMetrics(QFont("Arial", ui_min, QFont.Weight.Bold), device).height() < min_height:
+            ui_min += 1
+        scale = max(0.5, min(1.6, z))
+        size = max(ui_min, min(32, int(self._alpha_label_size * scale)))
+        big_size = max(ui_min, 10, min(32, int(self._alpha_label_size * 1.4 * scale)))
+        font = QFont("Arial", size, QFont.Weight.Bold)
+        big_font = QFont("Arial", big_size, QFont.Weight.Bold)
         outline_color = QColor(0, 0, 0, 200)
         text_color = QColor(255, 255, 255, 230)
         _offsets = ((-1, 0), (1, 0), (0, -1), (0, 1))
 
         def _draw_labeled(f, wx, wy, text):
             painter.setFont(f)
+            if self._alpha_label_background:
+                bounds = painter.fontMetrics().boundingRect(text)
+                bounds.translate(round(wx), round(wy))
+                painter.fillRect(bounds.adjusted(-2, -1, 2, 1), QColor(0, 0, 0))
             painter.setPen(outline_color)
             for ox, oy in _offsets:
                 painter.drawText(QPointF(wx + ox, wy + oy), text)
@@ -895,7 +930,8 @@ class SelectiveAlphaCanvas(QWidget):
             painter.drawText(QPointF(wx, wy), text)
 
         for i in range(NUM_ZONES):
-            if not self._zone_visible[i]:
+            if (not self._zone_visible[i]
+                    or (self._alpha_label_selected_only and i != self._active_zone)):
                 continue
             text = str(self._zone_alphas[i])
 
@@ -1530,9 +1566,11 @@ class _FloatingHistoryOverlay(QFrame):
         self._chk_labels.setAccessibleName("Show Painter zone alpha values")
         self._chk_labels.setChecked(False)
         self._chk_labels.setToolTip(
-            "When checked, each zone's alpha value is drawn as text at the\n"
-            "centre of its painted area on the canvas.  Off by default."
+            "Show alpha values on visible painted zones in the canvas preview. "
+            "Use Alpha Zones → Labels to adjust their appearance or show only the active zone. "
+            "Labels are not exported. Off by default."
         )
+        self._chk_labels.setAccessibleDescription(self._chk_labels.toolTip())
         self._chk_labels.toggled.connect(self.labels_toggled)
         vlay.addWidget(self._chk_labels)
 
@@ -2357,6 +2395,47 @@ class SelectiveAlphaTool(QWidget):
         az_sel_row.addWidget(self._active_zone_combo)
         zv.addLayout(az_sel_row)
 
+        label_options = QGroupBox()
+        label_layout = QVBoxLayout(label_options)
+        label_layout.setContentsMargins(2, 2, 2, 2)
+        size_label = QLabel("Size (pt):")
+        self._alpha_label_size_spin = QSpinBox()
+        size_label.setBuddy(self._alpha_label_size_spin)
+        self._alpha_label_size_spin.setRange(8, 24)
+        self._alpha_label_size_spin.setValue(10)
+        self._alpha_label_size_spin.setAccessibleName("Alpha label font size")
+        size_tip = (
+            "Base point size for canvas alpha labels. Zoom changes their size within bounds; "
+            "the application font size is a minimum. Preview only."
+        )
+        self._alpha_label_size_spin.setToolTip(size_tip)
+        self._alpha_label_size_spin.setAccessibleDescription(size_tip)
+        self._alpha_label_size_spin.valueChanged.connect(lambda value: self._canvas.set_alpha_label_size(value))
+        label_layout.addWidget(size_label)
+        label_layout.addWidget(self._alpha_label_size_spin)
+        self._alpha_label_background_chk = QCheckBox("Background")
+        background_tip = "Draw white alpha values on a solid black background in the canvas preview."
+        self._alpha_label_background_chk.setToolTip(background_tip)
+        self._alpha_label_background_chk.setAccessibleName("Alpha label solid background")
+        self._alpha_label_background_chk.setAccessibleDescription(background_tip)
+        self._alpha_label_background_chk.toggled.connect(
+            lambda checked: self._canvas.set_alpha_label_background(checked)
+        )
+        label_layout.addWidget(self._alpha_label_background_chk)
+        self._alpha_label_selected_chk = QCheckBox("Active only")
+        selected_tip = (
+            "Show alpha labels only for the active zone, if it is visible. "
+            "The Show α values control must also be on. Preview only."
+        )
+        self._alpha_label_selected_chk.setToolTip(selected_tip)
+        self._alpha_label_selected_chk.setAccessibleName("Alpha labels for active zone only")
+        self._alpha_label_selected_chk.setAccessibleDescription(selected_tip)
+        self._alpha_label_selected_chk.toggled.connect(
+            lambda checked: self._canvas.set_alpha_label_selected_only(checked)
+        )
+        label_layout.addWidget(self._alpha_label_selected_chk)
+        self._label_options_toggle = self._add_collapsible_section(zv, "Labels", label_options)
+
         sep1 = QFrame()
         sep1.setFrameShape(QFrame.Shape.HLine)
         sep1.setFrameShadow(QFrame.Shadow.Sunken)
@@ -3122,6 +3201,9 @@ class SelectiveAlphaTool(QWidget):
         self._autocorrect_chk.toggled.connect(lambda _: self._save_settings())
         self._history_overlay.highlight_toggled.connect(lambda _: self._save_settings())
         self._history_overlay.labels_toggled.connect(lambda _: self._save_settings())
+        self._alpha_label_size_spin.valueChanged.connect(lambda _: self._save_settings())
+        self._alpha_label_background_chk.toggled.connect(lambda _: self._save_settings())
+        self._alpha_label_selected_chk.toggled.connect(lambda _: self._save_settings())
         # _ze_alpha_spin is intentionally absent here: _on_ze_alpha_changed (line 2307) already calls _save_settings().
         self._refresh_zone_editor(0)
         self._refresh_zone_combo_icons()
@@ -3321,6 +3403,13 @@ class SelectiveAlphaTool(QWidget):
                 bool(self._settings.get("sa_show_alpha_labels", False))
             )
             self._canvas.set_show_alpha_labels(bool(self._settings.get("sa_show_alpha_labels", False)))
+            self._alpha_label_size_spin.setValue(int(self._settings.get("sa_alpha_label_size", 10)))
+            self._alpha_label_background_chk.setChecked(
+                bool(self._settings.get("sa_alpha_label_background", False))
+            )
+            self._alpha_label_selected_chk.setChecked(
+                bool(self._settings.get("sa_alpha_label_selected_only", False))
+            )
             # Restore last-used drawing tool
             last_tool = str(self._settings.get("sa_last_tool", "freehand"))
             if last_tool in self._tool_btns:
@@ -3345,6 +3434,9 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set("sa_autocorrect", self._autocorrect_chk.isChecked())
         self._settings.set("sa_show_zero_alpha", self._history_overlay.highlight_checked())
         self._settings.set("sa_show_alpha_labels", self._history_overlay.labels_checked())
+        self._settings.set("sa_alpha_label_size", self._alpha_label_size_spin.value())
+        self._settings.set("sa_alpha_label_background", self._alpha_label_background_chk.isChecked())
+        self._settings.set("sa_alpha_label_selected_only", self._alpha_label_selected_chk.isChecked())
         self._settings.set("sa_last_tool",   self._canvas._tool)
 
     def closeEvent(self, event) -> None:  # noqa: N802
