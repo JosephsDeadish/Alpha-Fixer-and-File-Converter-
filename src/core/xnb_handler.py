@@ -269,7 +269,7 @@ def _decode_texture2d(
         full = np.full_like(r, 255)
         return Image.fromarray(np.stack([r, g, blank, full], axis=-1), "RGBA")
 
-    if surface_fmt in (_FMT_VECTOR4, _FMT_HDRBLENDABLE):
+    if surface_fmt == _FMT_VECTOR4:
         arr = np.frombuffer(data, dtype="<f4").reshape(height, width, 4)
         rgba = np.clip(arr * 255, 0, 255).astype(np.uint8)
         return Image.fromarray(rgba, "RGBA")
@@ -325,7 +325,7 @@ def _decode_texture2d(
         full = np.full_like(r, 255)
         return Image.fromarray(np.stack([r, g, blank, full], axis=-1), "RGBA")
 
-    if surface_fmt == _FMT_HALFVECTOR4:
+    if surface_fmt in (_FMT_HALFVECTOR4, _FMT_HDRBLENDABLE):
         arr = np.frombuffer(data, dtype="<f2").reshape(height, width, 4)
         rgba = np.clip(arr * 255, 0, 255).astype(np.uint8)
         return Image.fromarray(rgba, "RGBA")
