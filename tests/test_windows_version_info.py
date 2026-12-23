@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 import PyInstaller.compat
 
-from src.version import APP_DISPLAY_NAME, APP_INTERNAL_NAME, ORG_NAME, __version__
+from src.version import (
+    APP_DISPLAY_NAME, APP_INTERNAL_NAME, ORG_NAME, __version__, __version_tuple__,
+)
 
 
 def test_windows_version_resource_uses_central_brand():
@@ -20,6 +22,11 @@ def test_windows_version_resource_uses_central_brand():
         assert resource.toRaw()
 
     strings = {item.name: item.val for item in resource.kids[0].kids[0].kids}
+    major, minor, patch_version = __version_tuple__
+    assert resource.ffi.fileVersionMS == major << 16 | minor
+    assert resource.ffi.fileVersionLS == patch_version << 16
+    assert resource.ffi.productVersionMS == resource.ffi.fileVersionMS
+    assert resource.ffi.productVersionLS == resource.ffi.fileVersionLS
     assert strings == {
         "CompanyName": ORG_NAME,
         "FileDescription": APP_DISPLAY_NAME,
