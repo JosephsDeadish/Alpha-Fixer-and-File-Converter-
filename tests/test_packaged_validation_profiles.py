@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from src.version import APP_INTERNAL_NAME
+
 
 class TestPackagedValidationProfiles(unittest.TestCase):
     def _load_runner_script(self):
@@ -20,6 +22,65 @@ class TestPackagedValidationProfiles(unittest.TestCase):
         assert spec and spec.loader
         spec.loader.exec_module(script)
         return script
+
+    def test_default_launch_target_uses_centralized_package_name(self):
+        script = self._load_runner_script()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            script._REPO_ROOT = root
+            windows_folder_target = (
+                root / "dist" / APP_INTERNAL_NAME
+                / f"{APP_INTERNAL_NAME}.exe"
+            )
+            windows_folder_target.parent.mkdir(parents=True)
+            windows_folder_target.touch()
+            with mock.patch.object(script.os, "name", "nt"):
+                self.assertEqual(
+                    script._default_launch_target(),
+                    str(windows_folder_target),
+                )
+
+            windows_folder_target.unlink()
+            windows_folder_target.parent.rmdir()
+            windows_onefile_target = root / "dist" / f"{APP_INTERNAL_NAME}.exe"
+            windows_onefile_target.touch()
+            with mock.patch.object(script.os, "name", "nt"):
+                self.assertEqual(
+                    script._default_launch_target(),
+                    str(windows_onefile_target),
+                )
+
+            windows_onefile_target.unlink()
+            windows_onefile_target.parent.rmdir()
+            macos_target = (
+                root / "dist" / f"{APP_INTERNAL_NAME}.app" / "Contents"
+                / "MacOS" / APP_INTERNAL_NAME
+            )
+            macos_target.parent.mkdir(parents=True)
+            macos_target.touch()
+            with (
+                mock.patch.object(script.os, "name", "posix"),
+                mock.patch.object(script.sys, "platform", "darwin"),
+            ):
+                self.assertEqual(
+                    script._default_launch_target(),
+                    str(macos_target),
+                )
+
+            macos_target.unlink()
+            linux_target = (
+                root / "dist" / APP_INTERNAL_NAME / APP_INTERNAL_NAME
+            )
+            linux_target.parent.mkdir(parents=True)
+            linux_target.touch()
+            with (
+                mock.patch.object(script.os, "name", "posix"),
+                mock.patch.object(script.sys, "platform", "linux"),
+            ):
+                self.assertEqual(
+                    script._default_launch_target(),
+                    str(linux_target),
+                )
 
     def test_effective_validation_settings_raise_minimums_for_onefile_profile(self):
         script = self._load_runner_script()

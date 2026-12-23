@@ -17,6 +17,7 @@ from src.core.runtime_validation import (
     iter_corpus_files,
     manifest_coverage_review,
 )
+from src.version import APP_INTERNAL_NAME
 
 _VIDEO_CORPUS_ENV_NAMES = (
     "ALPHA_FIXER_REAL_DISC_VIDEO_CORPUS",
@@ -98,22 +99,22 @@ def _default_launch_target() -> str:
     if os.name == "nt":
         candidates.extend(
             [
-                _REPO_ROOT / "dist" / "AlphaFixerConverter" / "AlphaFixerConverter.exe",
-                _REPO_ROOT / "dist" / "AlphaFixerConverter.exe",
+                _REPO_ROOT / "dist" / APP_INTERNAL_NAME / f"{APP_INTERNAL_NAME}.exe",
+                _REPO_ROOT / "dist" / f"{APP_INTERNAL_NAME}.exe",
             ]
         )
     elif sys.platform == "darwin":
         candidates.extend(
             [
-                _REPO_ROOT / "dist" / "AlphaFixerConverter" / "AlphaFixerConverter",
-                _REPO_ROOT / "dist" / "AlphaFixerConverter.app" / "Contents" / "MacOS" / "AlphaFixerConverter",
+                _REPO_ROOT / "dist" / APP_INTERNAL_NAME / APP_INTERNAL_NAME,
+                _REPO_ROOT / "dist" / f"{APP_INTERNAL_NAME}.app" / "Contents" / "MacOS" / APP_INTERNAL_NAME,
             ]
         )
     else:
         candidates.extend(
             [
-                _REPO_ROOT / "dist" / "AlphaFixerConverter" / "AlphaFixerConverter",
-                _REPO_ROOT / "dist" / "AlphaFixerConverter",
+                _REPO_ROOT / "dist" / APP_INTERNAL_NAME / APP_INTERNAL_NAME,
+                _REPO_ROOT / "dist" / APP_INTERNAL_NAME,
             ]
         )
     for candidate in candidates:

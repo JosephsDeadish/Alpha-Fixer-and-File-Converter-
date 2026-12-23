@@ -227,6 +227,11 @@ release until every required gate at the end passes.
   focused packaging contract checks passed (4 distinct tests); Bash syntax and both
   spec files compiled. This is not yet a Windows package verification, and
   legacy user-data paths remain unchanged pending migration work.
+- [x] Make packaged-validation executable discovery derive folder, one-file,
+  macOS app, and Linux targets from `APP_INTERNAL_NAME`; update the verifier's
+  user-facing package description. Focused platform/path and validation-profile
+  checks passed (7 tests). This does not substitute for packaged executable
+  verification.
 - [ ] Verify both Windows package variants emit `FORMATOMANCER.exe`; finish
   consistent branding across remaining app surfaces and Windows metadata.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,

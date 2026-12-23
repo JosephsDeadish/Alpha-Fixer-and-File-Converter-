@@ -629,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
             reconfigure(errors="backslashreplace")
-    parser = argparse.ArgumentParser(description="Smoke-launch and audit a built Alpha Fixer package.")
+    parser = argparse.ArgumentParser(description="Smoke-launch and audit a built FORMATOMANCER package.")
     parser.add_argument("launch_target", help="Path to the packaged executable/app entrypoint.")
     parser.add_argument("--bundle-kind", choices=("folder", "onefile"), help="Optional packaged artifact kind label to include in reports.")
     parser.add_argument("--offline", action="store_true", help="Clear external tool/runtime paths and forbid sample downloads. Does not replace clean-machine OS testing.")
