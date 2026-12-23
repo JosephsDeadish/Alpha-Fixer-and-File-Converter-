@@ -6667,6 +6667,7 @@ _VULGAR: dict[str, list[str]] = {
         "Keep the shared layout and its alpha values together in the selected slot.",
         "Save the shared zones now; paste the full layout when you're damn well ready.",
         "Pick a full-layout slot and save the shared zones there for reuse.",
+        "Keep the current shared masks and alpha settings ready to paste later.",
     ],
     "sa_slot_del": [
         "Deletes the selected zone slot entirely. Slot and zone both go. Poof. Gone.",
