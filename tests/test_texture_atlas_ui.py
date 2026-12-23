@@ -96,6 +96,38 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
         assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
 
 
+def test_manually_linked_region_edges_preserve_pixels_and_support_undo(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(12, 2, 4, 4)
+    builder._working_image.putpixel((5, 4), (20, 30, 40, 180))
+    builder._working_image.putpixel((12, 4), (220, 230, 240, 180))
+    before_unlinked = builder._working_image.getpixel((8, 4))
+    before_outside = builder._working_image.getpixel((0, 0))
+
+    builder._linked_first_region.setCurrentIndex(
+        builder._linked_first_region.findData(0)
+    )
+    builder._linked_first_edge.setCurrentIndex(
+        builder._linked_first_edge.findData("right")
+    )
+    builder._linked_second_region.setCurrentIndex(
+        builder._linked_second_region.findData(1)
+    )
+    builder._linked_second_edge.setCurrentIndex(
+        builder._linked_second_edge.findData("left")
+    )
+    builder._correct_linked_region_edges()
+
+    assert builder._working_image.getpixel((5, 4)) == (120, 130, 140, 180)
+    assert builder._working_image.getpixel((12, 4)) == (120, 130, 140, 180)
+    assert builder._working_image.getpixel((8, 4)) == before_unlinked
+    assert builder._working_image.getpixel((0, 0)) == before_outside
+    builder.undo()
+    assert builder._working_image.getpixel((5, 4)) == (70, 90, 110, 180)
+    assert builder._working_image.getpixel((12, 4)) == (70, 90, 110, 180)
+
+
 def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder, tmp_path):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 8, 8)

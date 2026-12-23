@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, apply_material, correct_wrapping, decode_project_image,
+    MAX_ATLAS_PIXELS, apply_material, correct_linked_edges, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     save_extractions, save_project,
@@ -469,7 +469,23 @@ class TextureAtlasBuilder(QWidget):
         return page
 
     def _build_seam_panel(self) -> QWidget:
-        page, layout = self._page("Correct opposite atlas edges together; lock a selected region to protect it.")
+        page, layout = self._page("Correct opposite atlas edges or manually pair edges from two regions.")
+        self._linked_first_region = QComboBox()
+        self._linked_second_region = QComboBox()
+        self._linked_first_edge = QComboBox()
+        self._linked_second_edge = QComboBox()
+        for edge in ("left", "right", "top", "bottom"):
+            self._linked_first_edge.addItem(edge.title(), edge)
+            self._linked_second_edge.addItem(edge.title(), edge)
+        link_form = QFormLayout()
+        link_form.addRow("First region", self._linked_first_region)
+        link_form.addRow("First edge", self._linked_first_edge)
+        link_form.addRow("Second region", self._linked_second_region)
+        link_form.addRow("Second edge", self._linked_second_edge)
+        layout.addLayout(link_form)
+        self._linked_reverse = QCheckBox("Reverse edge alignment")
+        layout.addWidget(self._linked_reverse)
+        self._button("Blend paired region edges", self._correct_linked_region_edges, layout)
         self._wrap_horizontal = QCheckBox("Wrap left ↔ right")
         self._wrap_vertical = QCheckBox("Wrap top ↔ bottom")
         self._wrap_horizontal.setChecked(True)
@@ -487,10 +503,28 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Strength %", self._seam_strength)
         layout.addLayout(form)
         self._button("Correct wrapping edges", self._correct_seams, layout)
-        info = QLabel("Seam links across separate texture files, confidence scoring, and topology-aware 3D correction are not included.")
+        info = QLabel(
+            "Manual links currently affect one edge pair in this atlas. "
+            "Cross-file seam relationships, automatic confidence scoring, and "
+            "topology-aware 3D correction are not included."
+        )
         info.setWordWrap(True)
         layout.addWidget(info)
         return page
+
+    def _refresh_linked_region_choices(self) -> None:
+        for combo in (self._linked_first_region, self._linked_second_region):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("Select region…", -1)
+            for index, region in enumerate(self._regions):
+                label = region["name"]
+                if region.get("group"):
+                    label = f"{region['group']} / {label}"
+                if region.get("locked"):
+                    label = f"🔒 {label}"
+                combo.addItem(label, index)
+            combo.blockSignals(False)
 
     def _build_tiling_panel(self) -> QWidget:
         page, layout = self._page("Preview the current atlas repeated in a grid.")
@@ -675,6 +709,7 @@ class TextureAtlasBuilder(QWidget):
         self._region_list.setCurrentRow(self._selected)
         self._region_list.blockSignals(False)
         self._update_region_controls()
+        self._refresh_linked_region_choices()
 
     def _update_region_controls(self) -> None:
         active = 0 <= self._selected < len(self._regions)
@@ -859,6 +894,52 @@ class TextureAtlasBuilder(QWidget):
         finally:
             if protected is not None:
                 protected.close()
+            if corrected is not None:
+                corrected.close()
+
+    def _correct_linked_region_edges(self) -> None:
+        if not self._require_image():
+            return
+        first_index = self._linked_first_region.currentData()
+        second_index = self._linked_second_region.currentData()
+        if (type(first_index) is not int or type(second_index) is not int
+                or not 0 <= first_index < len(self._regions)
+                or not 0 <= second_index < len(self._regions)):
+            self._set_status("Choose two atlas regions before linking their edges.")
+            return
+        first_edge = self._linked_first_edge.currentData()
+        second_edge = self._linked_second_edge.currentData()
+        if first_index == second_index and first_edge == second_edge:
+            self._set_status("Choose two distinct edges for a self-connected region.")
+            return
+        first_region = self._regions[first_index]
+        second_region = self._regions[second_index]
+        if first_region.get("locked") or second_region.get("locked"):
+            self._set_status("Unlock both regions before correcting their linked edges.")
+            return
+        corrected = None
+        try:
+            corrected = correct_linked_edges(
+                self._working_image,
+                first_region,
+                first_edge,
+                second_region,
+                second_edge,
+                blend_width=self._seam_width.value(),
+                strength=self._seam_strength.value() / 100,
+                reverse_alignment=self._linked_reverse.isChecked(),
+            )
+            self._working_image = corrected
+            corrected = None
+            alignment = "reversed" if self._linked_reverse.isChecked() else "forward"
+            self._after_image_change(
+                f"Blended {first_region['name']} {first_edge} with "
+                f"{second_region['name']} {second_edge} ({alignment} alignment); "
+                "alpha and unrelated pixels are preserved."
+            )
+        except Exception as error:
+            self._show_error("Linked-edge correction failed", error)
+        finally:
             if corrected is not None:
                 corrected.close()
 

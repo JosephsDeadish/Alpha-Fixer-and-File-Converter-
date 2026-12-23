@@ -204,6 +204,25 @@ def test_linked_edge_correction_respects_irregular_region_mask():
     corrected.close()
 
 
+def test_linked_opposite_edges_of_one_region_limit_overlapping_blend_bands():
+    pixels = np.zeros((8, 10, 4), dtype=np.uint8)
+    pixels[..., 3] = 91
+    pixels[2:6, 2, :3] = (0, 20, 40)
+    pixels[2:6, 7, :3] = (200, 220, 240)
+    image = Image.fromarray(pixels, "RGBA")
+    region = {"name": "connected", "x": 2, "y": 2, "width": 6, "height": 4}
+
+    corrected = correct_linked_edges(
+        image, region, "left", region, "right", blend_width=8
+    )
+    result = np.asarray(corrected)
+    assert np.array_equal(result[2:6, 2, :3], result[2:6, 7, :3])
+    assert np.array_equal(result[..., 3], pixels[..., 3])
+    assert np.array_equal(result[2:6, 4:6], pixels[2:6, 4:6])
+    image.close()
+    corrected.close()
+
+
 def test_project_template_and_batch_extraction_persist_safely(tmp_path):
     image = Image.new("RGBA", (8, 8), (10, 20, 30, 40))
     regions = [

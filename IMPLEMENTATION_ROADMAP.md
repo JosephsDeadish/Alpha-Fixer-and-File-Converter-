@@ -57,6 +57,11 @@ release until every required gate at the end passes.
   non-target pixels. The Atlas core suite passed (9 tests) and the existing
   Atlas UI suite passed (9 tests); this does not yet expose manual links in
   the UI or provide persistent/multi-edge seam relationships.
+- [x] Expose single-pair manual linking in the Seams panel with region/edge
+  selectors, alignment reversal, locked-region safeguards, undo/recovery
+  integration, and self-connected opposite-edge handling. Atlas core/UI tests
+  passed together (20 tests); cross-file/persistent seam graphs, confidence
+  suggestions, and simultaneous multi-edge/corner correction remain open.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail.

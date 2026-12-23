@@ -461,6 +461,22 @@ def correct_linked_edges(
     first_length, first_depth = edge_shape(first_edge, first_box)
     second_length, second_depth = edge_shape(second_edge, second_box)
     width = min(blend_width, first_depth, second_depth)
+    if first_box == second_box:
+        same_axis = (
+            first_edge in {"left", "right"}
+            and second_edge in {"left", "right"}
+        ) or (
+            first_edge in {"top", "bottom"}
+            and second_edge in {"top", "bottom"}
+        )
+        if not same_axis or first_edge == second_edge:
+            raise ValueError("A self-connected region must link opposite edges")
+        region_extent = (
+            first_box[2] - first_box[0]
+            if first_edge in {"left", "right"}
+            else first_box[3] - first_box[1]
+        )
+        width = min(width, region_extent // 2)
 
     rgba = image.convert("RGBA")
     try:
