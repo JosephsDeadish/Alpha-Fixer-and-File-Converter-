@@ -968,6 +968,8 @@ class ConverterTab(QWidget):
         column_widths = [0] * max((len(row) for row in rows), default=0)
         for row in rows:
             for column, control in enumerate(row):
+                if control.isHidden():
+                    continue
                 column_widths[column] = max(
                     column_widths[column], control.minimumSizeHint().width()
                 )
@@ -975,11 +977,12 @@ class ConverterTab(QWidget):
         if spacing < 0:
             spacing = grid.spacing()
         margins = grid.contentsMargins()
-        return (
+        grid_width = (
             sum(column_widths)
             + max(0, len(column_widths) - 1) * spacing
             + margins.left() + margins.right()
         )
+        return max(grid_width, grid.parentWidget().minimumSizeHint().width())
 
     def _reflow_controls(self):
         available = self._content_scroll.viewport().width()
@@ -1002,9 +1005,13 @@ class ConverterTab(QWidget):
             QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         )
         for grid, rows in self._responsive_grids:
+            scrollbar_width = self._right_scroll.verticalScrollBar().sizeHint().width()
+            right_width = (
+                self._right_scroll.width() - 2 * self._right_scroll.frameWidth()
+                - scrollbar_width
+            )
             stack_grid = compact or (
-                self._right_scroll.viewport().width()
-                < self._responsive_grid_minimum_width(grid, rows)
+                right_width < self._responsive_grid_minimum_width(grid, rows)
             )
             grid.setColumnStretch(0, 1 if stack_grid else 0)
             grid.setColumnStretch(1, 0 if stack_grid else 1)

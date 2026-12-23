@@ -136,25 +136,43 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
 
 
 def test_narrow_splitter_stacks_right_grid_without_horizontal_overflow(app, converter):
-    converter.resize(792, 620)
+    converter.resize(1000, 620)
     converter.show()
+    converter._advanced_toggle.setChecked(True)
     settle(app)
-    for expanded in (False, True):
-        converter._advanced_toggle.setChecked(expanded)
-        settle(app)
-        assert all(
-            scroll.horizontalScrollBar().maximum() == 0
-            for scroll in (converter._content_scroll, converter._left_scroll,
-                           converter._right_scroll)
-        )
+
+    converter._splitter.setSizes([600, 280])
+    settle(app)
+    assert converter._splitter.sizes()[1] >= 280
+    assert converter._responsive_grids[2][0].columnStretch(0) == 1
+    assert all(
+        scroll.horizontalScrollBar().maximum() == 0
+        for scroll in (converter._content_scroll, converter._left_scroll,
+                       converter._right_scroll)
+    )
+
+    dds_index = next(
+        index for index in range(converter._fmt_combo.count())
+        if converter._fmt_combo.itemData(index) == ("DDS", ".dds")
+    )
+    assert dds_index >= 0
+    converter._fmt_combo.setCurrentIndex(dds_index)
+    settle(app)
+    assert converter._responsive_grids[2][0].columnStretch(0) == 1
+    assert all(
+        scroll.horizontalScrollBar().maximum() == 0
+        for scroll in (converter._content_scroll, converter._left_scroll,
+                       converter._right_scroll)
+    )
 
     converter.resize(1200, 620)
     settle(app)
     assert converter._splitter.orientation() == Qt.Orientation.Horizontal
-    converter.resize(792, 620)
+    converter.resize(1000, 620)
     settle(app)
-    converter._advanced_toggle.setChecked(True)
+    converter._splitter.setSizes([600, 280])
     settle(app)
+    assert converter._responsive_grids[2][0].columnStretch(0) == 1
     assert all(
         scroll.horizontalScrollBar().maximum() == 0
         for scroll in (converter._content_scroll, converter._left_scroll,
