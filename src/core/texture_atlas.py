@@ -134,8 +134,9 @@ def reconstruct_atlas(
         for index, region in enumerate(regions):
             box = _region_box(region, original.size)
             replacement = replacements.get(index)
-            if replacement is None and type(region) is dict:
-                replacement = replacements.get(region.get("name"))
+            name = region.get("name") if type(region) is dict else None
+            if replacement is None and type(name) is str:
+                replacement = replacements.get(name)
             if replacement is None:
                 continue
             if not isinstance(replacement, Image.Image):
@@ -176,6 +177,20 @@ def replace_region(
 ) -> Image.Image:
     """Fit a replacement image to one region while preserving source alpha."""
     _validate_atlas(original)
+    fitted = _fit_replacement(original, region, replacement)
+    try:
+        return reconstruct_atlas(original, [region], {0: fitted})
+    finally:
+        fitted.close()
+
+
+def _fit_replacement(
+    original: Image.Image,
+    region: dict,
+    replacement: Image.Image,
+) -> Image.Image:
+    if not isinstance(replacement, Image.Image):
+        raise ValueError("Region replacements must be images")
     _validate_atlas(replacement)
     box = _region_box(region, original.size)
     size = (box[2] - box[0], box[3] - box[1])
@@ -186,29 +201,56 @@ def replace_region(
         )
     finally:
         replacement_rgba.close()
-    source = original.crop(box).convert("RGBA")
     try:
-        replacement_alpha = fitted.getchannel("A")
-        source_alpha = source.getchannel("A")
+        source = original.crop(box).convert("RGBA")
         try:
-            alpha = ImageChops.multiply(replacement_alpha, source_alpha)
-            channels = fitted.split()
+            replacement_alpha = fitted.getchannel("A")
+            source_alpha = source.getchannel("A")
             try:
-                replaced = Image.merge("RGBA", (*channels[:3], alpha))
+                alpha = ImageChops.multiply(replacement_alpha, source_alpha)
+                channels = fitted.split()
+                try:
+                    return Image.merge("RGBA", (*channels[:3], alpha))
+                finally:
+                    for channel in channels:
+                        channel.close()
+                    alpha.close()
             finally:
-                for channel in channels:
-                    channel.close()
-                alpha.close()
+                replacement_alpha.close()
+                source_alpha.close()
         finally:
-            replacement_alpha.close()
-            source_alpha.close()
-        try:
-            return reconstruct_atlas(original, [region], {0: replaced})
-        finally:
-            replaced.close()
+            source.close()
     finally:
         fitted.close()
-        source.close()
+
+
+def replace_regions(
+    original: Image.Image,
+    regions: list[dict],
+    replacements: dict[int | str, Image.Image],
+) -> Image.Image:
+    """Reconstruct multiple region replacements in one atlas pass."""
+    _validate_atlas(original)
+    if type(regions) is not list or len(regions) > MAX_REGIONS or type(replacements) is not dict:
+        raise ValueError("Invalid or oversized replacement request")
+    prepared = {}
+    total_pixels = 0
+    try:
+        for index, region in enumerate(regions):
+            replacement = replacements.get(index)
+            name = region.get("name") if type(region) is dict else None
+            if replacement is None and type(name) is str:
+                replacement = replacements.get(name)
+            if replacement is not None:
+                _validate_atlas(replacement)
+                total_pixels += replacement.width * replacement.height
+                if total_pixels > MAX_ATLAS_PIXELS:
+                    raise ValueError("Combined replacements exceed the pixel working limit")
+                prepared[index] = _fit_replacement(original, region, replacement)
+        return reconstruct_atlas(original, regions, prepared)
+    finally:
+        for replacement in prepared.values():
+            replacement.close()
 
 
 def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.Image:
@@ -481,7 +523,7 @@ def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[in
     })
     payload = json.dumps(document, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
     if len(payload) > MAX_PROJECT_BYTES:
-        raise ValueError("Atlas project exceeds the 16 MiB limit")
+        raise ValueError("Atlas project exceeds the 96 MiB limit")
     with staged_output_path(path, preserve_existing_mode=True) as staged:
         with open(staged, "wb") as handle:
             handle.write(payload)
@@ -493,7 +535,7 @@ def load_project(path: str | os.PathLike) -> dict:
     with open(path, "rb") as handle:
         payload = handle.read(MAX_PROJECT_BYTES + 1)
     if len(payload) > MAX_PROJECT_BYTES:
-        raise ValueError("Atlas project exceeds the 16 MiB limit")
+        raise ValueError("Atlas project exceeds the 96 MiB limit")
     try:
         document = json.loads(payload)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:

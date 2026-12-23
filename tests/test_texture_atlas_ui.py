@@ -9,6 +9,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from src.core.settings_manager import SettingsManager
+from src.core.texture_atlas import load_project
 from src.ui.main_window import MainWindow
 from src.ui.texture_atlas_builder import AtlasCanvas, TextureAtlasBuilder
 
@@ -24,6 +25,7 @@ def atlas_builder(app, tmp_path):
                return_value=str(tmp_path / "settings.ini")):
         settings = SettingsManager()
     widget = TextureAtlasBuilder(settings)
+    widget._recovery_path = tmp_path / "recovery.atlas.json"
     pixels = np.zeros((20, 24, 4), dtype=np.uint8)
     pixels[2:18, 2:22] = (70, 90, 110, 180)
     image = Image.fromarray(pixels, "RGBA")
@@ -48,6 +50,7 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
 
     builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
     builder._material_shading.setChecked(False)
+    builder._material_offset_x.setValue(3)
     builder._apply_material()
     assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
     builder.undo()
@@ -62,6 +65,8 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
     builder._load_project(str(builder._recovery_path))
     assert builder._regions[0]["name"] == "Region 1"
     assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+    assert builder._material_offset_x.value() == 3
+    assert builder._material_shading.isChecked() is False
 
 
 def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, tmp_path):
@@ -131,6 +136,26 @@ def test_replace_selected_region_uses_dialog_and_preserves_uvs(atlas_builder, tm
     replacement_path.unlink()
 
 
+def test_batch_replace_matches_region_filenames_and_skips_locked_regions(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(12, 4, 4, 4)
+    builder._regions[1]["locked"] = True
+    first_path = tmp_path / "Region_1.png"
+    locked_path = tmp_path / "Region_2.png"
+    Image.new("RGBA", (2, 2), (190, 20, 40, 255)).save(first_path)
+    Image.new("RGBA", (2, 2), (40, 190, 20, 255)).save(locked_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileNames",
+        return_value=([str(first_path), str(locked_path)], "Images (*.png)"),
+    ):
+        builder._replace_batch()
+    assert builder._working_image.getpixel((3, 3)) == (190, 20, 40, 180)
+    assert builder._working_image.getpixel((13, 5)) == (70, 90, 110, 180)
+    assert builder._regions[1]["locked"] is True
+
+
 def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_path):
     canvas = AtlasCanvas()
     image = Image.new("RGBA", (24, 20), (10, 30, 50, 255))
@@ -169,8 +194,10 @@ def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_pa
     sip.delete(canvas)
     image.close()
 
-    with patch("src.core.settings_manager._settings_ini_path",
-               return_value=str(tmp_path / "main-settings.ini")):
+    with patch(
+        "src.core.settings_manager._settings_ini_path",
+        return_value=str(tmp_path / "main-settings.ini"),
+    ):
         settings = SettingsManager()
         window = MainWindow(settings)
     try:
@@ -184,3 +211,29 @@ def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_pa
         settings.sync()
         sip.delete(settings._qs)
         app.processEvents()
+
+
+@pytest.mark.parametrize("size", [(480, 350), (760, 420)])
+def test_atlas_inspector_pages_keep_controls_reachable_without_horizontal_scroll(
+        app, atlas_builder, size):
+    builder = atlas_builder
+    builder.resize(*size)
+    builder.show()
+    app.processEvents()
+    for index in range(builder._inspector.count()):
+        page = builder._inspector.widget(index)
+        assert page.horizontalScrollBar().maximum() == 0, (
+            index, page.horizontalScrollBar().maximum()
+        )
+    builder.close()
+    app.processEvents()
+
+
+def test_close_flushes_pending_autosave_for_recovery(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    assert builder._autosave_timer.isActive()
+    builder.close()
+    assert builder._recovery_path.is_file()
+    document = load_project(builder._recovery_path)
+    assert document["regions"][0]["x"] == 2

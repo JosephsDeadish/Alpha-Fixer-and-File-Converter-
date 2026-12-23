@@ -14,6 +14,7 @@ from src.core.texture_atlas import (
     polygon_mask,
     reconstruct_atlas,
     replace_region,
+    replace_regions,
     save_extractions,
     save_project,
     tiled_preview,
@@ -98,6 +99,27 @@ def test_replace_region_fits_image_and_preserves_original_transparency():
     assert result.getpixel((0, 0)) == original.getpixel((0, 0))
     original.close()
     replacement.close()
+    result.close()
+
+
+def test_batch_replace_regions_preserves_positions_alpha_and_unmatched_regions():
+    original = Image.new("RGBA", (12, 8), (20, 40, 60, 180))
+    original.putpixel((8, 3), (20, 40, 60, 0))
+    first = Image.new("RGBA", (2, 2), (200, 30, 50, 255))
+    second = Image.new("RGBA", (2, 2), (10, 200, 80, 255))
+    regions = [
+        {"name": "first", "x": 1, "y": 1, "width": 4, "height": 4},
+        {"name": "second", "x": 7, "y": 1, "width": 4, "height": 4},
+        {"name": "untouched", "x": 0, "y": 0, "width": 1, "height": 1},
+    ]
+    result = replace_regions(original, regions, {0: first, "second": second})
+    assert result.getpixel((2, 2)) == (200, 30, 50, 180)
+    assert result.getpixel((8, 3))[3] == 0
+    assert result.getpixel((9, 2)) == (10, 200, 80, 180)
+    assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+    original.close()
+    first.close()
+    second.close()
     result.close()
 
 

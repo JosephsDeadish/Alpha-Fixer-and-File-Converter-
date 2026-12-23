@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 from pathlib import Path
+import re
 
 from PIL import Image, ImageChops, ImageDraw
 from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
@@ -20,7 +22,8 @@ from PyQt6.QtWidgets import (
 from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, apply_material, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
-    polygon_mask, reconstruct_atlas, replace_region, save_extractions, save_project,
+    polygon_mask, reconstruct_atlas, replace_region, replace_regions,
+    save_extractions, save_project,
     tiled_preview,
 )
 from ..core.alpha_processor import load_image
@@ -372,12 +375,15 @@ class TextureAtlasBuilder(QWidget):
         self._selection_mode = QComboBox()
         for label, value in (
             ("Rectangle", "rectangle"),
-            ("Polygon (double-click/right-click to finish)", "polygon"),
+            ("Polygon", "polygon"),
             ("Freehand", "freehand"),
         ):
             self._selection_mode.addItem(label, value)
         layout.addWidget(QLabel("Canvas selection shape"))
         layout.addWidget(self._selection_mode)
+        selection_hint = QLabel("Double-click or right-click to finish polygon selection.")
+        selection_hint.setWordWrap(True)
+        layout.addWidget(selection_hint)
         self._region_list = QListWidget()
         self._region_list.currentRowChanged.connect(self._select_region)
         layout.addWidget(self._region_list, 1)
@@ -408,6 +414,7 @@ class TextureAtlasBuilder(QWidget):
         layout.addLayout(row)
         self._button("Extract selected…", self._extract_selected, layout)
         self._button("Replace selected…", self._replace_selected, layout)
+        self._button("Batch replace by region name…", self._replace_batch, layout)
         self._button("Extract all…", self._extract_all, layout)
         self._detect_min = QSpinBox()
         self._detect_min.setRange(1, 8192)
@@ -442,6 +449,10 @@ class TextureAtlasBuilder(QWidget):
         self._material_rotation = QDoubleSpinBox()
         self._material_rotation.setRange(-180, 180)
         self._material_rotation.setValue(0)
+        self._material_offset_x = QSpinBox()
+        self._material_offset_x.setRange(-8192, 8192)
+        self._material_offset_y = QSpinBox()
+        self._material_offset_y.setRange(-8192, 8192)
         self._material_repeat = QCheckBox("Repeat material")
         self._material_repeat.setChecked(True)
         self._material_shading = QCheckBox("Preserve original shading")
@@ -449,6 +460,8 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Blend strength %", self._material_opacity)
         form.addRow("Pattern scale", self._material_scale)
         form.addRow("Rotation °", self._material_rotation)
+        form.addRow("Pattern offset X", self._material_offset_x)
+        form.addRow("Pattern offset Y", self._material_offset_y)
         form.addRow("", self._material_repeat)
         form.addRow("", self._material_shading)
         layout.addLayout(form)
@@ -792,6 +805,10 @@ class TextureAtlasBuilder(QWidget):
                 opacity=self._material_opacity.value() / 100,
                 scale=self._material_scale.value(),
                 rotation=self._material_rotation.value(),
+                offset=(
+                    self._material_offset_x.value(),
+                    self._material_offset_y.value(),
+                ),
                 repeat=self._material_repeat.isChecked(),
                 preserve_shading=self._material_shading.isChecked(),
             )
@@ -939,6 +956,65 @@ class TextureAtlasBuilder(QWidget):
             if output is not None:
                 output.close()
 
+    def _replace_batch(self) -> None:
+        if not self._require_image() or not self._regions:
+            return
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Batch Replace Regions", "",
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb)",
+        )
+        if not paths:
+            return
+        if len(paths) > len(self._regions):
+            self._set_status("Select no more replacement images than atlas regions.")
+            return
+        loaded = []
+        replacements = {}
+        output = None
+        try:
+            path_by_name = {}
+            total_pixels = 0
+            for path in paths:
+                key = re.sub(r"[^a-z0-9]", "", Path(path).stem.casefold())
+                if not key or key in path_by_name:
+                    self._set_status(
+                        "Replacement filenames must have distinct, nonempty region names."
+                    )
+                    return
+                with Image.open(path) as probe:
+                    total_pixels += probe.width * probe.height
+                if total_pixels > MAX_ATLAS_PIXELS:
+                    self._set_status(
+                        "Combined replacement images exceed the pixel working limit."
+                    )
+                    return
+                path_by_name[key] = path
+            for index, region in enumerate(self._regions):
+                if region.get("locked", False):
+                    continue
+                key = re.sub(r"[^a-z0-9]", "", region["name"].casefold())
+                path = path_by_name.get(key)
+                if path is not None:
+                    replacement = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+                    loaded.append(replacement)
+                    replacements[index] = replacement
+            if not replacements:
+                self._set_status("No selected files matched unlocked region names.")
+                return
+            output = replace_regions(self._working_image, self._regions, replacements)
+            self._working_image = output
+            output = None
+            self._after_image_change(
+                f"Replaced {len(replacements)} regions by filename; UV coordinates and source alpha retained."
+            )
+        except Exception as error:
+            self._show_error("Batch region replacement failed", error)
+        finally:
+            for image in loaded:
+                image.close()
+            if output is not None:
+                output.close()
+
     def _save_reconstruction(self) -> None:
         if not self._require_image():
             return
@@ -1032,6 +1108,13 @@ class TextureAtlasBuilder(QWidget):
             "blend_width": self._seam_width.value(),
             "blend_strength": self._seam_strength.value(),
             "upscale": self._upscale.value(),
+            "material_opacity": self._material_opacity.value(),
+            "material_scale": self._material_scale.value(),
+            "material_rotation": self._material_rotation.value(),
+            "material_offset_x": self._material_offset_x.value(),
+            "material_offset_y": self._material_offset_y.value(),
+            "material_repeat": self._material_repeat.isChecked(),
+            "material_shading": self._material_shading.isChecked(),
         }
 
     def _restore_project_settings(self, settings: dict) -> None:
@@ -1042,6 +1125,24 @@ class TextureAtlasBuilder(QWidget):
         ):
             if type(settings.get(key)) is int:
                 control.setValue(settings[key])
+        for key, control in (
+            ("material_opacity", self._material_opacity),
+            ("material_offset_x", self._material_offset_x),
+            ("material_offset_y", self._material_offset_y),
+        ):
+            if type(settings.get(key)) is int:
+                control.setValue(settings[key])
+        for key, control in (
+            ("material_scale", self._material_scale),
+            ("material_rotation", self._material_rotation),
+        ):
+            value = settings.get(key)
+            if type(value) in (int, float) and math.isfinite(value):
+                control.setValue(value)
+        if type(settings.get("material_repeat")) is bool:
+            self._material_repeat.setChecked(settings["material_repeat"])
+        if type(settings.get("material_shading")) is bool:
+            self._material_shading.setChecked(settings["material_shading"])
         self._wrap_horizontal.setChecked(settings.get("wrap_horizontal") is True)
         self._wrap_vertical.setChecked(settings.get("wrap_vertical") is True)
 
@@ -1149,6 +1250,8 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        if self._autosave_timer.isActive():
+            self._autosave()
         self._autosave_timer.stop()
         self._clear_history()
         if self._source_image is not None:
