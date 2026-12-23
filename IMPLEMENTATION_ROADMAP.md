@@ -22,9 +22,10 @@ release until every required gate at the end passes.
 - [x] Editor-project acceptance passed (326 passed, 1 skipped).
 - [x] A prior Windows build and DPI workflow (run 51435285663) passed before
   the latest Video/GIF changes. It is not current Windows validation.
-- [ ] Whole-repository pytest is not complete. A run after branding was stopped
-  at 31% before the flock lifecycle change; no failure had been reported before
-  it was stopped. Earlier broad runs also stalled or exposed failures.
+- [ ] Whole-repository pytest is not complete. Two runs in this session stopped
+  at 31% without surfacing a failure before interruption; one preceded the flock
+  lifecycle fix and the other preceded packaging changes. Earlier broad runs
+  also stalled or exposed failures.
 - [ ] CodeQL has not been run on the latest changes.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding.
@@ -216,8 +217,14 @@ release until every required gate at the end passes.
   `action_required`, pre-branding dispatched run 51448328831 completed
   successfully, and run 51449850515 was building commit `518e3a2` before the
   flock lifecycle change, so it is not current validation for that change.
-- [ ] Finish consistent FORMATOMANCER branding across remaining application
-  surfaces and use `FORMATOMANCER.exe` for the primary Windows executable.
+- [x] Make both PyInstaller specs derive the executable and bundle name from
+  `APP_INTERNAL_NAME`, update build scripts/workflows and user-facing build
+  instructions to FORMATOMANCER, and add spec-name acceptance assertions. The
+  focused packaging contract checks passed (4 distinct tests); Bash syntax and both
+  spec files compiled. This is not yet a Windows package verification, and
+  legacy user-data paths remain unchanged pending migration work.
+- [ ] Verify both Windows package variants emit `FORMATOMANCER.exe`; finish
+  consistent branding across remaining app surfaces and Windows metadata.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,
   settings, tooltips, documentation/README, executable names, build
   specifications, Windows metadata, archives, and release workflows.
@@ -239,6 +246,9 @@ release until every required gate at the end passes.
 - [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
   recovery, batch operation, and operation without optional 3D dependencies.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
+- [ ] CodeQL is unverified: the invocation after commit `3de9d9c` timed out
+  with an instruction not to retry; later code changes therefore have no
+  CodeQL result in this session.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;

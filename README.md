@@ -1,4 +1,4 @@
-# 🐼 Alpha Fixer & File Converter
+# 🐼 FORMATOMANCER 3.0
 
 A panda-themed desktop application for image, animation, and video processing:
 
@@ -396,8 +396,8 @@ bash scripts/build_exe.sh
 scripts\build_exe.bat
 ```
 
-The finished application is placed in `dist/AlphaFixerConverter/`.
-Run `AlphaFixerConverter` (Linux/macOS) or `AlphaFixerConverter.exe` (Windows) from that folder.
+The finished application is placed in `dist/FORMATOMANCER/`.
+Run `FORMATOMANCER` (Linux/macOS) or `FORMATOMANCER.exe` (Windows) from that folder.
 Both build scripts now reuse `scripts/verify_packaged_app.py` to smoke-launch the packaged app and dump runtime capabilities, so the same verification step can be re-run manually on a fresh machine later.
 Every build also runs generated offline SVG, GIF, DDS (RGBA/DXT1/DXT3/DXT5),
 and video checks before any optional external corpus validation. A missing or
@@ -411,13 +411,13 @@ native runtimes are build errors rather than optional omissions.
 To verify a built folder bundle without external tool paths or sample downloads:
 
 ```bash
-python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConverter \
+python scripts/verify_packaged_app.py dist/FORMATOMANCER/FORMATOMANCER \
   --offline --run-selftest --require-selftest-pass --require-core-selftest-checks \
   --require-video-runtime --require-wand-runtime --require-bundled-ffmpeg \
   --require-bundled-ffprobe --require-bundled-imagemagick --require-packaged-bundle-ready
 ```
 
-On Windows, use `dist\AlphaFixerConverter\AlphaFixerConverter.exe`. For a one-file
+On Windows, use `dist\FORMATOMANCER\FORMATOMANCER.exe`. For a one-file
 build, use the executable directly under `dist/`. `--offline` clears inherited
 Python/native-library/tool paths and forbids downloads; it is not a network sandbox
 or a substitute for testing on a clean target operating system.
@@ -945,7 +945,7 @@ Run the packaged GUI acceptance matrix under a real display server (for example,
 Xvfb on Linux) with:
 
 ```bash
-xvfb-run -a python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConverter \
+xvfb-run -a python scripts/verify_packaged_app.py dist/FORMATOMANCER/FORMATOMANCER \
   --run-gui-acceptance --gui-scale-factor 1 --gui-scale-factor 1.5 --gui-scale-factor 2 \
   --gui-output-dir dist/validation-reports/gui-acceptance \
   --json-out dist/validation-reports/gui-acceptance-summary.json
@@ -1409,7 +1409,7 @@ python scripts/populate_sample_manifest.py sample_manifests/public_format_matrix
 Packaged runtime self-tests can also consume external manifests directly on fresh machines:
 
 ```bash
-python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConverter \
+python scripts/verify_packaged_app.py dist/FORMATOMANCER/FORMATOMANCER \
   --run-selftest \
   --selftest-iterations 8 \
   --selftest-sample-limit 12 \
@@ -1427,7 +1427,7 @@ python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConvert
 For private local corpora, you can repeat manifest flags to merge multiple edge-case sets into one packaged self-test run:
 
 ```bash
-python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConverter \
+python scripts/verify_packaged_app.py dist/FORMATOMANCER/FORMATOMANCER \
   --run-selftest \
   --selftest-iterations 6 \
   --selftest-sample-limit 16 \
@@ -1464,7 +1464,7 @@ bash scripts/build_exe.sh
 Or call the verifier directly and let it collect the manifests from the environment:
 
 ```bash
-python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConverter \
+python scripts/verify_packaged_app.py dist/FORMATOMANCER/FORMATOMANCER \
   --run-selftest \
   --use-private-local-manifests \
   --require-selftest-pass \
@@ -1476,7 +1476,7 @@ python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConvert
 If you are on the machine that already has the private corpora, you can do the manifest-population plus packaged-validation flow in one step:
 
 ```bash
-python scripts/run_private_packaged_validation.py dist/AlphaFixerConverter/AlphaFixerConverter \
+python scripts/run_private_packaged_validation.py dist/FORMATOMANCER/FORMATOMANCER \
   --output-dir dist/private-runtime-validation \
   --manifest-limit 24 \
   --repeat 3 \
@@ -1528,7 +1528,7 @@ The following developer/QA wrapper additionally requires Python:
 
 ```bash
 # Linux / macOS example
-python scripts/verify_packaged_app.py dist/AlphaFixerConverter/AlphaFixerConverter \
+python scripts/verify_packaged_app.py dist/FORMATOMANCER/FORMATOMANCER \
   --offline \
   --smoke-seconds 2 \
   --repeat 3 \
@@ -1551,7 +1551,7 @@ Required self-test checks must actually run; a skipped feature cannot satisfy a 
 Windows packaged example:
 
 ```powershell
-python scripts/verify_packaged_app.py dist\AlphaFixerConverter\AlphaFixerConverter.exe `
+python scripts/verify_packaged_app.py dist\FORMATOMANCER\FORMATOMANCER.exe `
   --smoke-seconds 2 `
   --repeat 3 `
   --timeout 45 `

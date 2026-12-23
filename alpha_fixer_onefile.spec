@@ -29,13 +29,13 @@ add_analysis_notices(a)
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, [], exclude_binaries=False,
-    name="AlphaFixerConverter", debug=False, bootloader_ignore_signals=False,
+    name=_version_ns["APP_INTERNAL_NAME"], debug=False, bootloader_ignore_signals=False,
     strip=False, upx=False, console=False, disable_windowed_traceback=False,
     argv_emulation=False, target_arch=None, codesign_identity=None,
     entitlements_file=None, icon="src/assets/icon.ico",
 )
 if sys.platform == "darwin":
     app = BUNDLE(
-        exe, name="AlphaFixerConverter.app", version=str(_version_ns["__version__"]),
+        exe, name=f'{_version_ns["APP_INTERNAL_NAME"]}.app', version=str(_version_ns["__version__"]),
         bundle_identifier="com.pandatools.alphafixerconverter",
     )

@@ -9089,6 +9089,8 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
             self.assertIn("collect_release_dependencies()", src)
             self.assertIn("binaries=binaries", src)
             self.assertIn("scripts/runtime_hook_dependencies.py", src)
+            self.assertIn('name=_version_ns["APP_INTERNAL_NAME"]', src)
+            self.assertNotIn('name="AlphaFixerConverter"', src)
         for package in ("wand", "PyQt6", "imageio", "imageio_ffmpeg"):
             self.assertIn(f'"{package}"', collector)
         self.assertIn("collect_data_files(", collector)
@@ -9097,6 +9099,21 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('for name in ("ffmpeg", "ffprobe"):', collector)
         self.assertIn("validate_executable(executable, name)", collector)
         self.assertIn("LINUX_QT_LIBS", collector)
+
+    def test_release_outputs_use_the_central_application_binary_name(self):
+        for relative_path in (
+            "../scripts/build_exe.sh",
+            "../scripts/build_exe.bat",
+            "../.github/workflows/build.yml",
+            "../.github/workflows/fresh-machine-runtime.yml",
+        ):
+            source = self._src(relative_path)
+            self.assertIn("APP_INTERNAL_NAME", source, relative_path)
+            self.assertNotIn("dist/AlphaFixerConverter", source, relative_path)
+            self.assertNotIn(r"dist\AlphaFixerConverter", source, relative_path)
+        readme = self._src("../README.md")
+        self.assertIn("dist/FORMATOMANCER/FORMATOMANCER", readme)
+        self.assertIn(r"dist\FORMATOMANCER\FORMATOMANCER.exe", readme)
 
     def test_build_script_runs_packaged_launch_smoke_test(self):
         sh_src = self._src("../scripts/build_exe.sh")

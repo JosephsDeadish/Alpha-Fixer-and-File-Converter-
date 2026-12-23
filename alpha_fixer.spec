@@ -28,7 +28,7 @@ a = Analysis(
 add_analysis_notices(a)
 pyz = PYZ(a.pure)
 exe = EXE(
-    pyz, a.scripts, [], exclude_binaries=True, name="AlphaFixerConverter",
+    pyz, a.scripts, [], exclude_binaries=True, name=_version_ns["APP_INTERNAL_NAME"],
     debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
     console=False, disable_windowed_traceback=False, argv_emulation=False,
     target_arch=None, codesign_identity=None, entitlements_file=None,
@@ -36,11 +36,11 @@ exe = EXE(
 )
 coll = COLLECT(
     exe, a.binaries, a.datas, strip=False, upx=False, upx_exclude=[],
-    name="AlphaFixerConverter",
+    name=_version_ns["APP_INTERNAL_NAME"],
 )
 if sys.platform == "darwin":
     app = BUNDLE(
-        coll, name="AlphaFixerConverter.app",
+        coll, name=f'{_version_ns["APP_INTERNAL_NAME"]}.app',
         bundle_identifier="com.pandatools.alphafixerconverter",
         info_plist={
             "CFBundleShortVersionString": _version_ns["__version__"],

@@ -44,7 +44,9 @@ jobs:
         shell: pwsh
         run: |
           $ver = python -c "exec(open('src/version.py').read()); print(__version__)"
+          $appname = python -c "from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)"
           "version=$ver" >> $env:GITHUB_OUTPUT
+          "appname=$appname" >> $env:GITHUB_OUTPUT
 
       - name: Build release
         shell: cmd
@@ -54,9 +56,9 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ matrix.bundle_kind }}" -eq "onefile") {
-            $exe = "dist\AlphaFixerConverter.exe"
+            $exe = "dist\${{ steps.appver.outputs.appname }}.exe"
           } else {
-            $exe = "dist\AlphaFixerConverter\AlphaFixerConverter.exe"
+            $exe = "dist\${{ steps.appver.outputs.appname }}\${{ steps.appver.outputs.appname }}.exe"
           }
           python scripts/verify_packaged_app.py $exe `
             --bundle-kind ${{ matrix.bundle_kind }} --offline `
@@ -85,10 +87,10 @@ jobs:
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: AlphaFixerConverter-Windows-${{ matrix.bundle_kind }}-v${{ steps.appver.outputs.version }}
+          name: FORMATOMANCER-Windows-${{ matrix.bundle_kind }}-v${{ steps.appver.outputs.version }}
           path: |
-            dist/AlphaFixerConverter/
-            dist/AlphaFixerConverter.exe
+            dist/${{ steps.appver.outputs.appname }}/
+            dist/${{ steps.appver.outputs.appname }}.exe
             dist/validation-reports/
           retention-days: 90
           if-no-files-found: error

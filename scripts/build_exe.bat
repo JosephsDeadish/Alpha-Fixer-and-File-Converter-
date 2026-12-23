@@ -5,11 +5,17 @@ REM Usage:
 REM   scripts\build_exe.bat            (one-folder build, default)
 REM   scripts\build_exe.bat --onefile  (single-file .exe)
 REM
-REM The finished app lands in  dist\AlphaFixerConverter\
+REM The finished app lands in  dist\%APP_BINARY_NAME%\
 
 setlocal enabledelayedexpansion
 
 cd /d "%~dp0\.."
+
+for /f "delims=" %%A in ('python -c "from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)"') do set "APP_BINARY_NAME=%%A"
+if not defined APP_BINARY_NAME (
+    echo ERROR: Could not read the application binary name from src\version.py
+    exit /b 1
+)
 
 REM ── 1. Check / install PyInstaller ──────────────────────────────────────────
 python -c "import PyInstaller" 2>nul
@@ -35,16 +41,16 @@ if "%1"=="--onefile" (
     echo Building single-file executable…
     pyinstaller alpha_fixer_onefile.spec
     if errorlevel 1 exit /b 1
-    set "ARTIFACT=dist\AlphaFixerConverter.exe"
+    set "ARTIFACT=dist\%APP_BINARY_NAME%.exe"
     set "LAUNCH_TARGET=!ARTIFACT!"
     set "BUNDLE_KIND=onefile"
-    if not exist "!ARTIFACT!" set "ARTIFACT=dist\AlphaFixerConverter"
+    if not exist "!ARTIFACT!" set "ARTIFACT=dist\%APP_BINARY_NAME%"
 ) else (
     echo Building one-folder application…
     pyinstaller alpha_fixer.spec
     if errorlevel 1 exit /b 1
-    set "ARTIFACT=dist\AlphaFixerConverter"
-    set "LAUNCH_TARGET=dist\AlphaFixerConverter\AlphaFixerConverter.exe"
+    set "ARTIFACT=dist\%APP_BINARY_NAME%"
+    set "LAUNCH_TARGET=dist\%APP_BINARY_NAME%\%APP_BINARY_NAME%.exe"
     set "BUNDLE_KIND=folder"
 )
 
@@ -115,4 +121,4 @@ if exist "!LAUNCH_TARGET!" (
 )
 
 echo.
-echo Build complete!  Output: dist\AlphaFixerConverter
+echo Build complete!  Output: dist\%APP_BINARY_NAME%

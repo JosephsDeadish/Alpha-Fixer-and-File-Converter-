@@ -5,7 +5,7 @@
 #   bash scripts/build_exe.sh            # one-folder build (default)
 #   bash scripts/build_exe.sh --onefile  # single-file build
 #
-# The finished app lands in  dist/AlphaFixerConverter/  (or dist/AlphaFixerConverter).
+# The finished app lands in  dist/$APP_BINARY_NAME/  (or dist/$APP_BINARY_NAME).
 
 set -e
 
@@ -13,6 +13,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
 cd "$REPO_ROOT"
+
+APP_BINARY_NAME="$(python -c 'from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)')"
 
 # ── 1. Check / install PyInstaller ───────────────────────────────────────────
 if ! python -c "import PyInstaller" 2>/dev/null; then
@@ -33,16 +35,16 @@ rm -rf build dist __pycache__
 if [[ "$1" == "--onefile" ]]; then
     echo "Building single-file executable…"
     pyinstaller alpha_fixer_onefile.spec
-    artifact="dist/AlphaFixerConverter"
+    artifact="dist/$APP_BINARY_NAME"
     artifact_kind="file"
     launch_target="$artifact"
     bundle_kind="onefile"
 else
     echo "Building one-folder application…"
     pyinstaller alpha_fixer.spec
-    artifact="dist/AlphaFixerConverter"
+    artifact="dist/$APP_BINARY_NAME"
     artifact_kind="dir"
-    launch_target="$artifact/AlphaFixerConverter"
+    launch_target="$artifact/$APP_BINARY_NAME"
     bundle_kind="folder"
 fi
 
@@ -191,4 +193,4 @@ fi
 
 echo ""
 echo "✅  Build complete!"
-echo "   Output: $(pwd)/dist/AlphaFixerConverter"
+echo "   Output: $(pwd)/dist/$APP_BINARY_NAME"

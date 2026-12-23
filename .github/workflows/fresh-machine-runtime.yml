@@ -159,10 +159,11 @@ jobs:
           mkdir -p artifacts
           suffix=""
           if [[ "${{ runner.os }}" == "Windows" ]]; then suffix=".exe"; fi
+          app_name="$(python -c 'from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)')"
           if [[ "${{ matrix.bundle_kind }}" == "onefile" ]]; then
-            launch_target="dist/AlphaFixerConverter${suffix}"
+            launch_target="dist/${app_name}${suffix}"
           else
-            launch_target="dist/AlphaFixerConverter/AlphaFixerConverter${suffix}"
+            launch_target="dist/${app_name}/${app_name}${suffix}"
           fi
           python scripts/verify_packaged_app.py "$launch_target" \
             --bundle-kind ${{ matrix.bundle_kind }} --offline \
@@ -183,10 +184,11 @@ jobs:
         run: |
           image="ubuntu:$(. /etc/os-release && printf '%s' "$VERSION_ID")"
           docker pull "$image"
+          app_name="$(python -c 'from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)')"
           if [[ "${{ matrix.bundle_kind }}" == "onefile" ]]; then
-            target="/app/AlphaFixerConverter"
+            target="/app/${app_name}"
           else
-            target="/app/AlphaFixerConverter/AlphaFixerConverter"
+            target="/app/${app_name}/${app_name}"
           fi
           container="alpha-fixer-clean-validation"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
@@ -234,10 +236,11 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           mkdir -p artifacts
+          app_name="$(python -c 'from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)')"
           if [[ "${{ matrix.bundle_kind }}" == "onefile" ]]; then
-            launch_target="dist/AlphaFixerConverter"
+            launch_target="dist/${app_name}"
           else
-            launch_target="dist/AlphaFixerConverter/AlphaFixerConverter"
+            launch_target="dist/${app_name}/${app_name}"
           fi
           python scripts/verify_packaged_app.py \
             "$launch_target" \
@@ -285,10 +288,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
+          $appName = python -c "from src.version import APP_INTERNAL_NAME; print(APP_INTERNAL_NAME)"
           if ("${{ matrix.bundle_kind }}" -eq "onefile") {
-            $launchTarget = "dist\AlphaFixerConverter.exe"
+            $launchTarget = "dist\$appName.exe"
           } else {
-            $launchTarget = "dist\AlphaFixerConverter\AlphaFixerConverter.exe"
+            $launchTarget = "dist\$appName\$appName.exe"
           }
           python scripts/verify_packaged_app.py `
             $launchTarget `
