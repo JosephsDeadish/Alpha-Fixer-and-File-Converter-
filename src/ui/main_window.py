@@ -3600,11 +3600,10 @@ class MainWindow(QMainWindow):
         if overlay is None:
             return
         trail_enabled = self._settings.get("trail_enabled", False)
-        use_theme_trail = self._settings.get("use_theme_trail", True)
+        use_theme_trail = self._settings.get("use_theme_trail", False)
         theme = self._settings.get_theme()
-        theme_name = theme.get("name", "")
         if use_theme_trail:
-            color = theme.get("_trail_color") or "#ffffff"
+            color = theme.get("_trail_color") or "#e94560"
             style = theme.get("_trail") or "dots"
         else:
             color = self._settings.get("trail_color", "#ffffff")
