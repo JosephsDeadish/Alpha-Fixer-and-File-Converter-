@@ -28,64 +28,35 @@ SVG, XNB, and TIM can be saved after processing.
 - Threshold: only affect pixels below a certain alpha value
 - Batch process entire folders and subfolders
 - Custom output folder / filename suffix
-- **Detect Atlas** draws preview-only cell outlines. The optional opaque fallback
-  can help with solid gutters or strong grid boundaries, but automatic results
-  are estimates and may miss or misidentify cells.
-- Open the atlas editing options to add a rectangle or select a detected or
-  manually added rectangle to edit its image-pixel
-  X, Y, width and height, or remove only that rectangle. **Rescan automatic** replaces
-  automatic scan results, reapplies edits/removals when the same detected
-  rectangle appears again, and keeps manual rectangles for that image. A rescan
-  with no clear detections is inconclusive, not proof there is no atlas. These
-  preview-only outlines do not change output files.
-- **Split vertically** divides the selected rectangle left/right; **Split
-  horizontally** divides it top/bottom. The saved selected geometry is used,
-  not uncommitted field values: splitting is refused until you choose
-  **Update selected** to apply those values or reset the fields to the selected
-  rectangle's geometry.
-  The right or bottom half gets any odd extra pixel; the selected dimension
-  must be at least two pixels. The two halves become manual cells, with the
-  first half selected. Splitting an automatic rectangle suppresses its original
-  detected source, even if its geometry was edited; other edits are retained.
-  Matching source suppressions and manual cells persist across rescans and
-  file switches during the session. **Clear manual** leaves automatic
-  suppressions in place. **Restore removed** rescans and restores matching
-  original automatic detections under the current scan settings, not edits to
-  removed sources, while retaining manual halves, which can overlap the restored
-  detections. Unmatched suppressions remain saved until a later matching restore;
-  a failed restore scan keeps all suppression records. Atlas edits have
-  no undo; remove overlapping cells manually as needed.
-- **Duplicate selected** copies the saved automatic or manual rectangle into
-  a new manual cell without changing the source or automatic edit/removal
-  records. It tries shifting by one rectangle width right, then left, then one
-  height down, then up, using the first position within the image. Placement
-  does not avoid other rectangles and may overlap them. If none fits, the copy
-  exactly overlaps the source; the status reports this. Use **Update selected**
-  to adjust the selected copy. As with splitting, apply or reset uncommitted
-  geometry fields before duplicating. Copies persist per image during the
-  session, including across rescans and image switches; they are preview-only.
-- The atlas section editor also offers session-only **Alpha threshold**,
-  **Seam tolerance**, and **Minimum cell size** controls. Lower alpha thresholds
-  require cleaner transparent gutters; seam tolerance is the percentage of
-  a whole row or column that must meet that threshold. Minimum cell size filters
-  small rectangles. Adjust these controls, then choose **Rescan automatic**;
-  changing them does not process files or immediately rescan. Automatic
-  detections remain estimates, especially with opaque fallback enabled.
-- The automatic scan evidence describes the last scan's **unedited** detected
-  rectangles, independently of active boxes, edits, removals and manual cells.
-  Row and column bands are estimated from overlapping rectangle projections;
-  touching bands remain distinct and may have no gap. Gaps between bands are
-  inferred, not verified seams. Counts are not an
-  exact grid or a confidence probability: irregular or incomplete layouts and
-  entirely missing bands cannot be established from the rectangles alone.
-  The same scan also reports its successful method (transparent seams, opaque
-  constant gutters, or opaque strong boundaries), or an inconclusive result.
-  Candidate runs use zero-based start and length, split into image-edge and
-  interior runs; strong boundary groups show their peak position and whether
-  it passes the edge minimum. Counts and bounded samples (marked when
-  truncated) include candidates that minimum cell size or other checks may
-  discard. They are not verified seams or calibrated confidence. Pending
-  setting changes are noted until the next scan.
+- **Show Atlas** overlays estimated region boundaries on the before/after
+  preview, using transparent seams and an automatic opaque-grid fallback.
+  Detection can be inconclusive or inaccurate and never changes output files.
+- **Open in Texture Atlas Builder** opens the selected original texture and
+  transfers all currently displayed region rectangles, without rescanning.
+  Save existing builder work before replacing it. Editing and reconstruction
+  are available in the builder, not in the Alpha preview.
+- Existing `alpha_preview_detect_atlas` preferences carry over to Show Atlas;
+  other saved settings and files are unchanged. Former manual preview rectangles
+  and scan tuning were session-only, not saved projects.
+
+### 🧩 Texture Atlas Builder
+An offline 2D workspace for atlas region editing and material application; it
+does not require a 3D model, internet access, or an external application.
+
+**Features:**
+- Detect rectangular regions, refine selections manually, and edit polygon
+  masks; extract, replace, and reconstruct atlas regions.
+- Save and recover projects, undo edits, create tiled previews, and correct
+  linked region edges.
+- Apply a user-provided material to a selected region with planar, radial, or
+  four-corner perspective mapping. Drag the perspective corners and preview
+  changes before applying them.
+- Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
+  mirroring, blending, and repeat variation. Source alpha and region placement
+  are preserved; source shading can be retained.
+- Material application is per region. Automatic mesh deformation, contour
+  extraction, and continuous mapping across multiple regions or files are not
+  provided.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.
@@ -459,14 +430,14 @@ Bundling a runtime does not make every variant of every file format supported.
 | Area | Actual behavior / limit |
 |---|---|
 | SVG input | Bundled QtSvg rasterizes its supported SVG subset to RGBA. Browser-only scripting, external web resources, and arbitrary SVG/CSS features are not promised. Oversized raster surfaces are rejected before allocation. Pixel-limited or explicitly scaled SVG rendering requires QtSvg; optional SVG renderers remain available for unbounded conversion and loading, including plain-SVG previews. |
-| SVGZ input | Gzip-compressed SVG is accepted in the converter, alpha adjuster, their previews/thumbnails, GIF and Video Builders, and custom backgrounds. It requires QtSvg; the optional SVG fallback renderers are not used. Only one complete gzip member is accepted, with no trailing bytes; compressed input is limited to 16 MiB and decompressed XML to 32 MiB. Truncated, malformed, concatenated and nested gzip streams are rejected. DTDs, external resources, embedded data URLs and CSS imports are rejected; internal fragment references are allowed. Gzip content named `.svg` receives the same checks; GIF Builder accepts `.svgz` but not `.svg`. Raster dimensions remain subject to Pillow's `MAX_IMAGE_PIXELS`; builder pixel budgets are checked before surface allocation. Thumbnails render at bounded dimensions; alpha/converter comparison previews reject inputs or requested preview resizes above 4,000,000 pixels. Alpha adjustment saves compressed sources as PNG even in overwrite mode. Conversion and adjustment preserve the compressed source and refuse existing destinations, including in overwrite mode. Publication requires filesystem support for hard links or atomic no-replace rename; otherwise it fails safely. SVGZ output and Alpha Painter import are not supported. |
+| SVGZ input | Gzip-compressed SVG is accepted in File Converter and Alpha Fixer, their previews/thumbnails, GIF and Video Builders, and custom backgrounds. It requires QtSvg; the optional SVG fallback renderers are not used. Only one complete gzip member is accepted, with no trailing bytes; compressed input is limited to 16 MiB and decompressed XML to 32 MiB. Truncated, malformed, concatenated and nested gzip streams are rejected. DTDs, external resources, embedded data URLs and CSS imports are rejected; internal fragment references are allowed. Gzip content named `.svg` receives the same checks; GIF Builder accepts `.svgz` but not `.svg`. Raster dimensions remain subject to Pillow's `MAX_IMAGE_PIXELS`; builder pixel budgets are checked before surface allocation. Thumbnails render at bounded dimensions; alpha/converter comparison previews reject inputs or requested preview resizes above 4,000,000 pixels. Alpha adjustment saves compressed sources as PNG even in overwrite mode. Conversion and adjustment preserve the compressed source and refuse existing destinations, including in overwrite mode. Publication requires filesystem support for hard links or atomic no-replace rename; otherwise it fails safely. SVGZ output and Alpha Painter import are not supported. |
 | SVG output | Bundled vtracer produces approximate vector paths, suited to logos and pixel art. Source runs without vtracer can embed a PNG instead; that fallback is not a vectorization feature and will not remain sharp beyond its original resolution. |
 | DDS | The converter can explicitly select a zero-based layer from supported non-cubemap DX10 2D arrays. It exports only that layer's base mip; the choice applies to every DDS input in the batch, and files without the chosen layer fail. Selectable arrays support tightly packed uncompressed DXGI formats and BC1–BC5 UNORM, not signed BC formats, BC6H/BC7, padded rows, cubemaps or volumes. Array layers are limited to 16,777,216 pixels. Other DDS decoding depends on Pillow, ImageMagick/wand or the raw fallback; mipmapped inputs use the base level. This is not complete multi-surface support. |
 | Disc-image video | ISO/UMD/BIN/CUE inputs are experimental and require demuxable video that FFmpeg can find. This is not a console disc filesystem extractor or universal PSP/PS1/PS2 player. |
 | XNB | Texture2D formats supported by the reader, including MonoGame Bgra32, DXT1a and DXT3/5 sRGB, are converted to an 8-bit image; export writes RGBA8888 Color textures, not arbitrary XNA assets or original texture encodings. |
 | TIM | The converter can select one indexed palette for all TIM inputs in a batch; inputs without that palette or with direct colour fail. Export uses 16-bit direct colour and TIM's limited transparent/semi-transparent states; arbitrary alpha and original indexed palettes are not preserved. Mixed mode is unsupported. |
 | Alpha Painter | Seven visible editable zones. The interface does not expose 40 independently configurable zone controls. |
-| Alpha & RGBA Adjuster | RGBA deltas can be entered individually or selected with the color wheel. In wheel mode, channel value 128 is neutral; lower and higher values apply negative and positive deltas, including alpha. |
+| Alpha Fixer | RGBA deltas can be entered individually or selected with the color wheel. In wheel mode, channel value 128 is neutral; lower and higher values apply negative and positive deltas, including alpha. |
 | Audio | MP4 export can preserve supported source audio, mute it, or apply volume. Still images/GIFs contribute silence. Preview playback is intentionally silent; GIF output has no audio. |
 | Optional image codecs | AVIF/JPEG2000 availability is checked against the packaged Pillow build. Missing advertised codecs must block release qualification, not be hidden by a successful PNG fallback. |
 
@@ -1577,7 +1548,7 @@ The repository also includes a dedicated GitHub Actions workflow, `.github/workf
 
 ```
 src/
-  version.py           - App version constant (2.0.0)
+  version.py           - App version constant (3.0.0)
   core/
     alpha_processor.py   - Alpha channel processing logic
     file_converter.py    - Image format conversion

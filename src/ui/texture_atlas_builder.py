@@ -13,7 +13,7 @@ from PyQt6.QtGui import (
     QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsPathItem, QGraphicsRectItem,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
     QScrollArea, QTabWidget, QVBoxLayout, QWidget,
@@ -48,6 +48,7 @@ def _pil_to_pixmap(image: Image.Image) -> QPixmap:
 class AtlasCanvas(QGraphicsView):
     selection_finished = pyqtSignal(int, int, int, int)
     polygon_finished = pyqtSignal(object)
+    material_point_moved = pyqtSignal(int, float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -66,6 +67,9 @@ class AtlasCanvas(QGraphicsView):
         self._selection_points: list[QPointF] = []
         self._selection_path_item = None
         self._region_items = []
+        self._material_handles = []
+        self._material_origin = (0, 0)
+        self._dragged_material_point = None
 
     def set_selection_mode(self, mode: str) -> None:
         if mode not in ("rectangle", "polygon", "freehand"):
@@ -85,6 +89,7 @@ class AtlasCanvas(QGraphicsView):
     def set_image(self, image: Image.Image, regions: list[dict], selected: int = -1) -> None:
         self._scene.clear()
         self._region_items.clear()
+        self._material_handles.clear()
         self._selection_start = None
         self._rubber_band = None
         self._selection_points.clear()
@@ -105,12 +110,33 @@ class AtlasCanvas(QGraphicsView):
         self._scene.setSceneRect(QRectF(0, 0, image.width, image.height))
         self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
+    def set_material_points(self, points, origin) -> None:
+        for handle in self._material_handles:
+            self._scene.removeItem(handle)
+        self._material_handles.clear()
+        self._material_origin = origin
+        for x, y in points:
+            handle = self._scene.addEllipse(-5, -5, 10, 10, QPen(QColor("#20242b")),
+                                            QColor("#ffe066"))
+            handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            handle.setPos(origin[0] + x, origin[1] + y)
+            handle.setZValue(5)
+            self._material_handles.append(handle)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._pixmap_item is not None:
             self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            for index, handle in enumerate(self._material_handles):
+                position = self.mapFromScene(handle.pos())
+                if (position - event.position().toPoint()).manhattanLength() <= 12:
+                    self._dragged_material_point = index
+                    event.accept()
+                    return
         if (self._selection_enabled and event.button() == Qt.MouseButton.RightButton
                 and self._selection_mode == "polygon"):
             self._finish_polygon()
@@ -138,6 +164,19 @@ class AtlasCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._dragged_material_point is not None:
+            point = self.mapToScene(event.position().toPoint())
+            bounds = self._scene.sceneRect()
+            point.setX(min(max(point.x(), bounds.left()), bounds.right()))
+            point.setY(min(max(point.y(), bounds.top()), bounds.bottom()))
+            index = self._dragged_material_point
+            if index < len(self._material_handles):
+                self._material_handles[index].setPos(point)
+            self.material_point_moved.emit(
+                index, point.x() - self._material_origin[0], point.y() - self._material_origin[1]
+            )
+            event.accept()
+            return
         if (self._selection_start is not None
                 and self._selection_mode == "freehand"):
             current = self.mapToScene(event.position().toPoint())
@@ -160,6 +199,10 @@ class AtlasCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._dragged_material_point is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._dragged_material_point = None
+            event.accept()
+            return
         if (self._selection_start is not None and event.button() == Qt.MouseButton.LeftButton
                 and self._selection_mode == "freehand"):
             current = self.mapToScene(event.position().toPoint())
@@ -280,6 +323,11 @@ class TextureAtlasBuilder(QWidget):
         self._selected = -1
         self._material: Image.Image | None = None
         self._preview_image: Image.Image | None = None
+        self._preview_kind: str | None = None
+        self._material_preview_timer = QTimer(self)
+        self._material_preview_timer.setSingleShot(True)
+        self._material_preview_timer.setInterval(100)
+        self._material_preview_timer.timeout.connect(self._show_material_preview)
         self._history: list[tuple[Image.Image, list[dict]]] = []
         self._history_index = -1
         self._updating_region_fields = False
@@ -337,6 +385,7 @@ class TextureAtlasBuilder(QWidget):
         self._canvas = AtlasCanvas()
         self._canvas.selection_finished.connect(self._add_region_from_selection)
         self._canvas.polygon_finished.connect(self._add_region_from_polygon)
+        self._canvas.material_point_moved.connect(self._move_material_point)
         self._workspace.addWidget(self._canvas)
         self._inspector = QTabWidget()
         self._inspector.setMinimumWidth(270)
@@ -345,6 +394,7 @@ class TextureAtlasBuilder(QWidget):
         self._inspector.addTab(self._build_seam_panel(), "Seams")
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
         self._inspector.addTab(self._build_reconstruction_panel(), "Rebuild")
+        self._inspector.currentChanged.connect(self._material_tab_changed)
         self._workspace.addWidget(self._inspector)
         self._workspace.setStretchFactor(0, 1)
         self._workspace.setStretchFactor(1, 0)
@@ -455,17 +505,73 @@ class TextureAtlasBuilder(QWidget):
         self._material_offset_y.setRange(-8192, 8192)
         self._material_repeat = QCheckBox("Repeat material")
         self._material_repeat.setChecked(True)
+        self._material_variation = QDoubleSpinBox()
+        self._material_variation.setRange(0, 1)
+        self._material_variation.setSingleStep(0.1)
         self._material_shading = QCheckBox("Preserve original shading")
         self._material_shading.setChecked(True)
+        self._material_mapping = QComboBox()
+        for label, value in (("Planar", "planar"), ("Radial / curved", "radial"),
+                             ("Perspective", "perspective")):
+            self._material_mapping.addItem(label, value)
+        self._material_direction = QDoubleSpinBox()
+        self._material_direction.setRange(-180, 180)
+        self._material_mirror_x = QCheckBox("Mirror alternating columns")
+        self._material_mirror_y = QCheckBox("Mirror alternating rows")
+        self._material_points = []
+        point_rows = []
+        for name in ("Top left", "Top right", "Bottom right", "Bottom left"):
+            row = QHBoxLayout()
+            coordinates = []
+            for axis in ("X", "Y"):
+                spin = QDoubleSpinBox()
+                spin.setRange(-8192, 8192)
+                spin.setDecimals(1)
+                spin.setAccessibleName(f"{name} {axis}")
+                row.addWidget(spin)
+                coordinates.append(spin)
+            self._material_points.append(tuple(coordinates))
+            point_rows.append((f"{name} X / Y", row))
+        self._material_custom_points = QCheckBox("Use custom perspective corners")
+        self._material_custom_points.setToolTip(
+            "Drag the yellow corners on the canvas or enter region-local X/Y coordinates."
+        )
+        self._material_custom_points.toggled.connect(self._material_custom_points_changed)
+        self._material_live_preview = QCheckBox("Live preview")
+        self._material_live_preview.setChecked(True)
         form.addRow("Blend strength %", self._material_opacity)
+        form.addRow("Mapping", self._material_mapping)
+        form.addRow("Direction °", self._material_direction)
         form.addRow("Pattern scale", self._material_scale)
         form.addRow("Rotation °", self._material_rotation)
         form.addRow("Pattern offset X", self._material_offset_x)
         form.addRow("Pattern offset Y", self._material_offset_y)
         form.addRow("", self._material_repeat)
+        form.addRow("Repeat variation", self._material_variation)
+        form.addRow("", self._material_mirror_x)
+        form.addRow("", self._material_mirror_y)
+        form.addRow("", self._material_custom_points)
+        for label, row in point_rows:
+            form.addRow(label, row)
         form.addRow("", self._material_shading)
+        form.addRow("", self._material_live_preview)
         layout.addLayout(form)
+        hint = QLabel("In perspective preview, drag yellow corners on the canvas.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self._button("Apply to selected region", self._apply_material, layout)
+        for control in (self._material_opacity, self._material_scale, self._material_rotation,
+                        self._material_offset_x, self._material_offset_y, self._material_direction,
+                        self._material_variation,
+                        *(spin for point in self._material_points for spin in point)):
+            control.valueChanged.connect(self._schedule_material_preview)
+        for control in (self._material_repeat, self._material_shading, self._material_mirror_x,
+                        self._material_mirror_y, self._material_custom_points,
+                        self._material_live_preview):
+            control.toggled.connect(self._schedule_material_preview)
+        self._material_mapping.currentIndexChanged.connect(self._material_mapping_changed)
+        self._material_repeat.toggled.connect(self._material_variation.setEnabled)
+        self._material_mapping_changed()
         return page
 
     def _build_seam_panel(self) -> QWidget:
@@ -622,6 +728,8 @@ class TextureAtlasBuilder(QWidget):
         if self._preview_image is not None:
             self._preview_image.close()
             self._preview_image = None
+        self._preview_kind = None
+        self._material_preview_timer.stop()
         self._source_path = path
         self._canvas.set_selection_enabled(False)
         self._source_image = image.convert("RGBA")
@@ -814,19 +922,69 @@ class TextureAtlasBuilder(QWidget):
                 self._material.close()
             self._material = material
             self._material_name.setText(f"{Path(path).name} · {material.width} × {material.height}")
-            self._set_status("Material loaded. Select an island and apply a non-destructive region operation.")
+            self._set_status("Material loaded. Select an island to preview and apply.")
+            self._schedule_material_preview()
         except Exception as error:
             self._show_error("Cannot open material", error)
 
-    def _apply_material(self) -> None:
-        if (not self._require_image() or self._material is None
-                or not 0 <= self._selected < len(self._regions)):
-            self._set_status("Load a material and select an unlocked region.")
+    @staticmethod
+    def _default_material_points(region: dict) -> tuple:
+        width, height = region["width"] - 1, region["height"] - 1
+        return ((0, 0), (width, 0), (width, height), (0, height))
+
+    def _material_custom_points_changed(self, checked: bool) -> None:
+        if (checked and 0 <= self._selected < len(self._regions)
+                and all(spin.value() == 0 for point in self._material_points for spin in point)):
+            for controls, values in zip(
+                self._material_points, self._default_material_points(self._regions[self._selected])
+            ):
+                for control, value in zip(controls, values):
+                    control.setValue(value)
+        self._material_mapping_changed()
+
+    def _material_mapping_changed(self, *_args) -> None:
+        perspective = self._material_mapping.currentData() == "perspective"
+        self._material_custom_points.setEnabled(perspective)
+        for point in self._material_points:
+            for spin in point:
+                spin.setEnabled(perspective and self._material_custom_points.isChecked())
+        self._schedule_material_preview()
+
+    def _move_material_point(self, index: int, x: float, y: float) -> None:
+        if self._material_mapping.currentData() != "perspective":
             return
+        if (not self._material_custom_points.isChecked()
+                and 0 <= self._selected < len(self._regions)):
+            for controls, values in zip(
+                self._material_points, self._default_material_points(self._regions[self._selected])
+            ):
+                for control, value in zip(controls, values):
+                    control.setValue(value)
+        self._material_custom_points.setChecked(True)
+        self._material_points[index][0].setValue(x)
+        self._material_points[index][1].setValue(y)
+
+    def _material_tab_changed(self, *_args) -> None:
+        if self._inspector.currentIndex() == 1:
+            self._schedule_material_preview()
+        elif self._preview_kind == "material":
+            self._restore_atlas_view()
+
+    def _schedule_material_preview(self, *_args) -> None:
+        if (not hasattr(self, "_inspector") or not hasattr(self, "_material_live_preview")
+                or self._inspector.currentIndex() != 1
+                or not self._material_live_preview.isChecked()
+                or self._working_image is None or self._material is None
+                or not 0 <= self._selected < len(self._regions)
+                or self._regions[self._selected].get("locked", False)):
+            self._material_preview_timer.stop()
+            if self._preview_kind == "material":
+                self._restore_atlas_view()
+            return
+        self._material_preview_timer.start()
+
+    def _render_material(self) -> Image.Image:
         region = self._regions[self._selected]
-        if region.get("locked", False):
-            self._set_status("Unlock this region before applying a material.")
-            return
         box = (region["x"], region["y"],
                region["x"] + region["width"], region["y"] + region["height"])
         original_region = self._working_image.crop(box)
@@ -841,8 +999,14 @@ class TextureAtlasBuilder(QWidget):
             shape_mask.close()
             shape_mask = combined
         material_region = None
-        output = None
         try:
+            mapping = self._material_mapping.currentData()
+            points = None
+            if mapping == "perspective":
+                points = (tuple(tuple(spin.value() for spin in point)
+                                for point in self._material_points)
+                          if self._material_custom_points.isChecked()
+                          else self._default_material_points(region))
             material_region = apply_material(
                 self._working_image, region, self._material, mask=shape_mask,
                 opacity=self._material_opacity.value() / 100,
@@ -854,13 +1018,14 @@ class TextureAtlasBuilder(QWidget):
                 ),
                 repeat=self._material_repeat.isChecked(),
                 preserve_shading=self._material_shading.isChecked(),
+                variation=(self._material_variation.value()
+                           if self._material_repeat.isChecked() else 0.0),
+                mapping=mapping,
+                direction=self._material_direction.value(),
+                mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
+                perspective_points=points,
             )
-            output = reconstruct_atlas(self._working_image, [region], {0: material_region})
-            self._working_image = output
-            output = None
-            self._after_image_change("Material applied within selected region; original alpha and UV placement retained.")
-        except Exception as error:
-            self._show_error("Material application failed", error)
+            return reconstruct_atlas(self._working_image, [region], {0: material_region})
         finally:
             original_region.close()
             alpha_mask.close()
@@ -869,8 +1034,54 @@ class TextureAtlasBuilder(QWidget):
                 polygon.close()
             if material_region is not None:
                 material_region.close()
-            if output is not None:
-                output.close()
+
+    def _show_material_preview(self) -> None:
+        if (self._inspector.currentIndex() != 1 or not self._material_live_preview.isChecked()
+                or self._working_image is None or self._material is None
+                or not 0 <= self._selected < len(self._regions)
+                or self._regions[self._selected].get("locked", False)):
+            return
+        try:
+            preview = self._render_material()
+            if self._preview_image is not None:
+                self._preview_image.close()
+            self._preview_image = preview
+            self._preview_kind = "material"
+            self._canvas.set_image(preview, self._regions, self._selected)
+            if self._material_mapping.currentData() == "perspective":
+                region = self._regions[self._selected]
+                points = (tuple(tuple(spin.value() for spin in point)
+                                for point in self._material_points)
+                          if self._material_custom_points.isChecked()
+                          else self._default_material_points(region))
+                self._canvas.set_material_points(points, (region["x"], region["y"]))
+            self._set_status("Material preview only; choose Apply to change the atlas.")
+        except Exception as error:
+            if self._preview_kind == "material":
+                self._restore_atlas_view()
+            self._set_status(f"Material preview unavailable: {error}")
+
+    def _apply_material(self) -> None:
+        if (not self._require_image() or self._material is None
+                or not 0 <= self._selected < len(self._regions)):
+            self._set_status("Load a material and select an unlocked region.")
+            return
+        if self._regions[self._selected].get("locked", False):
+            self._set_status("Unlock this region before applying a material.")
+            return
+        self._material_preview_timer.stop()
+        try:
+            previous = self._working_image
+            self._working_image = self._render_material()
+            try:
+                self._after_image_change("Material applied within selected region; original alpha and UV placement retained.")
+            finally:
+                if (previous is not self._working_image
+                        and previous is not self._source_image
+                        and not any(image is previous for image, _regions in self._history)):
+                    previous.close()
+        except Exception as error:
+            self._show_error("Material application failed", error)
 
     def _correct_seams(self) -> None:
         if not self._require_image():
@@ -954,6 +1165,7 @@ class TextureAtlasBuilder(QWidget):
     def _show_tiling_preview(self) -> None:
         if not self._require_image():
             return
+        self._material_preview_timer.stop()
         preview = None
         try:
             preview = tiled_preview(
@@ -966,6 +1178,7 @@ class TextureAtlasBuilder(QWidget):
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = preview
+            self._preview_kind = "tiling"
             preview = None
             self._canvas.set_image(self._preview_image, [])
             self._canvas.set_selection_enabled(False)
@@ -982,14 +1195,16 @@ class TextureAtlasBuilder(QWidget):
                 preview.close()
 
     def _refresh_tiling_preview_if_active(self, *_args) -> None:
-        if self._preview_image is not None:
+        if self._preview_kind == "tiling":
             self._show_tiling_preview()
 
     def _restore_atlas_view(self) -> None:
+        self._material_preview_timer.stop()
         if self._preview_image is not None:
             self._preview_image.close()
             self._preview_image = None
-        self._refresh_canvas()
+        self._preview_kind = None
+        self._refresh_canvas(refresh_preview=False)
 
     def _extract_selected(self) -> None:
         if not self._require_image() or not 0 <= self._selected < len(self._regions):
@@ -1214,6 +1429,13 @@ class TextureAtlasBuilder(QWidget):
             "material_offset_y": self._material_offset_y.value(),
             "material_repeat": self._material_repeat.isChecked(),
             "material_shading": self._material_shading.isChecked(),
+            "material_mapping": self._material_mapping.currentData(),
+            "material_direction": self._material_direction.value(),
+            "material_variation": self._material_variation.value(),
+            "material_mirror_x": self._material_mirror_x.isChecked(),
+            "material_mirror_y": self._material_mirror_y.isChecked(),
+            "material_custom_points": self._material_custom_points.isChecked(),
+            "material_points": [[spin.value() for spin in point] for point in self._material_points],
             "tile_columns": self._tile_columns.value(),
             "tile_rows": self._tile_rows.value(),
             "tile_mirror_x": self._tile_mirror_x.isChecked(),
@@ -1238,14 +1460,37 @@ class TextureAtlasBuilder(QWidget):
         for key, control in (
             ("material_scale", self._material_scale),
             ("material_rotation", self._material_rotation),
+            ("material_direction", self._material_direction),
         ):
             value = settings.get(key)
             if type(value) in (int, float) and math.isfinite(value):
                 control.setValue(value)
+        variation = settings.get("material_variation")
+        self._material_variation.setValue(
+            variation if type(variation) in (int, float) and math.isfinite(variation) else 0
+        )
         if type(settings.get("material_repeat")) is bool:
             self._material_repeat.setChecked(settings["material_repeat"])
         if type(settings.get("material_shading")) is bool:
             self._material_shading.setChecked(settings["material_shading"])
+        mapping = settings.get("material_mapping")
+        index = self._material_mapping.findData(mapping)
+        if index >= 0:
+            self._material_mapping.setCurrentIndex(index)
+        for key, control in (("material_mirror_x", self._material_mirror_x),
+                             ("material_mirror_y", self._material_mirror_y)):
+            if type(settings.get(key)) is bool:
+                control.setChecked(settings[key])
+        points = settings.get("material_points")
+        if (isinstance(points, list) and len(points) == 4
+                and all(isinstance(point, list) and len(point) == 2
+                        and all(type(value) in (int, float) and math.isfinite(value)
+                                for value in point) for point in points)):
+            for controls, values in zip(self._material_points, points):
+                for control, value in zip(controls, values):
+                    control.setValue(value)
+        if type(settings.get("material_custom_points")) is bool:
+            self._material_custom_points.setChecked(settings["material_custom_points"])
         self._wrap_horizontal.setChecked(settings.get("wrap_horizontal") is True)
         self._wrap_vertical.setChecked(settings.get("wrap_vertical") is True)
         for key, control, default in (
@@ -1354,17 +1599,24 @@ class TextureAtlasBuilder(QWidget):
         self._set_status(message)
         self._schedule_autosave()
 
-    def _refresh_canvas(self) -> None:
+    def _refresh_canvas(self, *, refresh_preview: bool = True) -> None:
+        if self._preview_kind == "material":
+            self._preview_image.close()
+            self._preview_image = None
+            self._preview_kind = None
         if self._preview_image is not None:
             return
         if self._working_image is not None:
             self._canvas.set_image(self._working_image, self._regions, self._selected)
+        if refresh_preview:
+            self._schedule_material_preview()
 
     @staticmethod
     def _show_error(title: str, error: Exception) -> None:
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        self._material_preview_timer.stop()
         if self._autosave_timer.isActive():
             self._autosave()
         self._autosave_timer.stop()

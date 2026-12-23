@@ -3293,9 +3293,13 @@ class TestAlphaPreviewHelpers(unittest.TestCase):
         self._widget._alpha_vis_check.setChecked(True)
         self.assertIn("alpha heat-map on", self._widget._preview_helper_lbl.text())
 
+        self.assertIn("Show Atlas", self._widget._atlas_detect_check.text())
+        self.assertFalse(hasattr(self._widget, "_atlas_edit_toggle"))
         self._widget._atlas_detect_check.setChecked(True)
         self.assertEqual(len(self._widget._atlas_cells), 4)
         self.assertIn("atlas boxes on (4 cells)", self._widget._preview_helper_lbl.text())
+        self._widget._atlas_detect_check.setChecked(False)
+        self.assertEqual(self._widget._atlas_cells, [])
 
     def test_batch_import_completed_emits_status_notice(self):
         received = []

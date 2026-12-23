@@ -21,6 +21,8 @@ MAX_REGIONS = 4096
 MAX_PROJECT_BYTES = 96 * 1024 * 1024
 MAX_ISLAND_PIXELS = 262_144
 MAX_ISLAND_RUNS = 8192
+MAX_MATERIAL_PIXELS = 4_000_000
+MATERIAL_MAP_CHUNK_PIXELS = 65_536
 
 
 def _validate_atlas(image: Image.Image) -> None:
@@ -386,6 +388,152 @@ def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.
     return mask
 
 
+def _material_perspective_transform(
+    points: tuple[tuple[float, float], ...],
+) -> np.ndarray:
+    """Return a destination-to-unit-square homography for a four-corner quad."""
+    targets = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+    rows = []
+    values = []
+    for (x, y), (u, v) in zip(points, targets):
+        rows.extend(((x, y, 1, 0, 0, 0, -u * x, -u * y),
+                     (0, 0, 0, x, y, 1, -v * x, -v * y)))
+        values.extend((u, v))
+    try:
+        return np.append(np.linalg.solve(np.asarray(rows), np.asarray(values)), 1.0)
+    except np.linalg.LinAlgError as error:
+        raise ValueError("Perspective points must form a non-degenerate quadrilateral") from error
+
+
+def _material_map(
+    size: tuple[int, int],
+    tile: Image.Image,
+    *,
+    mapping: str,
+    angle: float,
+    offset: tuple[int, int],
+    repeat: bool,
+    mirror: tuple[bool, bool],
+    variation: float,
+    perspective_points: tuple[tuple[float, float], ...] | None,
+) -> Image.Image:
+    """Sample a bounded-size texture map in chunks of target coordinates."""
+    width, height = size
+    tile_pixels = np.asarray(tile, dtype=np.uint8)
+    mapped = np.empty((height, width, 3), dtype=np.uint8)
+    homography = (
+        _material_perspective_transform(perspective_points)
+        if perspective_points is not None else None
+    )
+    radians = math.radians(angle)
+    cosine, sine = math.cos(radians), math.sin(radians)
+    center_x, center_y = (width - 1) / 2, (height - 1) / 2
+    max_radius = max(1.0, min(width, height) / 2)
+    quad_width = quad_height = None
+    if perspective_points is not None:
+        quad_width = max(1.0, max(point[0] for point in perspective_points)
+                         - min(point[0] for point in perspective_points))
+        quad_height = max(1.0, max(point[1] for point in perspective_points)
+                          - min(point[1] for point in perspective_points))
+
+    for start in range(0, width * height, MATERIAL_MAP_CHUNK_PIXELS):
+        indices = np.arange(
+            start, min(start + MATERIAL_MAP_CHUNK_PIXELS, width * height),
+            dtype=np.int64,
+        )
+        y = indices // width
+        x = indices - y * width
+        dx, dy = x - center_x, y - center_y
+
+        if mapping == "radial":
+            radius = np.hypot(dx, dy)
+            angle_at_pixel = np.arctan2(dy, dx) - radians
+            if repeat:
+                radial_repeats = np.maximum(
+                    1, np.rint(2 * math.pi * radius / tile.width)
+                )
+                sample_x = (np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi)
+                            * radial_repeats * tile.width)
+                sample_y = radius
+            else:
+                sample_x = (angle_at_pixel % (2 * math.pi)) * tile.width / (2 * math.pi)
+                sample_y = radius * tile.height / max_radius
+        elif mapping == "perspective":
+            assert homography is not None and perspective_points is not None
+            denominator = homography[6] * x + homography[7] * y + 1
+            safe_denominator = np.where(
+                np.abs(denominator) < 1e-12, 1.0, denominator
+            )
+            u = (homography[0] * x + homography[1] * y + homography[2]) / safe_denominator
+            v = (homography[3] * x + homography[4] * y + homography[5]) / safe_denominator
+            if repeat:
+                sample_x, sample_y = u * quad_width, v * quad_height
+            else:
+                sample_x, sample_y = u * (tile.width - 1), v * (tile.height - 1)
+        else:
+            sample_x = dx * cosine - dy * sine + center_x
+            sample_y = dx * sine + dy * cosine + center_y
+
+        sample_x = np.clip(
+            sample_x - (offset[0] % tile.width),
+            -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
+        )
+        sample_y = np.clip(
+            sample_y - (offset[1] % tile.height),
+            -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
+        )
+        cell_variation = None
+        if repeat:
+            x0_unwrapped = np.floor(sample_x).astype(np.int64)
+            y0_unwrapped = np.floor(sample_y).astype(np.int64)
+            x_fraction = sample_x - x0_unwrapped
+            y_fraction = sample_y - y0_unwrapped
+            if variation:
+                cell_hash = np.mod(
+                    np.mod(np.floor_divide(x0_unwrapped, tile.width), 2_147_483_647)
+                    * 73_856_093
+                    + np.mod(np.floor_divide(y0_unwrapped, tile.height), 2_147_483_647)
+                    * 19_349_663,
+                    2_147_483_647,
+                )
+                cell_variation = (
+                    1 + variation * (cell_hash / 2_147_483_647 * 0.5 - 0.25)
+                )
+
+            def wrap_indices(indices: np.ndarray, extent: int, mirrored: bool) -> np.ndarray:
+                cells = np.floor_divide(indices, extent)
+                within = np.mod(indices, extent)
+                if mirrored:
+                    within = np.where(np.mod(cells, 2) == 0, within, extent - 1 - within)
+                return within
+
+            x0 = wrap_indices(x0_unwrapped, tile.width, mirror[0])
+            x1 = wrap_indices(x0_unwrapped + 1, tile.width, mirror[0])
+            y0 = wrap_indices(y0_unwrapped, tile.height, mirror[1])
+            y1 = wrap_indices(y0_unwrapped + 1, tile.height, mirror[1])
+        else:
+            sample_x = np.clip(sample_x, 0, tile.width - 1)
+            sample_y = np.clip(sample_y, 0, tile.height - 1)
+            x0 = np.floor(sample_x).astype(np.int64)
+            y0 = np.floor(sample_y).astype(np.int64)
+            x1 = np.minimum(x0 + 1, tile.width - 1)
+            y1 = np.minimum(y0 + 1, tile.height - 1)
+            x_fraction = sample_x - x0
+            y_fraction = sample_y - y0
+
+        top = (tile_pixels[y0, x0, :3] * (1 - x_fraction[:, None])
+               + tile_pixels[y0, x1, :3] * x_fraction[:, None])
+        bottom = (tile_pixels[y1, x0, :3] * (1 - x_fraction[:, None])
+                  + tile_pixels[y1, x1, :3] * x_fraction[:, None])
+        sampled = top * (1 - y_fraction[:, None]) + bottom * y_fraction[:, None]
+        if cell_variation is not None:
+            sampled *= cell_variation[:, None]
+        mapped.reshape((-1, 3))[start:start + len(indices)] = np.clip(
+            np.rint(sampled), 0, 255
+        ).astype(np.uint8)
+    return Image.fromarray(mapped, "RGB")
+
+
 def apply_material(
     original: Image.Image,
     region: dict,
@@ -398,58 +546,124 @@ def apply_material(
     offset: tuple[int, int] = (0, 0),
     repeat: bool = True,
     preserve_shading: bool = True,
+    variation: float = 0.0,
+    mapping: str = "planar",
+    direction: float = 0.0,
+    mirror: bool | tuple[bool, bool] = False,
+    perspective_points: tuple[tuple[float, float], ...] | None = None,
 ) -> Image.Image:
-    """Return a region image with fitted material color and original alpha."""
+    """Apply a repeating or fitted 2D material within an atlas region.
+
+    ``mapping`` supports planar coordinates, radial polar coordinates, or a
+    four-corner perspective quad. ``direction`` and ``rotation`` are degrees
+    and combine as the mapped pattern orientation.     ``scale`` sizes repeated tiles; ``variation`` deterministically varies
+    repeated tile-cell brightness by up to 25% when set to 1 (it must be zero
+    when ``repeat=False``). With ``repeat=False``, planar mapping fits one material to the
+    region, while radial and perspective modes map one material over their
+    mapped extent. ``mirror`` alternates mirrored tiles horizontally and/or
+    vertically. Perspective points are region-local corners ordered top-left,
+    top-right, bottom-right, bottom-left. Polygon masks may describe any
+    organic silhouette. Arbitrary deformable mesh grids are not supported;
+    four-corner perspective mapping is the available control-point deformation.
+
+    The result retains source alpha and, by default, modulates material color
+    with source luminance. The returned image is the region crop, not a full
+    atlas. Sampling uses bounded chunks and rejects regions larger than
+    ``MAX_MATERIAL_PIXELS``.
+    """
     _validate_atlas(original)
     _validate_atlas(material)
     box = _region_box(region, original.size)
     width, height = box[2] - box[0], box[3] - box[1]
-    if (not math.isfinite(opacity) or not 0 <= opacity <= 1
-            or not math.isfinite(scale) or not 0.05 <= scale <= 16
-            or not math.isfinite(rotation) or len(offset) != 2
-            or any(type(value) is not int for value in offset)):
+    if width * height > MAX_MATERIAL_PIXELS:
+        raise ValueError("Material region exceeds the pixel working limit")
+    transform_numbers = (opacity, scale, rotation, direction, variation)
+    if (any(not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(value) for value in transform_numbers)
+            or not 0 <= opacity <= 1
+            or not 0.05 <= scale <= 16
+            or not 0 <= variation <= 1
+            or type(offset) not in (tuple, list) or len(offset) != 2
+            or any(type(value) is not int for value in offset)
+            or mapping not in ("planar", "radial", "perspective")
+            or type(repeat) is not bool or type(preserve_shading) is not bool
+            or (variation > 0 and not repeat)):
         raise ValueError("Invalid material transform")
+    if type(mirror) is bool:
+        mirror_axes = (mirror, mirror)
+    elif (type(mirror) in (tuple, list) and len(mirror) == 2
+          and all(type(value) is bool for value in mirror)):
+        mirror_axes = tuple(mirror)
+    else:
+        raise ValueError("mirror must be a bool or a horizontal/vertical bool pair")
     if mask is not None and (not isinstance(mask, Image.Image) or mask.size != (width, height)):
         raise ValueError("Material mask must match the region dimensions")
+    perspective_quad = None
+    if mapping == "perspective":
+        if (type(perspective_points) not in (tuple, list) or len(perspective_points) != 4
+                or any(type(point) not in (tuple, list) or len(point) != 2
+                       or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                              or not math.isfinite(value) for value in point)
+                       for point in perspective_points)):
+            raise ValueError("Perspective mapping requires four finite region-local points")
+        perspective_quad = tuple((float(point[0]), float(point[1]))
+                                 for point in perspective_points)
+    elif perspective_points is not None:
+        raise ValueError("perspective_points are only valid for perspective mapping")
+
+    if perspective_quad is not None:
+        _material_perspective_transform(perspective_quad)
+
     generated_mask = None
+    combined_mask = None
     if mask is None and region.get("points") is not None:
         generated_mask = polygon_mask((width, height), region["points"])
         mask = generated_mask
+    perspective_mask = None
+    if perspective_quad is not None:
+        perspective_mask = Image.new("L", (width, height), 0)
+        ImageDraw.Draw(perspective_mask).polygon(
+            [(round(x), round(y)) for x, y in perspective_quad], fill=255
+        )
+        if mask is None:
+            mask = perspective_mask
+        else:
+            region_mask = mask.convert("L")
+            try:
+                combined_mask = ImageChops.multiply(region_mask, perspective_mask)
+            finally:
+                region_mask.close()
+            mask = combined_mask
+
     source = original.crop(box).convert("RGBA")
     material_rgba = material.convert("RGBA")
+    tile = None
     try:
         if repeat:
             tile_width = max(1, round(material_rgba.width * scale))
             tile_height = max(1, round(material_rgba.height * scale))
             if tile_width * tile_height > MAX_ATLAS_PIXELS:
                 raise ValueError("Scaled material tile exceeds the pixel working limit")
-            tile = material_rgba.resize(
-                (tile_width, tile_height), Image.Resampling.LANCZOS
-            )
-            try:
-                tile_pixels = np.asarray(tile, dtype=np.uint8)
-                x_indices = (
-                    np.arange(width, dtype=np.int64) - (offset[0] % tile_width)
-                ) % tile_width
-                y_indices = (
-                    np.arange(height, dtype=np.int64) - (offset[1] % tile_height)
-                ) % tile_height
-                fitted = Image.fromarray(
-                    tile_pixels[y_indices[:, None], x_indices[None, :]], "RGBA"
-                )
-            finally:
-                tile.close()
+            tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
         else:
-            fitted = ImageOps.fit(
-                material_rgba, (width, height), method=Image.Resampling.LANCZOS,
-                centering=(0.5, 0.5),
-            )
-        if rotation:
-            rotated = fitted.rotate(rotation, resample=Image.Resampling.BICUBIC)
-            fitted.close()
-            fitted = rotated
+            if mapping == "planar":
+                tile = ImageOps.fit(
+                    material_rgba, (width, height),
+                    method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
+                )
+            else:
+                tile = material_rgba.copy()
+        if tile.width * tile.height > MAX_ATLAS_PIXELS:
+            raise ValueError("Scaled material tile exceeds the pixel working limit")
+        fitted = _material_map(
+            (width, height), tile, mapping=mapping, angle=rotation + direction,
+            offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
+            perspective_points=perspective_quad,
+        )
+        tile.close()
+        tile = None
         original_rgb = source.convert("RGB")
-        material_rgb = fitted.convert("RGB")
+        material_rgb = fitted
         try:
             if preserve_shading:
                 luminance = ImageOps.grayscale(original_rgb)
@@ -477,12 +691,17 @@ def apply_material(
         finally:
             original_rgb.close()
             material_rgb.close()
-            fitted.close()
     finally:
         source.close()
         material_rgba.close()
+        if tile is not None:
+            tile.close()
         if generated_mask is not None:
             generated_mask.close()
+        if combined_mask is not None:
+            combined_mask.close()
+        if perspective_mask is not None:
+            perspective_mask.close()
 
 
 def correct_wrapping(

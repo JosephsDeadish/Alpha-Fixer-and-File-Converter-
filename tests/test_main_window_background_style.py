@@ -403,6 +403,46 @@ def test_panda_dark_theme_flock_precedence(enabled, use_theme, style, expected):
     effects.set_bg_flock.assert_called_once_with(*expected)
 
 
+def test_effects_off_stops_theme_animation_and_restores_saved_effect(app):
+    from src.ui.click_effects import ClickEffectsOverlay
+
+    host = QWidget()
+    settings_values = {
+        "effects_disabled": False,
+        "use_theme_effect": False,
+        "click_effects_enabled": True,
+    }
+    theme = {"name": "Custom shark theme", "_effect": "shark"}
+    settings = SimpleNamespace(
+        get=lambda key, default=None: settings_values.get(key, default),
+        get_theme=lambda: theme,
+    )
+    host._settings = settings
+    overlay = ClickEffectsOverlay(host)
+    host._click_effects = overlay
+    try:
+        overlay.set_enabled(True)
+        MainWindow._apply_theme_effect(host)
+        shark_fin = overlay._shark_fin
+        assert shark_fin is not None and shark_fin._timer.isActive()
+
+        settings_values["effects_disabled"] = True
+        MainWindow._apply_theme_effect(host)
+
+        assert not overlay._enabled
+        assert not shark_fin._timer.isActive()
+        assert theme["_effect"] == "shark"
+
+        settings_values["effects_disabled"] = False
+        MainWindow._apply_theme_effect(host)
+        overlay.set_enabled(True)
+        assert shark_fin._timer.isActive()
+        assert theme["_effect"] == "shark"
+    finally:
+        overlay.close()
+        sip.delete(host)
+
+
 def test_disabling_background_flock_stops_and_clears_only_its_particles(app):
     from src.ui.click_effects import ClickEffectsOverlay, _Particle
 

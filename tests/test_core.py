@@ -9440,6 +9440,14 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("SVG, XNB, and TIM can be saved after processing.", src)
         self.assertIn("**Supported formats:** PNG, JPEG (including `.jfif` / `.jpe`), BMP, TIFF, WEBP, TGA, ICO, GIF, DDS, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG (also SVGZ input), JPEG2000, XNB, TIM", src)
 
+    def test_readme_uses_current_branding_in_capability_and_architecture_docs(self):
+        src = self._src("../README.md")
+        self.assertIn("# 🐼 FORMATOMANCER 3.0", src)
+        self.assertIn("| Alpha Fixer | RGBA deltas can be entered individually", src)
+        self.assertNotIn("| Alpha & RGBA Adjuster |", src)
+        self.assertIn("version.py           - App version constant (3.0.0)", src)
+        self.assertNotIn("version.py           - App version constant (2.0.0)", src)
+
     def test_preview_pane_handles_already_disconnected_movies(self):
         src = self._src("ui/preview_pane.py")
         self.assertIn("except (RuntimeError, TypeError):", src)
@@ -9876,10 +9884,10 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('preview_hint = QLabel(', alpha_src)
         self.assertIn('self._alpha_vis_check.setChecked(self._settings.get("alpha_preview_highlight", False))', alpha_src)
         self.assertIn('self._atlas_detect_check.setChecked(self._settings.get("alpha_preview_detect_atlas", False))', alpha_src)
-        self.assertIn('atlas_chk = QCheckBox("🗺  Detect Atlas", row_w)', alpha_src)
+        self.assertIn('atlas_chk = QCheckBox("🗺  Show Atlas", row_w)', alpha_src)
         self.assertIn("def _apply_alpha_vis_to_widget(self, widget) -> None:", alpha_src)
         self.assertIn('self._apply_alpha_vis_to_compare()', alpha_src)
-        no_cells_section = alpha_src.split("if not self._atlas_auto_cells:", 1)[1].split("n = len(self._atlas_auto_cells)", 1)[0]
+        no_cells_section = alpha_src.split("if not self._atlas_cells:", 1)[1].split("else:", 1)[0]
         self.assertNotIn('self._atlas_detect_check.setChecked(False)', no_cells_section)
-        self.assertIn("def _rescan_atlas(self) -> None:", alpha_src)
-        self.assertIn("def _clear_current_manual_atlas_cells(self) -> None:", alpha_src)
+        self.assertIn("def _open_current_in_atlas_builder(self) -> None:", alpha_src)
+        self.assertNotIn("def _clear_current_manual_atlas_cells", alpha_src)

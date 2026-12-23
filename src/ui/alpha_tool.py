@@ -600,25 +600,19 @@ class AlphaFixerTab(QWidget):
             "This is purely a visual aid — it does NOT change how files are processed."
         )
         ca_layout.addWidget(self._alpha_vis_check)
-        # Atlas detection toggle (item 11)
-        self._atlas_detect_check = QCheckBox("🗺  Detect Atlas")
-        self._atlas_detect_check.setChecked(False)
+        self._atlas_detect_check = QCheckBox("🗺  Show Atlas")
         self._atlas_detect_check.setToolTip(
-            "Detect sprite atlas cells in the preview image.\n"
-            "Draws colored bounding boxes around each detected sprite region.\n"
-            "Works by finding mostly transparent seam rows/columns that\n"
-            "separate individual sprites in a texture atlas/sprite sheet.\n"
-            "Works with or independently of 'Highlight Alpha Values'."
+            "Overlay estimated atlas region boundaries on the preview. "
+            "This does not change the texture."
         )
         ca_layout.addWidget(self._atlas_detect_check)
-        self._atlas_opaque_check = QCheckBox("Opaque atlas fallback")
-        self._atlas_opaque_check.setToolTip(
-            "Experimental fallback for opaque sheets: detects solid-color gutters "
-            "or strong, aligned color boundaries. Best for regular grids; it may "
-            "miss irregular or touching sprites and does not change file output."
+        self._btn_open_atlas_builder = QPushButton("Open in Texture Atlas Builder")
+        self._btn_open_atlas_builder.setToolTip(
+            "Open the selected original texture and displayed atlas regions in Texture Atlas Builder."
         )
-        self._atlas_opaque_check.setAccessibleName("Try opaque atlas grid detection")
-        ca_layout.addWidget(self._atlas_opaque_check)
+        self._btn_open_atlas_builder.setAccessibleName("Open in Texture Atlas Builder")
+        self._btn_open_atlas_builder.setEnabled(False)
+        ca_layout.addWidget(self._btn_open_atlas_builder)
         preview_hint = QLabel(
             "Preview helpers only change the viewer, not the processed file."
         )
@@ -631,188 +625,7 @@ class AlphaFixerTab(QWidget):
         self._preview_helper_lbl.setProperty("toolGuidance", True)
         self._preview_helper_lbl.setWordWrap(True)
         ca_layout.addWidget(self._preview_helper_lbl)
-        self._atlas_evidence_lbl = QLabel()
-        self._atlas_evidence_lbl.setObjectName("atlasDetectionEvidence")
-        self._atlas_evidence_lbl.setAccessibleName("Automatic atlas detection evidence")
-        self._atlas_evidence_lbl.setProperty("toolGuidance", True)
-        self._atlas_evidence_lbl.setWordWrap(True)
-        self._atlas_evidence_lbl.hide()
-        ca_layout.addWidget(self._atlas_evidence_lbl)
-        self._atlas_edit_toggle = QToolButton()
-        self._atlas_edit_toggle.setText("Atlas section editing")
-        self._atlas_edit_toggle.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self._atlas_edit_toggle.setArrowType(Qt.ArrowType.RightArrow)
-        self._atlas_edit_toggle.setCheckable(True)
-        self._atlas_edit_toggle.setAccessibleName(
-            "Atlas section editing controls"
-        )
-        self._atlas_edit_toggle.setAccessibleDescription(
-            "Collapsed. Activate to show controls for adding and editing atlas sections."
-        )
-        self._atlas_edit_toggle.setToolTip(
-            "Show controls for adding, moving, resizing, splitting, duplicating, removing, and rescanning atlas sections."
-        )
-        ca_layout.addWidget(self._atlas_edit_toggle)
-        self._atlas_manual_widget = QWidget()
-        atlas_edit_layout = QGridLayout(self._atlas_manual_widget)
-        atlas_edit_layout.setContentsMargins(0, 0, 0, 0)
-        atlas_edit_layout.setHorizontalSpacing(4)
-        atlas_edit_layout.setVerticalSpacing(3)
-        self._atlas_edit_layout = atlas_edit_layout
-        self._atlas_cell_combo = QComboBox()
-        self._atlas_cell_combo.setAccessibleName("Atlas rectangle")
-        self._atlas_cell_combo.setToolTip(
-            "Select an automatic or manual atlas rectangle to move, resize, split, duplicate, or remove."
-        )
-        self._atlas_cell_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self._atlas_cell_combo.setMinimumContentsLength(8)
-        self._atlas_manual_label = QLabel("Atlas rectangle:")
-        atlas_edit_layout.addWidget(self._atlas_manual_label, 0, 0)
-        atlas_edit_layout.addWidget(self._atlas_cell_combo, 0, 1, 1, 2)
-        self._atlas_cell_spins = {}
-        self._atlas_field_widgets = {}
-        for column, key, label in ((0, "x", "X"), (1, "y", "Y"),
-                                   (0, "width", "W"), (1, "height", "H")):
-            row = 1 if key in ("x", "y") else 2
-            spin = QSpinBox()
-            spin.setRange(0, 100000)
-            spin.setKeyboardTracking(False)
-            spin.setAccessibleName({
-                "x": "Atlas cell left position",
-                "y": "Atlas cell top position",
-                "width": "Atlas cell width",
-                "height": "Atlas cell height",
-            }[key])
-            spin.setToolTip({
-                "x": "Horizontal pixel coordinate from the image's left edge.",
-                "y": "Vertical pixel coordinate from the image's top edge.",
-                "width": "Cell width in image pixels; minimum 1.",
-                "height": "Cell height in image pixels; minimum 1.",
-            }[key])
-            if key in ("width", "height"):
-                spin.setMinimum(1)
-            self._atlas_cell_spins[key] = spin
-            field = QWidget(self._atlas_manual_widget)
-            field_layout = QHBoxLayout(field)
-            field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(3)
-            field_layout.addWidget(QLabel(label + ":"))
-            field_layout.addWidget(spin, 1)
-            self._atlas_field_widgets[key] = field
-            atlas_edit_layout.addWidget(field, row, column)
-        self._btn_atlas_add = QPushButton("Add cell")
-        self._btn_atlas_update = QPushButton("Update selected")
-        self._btn_atlas_split_vertical = QPushButton("Split vertically")
-        self._btn_atlas_split_horizontal = QPushButton("Split horizontally")
-        self._btn_atlas_duplicate = QPushButton("Duplicate selected")
-        for button in (self._btn_atlas_split_vertical, self._btn_atlas_split_horizontal,
-                       self._btn_atlas_duplicate):
-            button.setEnabled(False)
-        self._btn_atlas_remove = QPushButton("Remove selected")
-        self._btn_atlas_clear = QPushButton("Clear manual")
-        self._btn_atlas_rescan = QPushButton("Rescan automatic")
-        self._btn_atlas_restore = QPushButton("Restore removed")
-        self._atlas_tuning_widget = QWidget(self._atlas_manual_widget)
-        tuning_layout = QVBoxLayout(self._atlas_tuning_widget)
-        tuning_layout.setContentsMargins(0, 0, 0, 0)
-        tuning_layout.setSpacing(3)
-        tuning_hint = QLabel(
-            "Scan settings are session-only. Adjust, then rescan automatic. "
-            "Detected cells are estimates; seam tolerance is not a confidence probability. "
-            "File output is unchanged."
-        )
-        tuning_hint.setWordWrap(True)
-        tuning_layout.addWidget(tuning_hint)
-        for attr, label_text, minimum, maximum, default, suffix, tip in (
-            ("_atlas_threshold_spin", "Alpha threshold:", 0, 255, 12, "",
-             "Pixels with alpha at or below this value count as transparent for seam detection."),
-            ("_atlas_tolerance_spin", "Seam tolerance (%):", 1, 100, 98, "%",
-             "Minimum percentage of pixels in a row or column at or below the alpha "
-             "threshold for that line to count as a transparent seam. This is not a confidence probability."),
-            ("_atlas_min_size_spin", "Minimum cell size (pixels):", 1, 8192, 4, "",
-             "Minimum width and minimum height in pixels for an automatic cell, including the opaque fallback."),
-        ):
-            label = QLabel(label_text)
-            spin = QSpinBox()
-            spin.setRange(minimum, maximum)
-            spin.setValue(default)
-            spin.setSuffix(suffix)
-            spin.setKeyboardTracking(False)
-            spin.setAccessibleName(label_text.rstrip(":"))
-            spin.setAccessibleDescription(tip + " Adjust, then rescan automatic.")
-            spin.setToolTip(tip)
-            label.setBuddy(spin)
-            tuning_layout.addWidget(label)
-            tuning_layout.addWidget(spin)
-            setattr(self, attr, spin)
-        for button, name, tip in (
-            (self._btn_atlas_add, "Add manual atlas cell",
-             "Create a cell using the X, Y, width, and height pixel values."),
-            (self._btn_atlas_update, "Resize or move selected atlas rectangle",
-             "Apply the X, Y, width, and height values to the selected automatic or manual rectangle."),
-            (self._btn_atlas_split_vertical, "Split selected atlas rectangle vertically",
-             "Split the selected rectangle left/right using its saved geometry. "
-             "Uncommitted field changes must first be applied with Update selected. "
-             "The right half gets any extra pixel; width must be at least 2."),
-            (self._btn_atlas_split_horizontal, "Split selected atlas rectangle horizontally",
-             "Split the selected rectangle top/bottom using its saved geometry. "
-             "Uncommitted field changes must first be applied with Update selected. "
-             "The bottom half gets any extra pixel; height must be at least 2."),
-            (self._btn_atlas_duplicate, "Duplicate selected atlas rectangle",
-             "Copy the saved geometry into a manual rectangle, shifted by its width right "
-             "then left, or its height down then up, using the first position within the image. "
-             "If none fits, the copy exactly overlaps the source. Placement does not avoid "
-             "other rectangles, so it may overlap them. Adjust the copy with Update selected. "
-             "Uncommitted field changes must first be applied with Update selected. Preview only."),
-            (self._btn_atlas_remove, "Remove selected atlas rectangle",
-             "Remove only the selected rectangle. Automatic removals are remembered for this image."),
-            (self._btn_atlas_clear, "Clear manual atlas cells",
-             "Remove all manual cells for this image. Automatic removals, including split sources, remain suppressed."),
-            (self._btn_atlas_rescan, "Rescan atlas automatically",
-             "Replace automatic results with a fresh scan. Matching automatic edits/removals and all manual cells are retained."),
-            (self._btn_atlas_restore, "Restore removed atlas detections",
-             "Rescan and restore matching removed automatic rectangles, including split sources. "
-             "Unmatched removals remain suppressed until a later matching restore. "
-             "Manual cells, including split halves, remain and may overlap restored rectangles; "
-             "edits to a removed source are not restored."),
-        ):
-            button.setAccessibleName(name)
-            button.setToolTip(tip)
-            button.setAccessibleDescription(tip)
-        atlas_edit_layout.addWidget(self._btn_atlas_add, 3, 0)
-        atlas_edit_layout.addWidget(self._btn_atlas_update, 3, 1)
-        atlas_edit_layout.addWidget(self._btn_atlas_split_vertical, 4, 0)
-        atlas_edit_layout.addWidget(self._btn_atlas_split_horizontal, 4, 1)
-        atlas_edit_layout.addWidget(self._btn_atlas_duplicate, 5, 0, 1, 2)
-        atlas_edit_layout.addWidget(self._btn_atlas_remove, 6, 0)
-        atlas_edit_layout.addWidget(self._btn_atlas_clear, 6, 1)
-        atlas_edit_layout.addWidget(self._btn_atlas_rescan, 7, 0, 1, 2)
-        atlas_edit_layout.addWidget(self._btn_atlas_restore, 8, 0, 1, 2)
-        atlas_edit_layout.addWidget(self._atlas_tuning_widget, 9, 0, 1, 2)
-        ca_layout.addWidget(self._atlas_manual_widget)
-        self._atlas_manual_widget.hide()
-        self._atlas_edit_toggle.toggled.connect(self._set_atlas_editor_expanded)
-
-        # Automatic and manual cells are kept separately so rescans never
-        # discard edits and ordinary preview refreshes can retain them.
         self._atlas_cells: list[tuple[int, int, int, int]] = []
-        self._atlas_auto_cells: list[tuple[int, int, int, int]] = []
-        self._atlas_auto_source_cells: list[tuple[int, int, int, int]] = []
-        self._atlas_scan_detected_count = 0
-        self._atlas_evidence_text = ""
-        self._atlas_scan_settings = None
-        self._atlas_manual_cells: list[tuple[int, int, int, int]] = []
-        self._atlas_manual_by_path: dict[str, list[tuple[int, int, int, int]]] = {}
-        self._atlas_auto_edits_by_path: dict[
-            str, dict[tuple[int, int, int, int], tuple[int, int, int, int]]
-        ] = {}
-        self._atlas_auto_removed_by_path: dict[
-            str, set[tuple[int, int, int, int]]
-        ] = {}
         self._atlas_error = False
 
         # Row: [Before stats panel] [BeforeAfterWidget] [After stats panel]
@@ -1299,21 +1112,9 @@ class AlphaFixerTab(QWidget):
             (self._binary_cut_check, "Binary cut"),
             (self._alpha_vis_check, "Highlight alpha"),
             (self._apply_rgb_check, "Apply RGBA deltas"),
-            (self._btn_atlas_add, "Add"),
-            (self._btn_atlas_update, "Update"),
-            (self._btn_atlas_split_vertical, "Split vertical"),
-            (self._btn_atlas_split_horizontal, "Split horizontal"),
-            (self._btn_atlas_duplicate, "Duplicate"),
-            (self._btn_atlas_remove, "Remove"),
-            (self._btn_atlas_clear, "Clear"),
-            (self._btn_atlas_rescan, "Rescan"),
-            (self._btn_atlas_restore, "Restore"),
+            (self._btn_open_atlas_builder, "Open Atlas Builder"),
         )
         self._full_control_texts = {control: control.text() for control, _ in self._compact_texts}
-        QWidget.setTabOrder(self._btn_atlas_restore, self._atlas_threshold_spin)
-        QWidget.setTabOrder(self._atlas_threshold_spin, self._atlas_tolerance_spin)
-        QWidget.setTabOrder(self._atlas_tolerance_spin, self._atlas_min_size_spin)
-        QWidget.setTabOrder(self._atlas_min_size_spin, self._compare)
         self._layout_timer = QTimer(self)
         self._layout_timer.setSingleShot(True)
         self._layout_timer.timeout.connect(self._reflow_controls)
@@ -1340,9 +1141,7 @@ class AlphaFixerTab(QWidget):
         self._file_list.paths_dropped.connect(self._add_to_list)
         self._file_list.count_changed.connect(self._update_file_count)
         self._file_list.file_removed.connect(self.files_removed)
-        self._file_list.file_removed.connect(self._prune_removed_atlas_edits)
         self._file_list.list_cleared.connect(self.list_cleared)
-        self._file_list.list_cleared.connect(self._clear_atlas_edits)
         self._file_list.list_cleared.connect(self._stop_collect_thread)
         self._file_list.list_cleared.connect(self._clear_rom_detection)
         self._file_list.drag_entered.connect(self.drag_entered)
@@ -1371,24 +1170,7 @@ class AlphaFixerTab(QWidget):
         self._alpha_vis_check.toggled.connect(self._on_alpha_vis_toggled)
         # Atlas detection toggle → re-detect atlas and update overlay (item 11)
         self._atlas_detect_check.toggled.connect(self._on_atlas_detect_toggled)
-        self._atlas_opaque_check.toggled.connect(
-            lambda _checked: self._on_atlas_detect_toggled(
-                self._atlas_detect_check.isChecked()
-            )
-        )
-        for spin in (self._atlas_threshold_spin, self._atlas_tolerance_spin,
-                     self._atlas_min_size_spin):
-            spin.valueChanged.connect(self._refresh_atlas_evidence)
-        self._atlas_cell_combo.currentIndexChanged.connect(self._on_atlas_cell_selected)
-        self._btn_atlas_add.clicked.connect(self._add_manual_atlas_cell)
-        self._btn_atlas_update.clicked.connect(self._update_manual_atlas_cell)
-        self._btn_atlas_split_vertical.clicked.connect(lambda: self._split_atlas_cell(vertical=True))
-        self._btn_atlas_split_horizontal.clicked.connect(lambda: self._split_atlas_cell(vertical=False))
-        self._btn_atlas_duplicate.clicked.connect(self._duplicate_atlas_cell)
-        self._btn_atlas_remove.clicked.connect(self._remove_manual_atlas_cell)
-        self._btn_atlas_clear.clicked.connect(self._clear_current_manual_atlas_cells)
-        self._btn_atlas_rescan.clicked.connect(self._rescan_atlas)
-        self._btn_atlas_restore.clicked.connect(self._restore_removed_atlas_cells)
+        self._btn_open_atlas_builder.clicked.connect(self._open_current_in_atlas_builder)
         self._alpha_vis_check.toggled.connect(
             lambda checked: self._settings.set("alpha_preview_highlight", checked)
         )
@@ -1414,7 +1196,6 @@ class AlphaFixerTab(QWidget):
     def _reflow_controls(self):
         available = self._content_scroll.viewport().width()
         compact = available < max(760, self.fontMetrics().height() * 38)
-        self._reflow_atlas_editor_layout(available)
         self._grp_tune.setTitle("Alpha Settings" if compact else "Alpha Channel Settings")
         self._splitter.setOrientation(
             Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
@@ -1465,46 +1246,6 @@ class AlphaFixerTab(QWidget):
         if self._reveal_after_reflow:
             self._focus_timer.start(0)
 
-    def _reflow_atlas_editor_layout(self, available: int) -> None:
-        """Stack editor fields and actions when the preview panel is narrow."""
-        layout = self._atlas_edit_layout
-        while layout.count():
-            layout.takeAt(0)
-        if available < 620:
-            layout.addWidget(self._atlas_manual_label, 0, 0)
-            layout.addWidget(self._atlas_cell_combo, 1, 0)
-            for row, key in enumerate(("x", "y", "width", "height"), start=2):
-                layout.addWidget(self._atlas_field_widgets[key], row, 0)
-            for row, button in enumerate((
-                self._btn_atlas_add, self._btn_atlas_update,
-                self._btn_atlas_split_vertical, self._btn_atlas_split_horizontal,
-                self._btn_atlas_duplicate, self._btn_atlas_remove,
-                self._btn_atlas_clear, self._btn_atlas_rescan, self._btn_atlas_restore,
-            ), start=6):
-                layout.addWidget(button, row, 0)
-            layout.addWidget(self._atlas_tuning_widget, 15, 0)
-            layout.setColumnStretch(0, 1)
-            layout.setColumnStretch(1, 0)
-            return
-        layout.addWidget(self._atlas_manual_label, 0, 0)
-        layout.addWidget(self._atlas_cell_combo, 0, 1)
-        layout.addWidget(self._atlas_field_widgets["x"], 1, 0)
-        layout.addWidget(self._atlas_field_widgets["y"], 1, 1)
-        layout.addWidget(self._atlas_field_widgets["width"], 2, 0)
-        layout.addWidget(self._atlas_field_widgets["height"], 2, 1)
-        layout.addWidget(self._btn_atlas_add, 3, 0)
-        layout.addWidget(self._btn_atlas_update, 3, 1)
-        layout.addWidget(self._btn_atlas_split_vertical, 4, 0)
-        layout.addWidget(self._btn_atlas_split_horizontal, 4, 1)
-        layout.addWidget(self._btn_atlas_duplicate, 5, 0, 1, 2)
-        layout.addWidget(self._btn_atlas_remove, 6, 0)
-        layout.addWidget(self._btn_atlas_clear, 6, 1)
-        layout.addWidget(self._btn_atlas_rescan, 7, 0, 1, 2)
-        layout.addWidget(self._btn_atlas_restore, 8, 0, 1, 2)
-        layout.addWidget(self._atlas_tuning_widget, 9, 0, 1, 2)
-        layout.setColumnStretch(0, 1)
-        layout.setColumnStretch(1, 1)
-
     def _set_advanced_expanded(self, expanded: bool) -> None:
         focused = QApplication.focusWidget()
         if not expanded and any(
@@ -1516,16 +1257,6 @@ class AlphaFixerTab(QWidget):
             control.setVisible(expanded)
         self._refresh_advanced_status()
         self._layout_timer.start(0)
-
-    def _set_atlas_editor_expanded(self, expanded: bool) -> None:
-        self._atlas_edit_toggle.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
-        )
-        state = "Expanded. Activate to hide" if expanded else "Collapsed. Activate to show"
-        self._atlas_edit_toggle.setAccessibleDescription(
-            f"{state} controls for adding and editing atlas sections."
-        )
-        self._atlas_manual_widget.setVisible(expanded)
 
     def _refresh_advanced_status(self) -> None:
         binary = self._binary_cut_check.isChecked()
@@ -1968,419 +1699,17 @@ class AlphaFixerTab(QWidget):
         for label in (self._before_stats_lbl, self._after_stats_lbl):
             label.setToolTip("")
             label.setAccessibleDescription("")
-        self._save_manual_atlas_cells()
-        self._atlas_auto_cells = []
-        self._atlas_auto_source_cells = []
-        self._atlas_scan_detected_count = 0
-        self._clear_atlas_evidence()
+        self._atlas_cells = []
         self._atlas_error = False
         item = self._file_list.item(row)
         if item and os.path.isfile(item.text()):
             self._preview_path = item.text()
-            self._atlas_manual_cells = list(
-                self._atlas_manual_by_path.get(self._atlas_path_key(self._preview_path), ())
-            )
             self._preview_debounce.start()
         else:
             self._preview_path = None
-            self._atlas_manual_cells = []
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor()
+        self._btn_open_atlas_builder.setEnabled(bool(self._preview_path))
         self._refresh_preview_helper_status()
         self.queue_status_changed.emit(self.get_queue_status_text())
-
-    @staticmethod
-    def _atlas_path_key(path: str) -> str:
-        return os.path.normcase(os.path.abspath(os.path.normpath(path)))
-
-    def _save_manual_atlas_cells(self) -> None:
-        if self._preview_path:
-            self._atlas_manual_by_path[self._atlas_path_key(self._preview_path)] = list(
-                self._atlas_manual_cells
-            )
-
-    def _refresh_atlas_cells(self) -> None:
-        self._atlas_cells = list(self._atlas_auto_cells) + list(self._atlas_manual_cells)
-
-    def _atlas_settings_snapshot(self) -> tuple[int, int, int, bool]:
-        return (self._atlas_threshold_spin.value(), self._atlas_tolerance_spin.value(),
-                self._atlas_min_size_spin.value(), self._atlas_opaque_check.isChecked())
-
-    @staticmethod
-    def _summarize_atlas_evidence(cells: list[tuple[int, int, int, int]]) -> str:
-        """Summarize overlapping projected intervals, without inspecting pixels again."""
-        def bands_and_gaps(axis: int) -> tuple[int, int]:
-            intervals = sorted((cell[axis], cell[axis] + cell[axis + 2]) for cell in cells)
-            bands, gaps = 1, 0
-            end = intervals[0][1]
-            for start, stop in intervals[1:]:
-                if start >= end:
-                    bands += 1
-                    gaps += start > end
-                    end = stop
-                else:
-                    end = max(end, stop)
-            return bands, gaps
-
-        columns, column_gaps = bands_and_gaps(0)
-        rows, row_gaps = bands_and_gaps(1)
-        return (
-            f"Last automatic scan evidence: {len(cells)} unedited detected "
-            f"rectangle{'s' if len(cells) != 1 else ''}; "
-            f"estimated {rows} row band{'s' if rows != 1 else ''} and "
-            f"{columns} column band{'s' if columns != 1 else ''}. "
-            f"Inferred gaps between detected cell bands: {row_gaps} between row bands and "
-            f"{column_gaps} between column bands; these are not verified seams. "
-            "Bands can touch without a gap. "
-            "Uncertain estimates, not an exact grid or a confidence probability: "
-            "the layout may be irregular or incomplete. "
-            "Active boxes can differ after edits or removals; manual cells are separate."
-        )
-
-    @staticmethod
-    def _format_atlas_candidates(evidence: dict) -> str:
-        if not evidence:
-            return "Candidate seam evidence unavailable for this scan."
-
-        methods = {
-            "transparent": "transparent candidate seams",
-            "opaque_gutters": "opaque constant gutter fallback",
-            "opaque_boundaries": "opaque strong boundaries fallback",
-            "inconclusive": "inconclusive; no successful method",
-        }
-        parts = [f"Method: {methods[evidence['method']]}.",
-                 "Candidate evidence below includes attempted methods, even if unsuccessful."]
-
-        def runs(summary):
-            def group(label):
-                item = summary[label]
-                suffix = ", truncated" if item["count"] > len(item["samples"]) else ""
-                return f"{label} {item['count']} {item['samples']}{suffix}"
-            return f"{group('edge')}; {group('interior')}"
-
-        for key, label in (("transparent", "Transparent candidates"),
-                           ("opaque_gutters", "Opaque constant gutter candidates")):
-            if key in evidence:
-                data = evidence[key]
-                parts.append(f"{label} (start, length): rows {runs(data['rows'])}; "
-                             f"columns {runs(data['columns'])}.")
-        if "opaque_boundaries" in evidence:
-            def boundaries(item):
-                suffix = ", truncated" if item["count"] > len(item["samples"]) else ""
-                return (f"{item['count']} groups, {item['accepted']} pass edge minimum, "
-                        f"{item['samples']}{suffix}")
-            data = evidence["opaque_boundaries"]
-            parts.append(
-                "Strong boundary candidate groups (start, length, peak position, "
-                "passes edge minimum): "
-                f"rows {boundaries(data['rows'])}; columns {boundaries(data['columns'])}."
-            )
-        parts.append(
-            "Candidates are recorded before cell filtering, not verified seams or calibrated confidence. Edge runs touch "
-            "the image boundary; interior runs do not. Minimum cell size and other "
-            "filters can exclude candidates from detected rectangles."
-        )
-        return " ".join(parts)
-
-    def _clear_atlas_evidence(self) -> None:
-        self._atlas_evidence_text = ""
-        self._atlas_scan_settings = None
-        self._refresh_atlas_evidence()
-
-    def _refresh_atlas_evidence(self, *_args) -> None:
-        text = ""
-        if self._atlas_scan_settings is not None:
-            text = self._atlas_evidence_text
-            if self._atlas_scan_settings != self._atlas_settings_snapshot():
-                text = ((text + " ") if text else "Last automatic scan found no clear cells. ") + (
-                    "Scan settings have changed since that scan; rescan automatic to apply them."
-                )
-        self._atlas_evidence_lbl.setText(text)
-        self._atlas_evidence_lbl.setAccessibleDescription(text)
-        self._atlas_evidence_lbl.setVisible(bool(text))
-
-    def _atlas_image_size(self) -> tuple[int, int] | None:
-        raw = self._compare.before_image()
-        if raw is None or raw.isNull():
-            return None
-        return raw.width(), raw.height()
-
-    def _refresh_atlas_editor(self, selected: int | None = None) -> None:
-        """Sync the keyboard-accessible geometry editor to active atlas rectangles."""
-        combo = self._atlas_cell_combo
-        combo.blockSignals(True)
-        combo.clear()
-        for index, (x, y, width, height) in enumerate(self._atlas_auto_cells, start=1):
-            combo.addItem(
-                f"Detected {index}: {x}, {y} — {width} × {height}",
-                ("automatic", index - 1),
-            )
-        for index, (x, y, width, height) in enumerate(self._atlas_manual_cells, start=1):
-            combo.addItem(
-                f"Manual {index}: {x}, {y} — {width} × {height}",
-                ("manual", index - 1),
-            )
-        if selected is not None and 0 <= selected < combo.count():
-            combo.setCurrentIndex(selected)
-        elif combo.count():
-            combo.setCurrentIndex(min(max(combo.currentIndex(), 0), combo.count() - 1))
-        combo.blockSignals(False)
-
-        image_size = self._atlas_image_size()
-        has_image = image_size is not None and bool(self._preview_path)
-        if image_size:
-            image_width, image_height = image_size
-            self._atlas_cell_spins["x"].setRange(0, max(0, image_width - 1))
-            self._atlas_cell_spins["y"].setRange(0, max(0, image_height - 1))
-            self._atlas_cell_spins["width"].setRange(1, max(1, image_width))
-            self._atlas_cell_spins["height"].setRange(1, max(1, image_height))
-        for spin in self._atlas_cell_spins.values():
-            spin.setEnabled(has_image)
-        has_cells = bool(self._atlas_auto_cells or self._atlas_manual_cells)
-        path_key = self._atlas_path_key(self._preview_path) if self._preview_path else None
-        has_removed = bool(
-            path_key and self._atlas_auto_removed_by_path.get(path_key)
-        )
-        combo.setEnabled(has_image and has_cells)
-        self._btn_atlas_add.setEnabled(has_image)
-        has_selection = has_image and 0 <= combo.currentIndex() < combo.count()
-        self._btn_atlas_update.setEnabled(has_selection)
-        self._btn_atlas_remove.setEnabled(has_selection)
-        self._btn_atlas_clear.setEnabled(has_image and bool(self._atlas_manual_cells))
-        self._btn_atlas_rescan.setEnabled(has_image)
-        self._btn_atlas_restore.setEnabled(has_image and has_removed)
-        self._refresh_atlas_split_buttons()
-
-        if combo.currentIndex() >= 0:
-            cell = self._selected_atlas_cell()
-            for key, value in zip(("x", "y", "width", "height"), cell):
-                spin = self._atlas_cell_spins[key]
-                spin.blockSignals(True)
-                spin.setValue(value)
-                spin.blockSignals(False)
-        else:
-            for key, value in (("x", 0), ("y", 0), ("width", 1), ("height", 1)):
-                spin = self._atlas_cell_spins[key]
-                spin.blockSignals(True)
-                spin.setValue(value)
-                spin.blockSignals(False)
-
-    def _on_atlas_cell_selected(self, index: int) -> None:
-        self._refresh_atlas_split_buttons()
-        if index < 0 or index >= self._atlas_cell_combo.count():
-            return
-        cell = self._selected_atlas_cell()
-        for key, value in zip(
-            ("x", "y", "width", "height"), cell
-        ):
-            spin = self._atlas_cell_spins[key]
-            spin.blockSignals(True)
-            spin.setValue(value)
-            spin.blockSignals(False)
-
-    def _selected_atlas_cell(self) -> tuple[int, int, int, int]:
-        index = self._atlas_cell_combo.currentIndex()
-        if index < len(self._atlas_auto_cells):
-            return self._atlas_auto_cells[index]
-        return self._atlas_manual_cells[index - len(self._atlas_auto_cells)]
-
-    def _valid_atlas_split_selection(self) -> tuple[int, int, int, int] | None:
-        size = self._atlas_image_size()
-        index = self._atlas_cell_combo.currentIndex()
-        total = len(self._atlas_auto_cells) + len(self._atlas_manual_cells)
-        if not self._preview_path or size is None or not 0 <= index < min(total, self._atlas_cell_combo.count()):
-            return None
-        if index < len(self._atlas_auto_cells) and index >= len(self._atlas_auto_source_cells):
-            return None
-        x, y, width, height = self._selected_atlas_cell()
-        if x < 0 or y < 0 or width < 1 or height < 1 or x + width > size[0] or y + height > size[1]:
-            return None
-        return x, y, width, height
-
-    def _refresh_atlas_split_buttons(self) -> None:
-        cell = self._valid_atlas_split_selection()
-        self._btn_atlas_split_vertical.setEnabled(cell is not None and cell[2] >= 2)
-        self._btn_atlas_split_horizontal.setEnabled(cell is not None and cell[3] >= 2)
-        self._btn_atlas_duplicate.setEnabled(cell is not None)
-
-    def _atlas_geometry_fields_dirty(self, cell: tuple[int, int, int, int]) -> bool:
-        for key, value in zip(("x", "y", "width", "height"), cell):
-            spin = self._atlas_cell_spins[key]
-            if spin.value() != value or spin.lineEdit().text() != spin.textFromValue(spin.value()):
-                return True
-        return False
-
-    def _duplicate_atlas_cell(self) -> None:
-        cell = self._valid_atlas_split_selection()
-        if cell is None:
-            return
-        if self._atlas_geometry_fields_dirty(cell):
-            self._status_lbl.setText(
-                "Atlas fields have uncommitted changes. Use Update selected before duplicating, "
-                "or reset the fields to the selected rectangle's geometry."
-            )
-            return
-        x, y, width, height = cell
-        image_width, image_height = self._atlas_image_size()
-        candidates = ((x + width, y), (x - width, y),
-                      (x, y + height), (x, y - height))
-        position = next(((cx, cy) for cx, cy in candidates
-                         if 0 <= cx and 0 <= cy and cx + width <= image_width
-                         and cy + height <= image_height), None)
-        overlap = position is None
-        new_x, new_y = position if position is not None else (x, y)
-        self._atlas_manual_cells.append((new_x, new_y, width, height))
-        self._save_manual_atlas_cells()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor(len(self._atlas_auto_cells) + len(self._atlas_manual_cells) - 1)
-        self._apply_alpha_vis_to_compare()
-        self._refresh_preview_helper_status()
-        placement = ("The copy exactly overlaps its source; adjust with Update selected."
-                     if overlap else "The copy may overlap other rectangles; adjust with Update selected.")
-        if overlap:
-            placement += " Placement does not avoid other rectangles."
-        self._status_lbl.setText(f"Duplicated selected atlas rectangle as a manual cell (preview only). {placement}")
-
-    def _split_atlas_cell(self, *, vertical: bool) -> None:
-        cell = self._valid_atlas_split_selection()
-        if cell is None:
-            return
-        if self._atlas_geometry_fields_dirty(cell):
-            self._status_lbl.setText(
-                "Atlas fields have uncommitted changes. Use Update selected before splitting, "
-                "or reset the fields to the selected rectangle's geometry."
-            )
-            return
-        x, y, width, height = cell
-        extent = width if vertical else height
-        if extent < 2:
-            return
-        first = extent // 2
-        if vertical:
-            halves = [(x, y, first, height), (x + first, y, width - first, height)]
-        else:
-            halves = [(x, y, width, first), (x, y + first, width, height - first)]
-        index = self._atlas_cell_combo.currentIndex()
-        if index < len(self._atlas_auto_cells):
-            source = self._atlas_auto_source_cells.pop(index)
-            key = self._atlas_path_key(self._preview_path)
-            self._atlas_auto_edits_by_path.setdefault(key, {}).pop(source, None)
-            self._atlas_auto_removed_by_path.setdefault(key, set()).add(source)
-            del self._atlas_auto_cells[index]
-            manual_index = len(self._atlas_manual_cells)
-        else:
-            manual_index = index - len(self._atlas_auto_cells)
-            del self._atlas_manual_cells[manual_index]
-        self._atlas_manual_cells[manual_index:manual_index] = halves
-        self._save_manual_atlas_cells()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor(len(self._atlas_auto_cells) + manual_index)
-        self._apply_alpha_vis_to_compare()
-        self._refresh_preview_helper_status()
-        self._status_lbl.setText("Split selected atlas rectangle into two manual cells (preview only).")
-
-    def _manual_atlas_cell_from_controls(self) -> tuple[int, int, int, int] | None:
-        size = self._atlas_image_size()
-        if not self._preview_path or size is None:
-            return None
-        image_width, image_height = size
-        x = self._atlas_cell_spins["x"].value()
-        y = self._atlas_cell_spins["y"].value()
-        width = self._atlas_cell_spins["width"].value()
-        height = self._atlas_cell_spins["height"].value()
-        if x + width > image_width or y + height > image_height:
-            self._status_lbl.setText("Atlas cell must fit within the current image.")
-            return None
-        return x, y, width, height
-
-    def _add_manual_atlas_cell(self) -> None:
-        cell = self._manual_atlas_cell_from_controls()
-        if cell is None:
-            return
-        self._atlas_manual_cells.append(cell)
-        self._save_manual_atlas_cells()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor(len(self._atlas_auto_cells) + len(self._atlas_manual_cells) - 1)
-        self._apply_alpha_vis_to_compare()
-
-    def _update_manual_atlas_cell(self) -> None:
-        index = self._atlas_cell_combo.currentIndex()
-        cell = self._manual_atlas_cell_from_controls()
-        if cell is None or index < 0 or index >= self._atlas_cell_combo.count():
-            return
-        if index < len(self._atlas_auto_cells):
-            source = self._atlas_auto_source_cells[index]
-            key = self._atlas_path_key(self._preview_path)
-            edits = self._atlas_auto_edits_by_path.setdefault(key, {})
-            removed = self._atlas_auto_removed_by_path.setdefault(key, set())
-            edits[source] = cell
-            removed.discard(source)
-            self._atlas_auto_cells[index] = cell
-        else:
-            manual_index = index - len(self._atlas_auto_cells)
-            self._atlas_manual_cells[manual_index] = cell
-            self._save_manual_atlas_cells()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor(index)
-        self._apply_alpha_vis_to_compare()
-
-    def _remove_manual_atlas_cell(self) -> None:
-        index = self._atlas_cell_combo.currentIndex()
-        if index < 0 or index >= self._atlas_cell_combo.count():
-            return
-        if index < len(self._atlas_auto_cells):
-            source = self._atlas_auto_source_cells.pop(index)
-            key = self._atlas_path_key(self._preview_path)
-            self._atlas_auto_edits_by_path.setdefault(key, {}).pop(source, None)
-            self._atlas_auto_removed_by_path.setdefault(key, set()).add(source)
-            del self._atlas_auto_cells[index]
-        else:
-            manual_index = index - len(self._atlas_auto_cells)
-            del self._atlas_manual_cells[manual_index]
-            self._save_manual_atlas_cells()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor(
-            min(index, len(self._atlas_auto_cells) + len(self._atlas_manual_cells) - 1)
-        )
-        self._apply_alpha_vis_to_compare()
-
-    def _clear_current_manual_atlas_cells(self) -> None:
-        self._atlas_manual_cells = []
-        self._save_manual_atlas_cells()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor()
-        self._apply_alpha_vis_to_compare()
-
-    def _clear_atlas_edits(self) -> None:
-        self._atlas_manual_by_path.clear()
-        self._atlas_auto_edits_by_path.clear()
-        self._atlas_auto_removed_by_path.clear()
-        self._atlas_manual_cells = []
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor()
-        self._apply_alpha_vis_to_compare()
-
-    def _prune_removed_atlas_edits(self) -> None:
-        queued = {
-            self._atlas_path_key(self._file_list.item(index).text())
-            for index in range(self._file_list.count())
-        }
-        self._atlas_manual_by_path = {
-            path: cells for path, cells in self._atlas_manual_by_path.items()
-            if path in queued
-        }
-        self._atlas_auto_edits_by_path = {
-            path: edits for path, edits in self._atlas_auto_edits_by_path.items()
-            if path in queued
-        }
-        self._atlas_auto_removed_by_path = {
-            path: removed for path, removed in self._atlas_auto_removed_by_path.items()
-            if path in queued
-        }
-
-    # ------------------------------------------------------------------
-    # ROM / game folder detection
-    # ------------------------------------------------------------------
 
     def _clear_rom_detection(self) -> None:
         self._rom_detection_timer.stop()
@@ -2799,25 +2128,13 @@ class AlphaFixerTab(QWidget):
         if self._atlas_detect_check.isChecked():
             if self._atlas_error:
                 parts.append("atlas scan failed (see log)")
-            elif self._atlas_auto_cells:
+            elif self._atlas_cells:
                 parts.append(
-                    f"atlas boxes on ({len(self._atlas_auto_cells)} cell"
-                    f"{'s' if len(self._atlas_auto_cells) != 1 else ''})"
-                )
-            elif self._atlas_scan_detected_count:
-                parts.append(
-                    f"all {self._atlas_scan_detected_count} automatic detections removed"
+                    f"atlas boxes on ({len(self._atlas_cells)} cell"
+                    f"{'s' if len(self._atlas_cells) != 1 else ''})"
                 )
             else:
-                parts.append(
-                    "automatic atlas scan is inconclusive (no clear cells; this does not "
-                    "confirm there is no atlas; add cells manually or rescan)"
-                )
-        if self._atlas_manual_cells:
-            parts.append(
-                f"{len(self._atlas_manual_cells)} manual cell"
-                f"{'s' if len(self._atlas_manual_cells) != 1 else ''} retained"
-            )
+                parts.append("atlas scan inconclusive (no clear cells found)")
         if not parts:
             self._preview_helper_lbl.setText(
                 "Preview helpers off: showing the raw before/after preview."
@@ -2853,8 +2170,7 @@ class AlphaFixerTab(QWidget):
         self._compare_lbl.setVisible(False)
         self._alpha_vis_check.setVisible(False)
         self._atlas_detect_check.setVisible(False)
-        self._atlas_edit_toggle.setVisible(False)
-        self._atlas_manual_widget.setVisible(False)
+        self._btn_open_atlas_builder.setVisible(False)
         self._preview_hint_lbl.setVisible(False)
         self._preview_helper_lbl.setVisible(False)
         self._before_stats_lbl.setVisible(False)
@@ -2884,7 +2200,7 @@ class AlphaFixerTab(QWidget):
         chk.setChecked(self._alpha_vis_check.isChecked())
         chk.setToolTip(self._alpha_vis_check.toolTip())
         row.addWidget(chk)
-        atlas_chk = QCheckBox("🗺  Detect Atlas", row_w)
+        atlas_chk = QCheckBox("🗺  Show Atlas", row_w)
         atlas_chk.setChecked(self._atlas_detect_check.isChecked())
         atlas_chk.setToolTip(self._atlas_detect_check.toolTip())
         row.addWidget(atlas_chk)
@@ -2951,8 +2267,7 @@ class AlphaFixerTab(QWidget):
         self._compare_lbl.setVisible(True)
         self._alpha_vis_check.setVisible(True)
         self._atlas_detect_check.setVisible(True)
-        self._atlas_edit_toggle.setVisible(True)
-        self._atlas_manual_widget.setVisible(self._atlas_edit_toggle.isChecked())
+        self._btn_open_atlas_builder.setVisible(True)
         self._preview_hint_lbl.setVisible(True)
         self._before_stats_lbl.setVisible(True)
         self._after_stats_lbl.setVisible(True)
@@ -2987,8 +2302,7 @@ class AlphaFixerTab(QWidget):
             before_img = before_raw
             after_img = after_raw
         # Apply atlas overlay on top if detect atlas is checked (item 11)
-        if ((self._atlas_detect_check.isChecked() or self._atlas_manual_cells)
-                and self._atlas_cells):
+        if self._atlas_detect_check.isChecked() and self._atlas_cells:
             before_img = self._draw_atlas_overlay(before_img)
             after_img = self._draw_atlas_overlay(after_img)
         widget.set_before(before_img, store_raw=False, stop_movie=False)
@@ -3033,141 +2347,88 @@ class AlphaFixerTab(QWidget):
 
     @pyqtSlot(bool)
     def _on_atlas_detect_toggled(self, checked: bool) -> None:
-        """Detect atlas cells and update the preview overlay (item 11)."""
         self._atlas_error = False
-        if not checked:
-            self._atlas_auto_cells = []
-            self._atlas_auto_source_cells = []
-            self._atlas_scan_detected_count = 0
-            self._clear_atlas_evidence()
-            self._refresh_atlas_cells()
-            self._refresh_atlas_editor()
-            self._apply_alpha_vis_to_compare()
-            self._refresh_preview_helper_status()
-            return
+        self._atlas_cells = []
         raw = self._compare.before_image()
-        if raw is None or raw.isNull():
-            self._clear_atlas_evidence()
-            self._refresh_preview_helper_status()
-            return
-        try:
-            import numpy as np
-            from ..core.alpha_processor import capture_atlas_evidence, detect_atlas_cells
-            self._atlas_auto_cells = []
-            src = raw.convertToFormat(QImage.Format.Format_ARGB32)
-            w, h = src.width(), src.height()
-            if w == 0 or h == 0:
-                self._clear_atlas_evidence()
-                return
-            ptr = src.bits()
-            ptr.setsize(h * w * 4)
-            bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-            alpha = bgra[:, :, 3].copy()
-            with capture_atlas_evidence() as evidence:
-                detected = detect_atlas_cells(
-                    alpha,
-                    min_size=self._atlas_min_size_spin.value(),
-                    alpha_threshold=self._atlas_threshold_spin.value(),
-                    seam_tolerance=self._atlas_tolerance_spin.value() / 100.0,
-                    rgb=bgra[:, :, [2, 1, 0]] if self._atlas_opaque_check.isChecked() else None,
+        if checked and raw is not None and not raw.isNull():
+            try:
+                import numpy as np
+                from ..core.alpha_processor import detect_atlas_cells
+                src = raw.convertToFormat(QImage.Format.Format_ARGB32)
+                w, h = src.width(), src.height()
+                ptr = src.bits()
+                ptr.setsize(src.sizeInBytes())
+                bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+                self._atlas_cells = detect_atlas_cells(
+                    bgra[:, :, 3].copy(), min_size=4, alpha_threshold=12,
+                    seam_tolerance=0.98, rgb=bgra[:, :, [2, 1, 0]]
                 )
-            self._atlas_scan_detected_count = len(detected)
-            self._atlas_evidence_text = (
-                self._summarize_atlas_evidence(detected) if detected else
-                "Last automatic scan evidence: 0 detected rectangles; the scan is inconclusive, "
-                "not proof that there is no atlas."
-            ) + " " + self._format_atlas_candidates(evidence)
-            self._atlas_scan_settings = self._atlas_settings_snapshot()
-            self._refresh_atlas_evidence()
-            path_key = self._atlas_path_key(self._preview_path) if self._preview_path else None
-            edits = self._atlas_auto_edits_by_path.get(path_key, {}) if path_key else {}
-            removed = self._atlas_auto_removed_by_path.get(path_key, set()) if path_key else set()
-            self._atlas_auto_source_cells = [
-                cell for cell in detected if cell not in removed
-            ]
-            self._atlas_auto_cells = [
-                edits.get(cell, cell) for cell in self._atlas_auto_source_cells
-            ]
-        except Exception:
-            logger.exception("Atlas detection failed")
-            self._atlas_auto_cells = []
-            self._atlas_auto_source_cells = []
-            self._atlas_scan_detected_count = 0
-            self._clear_atlas_evidence()
-            self._refresh_atlas_cells()
-            self._atlas_error = True
-            self._status_lbl.setText("Atlas detection failed; see the log for details.")
-            self._log_msg("⚠ Atlas detection failed; see the application log for details.")
-            self._refresh_atlas_editor()
-            self._apply_alpha_vis_to_compare()
-            self._refresh_preview_helper_status()
-            return
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor()
-        if not self._atlas_auto_cells:
-            if self._atlas_scan_detected_count:
-                self._status_lbl.setText(
-                    f"🗺 All {self._atlas_scan_detected_count} automatic detections are "
-                    "removed for this image; matching removals are kept on rescan."
-                )
-            else:
-                self._status_lbl.setText(
-                    "🗺 Automatic atlas scan is inconclusive: no clear cells were found. "
-                    "This does not mean the image has no atlas; add cells manually or rescan "
-                    "with the opaque-grid fallback for suitable regular grids."
-                )
-            self._apply_alpha_vis_to_compare()
-            self._refresh_preview_helper_status()
-            return
-        n = len(self._atlas_auto_cells)
-        self._status_lbl.setText(f"🗺 Atlas detected: {n} sprite cell{'s' if n != 1 else ''} found.")
+                if not self._atlas_cells:
+                    self._status_lbl.setText(
+                        "Atlas scan inconclusive: no clear regions found."
+                    )
+                else:
+                    self._status_lbl.setText(
+                        f"Atlas detected: {len(self._atlas_cells)} regions found."
+                    )
+            except Exception:
+                logger.exception("Atlas detection failed")
+                self._atlas_error = True
+                self._status_lbl.setText("Atlas detection failed; see the log for details.")
+                self._log_msg("⚠ Atlas detection failed; see the application log for details.")
         self._apply_alpha_vis_to_compare()
         self._refresh_preview_helper_status()
 
-    def _rescan_atlas(self) -> None:
-        """Rerun automatic detection while retaining per-image rectangle decisions."""
-        if not self._atlas_detect_check.isChecked():
-            self._atlas_detect_check.setChecked(True)
-        else:
-            self._on_atlas_detect_toggled(True)
-        if not self._atlas_error and self._preview_path and self._atlas_scan_settings is not None:
-            no_matches = not self._atlas_scan_detected_count
-            self._status_lbl.setText(
-                "Atlas rescan complete: fresh automatic results replace the previous scan; "
-                + (
-                    (
-                        "no clear cells were found (inconclusive, not proof there is no atlas); "
-                        if no_matches else
-                        "all detected rectangles are currently removed; "
-                    )
-                    if not self._atlas_auto_cells else ""
-                )
-                + "matching edits/removals and all manual cells for this image are retained."
-            )
-
-    def _restore_removed_atlas_cells(self) -> None:
-        """Restore automatically detected cells suppressed for the current image."""
-        key = self._atlas_path_key(self._preview_path) if self._preview_path else None
-        removed = self._atlas_auto_removed_by_path.get(key, set()) if key else set()
-        if not removed or self._atlas_image_size() is None:
+    def _open_current_in_atlas_builder(self) -> None:
+        path = self._preview_path
+        window = self.window()
+        builder = getattr(window, "_texture_atlas_tab", None)
+        tabs = getattr(window, "_tabs", None)
+        if not path or builder is None or tabs is None:
             return
-        self._atlas_auto_removed_by_path.pop(key, None)
-        self._rescan_atlas()
-        if self._atlas_error:
-            self._atlas_auto_removed_by_path[key] = removed
-        else:
-            unmatched = removed.difference(self._atlas_auto_source_cells)
-            if unmatched:
-                self._atlas_auto_removed_by_path[key] = unmatched
-            restored_count = len(removed) - len(unmatched)
-            self._status_lbl.setText(
-                f"Restored {restored_count} matching automatic detection"
-                f"{'' if restored_count == 1 else 's'}; "
-                f"{len(unmatched)} unmatched suppression record"
-                f"{'' if len(unmatched) == 1 else 's'} kept. "
-                "Manual cells and other edits were retained and may overlap restored detections."
+        regions = list(self._atlas_cells) if self._atlas_detect_check.isChecked() else []
+        preview = self._compare.before_image()
+        if builder._working_image is not None:
+            answer = QMessageBox.question(
+                self, "Replace current atlas?",
+                "Opening this texture replaces the current Texture Atlas Builder workspace. "
+                "Save any changes there first. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-        self._refresh_atlas_editor()
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            from PIL import Image, UnidentifiedImageError
+            from ..core.alpha_processor import load_image
+            from ..core.texture_atlas import MAX_ATLAS_PIXELS
+
+            try:
+                with Image.open(path) as probe:
+                    if probe.width * probe.height > MAX_ATLAS_PIXELS:
+                        raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+            except UnidentifiedImageError:
+                pass
+            image = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+            try:
+                if regions and (preview is None or image.size != (preview.width(), preview.height())):
+                    raise ValueError("The source dimensions changed since the preview; refresh it first.")
+                builder._load_atlas(path, image)
+            finally:
+                image.close()
+            if regions:
+                builder._regions = [
+                    {"name": f"Region {index}", "group": "", "locked": False,
+                     "x": x, "y": y, "width": width, "height": height}
+                    for index, (x, y, width, height) in enumerate(regions, 1)
+                ]
+                builder._selected = 0
+                builder._after_region_change(f"Imported {len(regions)} preview regions.")
+        except Exception as error:
+            logger.exception("Could not open texture in Texture Atlas Builder")
+            self._status_lbl.setText(f"Could not open texture in Texture Atlas Builder: {error}")
+            return
+        tabs.setCurrentWidget(builder)
 
     def _on_compare_context_menu(self, pos) -> None:
         """Right-click on the compare preview: offer to copy detected alpha zones
@@ -3243,16 +2504,11 @@ class AlphaFixerTab(QWidget):
         # Store the raw (unmodified) images so the vis toggle can toggle on/off
         # without needing to re-run the background worker.
         self._compare.store_raw_images(before_qi, after_qi)
-        self._refresh_atlas_editor()
-        # Re-detect atlas if the checkbox is still checked from previous run
+        # Re-detect whenever a new preview arrives.
         if self._atlas_detect_check.isChecked():
             self._on_atlas_detect_toggled(True)
         else:
-            self._atlas_auto_cells = []
-            self._atlas_auto_source_cells = []
-            self._atlas_scan_detected_count = 0
-            self._clear_atlas_evidence()
-            self._refresh_atlas_cells()
+            self._atlas_cells = []
         self._apply_alpha_vis_to_compare()
         self._refresh_preview_helper_status()
         # Notify main window so it can play the preview sound (opt-in, off by default)
@@ -3333,12 +2589,8 @@ class AlphaFixerTab(QWidget):
         for label in (self._before_stats_lbl, self._after_stats_lbl):
             label.setToolTip("")
             label.setAccessibleDescription("")
-        self._atlas_auto_cells = []
-        self._atlas_auto_source_cells = []
-        self._atlas_scan_detected_count = 0
-        self._clear_atlas_evidence()
-        self._refresh_atlas_cells()
-        self._refresh_atlas_editor()
+        self._atlas_cells = []
+        self._atlas_error = False
         self._refresh_preview_helper_status()
         self._log_msg(f"⚠ Preview failed: {err.splitlines()[0]}")
 

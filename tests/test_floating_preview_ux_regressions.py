@@ -453,7 +453,7 @@ def test_alpha_helper_settings_sync_only_with_current_window(tool):
         dialog = tool._compare._popout_dialog
         checks = dialog.findChildren(QCheckBox)
         alpha = next(check for check in checks if "Highlight" in check.text())
-        atlas = next(check for check in checks if "Detect Atlas" in check.text())
+        atlas = next(check for check in checks if "Show Atlas" in check.text())
         assert tool._alpha_vis_check.receivers(tool._alpha_vis_check.toggled) == baseline_alpha + 1
         assert tool._atlas_detect_check.receivers(tool._atlas_detect_check.toggled) == baseline_atlas + 1
         alpha.setChecked(not alpha.isChecked())

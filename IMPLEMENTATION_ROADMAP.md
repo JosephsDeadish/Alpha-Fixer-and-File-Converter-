@@ -80,6 +80,13 @@ release until every required gate at the end passes.
 
 ### 2. Complete Texture Atlas Builder
 
+- [x] Move atlas editing out of Alpha & RGBA Adjuster. It now offers **Show
+  Atlas** and **Open in Texture Atlas Builder**; the latter transfers the
+  displayed regions without rescanning and confirms before replacing an open
+  Builder workspace. The legacy `alpha_preview_detect_atlas` preference is
+  retained. Alpha/Atlas handoff, saved-preference, stale-source, error and
+  layout regressions passed (91 tests); existing core detector coverage
+  remains.
 - [x] Add an alpha-island bounding-box fallback when grid detection finds no
   regions, preserving existing grid results and bounding fallback pixel count
   and fragmentation. Atlas core/UI suites passed (36 tests); 300 randomized
@@ -107,9 +114,36 @@ release until every required gate at the end passes.
   wrap modes remain open.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
-  placement, proportions, transparency, shading, and detail.
-- [ ] Implement user-texture material application with shape-aware warping,
-  control points, radial/directional mapping, repetition, and deformation.
+  placement, proportions, transparency, shading, and detail. Alpha-island
+  detection currently returns bounded boxes, not contour masks; grid detection
+  remains synchronous.
+- [x] Add offline, user-supplied material application to selected rectangular
+  and polygon-masked regions using planar, radial, and four-corner perspective
+  mapping. The Builder provides a non-destructive preview, draggable
+  perspective corners, and an explicit Apply action. Core tests passed (10);
+  material UI tests passed (19) before a later image-ownership fix. A regression
+  for that fix was added but is not yet run. This is a generic 2D workflow, not
+  a tested library of per-category presets or geometry-aware 3D projection.
+- [x] Add adjustable scale, rotation/direction, offset, repetition, horizontal
+  and vertical mirroring, blend opacity, source-shading preservation, and
+  deterministic repeat variation. Source alpha and atlas placement are
+  preserved by default. Core and UI suites passed (10 and 19 tests,
+  respectively).
+- [ ] Add arbitrary mesh deformation, editable curvature, and mapping controls
+  beyond the four perspective corners. These are not implemented.
+- [ ] Support material continuity and seamless connections across multiple
+  regions, separate texture files, and self-wrapping textures. Current
+  application is per selected region; there is no cross-file mapping graph.
+- [ ] Integrate edge, contour, color, pattern, and transparency detection for
+  opaque atlases, partially transparent boundaries, and transparent holes.
+  Existing grid/alpha detection and bounding-box fallback do not satisfy this
+  broader detection requirement; configurable alpha overrides are also absent.
+- [ ] Add explicit placement/orientation/dimension overrides and material
+  continuity across regions and files. Current operations preserve the source
+  extent and alpha by default and offer opacity/shading/variation controls, but
+  do not expose all requested per-region overrides or continuity.
+- [ ] Keep all core atlas workflows offline and independent of external
+  applications, network services, and optional 3D dependencies.
 - [ ] Add seam suggestions with calibrated confidence, manual edge linking,
   and corrections across regions, separate files, and self-connected textures.
   Do not claim guaranteed detection from flat textures alone.
@@ -221,11 +255,11 @@ release until every required gate at the end passes.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
-  settings-focused checks passed (66 tests, 68 subtests). Five settings
-  layout/hint-count failures observed during concurrent work were subsequently
-  resolved; tooltip/theme settings regressions passed (641 tests before the
-  final settings reset-scope edits). Complete control inventory and runtime
-  coverage remain open.
+  settings-focused checks passed (66 tests, 68 subtests). A concurrent broad
+  tooltip/theme run reported five settings layout/hint-count failures. Later
+  settings-focused runs passed (44 acceptance and 140 layout/background tests),
+  but the exact broad run was not repeated after final settings edits. Complete
+  control inventory and runtime coverage remain open.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants
@@ -304,6 +338,9 @@ release until every required gate at the end passes.
   documentation. Preserve preferences, achievements, themes, presets,
   shortcuts, history, projects, and backups with safe migration from legacy
   identifiers/directories and supported project formats.
+- [x] Update README feature terminology for Alpha Fixer and Texture Atlas
+  Builder and document the relocated controls; focused branding/documentation
+  tests passed (3).
 - **Acceptance:** migration tests prove legacy data remains available and
   unchanged; both packaged Windows executable variants show correct branding
   and retain access to migrated data.

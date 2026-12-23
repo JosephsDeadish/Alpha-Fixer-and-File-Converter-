@@ -80,12 +80,7 @@ def controls(widget):
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._alpha_vis_check,
-        widget._atlas_detect_check, widget._atlas_opaque_check, widget._atlas_edit_toggle,
-        widget._atlas_cell_combo, *widget._atlas_cell_spins.values(),
-        widget._btn_atlas_add, widget._btn_atlas_update, widget._btn_atlas_duplicate,
-        widget._btn_atlas_remove,
-        widget._btn_atlas_clear, widget._btn_atlas_rescan,
-        widget._atlas_threshold_spin, widget._atlas_tolerance_spin, widget._atlas_min_size_spin,
+        widget._atlas_detect_check, widget._btn_open_atlas_builder,
         widget._compare, widget._btn_run,
         widget._btn_undo_batch, widget._clamp_min_spin, widget._clamp_max_spin,
         widget._alpha_profile_combo, widget._quick_range_combo,
@@ -100,10 +95,6 @@ def controls(widget):
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("size", [(480, 400), (640, 480)])
 def test_compact_geometry_focus_resize_preserves_preview(app, alpha, theme, pixels, size):
-    alpha._atlas_manual_cells = [(3, 0, 1, 1)]
-    alpha._refresh_atlas_cells()
-    alpha._refresh_atlas_editor()
-    alpha._atlas_edit_toggle.setChecked(True)
     alpha.setStyleSheet(build_stylesheet(theme) + f"\nQWidget {{ font-size: {pixels}px; }}")
     alpha.resize(*size)
     alpha.show()
@@ -160,75 +151,24 @@ def test_queue_shows_multiple_files_and_precedes_output(app, alpha, size):
         alpha._content, QPoint()).y()
 
 
-def test_manual_atlas_editor_is_keyboard_accessible_in_compact_layout(app, alpha):
-    assert alpha._atlas_edit_toggle.isCheckable()
-    assert alpha._atlas_edit_toggle.accessibleName() == "Atlas section editing controls"
-    assert alpha._atlas_manual_widget.isHidden()
-    assert not alpha._atlas_edit_toggle.isHidden()
-    assert not alpha._atlas_detect_check.isHidden()
-    alpha._atlas_edit_toggle.setFocus()
-    QTest.keyClick(alpha._atlas_edit_toggle, Qt.Key.Key_Space)
-    assert not alpha._atlas_manual_widget.isHidden()
-    alpha._atlas_manual_cells = [(0, 0, 1, 1)]
-    alpha._refresh_atlas_cells()
-    alpha._refresh_atlas_editor()
-    alpha.resize(480, 400)
-    alpha.show()
-    settle(app)
-    controls = [
-        alpha._atlas_cell_combo, *alpha._atlas_cell_spins.values(),
-        alpha._btn_atlas_add, alpha._btn_atlas_update, alpha._btn_atlas_remove,
-        alpha._btn_atlas_clear, alpha._btn_atlas_rescan,
-    ]
-    for control in controls:
-        assert control.isEnabled()
-        control.setFocus()
-        settle(app)
-        assert app.focusWidget() is control
-        visible(alpha, control)
-
-
 @pytest.mark.parametrize("size", [(480, 400), (2400, 1400)])
-def test_split_buttons_keyboard_order_and_layout(app, alpha, size):
-    with Image.new("RGBA", (8, 8)) as image:
-        raw = _pil_to_qimage(image)
-    alpha._preview_path = "split-layout.png"
-    alpha._on_compare_ready(raw, raw)
-    alpha._atlas_manual_cells = [(0, 0, 6, 6)]
-    alpha._refresh_atlas_cells()
-    alpha._refresh_atlas_editor()
-    alpha._atlas_edit_toggle.setChecked(True)
+def test_atlas_preview_controls_are_keyboard_accessible(app, alpha, size):
     alpha.resize(*size)
     alpha.show()
     settle(app)
-    vertical, horizontal = alpha._btn_atlas_split_vertical, alpha._btn_atlas_split_horizontal
-    for button in (vertical, horizontal):
-        assert button.isEnabled()
-        assert "selected atlas rectangle" in button.accessibleName().lower()
-        assert "uncommitted" in button.accessibleDescription().lower()
-        assert button.width() >= button.minimumSizeHint().width()
-        assert button.height() >= button.minimumSizeHint().height()
-    alpha._btn_atlas_update.setFocus()
-    QTest.keyClick(alpha._btn_atlas_update, Qt.Key.Key_Tab)
-    assert app.focusWidget() is vertical
-    visible(alpha, vertical)
-    QTest.keyClick(vertical, Qt.Key.Key_Tab)
-    assert app.focusWidget() is horizontal
-    visible(alpha, horizontal)
-    QTest.keyClick(horizontal, Qt.Key.Key_Tab)
-    assert app.focusWidget() is alpha._btn_atlas_duplicate
-    QTest.keyClick(alpha._btn_atlas_duplicate, Qt.Key.Key_Tab)
-    assert app.focusWidget() is alpha._btn_atlas_remove
-    horizontal.setFocus()
-    QTest.keyClick(horizontal, Qt.Key.Key_Space)
-    assert alpha._atlas_manual_cells == [(0, 0, 6, 3), (0, 3, 6, 3)]
+    toggle = alpha._atlas_detect_check
+    button = alpha._btn_open_atlas_builder
+    assert toggle.isVisible() and button.isVisible() and button.isEnabled()
+    toggle.setFocus()
+    QTest.keyClick(toggle, Qt.Key.Key_Space)
+    assert toggle.isChecked()
+    QTest.keyClick(toggle, Qt.Key.Key_Tab)
+    assert app.focusWidget() is button
+    settle(app)
+    visible(alpha, button)
 
 
 def test_keyboard_adjustments_helpers_output_and_queue(app, alpha):
-    alpha._atlas_manual_cells = [(3, 0, 1, 1)]
-    alpha._refresh_atlas_cells()
-    alpha._refresh_atlas_editor()
-    alpha._atlas_edit_toggle.setChecked(True)
     alpha.setStyleSheet(build_stylesheet() + "\nQWidget { font-size: 32px; }")
     alpha.resize(480, 400)
     alpha.show()
@@ -563,10 +503,10 @@ def test_packaged_root_style_guidance_height(app, alpha):
                 assert label.height() >= label.heightForWidth(label.width()), label.text()
         hint = alpha._responsive_grids[1][1][0][0]
         assert hint.geometry().bottom() < alpha._clamp_min_spin.geometry().top()
-        assert (alpha._preview_hint_lbl.geometry().bottom()
-                < alpha._atlas_edit_toggle.geometry().top())
+        assert (alpha._btn_open_atlas_builder.geometry().bottom()
+                < alpha._preview_hint_lbl.geometry().top())
         assert alpha._preview_helper_lbl.isHidden()
-        assert (alpha._atlas_edit_toggle.geometry().bottom()
+        assert (alpha._preview_hint_lbl.geometry().bottom()
                 < alpha._compare.geometry().top())
     finally:
         alpha.setParent(None)

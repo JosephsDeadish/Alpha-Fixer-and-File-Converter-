@@ -1632,6 +1632,9 @@ class MainWindow(QMainWindow):
             return
         if self._settings.get("effects_disabled", False):
             self._click_effects.set_enabled(False)
+            # set_enabled() stops click-linked animations, but theme-owned
+            # animations such as the shark fin are managed by set_effect().
+            self._click_effects.set_effect("default")
             return
         theme = self._settings.get_theme()
         theme_name = theme.get("name", "Panda Dark")

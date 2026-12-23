@@ -1,0 +1,210 @@
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+from src.core import texture_atlas
+
+
+def _color_grid():
+    colors = np.array(
+        [
+            [[255, 0, 0, 255], [0, 255, 0, 255]],
+            [[0, 0, 255, 255], [255, 255, 0, 255]],
+        ],
+        dtype=np.uint8,
+    )
+    return Image.fromarray(colors, "RGBA"), colors
+
+
+def test_organic_polygon_preserves_exact_pixels_outside_and_source_alpha():
+    pixels = np.zeros((6, 7, 4), dtype=np.uint8)
+    pixels[:, :, :3] = (80, 100, 120)
+    pixels[:, :, 3] = np.arange(42, dtype=np.uint8).reshape((6, 7)) * 5
+    original = Image.fromarray(pixels, "RGBA")
+    material = Image.new("RGB", (2, 2), (240, 30, 10))
+    region = {
+        "x": 1,
+        "y": 1,
+        "width": 5,
+        "height": 4,
+        "points": [(0, 0), (4, 0), (4, 1), (2, 2), (4, 3), (0, 3)],
+    }
+
+    result = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False
+    )
+    before = np.asarray(original)
+    after = np.asarray(result)
+    mask_image = texture_atlas.polygon_mask((5, 4), region["points"])
+    mask = np.asarray(mask_image) > 0
+    expected = before[1:5, 1:6].copy()
+    expected[:, :, :3][mask] = (240, 30, 10)
+
+    assert np.array_equal(after, expected)
+    mask_image.close()
+    result.close()
+    original.close()
+    material.close()
+
+
+def test_repeated_mapping_supports_offset_direction_and_mirroring():
+    original = Image.new("RGBA", (6, 2), (0, 0, 0, 255))
+    material = Image.new(
+        "RGB", (2, 1), color="black"
+    )
+    material.putpixel((0, 0), (255, 0, 0))
+    material.putpixel((1, 0), (0, 255, 0))
+    region = {"x": 0, "y": 0, "width": 6, "height": 2}
+
+    regular = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False
+    )
+    shifted = texture_atlas.apply_material(
+        original, region, material, offset=(1, 0), preserve_shading=False
+    )
+    mirrored = texture_atlas.apply_material(
+        original, region, material, mirror=(True, False),
+        preserve_shading=False,
+    )
+    regular_row = [tuple(pixel) for pixel in np.asarray(regular.convert("RGB"))[0]]
+    shifted_row = [tuple(pixel) for pixel in np.asarray(shifted.convert("RGB"))[0]]
+    mirrored_row = [tuple(pixel) for pixel in np.asarray(mirrored.convert("RGB"))[0]]
+    red, green = (255, 0, 0), (0, 255, 0)
+    assert regular_row == [red, green, red, green, red, green]
+    assert shifted_row == [green, red, green, red, green, red]
+    assert mirrored_row == [red, green, green, red, red, green]
+
+    for image in (regular, shifted, mirrored, original, material):
+        image.close()
+
+
+def test_radial_mapping_is_distinct_and_retains_original_alpha():
+    original = Image.new("RGBA", (9, 9), (40, 60, 80, 123))
+    material, _ = _color_grid()
+    region = {"x": 0, "y": 0, "width": 9, "height": 9}
+
+    planar = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False
+    )
+    radial = texture_atlas.apply_material(
+        original, region, material, mapping="radial",
+        preserve_shading=False,
+    )
+
+    assert not np.array_equal(np.asarray(planar), np.asarray(radial))
+    assert np.all(np.asarray(radial)[:, :, 3] == 123)
+    planar.close()
+    radial.close()
+    original.close()
+    material.close()
+
+
+def test_direction_rotates_planar_material_mapping():
+    original = Image.new("RGBA", (5, 5), (0, 0, 0, 255))
+    material, _ = _color_grid()
+    region = {"x": 0, "y": 0, "width": 5, "height": 5}
+
+    planar = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False
+    )
+    directed = texture_atlas.apply_material(
+        original, region, material, direction=90, preserve_shading=False
+    )
+
+    assert not np.array_equal(np.asarray(planar), np.asarray(directed))
+    planar.close()
+    directed.close()
+    original.close()
+    material.close()
+
+
+def test_variation_is_deterministic_and_changes_repeated_tile_cells():
+    original = Image.new("RGBA", (8, 2), (0, 0, 0, 255))
+    material = Image.new("RGB", (2, 1), (128, 128, 128))
+    region = {"x": 0, "y": 0, "width": 8, "height": 2}
+
+    baseline = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False
+    )
+    varied_a = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False, variation=1.0
+    )
+    varied_b = texture_atlas.apply_material(
+        original, region, material, preserve_shading=False, variation=1.0
+    )
+    baseline_pixels = np.asarray(baseline)
+    varied_pixels = np.asarray(varied_a)
+
+    assert np.array_equal(varied_pixels, np.asarray(varied_b))
+    assert np.all(baseline_pixels[:, :, 0] == 128)
+    assert len(np.unique(varied_pixels[:, :, 0])) > 1
+    assert varied_pixels[:, :, 0].min() >= 96
+    assert varied_pixels[:, :, 0].max() <= 160
+    for image in (baseline, varied_a, varied_b, original, material):
+        image.close()
+
+
+@pytest.mark.parametrize("variation", [-0.01, 1.01, float("nan")])
+def test_variation_rejects_values_outside_supported_range(variation):
+    original = Image.new("RGBA", (2, 2), (0, 0, 0, 255))
+    material = Image.new("RGB", (1, 1), (255, 255, 255))
+    with pytest.raises(ValueError, match="Invalid material transform"):
+        texture_atlas.apply_material(
+            original, {"x": 0, "y": 0, "width": 2, "height": 2},
+            material, variation=variation,
+        )
+    with pytest.raises(ValueError, match="Invalid material transform"):
+        texture_atlas.apply_material(
+            original, {"x": 0, "y": 0, "width": 2, "height": 2},
+            material, repeat=False, variation=0.5,
+        )
+    original.close()
+    material.close()
+
+
+def test_perspective_quad_maps_corners_and_leaves_outside_pixels_unchanged():
+    original = Image.new("RGBA", (8, 8), (12, 34, 56, 78))
+    material, colors = _color_grid()
+    points = ((1, 1), (6, 0), (7, 6), (0, 7))
+    result = texture_atlas.apply_material(
+        original,
+        {"x": 0, "y": 0, "width": 8, "height": 8},
+        material,
+        mapping="perspective",
+        perspective_points=points,
+        repeat=False,
+        preserve_shading=False,
+    )
+    actual = np.asarray(result)
+    mask = Image.new("L", (8, 8), 0)
+    ImageDraw.Draw(mask).polygon(points, fill=255)
+    inside = np.asarray(mask) > 0
+
+    assert tuple(actual[1, 1, :3]) == tuple(colors[0, 0, :3])
+    assert tuple(actual[0, 6, :3]) == tuple(colors[0, 1, :3])
+    assert np.array_equal(actual[~inside], np.asarray(original)[~inside])
+    result.close()
+    mask.close()
+    original.close()
+    material.close()
+
+
+def test_perspective_rejects_degenerate_quad_and_region_size_limit(monkeypatch):
+    original = Image.new("RGBA", (4, 4), (0, 0, 0, 255))
+    material = Image.new("RGB", (1, 1), (255, 255, 255))
+    region = {"x": 0, "y": 0, "width": 4, "height": 4}
+
+    with pytest.raises(ValueError, match="non-degenerate"):
+        texture_atlas.apply_material(
+            original,
+            region,
+            material,
+            mapping="perspective",
+            perspective_points=((0, 0), (2, 0), (4, 0), (6, 0)),
+        )
+
+    monkeypatch.setattr(texture_atlas, "MAX_MATERIAL_PIXELS", 15)
+    with pytest.raises(ValueError, match="pixel working limit"):
+        texture_atlas.apply_material(original, region, material)
+    original.close()
+    material.close()
