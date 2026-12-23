@@ -95,12 +95,12 @@ release until every required gate at the end passes.
 
 ### 3. Theme and effects behavior
 
-- [x] Align the dialog/child mouse-trail resolver with the saved manual-mode
-  default and the main-window fallback color. Manual mode now uses the saved
-  custom color; theme mode uses the theme color or the same legacy fallback as
-  the main overlay. Focused trail resolution tests passed (2) and related theme
-  trail regressions passed (8). This does not complete the effect ownership,
-  Off/Theme/Custom audit, or reproduce the referenced screenshots.
+- [x] Centralize main/dialog/child mouse-trail color and style resolution.
+  Manual mode uses the saved custom color; theme mode uses explicit theme
+  values or the same legacy fallback/style mapping in every window. Both
+  overlay paths passed manual and theme-mode resolver cases (6); related theme
+  trail regressions passed (8). This does not complete effect ownership,
+  Off/Theme/Custom auditing, or reproduce the referenced screenshots.
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press

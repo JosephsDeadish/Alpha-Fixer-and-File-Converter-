@@ -56,6 +56,31 @@ except AttributeError:
     _SCREEN_CHANGE_INTERNAL = QEvent.Type(214)  # type: ignore[assignment]
 
 
+    def _resolve_trail_appearance(settings) -> tuple[str, str]:
+        """Resolve one color/style pair for every mouse-trail overlay."""
+        if not settings.get("use_theme_trail", False):
+            return (
+                settings.get("trail_color", "#e94560"),
+                settings.get("trail_style", "dots"),
+            )
+
+        theme = settings.get_theme()
+        color = theme.get("_trail_color") or "#e94560"
+        if "_trail" in theme:
+            style = theme["_trail"] or "dots"
+        else:
+            effect = theme.get("_effect", "default")
+            if effect == "fairy":
+                style = "fairy"
+            elif effect in ("ocean", "mermaid", "ripple"):
+                style = "wave"
+            elif effect in ("sparkle", "ice"):
+                style = "sparkle"
+            else:
+                style = "dots"
+        return color, style
+
+
 def _apply_dwm_title_bar_color(hwnd: int, hex_color: str) -> bool:
     """Attempt to set the Windows 11+ title bar color via DWM.
 
@@ -3600,14 +3625,7 @@ class MainWindow(QMainWindow):
         if overlay is None:
             return
         trail_enabled = self._settings.get("trail_enabled", False)
-        use_theme_trail = self._settings.get("use_theme_trail", False)
-        theme = self._settings.get_theme()
-        if use_theme_trail:
-            color = theme.get("_trail_color") or "#e94560"
-            style = theme.get("_trail") or "dots"
-        else:
-            color = self._settings.get("trail_color", "#ffffff")
-            style = self._settings.get("trail_style", "dots")
+        color, style = _resolve_trail_appearance(self._settings)
         overlay.set_color(color)
         overlay.set_style(style)
         overlay.set_length(int(self._settings.get("trail_length", 50)))
@@ -3908,28 +3926,7 @@ class MainWindow(QMainWindow):
         """Apply trail color, style, length, fade speed, intensity and enabled state."""
         if self._trail_overlay is None:
             return
-        use_theme = self._settings.get("use_theme_trail", False)
-        if use_theme:
-            theme = self._settings.get_theme()
-            color = theme.get("_trail_color", "#e94560")
-            # Use the explicit _trail key added to every theme dict.
-            # Fall back to the legacy _effect → style mapping for any custom
-            # themes that were saved before the _trail key was introduced.
-            if "_trail" in theme:
-                style = theme["_trail"]
-            else:
-                effect = theme.get("_effect", "default")
-                if effect == "fairy":
-                    style = "fairy"
-                elif effect in ("ocean", "mermaid", "ripple"):
-                    style = "wave"
-                elif effect in ("sparkle", "ice"):
-                    style = "sparkle"
-                else:
-                    style = "dots"
-        else:
-            color = self._settings.get("trail_color", "#e94560")
-            style = self._settings.get("trail_style", "dots")
+        color, style = _resolve_trail_appearance(self._settings)
         self._trail_overlay.set_color(color)
         self._trail_overlay.set_style(style)
         # Apply length/fade/intensity — always from user settings regardless of theme trail
