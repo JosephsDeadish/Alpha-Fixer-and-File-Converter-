@@ -49,6 +49,10 @@ release until every required gate at the end passes.
   (48 passed, 7 subtests). These runs preceded subsequent UI edits and are a
   partial baseline only; other layouts, lifecycle/project coverage, and
   large-media acceptance remain open.
+- [x] Re-run atomic-output and SVGZ-input regressions (70 passed). This does
+  not establish broader export or malformed-media coverage.
+- [x] Re-run TIM and XNB handler regressions (45 passed). This does not
+  establish coverage of all supported formats or large-media behavior.
 - [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
   large-media tests; resolve real crashes, clipping, overflow, and acceptance
   failures without hiding controls, raising minimum sizes as a workaround, or
@@ -299,3 +303,19 @@ commands and results, Windows run/link where applicable, CodeQL and secret-scan
 results, and any remaining limitations here. Keep incomplete items unchecked.
 Do not treat a prior result as evidence for later code changes unless the
 relevant code and validation scope are unchanged.
+
+- Commits `66d10bb`, `479023e`, and `7262587`: focused packaging and
+  single-instance verification used `pytest -q tests/test_bundle_dependencies.py
+  tests/test_packaged_validation_profiles.py tests/test_single_instance_branding.py
+  tests/test_windows_version_info.py` (31 passed); version-resource tests were
+  rerun after the platform-mocking adjustment (2 passed). The effect and UI
+  results are recorded in their stages above. Secret scans found no secrets.
+  Windows package validation and current CodeQL remain outstanding.
+- Additional partial baseline: `pytest -q tests/test_alpha_layout.py
+  tests/test_converter_layout.py tests/test_video_tool_layout.py` (114 passed,
+  before later UI edits); `pytest -q tests/test_media_resource_recovery.py
+  tests/test_worker_cancellation_regressions.py
+  tests/test_malformed_image_resources.py` (48 passed, 7 subtests);
+  `pytest -q tests/test_atomic_output_noreplace.py tests/test_svgz_input.py`
+  (70 passed); and `pytest -q tests/test_tim_handler.py tests/test_xnb_handler.py`
+  (45 passed). All ran with offscreen Qt.
