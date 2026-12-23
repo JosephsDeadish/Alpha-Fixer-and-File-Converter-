@@ -1,0 +1,1166 @@
+"""Standalone 2D texture-atlas editing workspace."""
+from __future__ import annotations
+
+import copy
+import logging
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw
+from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
+from PyQt6.QtGui import (
+    QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
+)
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsPathItem, QGraphicsRectItem,
+    QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
+    QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from ..core.texture_atlas import (
+    MAX_ATLAS_PIXELS, apply_material, correct_wrapping, decode_project_image,
+    detect_regions, extract_regions, load_project,
+    polygon_mask, reconstruct_atlas, replace_region, save_extractions, save_project,
+    tiled_preview,
+)
+from ..core.alpha_processor import load_image
+from ..core.atomic_output import staged_output_path
+
+logger = logging.getLogger(__name__)
+
+
+def _pil_to_pixmap(image: Image.Image) -> QPixmap:
+    rgba = image.convert("RGBA")
+    try:
+        raw = rgba.tobytes()
+        qimage = QImage(
+            raw, rgba.width, rgba.height, rgba.width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        return QPixmap.fromImage(qimage)
+    finally:
+        rgba.close()
+
+
+class AtlasCanvas(QGraphicsView):
+    selection_finished = pyqtSignal(int, int, int, int)
+    polygon_finished = pyqtSignal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setBackgroundBrush(QColor("#20242b"))
+        self._pixmap_item = None
+        self._selection_enabled = False
+        self._selection_mode = "rectangle"
+        self._selection_start: QPointF | None = None
+        self._rubber_band = None
+        self._selection_points: list[QPointF] = []
+        self._selection_path_item = None
+        self._region_items = []
+
+    def set_selection_mode(self, mode: str) -> None:
+        if mode not in ("rectangle", "polygon", "freehand"):
+            raise ValueError("Unsupported canvas selection mode")
+        self._selection_mode = mode
+
+    def set_selection_enabled(self, enabled: bool) -> None:
+        self._selection_enabled = bool(enabled)
+        self.setDragMode(
+            QGraphicsView.DragMode.NoDrag if enabled
+            else QGraphicsView.DragMode.ScrollHandDrag
+        )
+        self.viewport().setCursor(
+            Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.OpenHandCursor
+        )
+
+    def set_image(self, image: Image.Image, regions: list[dict], selected: int = -1) -> None:
+        self._scene.clear()
+        self._region_items.clear()
+        self._selection_start = None
+        self._rubber_band = None
+        self._selection_points.clear()
+        self._selection_path_item = None
+        self._pixmap_item = self._scene.addPixmap(_pil_to_pixmap(image))
+        self._pixmap_item.setZValue(0)
+        for index, region in enumerate(regions):
+            rect = QRectF(region["x"], region["y"], region["width"], region["height"])
+            color = QColor("#ffcf5a" if index == selected else "#52d6d0")
+            pen = QPen(color, 0)
+            pen.setCosmetic(True)
+            item = QGraphicsRectItem(rect)
+            item.setPen(pen)
+            item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            item.setZValue(2)
+            self._scene.addItem(item)
+            self._region_items.append(item)
+        self._scene.setSceneRect(QRectF(0, 0, image.width, image.height))
+        self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._pixmap_item is not None:
+            self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def mousePressEvent(self, event):
+        if (self._selection_enabled and event.button() == Qt.MouseButton.RightButton
+                and self._selection_mode == "polygon"):
+            self._finish_polygon()
+            event.accept()
+            return
+        if (self._selection_enabled and event.button() == Qt.MouseButton.LeftButton
+                and self._pixmap_item is not None):
+            point = self.mapToScene(event.position().toPoint())
+            if self._scene.sceneRect().contains(point):
+                if self._selection_mode == "polygon":
+                    self._selection_points.append(point)
+                    self._refresh_selection_path(close=False)
+                    event.accept()
+                    return
+                self._selection_start = point
+                if self._selection_mode == "freehand":
+                    self._selection_points = [point]
+                    self._refresh_selection_path(close=False)
+                else:
+                    self._rubber_band = self._rubber_band or _SceneRubberBand(self._scene)
+                    self._rubber_band.setRect(QRectF(point, point))
+                    self._rubber_band.show()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._selection_start is not None
+                and self._selection_mode == "freehand"):
+            current = self.mapToScene(event.position().toPoint())
+            if not self._selection_points or (
+                abs(current.x() - self._selection_points[-1].x()) >= 2
+                or abs(current.y() - self._selection_points[-1].y()) >= 2
+            ):
+                self._selection_points.append(current)
+                self._refresh_selection_path(close=False)
+            event.accept()
+            return
+        if self._selection_start is not None and self._rubber_band is not None:
+            current = self.mapToScene(event.position().toPoint())
+            bounds = self._scene.sceneRect()
+            current.setX(min(max(current.x(), bounds.left()), bounds.right()))
+            current.setY(min(max(current.y(), bounds.top()), bounds.bottom()))
+            self._rubber_band.setRect(QRectF(self._selection_start, current).normalized())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if (self._selection_start is not None and event.button() == Qt.MouseButton.LeftButton
+                and self._selection_mode == "freehand"):
+            current = self.mapToScene(event.position().toPoint())
+            self._selection_points.append(current)
+            self._selection_start = None
+            self._emit_polygon_region()
+            event.accept()
+            return
+        if (self._selection_start is not None and event.button() == Qt.MouseButton.LeftButton
+                and self._rubber_band is not None):
+            current = self.mapToScene(event.position().toPoint())
+            bounds = self._scene.sceneRect()
+            current.setX(min(max(current.x(), bounds.left()), bounds.right()))
+            current.setY(min(max(current.y(), bounds.top()), bounds.bottom()))
+            rect = QRectF(self._selection_start, current).normalized().intersected(bounds)
+            self._rubber_band.hide()
+            self._selection_start = None
+            x, y = int(rect.left()), int(rect.top())
+            right, bottom = int(rect.right()), int(rect.bottom())
+            if right > x and bottom > y:
+                self.selection_finished.emit(x, y, right - x, bottom - y)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self._selection_enabled and self._selection_mode == "polygon":
+            point = self.mapToScene(event.position().toPoint())
+            if (self._scene.sceneRect().contains(point)
+                    and (not self._selection_points
+                         or (point - self._selection_points[-1]).manhattanLength() > 0.5)):
+                self._selection_points.append(point)
+            self._finish_polygon()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def _refresh_selection_path(self, *, close: bool) -> None:
+        if self._selection_path_item is not None:
+            self._scene.removeItem(self._selection_path_item)
+        if not self._selection_points:
+            self._selection_path_item = None
+            return
+        path = QPainterPath(self._selection_points[0])
+        for point in self._selection_points[1:]:
+            path.lineTo(point)
+        if close and len(self._selection_points) > 2:
+            path.closeSubpath()
+        item = QGraphicsPathItem(path)
+        pen = QPen(QColor("#ffe066"), 0)
+        pen.setCosmetic(True)
+        item.setPen(pen)
+        item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        item.setZValue(4)
+        self._scene.addItem(item)
+        self._selection_path_item = item
+
+    def _finish_polygon(self) -> None:
+        unique = {(round(point.x()), round(point.y())) for point in self._selection_points}
+        if len(unique) >= 3:
+            self._emit_polygon_region()
+        else:
+            self._selection_points.clear()
+            self._refresh_selection_path(close=False)
+
+    def _emit_polygon_region(self) -> None:
+        bounds = self._scene.sceneRect()
+        points = [
+            QPointF(
+                min(max(point.x(), bounds.left()), bounds.right()),
+                min(max(point.y(), bounds.top()), bounds.bottom()),
+            )
+            for point in self._selection_points
+        ]
+        left, top = int(min(point.x() for point in points)), int(min(point.y() for point in points))
+        right, bottom = int(max(point.x() for point in points)), int(max(point.y() for point in points))
+        width, height = right - left + 1, bottom - top + 1
+        local_points = [
+            [min(width - 1, max(0, round(point.x() - left))),
+             min(height - 1, max(0, round(point.y() - top)))]
+            for point in points
+        ]
+        self._selection_points.clear()
+        self._refresh_selection_path(close=False)
+        self.polygon_finished.emit({
+            "x": left, "y": top, "width": width, "height": height,
+            "points": local_points,
+        })
+
+
+class _SceneRubberBand(QGraphicsRectItem):
+    def __init__(self, scene):
+        super().__init__()
+        pen = QPen(QColor("#ffe066"), 0)
+        pen.setCosmetic(True)
+        self.setPen(pen)
+        self.setBrush(QColor(255, 224, 102, 48))
+        self.setZValue(4)
+        scene.addItem(self)
+        self.hide()
+
+
+class TextureAtlasBuilder(QWidget):
+    """Edit UV regions without rearranging the imported atlas."""
+
+    SHORTCUT_DEFS = (
+        ("atlas_undo", "Ctrl+Z", "Undo Texture Atlas edit", "Texture Atlas Builder"),
+        ("atlas_redo", "Ctrl+Shift+Z", "Redo Texture Atlas edit", "Texture Atlas Builder"),
+    )
+
+    def __init__(self, settings=None, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+        self._source_path = ""
+        self._source_image: Image.Image | None = None
+        self._working_image: Image.Image | None = None
+        self._regions: list[dict] = []
+        self._selected = -1
+        self._material: Image.Image | None = None
+        self._preview_image: Image.Image | None = None
+        self._history: list[tuple[Image.Image, list[dict]]] = []
+        self._history_index = -1
+        self._updating_region_fields = False
+        self._build_ui()
+        self._setup_shortcuts()
+        self._recovery_path = (
+            Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
+            / "texture_atlas_recovery.atlas.json"
+        )
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(1500)
+        self._autosave_timer.timeout.connect(self._autosave)
+        self._btn_recover.setVisible(self._recovery_path.is_file())
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(6)
+
+        title = QLabel("Texture Atlas Builder  ·  2D game-texture workspace")
+        title.setObjectName("header")
+        title.setWordWrap(True)
+        root.addWidget(title)
+
+        toolbar_groups = (
+            (
+                ("open_atlas", "Open Atlas…", self._open_atlas),
+                ("detect", "Detect Regions", self._detect),
+                ("rectangle", "Rectangle Select", self._start_rectangle_selection),
+                ("undo", "Undo", self.undo),
+                ("redo", "Redo", self.redo),
+            ),
+            (
+                ("open_project", "Open Project…", self._open_project),
+                ("save_project", "Save Project…", self._save_project_dialog),
+                ("recover", "Recovery", self._recover),
+            ),
+        )
+        for group in toolbar_groups:
+            toolbar = QHBoxLayout()
+            toolbar.setSpacing(5)
+            for key, text, slot in group:
+                button = QPushButton(text)
+                button.clicked.connect(slot)
+                button.setMinimumHeight(30)
+                toolbar.addWidget(button)
+                setattr(self, "_btn_" + key, button)
+            toolbar.addStretch(1)
+            root.addLayout(toolbar)
+        self._btn_recover.setVisible(False)
+
+        self._workspace = QSplitter(Qt.Orientation.Horizontal)
+        self._workspace.setChildrenCollapsible(False)
+        self._canvas = AtlasCanvas()
+        self._canvas.selection_finished.connect(self._add_region_from_selection)
+        self._canvas.polygon_finished.connect(self._add_region_from_polygon)
+        self._workspace.addWidget(self._canvas)
+        self._inspector = QTabWidget()
+        self._inspector.setMinimumWidth(270)
+        self._inspector.addTab(self._build_region_panel(), "Atlas")
+        self._inspector.addTab(self._build_material_panel(), "Materials")
+        self._inspector.addTab(self._build_seam_panel(), "Seams")
+        self._inspector.addTab(self._build_tiling_panel(), "Tiling")
+        self._inspector.addTab(self._build_reconstruction_panel(), "Rebuild")
+        self._workspace.addWidget(self._inspector)
+        self._workspace.setStretchFactor(0, 1)
+        self._workspace.setStretchFactor(1, 0)
+        root.addWidget(self._workspace, 1)
+
+        self._status = QLabel("Open a texture atlas to begin. Existing UV positions are never repacked.")
+        self._status.setWordWrap(True)
+        self._status.setAccessibleName("Texture Atlas Builder status")
+        root.addWidget(self._status)
+
+    @staticmethod
+    def _page(title: str) -> tuple[QWidget, QVBoxLayout]:
+        contents = QWidget()
+        layout = QVBoxLayout(contents)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(7)
+        label = QLabel(title)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        page.setFrameShape(QScrollArea.Shape.NoFrame)
+        page.setWidget(contents)
+        return page, layout
+
+    def _build_region_panel(self) -> QWidget:
+        page, layout = self._page("Detected or manually selected atlas regions.")
+        self._selection_mode = QComboBox()
+        for label, value in (
+            ("Rectangle", "rectangle"),
+            ("Polygon (double-click/right-click to finish)", "polygon"),
+            ("Freehand", "freehand"),
+        ):
+            self._selection_mode.addItem(label, value)
+        layout.addWidget(QLabel("Canvas selection shape"))
+        layout.addWidget(self._selection_mode)
+        self._region_list = QListWidget()
+        self._region_list.currentRowChanged.connect(self._select_region)
+        layout.addWidget(self._region_list, 1)
+        form = QFormLayout()
+        self._region_name = QLineEdit()
+        self._region_name.editingFinished.connect(self._commit_region_fields)
+        self._region_group = QLineEdit()
+        self._region_group.editingFinished.connect(self._commit_region_fields)
+        self._region_locked = QCheckBox("Lock region")
+        self._region_locked.toggled.connect(self._commit_region_fields)
+        self._region_spins = {}
+        for key in ("x", "y", "width", "height"):
+            spin = QSpinBox()
+            spin.setRange(0, 8192)
+            spin.valueChanged.connect(self._commit_region_fields)
+            self._region_spins[key] = spin
+        form.addRow("Name", self._region_name)
+        form.addRow("Group", self._region_group)
+        form.addRow("X", self._region_spins["x"])
+        form.addRow("Y", self._region_spins["y"])
+        form.addRow("Width", self._region_spins["width"])
+        form.addRow("Height", self._region_spins["height"])
+        form.addRow("", self._region_locked)
+        layout.addLayout(form)
+        row = QHBoxLayout()
+        self._button("Duplicate", self._duplicate_region, row)
+        self._button("Delete", self._delete_region, row)
+        layout.addLayout(row)
+        self._button("Extract selected…", self._extract_selected, layout)
+        self._button("Replace selected…", self._replace_selected, layout)
+        self._button("Extract all…", self._extract_all, layout)
+        self._detect_min = QSpinBox()
+        self._detect_min.setRange(1, 8192)
+        self._detect_min.setValue(4)
+        self._detect_alpha = QSpinBox()
+        self._detect_alpha.setRange(0, 255)
+        self._detect_alpha.setValue(8)
+        self._detect_tolerance = QSpinBox()
+        self._detect_tolerance.setRange(0, 100)
+        self._detect_tolerance.setValue(98)
+        form = QFormLayout()
+        form.addRow("Detection minimum", self._detect_min)
+        form.addRow("Alpha threshold", self._detect_alpha)
+        form.addRow("Gutter tolerance %", self._detect_tolerance)
+        layout.addLayout(form)
+        return page
+
+    def _build_material_panel(self) -> QWidget:
+        page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
+        self._button("Load material…", self._load_material, layout)
+        self._material_name = QLabel("No material loaded")
+        self._material_name.setWordWrap(True)
+        layout.addWidget(self._material_name)
+        form = QFormLayout()
+        self._material_opacity = QSpinBox()
+        self._material_opacity.setRange(0, 100)
+        self._material_opacity.setValue(100)
+        self._material_scale = QDoubleSpinBox()
+        self._material_scale.setRange(0.05, 16)
+        self._material_scale.setSingleStep(0.1)
+        self._material_scale.setValue(1.0)
+        self._material_rotation = QDoubleSpinBox()
+        self._material_rotation.setRange(-180, 180)
+        self._material_rotation.setValue(0)
+        self._material_repeat = QCheckBox("Repeat material")
+        self._material_repeat.setChecked(True)
+        self._material_shading = QCheckBox("Preserve original shading")
+        self._material_shading.setChecked(True)
+        form.addRow("Blend strength %", self._material_opacity)
+        form.addRow("Pattern scale", self._material_scale)
+        form.addRow("Rotation °", self._material_rotation)
+        form.addRow("", self._material_repeat)
+        form.addRow("", self._material_shading)
+        layout.addLayout(form)
+        self._button("Apply to selected region", self._apply_material, layout)
+        return page
+
+    def _build_seam_panel(self) -> QWidget:
+        page, layout = self._page("Correct opposite atlas edges together; lock a selected region to protect it.")
+        self._wrap_horizontal = QCheckBox("Wrap left ↔ right")
+        self._wrap_vertical = QCheckBox("Wrap top ↔ bottom")
+        self._wrap_horizontal.setChecked(True)
+        self._wrap_vertical.setChecked(True)
+        self._seam_width = QSpinBox()
+        self._seam_width.setRange(1, 1024)
+        self._seam_width.setValue(8)
+        self._seam_strength = QSpinBox()
+        self._seam_strength.setRange(0, 100)
+        self._seam_strength.setValue(100)
+        layout.addWidget(self._wrap_horizontal)
+        layout.addWidget(self._wrap_vertical)
+        form = QFormLayout()
+        form.addRow("Blend distance (px)", self._seam_width)
+        form.addRow("Strength %", self._seam_strength)
+        layout.addLayout(form)
+        self._button("Correct wrapping edges", self._correct_seams, layout)
+        info = QLabel("Seam links across separate texture files, confidence scoring, and topology-aware 3D correction are not included.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        return page
+
+    def _build_tiling_panel(self) -> QWidget:
+        page, layout = self._page("Preview the current atlas repeated in a grid.")
+        self._tile_columns = QSpinBox()
+        self._tile_columns.setRange(1, 8)
+        self._tile_columns.setValue(3)
+        self._tile_rows = QSpinBox()
+        self._tile_rows.setRange(1, 8)
+        self._tile_rows.setValue(3)
+        form = QFormLayout()
+        form.addRow("Columns", self._tile_columns)
+        form.addRow("Rows", self._tile_rows)
+        layout.addLayout(form)
+        self._button("Show repeated preview", self._show_tiling_preview, layout)
+        self._button("Return to atlas", self._restore_atlas_view, layout)
+        return page
+
+    def _build_reconstruction_panel(self) -> QWidget:
+        page, layout = self._page("Rebuild regions at their original coordinates. No automatic repacking.")
+        self._upscale = QSpinBox()
+        self._upscale.setRange(1, 8)
+        self._upscale.setValue(1)
+        form = QFormLayout()
+        form.addRow("Proportional upscale", self._upscale)
+        layout.addLayout(form)
+        self._button("Save reconstructed PNG…", self._save_reconstruction, layout)
+        self._button("Save region template…", self._save_template_dialog, layout)
+        return page
+
+    @staticmethod
+    def _button(text: str, slot, layout) -> QPushButton:
+        button = QPushButton(text)
+        button.clicked.connect(slot)
+        button.setMinimumHeight(28)
+        layout.addWidget(button)
+        return button
+
+    def _setup_shortcuts(self) -> None:
+        self._shortcuts = {}
+        for shortcut_id, default, _description, _group in self.SHORTCUT_DEFS:
+            key = self._settings.get_shortcut_binding(shortcut_id, default) if self._settings else default
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self.undo if shortcut_id == "atlas_undo" else self.redo)
+            self._shortcuts[shortcut_id] = shortcut
+
+    @classmethod
+    def shortcut_definitions(cls):
+        return cls.SHORTCUT_DEFS
+
+    def update_shortcut_binding(self, shortcut_id: str, key_sequence: str) -> None:
+        shortcut = getattr(self, "_shortcuts", {}).get(shortcut_id)
+        if shortcut is not None:
+            shortcut.setKey(QKeySequence(key_sequence))
+
+    def _set_status(self, text: str) -> None:
+        self._status.setText(text)
+
+    def _open_atlas(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Texture Atlas", "",
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb);;All Files (*)",
+        )
+        if not path:
+            return
+        try:
+            try:
+                with Image.open(path) as probe:
+                    if probe.width * probe.height > MAX_ATLAS_PIXELS:
+                        raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+            except Image.UnidentifiedImageError:
+                pass
+            atlas = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+            self._load_atlas(path, atlas)
+        except Exception as error:
+            self._show_error("Cannot open atlas", error)
+
+    def _load_atlas(self, path: str, image: Image.Image) -> None:
+        if image.width * image.height > MAX_ATLAS_PIXELS:
+            image.close()
+            raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+        self._clear_history()
+        if self._source_image is not None:
+            self._source_image.close()
+        if self._working_image is not None:
+            self._working_image.close()
+        if self._preview_image is not None:
+            self._preview_image.close()
+            self._preview_image = None
+        self._source_path = path
+        self._canvas.set_selection_enabled(False)
+        self._source_image = image.convert("RGBA")
+        self._working_image = self._source_image.copy()
+        self._regions = []
+        self._selected = -1
+        self._preview_image = None
+        self._reset_history()
+        self._refresh_region_list()
+        self._refresh_canvas()
+        self._autosave_timer.stop()
+        self._set_status(f"Loaded {Path(path).name} · {image.width} × {image.height} · original UV placement preserved.")
+        image.close()
+
+    def _require_image(self) -> bool:
+        if self._working_image is None:
+            self._set_status("Open a texture atlas first.")
+            return False
+        return True
+
+    def _detect(self) -> None:
+        if not self._require_image():
+            return
+        try:
+            self._regions = detect_regions(
+                self._working_image, min_size=self._detect_min.value(),
+                alpha_threshold=self._detect_alpha.value(),
+                seam_tolerance=self._detect_tolerance.value() / 100,
+                opaque_gutters=True,
+            )
+            for region in self._regions:
+                region.update(group="", locked=False)
+            self._selected = 0 if self._regions else -1
+            self._after_region_change("Detected" if self._regions else "No candidate regions detected; use Rectangle Select.")
+        except Exception as error:
+            self._show_error("Atlas detection failed", error)
+
+    def _start_rectangle_selection(self) -> None:
+        if not self._require_image():
+            return
+        mode = self._selection_mode.currentData()
+        self._canvas.set_selection_mode(mode)
+        self._canvas.set_selection_enabled(True)
+        if mode == "polygon":
+            self._set_status("Click polygon corners; double-click or right-click to finish the island selection.")
+        elif mode == "freehand":
+            self._set_status("Drag around the island to draw a freehand region mask.")
+        else:
+            self._set_status("Drag a rectangle around an atlas island. Drag outside the image is clipped.")
+
+    def _add_region_from_selection(
+        self, x: int, y: int, width: int, height: int,
+    ) -> None:
+        if self._working_image is None:
+            return
+        self._canvas.set_selection_enabled(False)
+        self._regions.append({
+            "name": f"Region {len(self._regions) + 1}",
+            "group": "", "locked": False,
+            "x": x, "y": y, "width": width, "height": height,
+        })
+        self._selected = len(self._regions) - 1
+        self._after_region_change("Added manual region.")
+
+    def _add_region_from_polygon(self, geometry: dict) -> None:
+        if self._working_image is None:
+            return
+        self._canvas.set_selection_enabled(False)
+        self._regions.append({
+            "name": f"Region {len(self._regions) + 1}",
+            "group": "", "locked": False, **geometry,
+        })
+        self._selected = len(self._regions) - 1
+        self._after_region_change("Added polygon/freehand mask region.")
+
+    def _select_region(self, index: int) -> None:
+        self._selected = index if 0 <= index < len(self._regions) else -1
+        self._update_region_controls()
+        self._refresh_canvas()
+
+    def _refresh_region_list(self) -> None:
+        self._region_list.blockSignals(True)
+        self._region_list.clear()
+        for region in self._regions:
+            label = region["name"]
+            if region.get("group"):
+                label = f"{region['group']} / {label}"
+            if region.get("locked"):
+                label = "🔒 " + label
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, region["name"])
+            self._region_list.addItem(item)
+        self._region_list.setCurrentRow(self._selected)
+        self._region_list.blockSignals(False)
+        self._update_region_controls()
+
+    def _update_region_controls(self) -> None:
+        active = 0 <= self._selected < len(self._regions)
+        region = self._regions[self._selected] if active else {}
+        self._updating_region_fields = True
+        self._region_name.setText(region.get("name", ""))
+        self._region_group.setText(region.get("group", ""))
+        for key, spin in self._region_spins.items():
+            spin.setMaximum(
+                self._working_image.width if key in ("x", "width") and self._working_image else
+                self._working_image.height if self._working_image else 8192
+            )
+            spin.setValue(region.get(key, 0))
+        self._region_locked.setChecked(bool(region.get("locked", False)))
+        self._updating_region_fields = False
+        editable = active and not region.get("locked", False)
+        self._region_name.setEnabled(editable)
+        self._region_group.setEnabled(editable)
+        for spin in self._region_spins.values():
+            spin.setEnabled(editable)
+        self._region_locked.setEnabled(active)
+
+    def _commit_region_fields(self, *_args) -> None:
+        if self._updating_region_fields or not 0 <= self._selected < len(self._regions):
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False) and not self._region_locked.isChecked():
+            pass
+        region["name"] = self._region_name.text().strip() or f"Region {self._selected + 1}"
+        region["group"] = self._region_group.text().strip()
+        region["locked"] = self._region_locked.isChecked()
+        values = {key: spin.value() for key, spin in self._region_spins.items()}
+        values["width"] = max(1, values["width"])
+        values["height"] = max(1, values["height"])
+        if self._working_image and (
+            values["x"] + values["width"] > self._working_image.width
+            or values["y"] + values["height"] > self._working_image.height
+        ):
+            self._set_status("Region dimensions must remain within the atlas.")
+            return
+        points = region.get("points")
+        if points is not None:
+            old_width, old_height = region["width"], region["height"]
+            region["points"] = [
+                [
+                    min(values["width"] - 1, round(
+                        point[0] * max(0, values["width"] - 1)
+                        / max(1, old_width - 1)
+                    )),
+                    min(values["height"] - 1, round(
+                        point[1] * max(0, values["height"] - 1)
+                        / max(1, old_height - 1)
+                    )),
+                ]
+                for point in points
+            ]
+        region.update(values)
+        self._push_history()
+        self._refresh_region_list()
+        self._refresh_canvas()
+        self._schedule_autosave()
+
+    def _duplicate_region(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            return
+        duplicate = copy.deepcopy(self._regions[self._selected])
+        duplicate["name"] += " copy"
+        duplicate["locked"] = False
+        self._regions.append(duplicate)
+        self._selected = len(self._regions) - 1
+        self._after_region_change("Duplicated selected region without moving its UVs.")
+
+    def _delete_region(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            return
+        if self._regions[self._selected].get("locked", False):
+            self._set_status("Unlock this region before deleting it.")
+            return
+        del self._regions[self._selected]
+        self._selected = min(self._selected, len(self._regions) - 1)
+        self._after_region_change("Removed region metadata; atlas pixels were not changed.")
+
+    def _load_material(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Load Material Texture", "", "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)")
+        if not path:
+            return
+        try:
+            with Image.open(path) as image:
+                if image.width * image.height > MAX_ATLAS_PIXELS:
+                    raise ValueError("Material texture exceeds the pixel working limit")
+                image.load()
+                material = image.convert("RGBA")
+            if self._material is not None:
+                self._material.close()
+            self._material = material
+            self._material_name.setText(f"{Path(path).name} · {material.width} × {material.height}")
+            self._set_status("Material loaded. Select an island and apply a non-destructive region operation.")
+        except Exception as error:
+            self._show_error("Cannot open material", error)
+
+    def _apply_material(self) -> None:
+        if (not self._require_image() or self._material is None
+                or not 0 <= self._selected < len(self._regions)):
+            self._set_status("Load a material and select an unlocked region.")
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False):
+            self._set_status("Unlock this region before applying a material.")
+            return
+        box = (region["x"], region["y"],
+               region["x"] + region["width"], region["y"] + region["height"])
+        original_region = self._working_image.crop(box)
+        alpha_mask = original_region.getchannel("A")
+        shape_mask = alpha_mask.point(lambda value: 255 if value else 0)
+        polygon = None
+        if region.get("points") is not None:
+            polygon = polygon_mask(
+                (region["width"], region["height"]), region["points"]
+            )
+            combined = ImageChops.multiply(shape_mask, polygon)
+            shape_mask.close()
+            shape_mask = combined
+        material_region = None
+        output = None
+        try:
+            material_region = apply_material(
+                self._working_image, region, self._material, mask=shape_mask,
+                opacity=self._material_opacity.value() / 100,
+                scale=self._material_scale.value(),
+                rotation=self._material_rotation.value(),
+                repeat=self._material_repeat.isChecked(),
+                preserve_shading=self._material_shading.isChecked(),
+            )
+            output = reconstruct_atlas(self._working_image, [region], {0: material_region})
+            self._working_image = output
+            output = None
+            self._after_image_change("Material applied within selected region; original alpha and UV placement retained.")
+        except Exception as error:
+            self._show_error("Material application failed", error)
+        finally:
+            original_region.close()
+            alpha_mask.close()
+            shape_mask.close()
+            if polygon is not None:
+                polygon.close()
+            if material_region is not None:
+                material_region.close()
+            if output is not None:
+                output.close()
+
+    def _correct_seams(self) -> None:
+        if not self._require_image():
+            return
+        protected = None
+        corrected = None
+        try:
+            if 0 <= self._selected < len(self._regions) and self._region_locked.isChecked():
+                protected = Image.new("L", self._working_image.size, 0)
+                region = self._regions[self._selected]
+                ImageDraw.Draw(protected).rectangle((
+                    region["x"], region["y"],
+                    region["x"] + region["width"] - 1,
+                    region["y"] + region["height"] - 1,
+                ), fill=255)
+            corrected = correct_wrapping(
+                self._working_image,
+                horizontal=self._wrap_horizontal.isChecked(),
+                vertical=self._wrap_vertical.isChecked(),
+                blend_width=self._seam_width.value(),
+                strength=self._seam_strength.value() / 100,
+                protected=protected,
+            )
+            self._working_image = corrected
+            corrected = None
+            self._after_image_change("Opposite edge bands blended together; protected region and alpha are preserved.")
+        except Exception as error:
+            self._show_error("Seam correction failed", error)
+        finally:
+            if protected is not None:
+                protected.close()
+            if corrected is not None:
+                corrected.close()
+
+    def _show_tiling_preview(self) -> None:
+        if not self._require_image():
+            return
+        preview = None
+        try:
+            preview = tiled_preview(
+                self._working_image, self._tile_columns.value(), self._tile_rows.value()
+            )
+            if self._preview_image is not None:
+                self._preview_image.close()
+            self._preview_image = preview
+            preview = None
+            self._canvas.set_image(self._preview_image, [])
+            self._canvas.set_selection_enabled(False)
+            self._set_status(
+                f"Repeated preview · {self._tile_columns.value()} × {self._tile_rows.value()} · "
+                "use Return to atlas before editing."
+            )
+        except Exception as error:
+            self._show_error("Tiling preview failed", error)
+        finally:
+            if preview is not None:
+                preview.close()
+
+    def _restore_atlas_view(self) -> None:
+        if self._preview_image is not None:
+            self._preview_image.close()
+            self._preview_image = None
+        self._refresh_canvas()
+
+    def _extract_selected(self) -> None:
+        if not self._require_image() or not 0 <= self._selected < len(self._regions):
+            return
+        directory = QFileDialog.getExistingDirectory(self, "Extract Region")
+        if not directory:
+            return
+        try:
+            items = extract_regions(self._working_image, [self._regions[self._selected]])
+            paths = save_extractions(directory, items)
+            self._set_status(f"Extracted region to {paths[0]}")
+        except Exception as error:
+            self._show_error("Region extraction failed", error)
+        finally:
+            for _, image in locals().get("items", []):
+                image.close()
+
+    def _extract_all(self) -> None:
+        if not self._require_image() or not self._regions:
+            return
+        directory = QFileDialog.getExistingDirectory(self, "Extract All Regions")
+        if not directory:
+            return
+        items = []
+        try:
+            items = extract_regions(self._working_image, self._regions)
+            paths = save_extractions(directory, items)
+            self._set_status(f"Extracted {len(paths)} regions.")
+        except Exception as error:
+            self._show_error("Batch extraction failed", error)
+        finally:
+            for _, image in items:
+                image.close()
+
+    def _replace_selected(self) -> None:
+        if not self._require_image() or not 0 <= self._selected < len(self._regions):
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False):
+            self._set_status("Unlock this region before replacing its pixels.")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Replace Region Texture", "",
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb)",
+        )
+        if not path:
+            return
+        replacement = None
+        output = None
+        try:
+            replacement = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+            output = replace_region(self._working_image, region, replacement)
+            self._working_image = output
+            output = None
+            self._after_image_change(
+                f"Replaced {region['name']} at its existing UV coordinates; source transparency retained."
+            )
+        except Exception as error:
+            self._show_error("Region replacement failed", error)
+        finally:
+            if replacement is not None:
+                replacement.close()
+            if output is not None:
+                output.close()
+
+    def _save_reconstruction(self) -> None:
+        if not self._require_image():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Reconstructed Atlas", "", "PNG Image (*.png)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        atlas = None
+        try:
+            atlas = reconstruct_atlas(
+                self._working_image, self._regions, upscale=self._upscale.value()
+            )
+            with staged_output_path(path) as staged:
+                atlas.save(staged, format="PNG")
+            self._set_status(f"Reconstructed PNG saved to {path}; all regions kept at their UV coordinates.")
+        except Exception as error:
+            self._show_error("Atlas reconstruction failed", error)
+        finally:
+            if atlas is not None:
+                atlas.close()
+
+    def _save_project_dialog(self) -> None:
+        self._save_project_dialog_impl(template=False)
+
+    def _save_template_dialog(self) -> None:
+        self._save_project_dialog_impl(template=True)
+
+    def _save_project_dialog_impl(self, *, template: bool) -> None:
+        if not self._require_image():
+            return
+        title = "Save Atlas Template" if template else "Save Atlas Project"
+        path, _ = QFileDialog.getSaveFileName(self, title, "", "Atlas project (*.atlas.json)")
+        if not path:
+            return
+        if not path.endswith(".atlas.json"):
+            path += ".atlas.json"
+        try:
+            save_project(
+                path, self._source_path, self._source_image.size, self._regions,
+                self._project_settings(), None if template else self._working_image,
+            )
+            self._set_status(f"{'Template' if template else 'Project'} saved to {path}")
+        except Exception as error:
+            self._show_error("Cannot save atlas project", error)
+
+    def _open_project(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Open Atlas Project or Template", "", "Atlas project (*.atlas.json);;All Files (*)")
+        if not path:
+            return
+        self._load_project(path)
+
+    def _load_project(self, path: str) -> None:
+        image = None
+        try:
+            document = load_project(path)
+            image = decode_project_image(document)
+            if image is None:
+                if self._working_image is not None and self._working_image.size == tuple(document["size"]):
+                    image = self._working_image.copy()
+                elif document["source"] and Path(document["source"]).is_file():
+                    with Image.open(document["source"]) as source:
+                        source.load()
+                        image = source.convert("RGBA")
+                else:
+                    raise ValueError("This region template needs an open atlas of matching dimensions")
+            if image.size != tuple(document["size"]):
+                raise ValueError("Project atlas dimensions do not match its saved region coordinates")
+            self._load_atlas(document["source"], image)
+            image = None
+            self._regions = copy.deepcopy(document["regions"])
+            self._selected = 0 if self._regions else -1
+            self._restore_project_settings(document["settings"])
+            self._after_region_change("Opened saved atlas project/template.")
+            self._autosave_timer.stop()
+        except Exception as error:
+            self._show_error("Cannot open atlas project", error)
+        finally:
+            if image is not None:
+                image.close()
+
+    def _project_settings(self) -> dict:
+        return {
+            "detection_min": self._detect_min.value(),
+            "alpha_threshold": self._detect_alpha.value(),
+            "seam_tolerance": self._detect_tolerance.value(),
+            "wrap_horizontal": self._wrap_horizontal.isChecked(),
+            "wrap_vertical": self._wrap_vertical.isChecked(),
+            "blend_width": self._seam_width.value(),
+            "blend_strength": self._seam_strength.value(),
+            "upscale": self._upscale.value(),
+        }
+
+    def _restore_project_settings(self, settings: dict) -> None:
+        for key, control in (
+            ("detection_min", self._detect_min), ("alpha_threshold", self._detect_alpha),
+            ("seam_tolerance", self._detect_tolerance), ("blend_width", self._seam_width),
+            ("blend_strength", self._seam_strength), ("upscale", self._upscale),
+        ):
+            if type(settings.get(key)) is int:
+                control.setValue(settings[key])
+        self._wrap_horizontal.setChecked(settings.get("wrap_horizontal") is True)
+        self._wrap_vertical.setChecked(settings.get("wrap_vertical") is True)
+
+    def _schedule_autosave(self) -> None:
+        if self._source_image is not None and self._working_image is not None:
+            self._autosave_timer.start()
+
+    def _autosave(self) -> None:
+        if self._source_image is None or self._working_image is None or not self._source_path:
+            return
+        try:
+            self._recovery_path.parent.mkdir(parents=True, exist_ok=True)
+            save_project(
+                self._recovery_path, self._source_path, self._source_image.size,
+                self._regions, self._project_settings(), self._working_image,
+            )
+            self._btn_recover.setVisible(True)
+        except Exception as error:
+            logger.warning("Texture atlas recovery save failed: %s", error)
+
+    def _recover(self) -> None:
+        if not self._recovery_path.is_file():
+            return
+        response = QMessageBox.question(
+            self, "Recover Texture Atlas",
+            "Open the last autosaved Texture Atlas Builder session?",
+        )
+        if response == QMessageBox.StandardButton.Yes:
+            self._load_project(str(self._recovery_path))
+
+    def _reset_history(self) -> None:
+        self._clear_history()
+        if self._working_image is not None:
+            self._push_history()
+
+    def _clear_history(self) -> None:
+        closed = set()
+        for image, _regions in self._history:
+            if image is not self._working_image and id(image) not in closed:
+                image.close()
+                closed.add(id(image))
+        self._history = []
+        self._history_index = -1
+
+    def _push_history(self) -> None:
+        if self._working_image is None:
+            return
+        for image, _regions in self._history[self._history_index + 1:]:
+            if image is not self._working_image:
+                image.close()
+        self._history = self._history[:self._history_index + 1]
+        self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
+        self._history_index = len(self._history) - 1
+        max_bytes = MAX_ATLAS_PIXELS * 4 * 3
+        while len(self._history) > 2 and sum(
+            image.width * image.height * 4 for image, _ in self._history
+        ) > max_bytes:
+            image, _regions = self._history.pop(0)
+            if image is not self._working_image:
+                image.close()
+            self._history_index -= 1
+
+    def undo(self) -> None:
+        if self._history_index <= 0:
+            return
+        self._history_index -= 1
+        self._restore_history()
+
+    def redo(self) -> None:
+        if self._history_index + 1 >= len(self._history):
+            return
+        self._history_index += 1
+        self._restore_history()
+
+    def _restore_history(self) -> None:
+        self._working_image, saved_regions = self._history[self._history_index]
+        self._regions = copy.deepcopy(saved_regions)
+        self._selected = min(self._selected, len(self._regions) - 1)
+        self._refresh_region_list()
+        self._refresh_canvas()
+        self._set_status("Restored atlas undo/redo checkpoint.")
+        self._schedule_autosave()
+
+    def _after_region_change(self, message: str) -> None:
+        self._push_history()
+        self._refresh_region_list()
+        self._refresh_canvas()
+        self._set_status(message)
+        self._schedule_autosave()
+
+    def _after_image_change(self, message: str) -> None:
+        self._push_history()
+        self._restore_atlas_view()
+        self._set_status(message)
+        self._schedule_autosave()
+
+    def _refresh_canvas(self) -> None:
+        if self._preview_image is not None:
+            return
+        if self._working_image is not None:
+            self._canvas.set_image(self._working_image, self._regions, self._selected)
+
+    @staticmethod
+    def _show_error(title: str, error: Exception) -> None:
+        QMessageBox.critical(None, title, str(error))
+
+    def closeEvent(self, event) -> None:
+        self._autosave_timer.stop()
+        self._clear_history()
+        if self._source_image is not None:
+            self._source_image.close()
+            self._source_image = None
+        if self._working_image is not None:
+            self._working_image.close()
+            self._working_image = None
+        if self._material is not None:
+            self._material.close()
+            self._material = None
+        if self._preview_image is not None:
+            self._preview_image.close()
+            self._preview_image = None
+        super().closeEvent(event)

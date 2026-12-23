@@ -1,0 +1,523 @@
+"""Local 2D texture-atlas operations with non-destructive region coordinates."""
+from __future__ import annotations
+
+import base64
+from contextlib import closing
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageOps
+
+from .alpha_processor import detect_atlas_cells
+from .atomic_output import staged_output_path
+
+MAX_ATLAS_PIXELS = 16_000_000
+MAX_REGIONS = 4096
+MAX_PROJECT_BYTES = 96 * 1024 * 1024
+
+
+def _validate_atlas(image: Image.Image) -> None:
+    if image.width < 1 or image.height < 1 or image.width * image.height > MAX_ATLAS_PIXELS:
+        raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+
+
+def _region_box(region: dict, size: tuple[int, int]) -> tuple[int, int, int, int]:
+    if type(region) is not dict:
+        raise ValueError("Invalid atlas region")
+    x, y, width, height = (region.get(key) for key in ("x", "y", "width", "height"))
+    if any(type(value) is not int for value in (x, y, width, height)):
+        raise ValueError("Region coordinates must be integers")
+    if width < 1 or height < 1 or x < 0 or y < 0 or x + width > size[0] or y + height > size[1]:
+        raise ValueError("Region lies outside the atlas")
+    return x, y, x + width, y + height
+
+
+def detect_regions(
+    image: Image.Image,
+    *,
+    min_size: int = 4,
+    alpha_threshold: int = 8,
+    seam_tolerance: float = 0.985,
+    opaque_gutters: bool = True,
+) -> list[dict]:
+    """Run FORMATOMANCER's existing atlas detector and return editable regions."""
+    _validate_atlas(image)
+    if (type(min_size) is not int or min_size < 1
+            or type(alpha_threshold) is not int or not 0 <= alpha_threshold <= 255
+            or not math.isfinite(seam_tolerance) or not 0 <= seam_tolerance <= 1):
+        raise ValueError("Invalid atlas detection settings")
+    rgba = image.convert("RGBA")
+    try:
+        pixels = np.asarray(rgba)
+        boxes = detect_atlas_cells(
+            pixels[:, :, 3].copy(),
+            min_size=min_size,
+            alpha_threshold=alpha_threshold,
+            seam_tolerance=seam_tolerance,
+            rgb=pixels[:, :, :3] if opaque_gutters else None,
+        )
+    finally:
+        rgba.close()
+    return [
+        {"name": f"Region {index + 1}", "x": x, "y": y, "width": width, "height": height}
+        for index, (x, y, width, height) in enumerate(boxes)
+    ][:MAX_REGIONS]
+
+
+def extract_region(image: Image.Image, region: dict) -> Image.Image:
+    _validate_atlas(image)
+    cropped = image.crop(_region_box(region, image.size)).convert("RGBA")
+    points = region.get("points")
+    if points is None:
+        return cropped
+    mask = polygon_mask(cropped.size, points)
+    alpha = cropped.getchannel("A")
+    try:
+        clipped = ImageChops.multiply(alpha, mask)
+        channels = cropped.split()
+        try:
+            result = Image.merge("RGBA", (*channels[:3], clipped))
+        finally:
+            for channel in channels:
+                channel.close()
+            clipped.close()
+        return result
+    finally:
+        cropped.close()
+        alpha.close()
+        mask.close()
+
+
+def extract_regions(image: Image.Image, regions: list[dict]) -> list[tuple[str, Image.Image]]:
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized region list")
+    result = []
+    seen = set()
+    for index, region in enumerate(regions):
+        name = region.get("name", f"Region {index + 1}") if type(region) is dict else ""
+        if type(name) is not str:
+            raise ValueError("Invalid region name")
+        filename = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._") or f"region_{index + 1}"
+        base = filename
+        suffix = 2
+        while filename.casefold() in seen:
+            filename = f"{base}_{suffix}"
+            suffix += 1
+        seen.add(filename.casefold())
+        result.append((filename, extract_region(image, region)))
+    return result
+
+
+def reconstruct_atlas(
+    original: Image.Image,
+    regions: list[dict],
+    replacements: dict[int | str, Image.Image] | None = None,
+    *,
+    upscale: int = 1,
+) -> Image.Image:
+    """Rebuild at original UV positions; never changes the atlas layout."""
+    _validate_atlas(original)
+    if type(upscale) is not int or not 1 <= upscale <= 8:
+        raise ValueError("Upscale factor must be between 1 and 8")
+    if original.width * original.height * upscale * upscale > MAX_ATLAS_PIXELS:
+        raise ValueError("Upscaled atlas exceeds the pixel working limit")
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized region list")
+    replacements = replacements or {}
+    output = original.convert("RGBA")
+    try:
+        for index, region in enumerate(regions):
+            box = _region_box(region, original.size)
+            replacement = replacements.get(index)
+            if replacement is None and type(region) is dict:
+                replacement = replacements.get(region.get("name"))
+            if replacement is None:
+                continue
+            if not isinstance(replacement, Image.Image):
+                raise ValueError("Region replacements must be images")
+            resized = replacement.convert("RGBA")
+            try:
+                if resized.size != (box[2] - box[0], box[3] - box[1]):
+                    raise ValueError("Replacement dimensions must match the original region")
+                if region.get("points") is not None:
+                    shape = polygon_mask(
+                        (box[2] - box[0], box[3] - box[1]), region["points"]
+                    )
+                    try:
+                        output.paste(resized, box[:2], shape)
+                    finally:
+                        shape.close()
+                else:
+                    output.paste(resized, box[:2])
+            finally:
+                resized.close()
+        if upscale > 1:
+            scaled = output.resize(
+                (output.width * upscale, output.height * upscale),
+                Image.Resampling.NEAREST,
+            )
+            output.close()
+            return scaled
+        return output
+    except Exception:
+        output.close()
+        raise
+
+
+def replace_region(
+    original: Image.Image,
+    region: dict,
+    replacement: Image.Image,
+) -> Image.Image:
+    """Fit a replacement image to one region while preserving source alpha."""
+    _validate_atlas(original)
+    _validate_atlas(replacement)
+    box = _region_box(region, original.size)
+    size = (box[2] - box[0], box[3] - box[1])
+    replacement_rgba = replacement.convert("RGBA")
+    try:
+        fitted = ImageOps.fit(
+            replacement_rgba, size, method=Image.Resampling.LANCZOS,
+        )
+    finally:
+        replacement_rgba.close()
+    source = original.crop(box).convert("RGBA")
+    try:
+        replacement_alpha = fitted.getchannel("A")
+        source_alpha = source.getchannel("A")
+        try:
+            alpha = ImageChops.multiply(replacement_alpha, source_alpha)
+            channels = fitted.split()
+            try:
+                replaced = Image.merge("RGBA", (*channels[:3], alpha))
+            finally:
+                for channel in channels:
+                    channel.close()
+                alpha.close()
+        finally:
+            replacement_alpha.close()
+            source_alpha.close()
+        try:
+            return reconstruct_atlas(original, [region], {0: replaced})
+        finally:
+            replaced.close()
+    finally:
+        fitted.close()
+        source.close()
+
+
+def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.Image:
+    """Create a region-local binary mask from polygon points."""
+    width, height = size
+    if (type(width) is not int or type(height) is not int or width < 1 or height < 1
+            or width * height > MAX_ATLAS_PIXELS or type(points) is not list
+            or len(points) < 3 or len(points) > 16_384):
+        raise ValueError("Invalid polygon mask dimensions or points")
+    if any(type(point) not in (tuple, list) or len(point) != 2
+           or any(type(value) is not int for value in point) for point in points):
+        raise ValueError("Polygon points must be integer coordinate pairs")
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).polygon(points, fill=255)
+    return mask
+
+
+def apply_material(
+    original: Image.Image,
+    region: dict,
+    material: Image.Image,
+    *,
+    mask: Image.Image | None = None,
+    opacity: float = 1.0,
+    scale: float = 1.0,
+    rotation: float = 0.0,
+    offset: tuple[int, int] = (0, 0),
+    repeat: bool = True,
+    preserve_shading: bool = True,
+) -> Image.Image:
+    """Return a region image with fitted material color and original alpha."""
+    _validate_atlas(original)
+    _validate_atlas(material)
+    box = _region_box(region, original.size)
+    width, height = box[2] - box[0], box[3] - box[1]
+    if (not math.isfinite(opacity) or not 0 <= opacity <= 1
+            or not math.isfinite(scale) or not 0.05 <= scale <= 16
+            or not math.isfinite(rotation) or len(offset) != 2
+            or any(type(value) is not int for value in offset)):
+        raise ValueError("Invalid material transform")
+    if mask is not None and (not isinstance(mask, Image.Image) or mask.size != (width, height)):
+        raise ValueError("Material mask must match the region dimensions")
+    generated_mask = None
+    if mask is None and region.get("points") is not None:
+        generated_mask = polygon_mask((width, height), region["points"])
+        mask = generated_mask
+    source = original.crop(box).convert("RGBA")
+    material_rgba = material.convert("RGBA")
+    try:
+        tile_width = max(1, round(material_rgba.width * scale))
+        tile_height = max(1, round(material_rgba.height * scale))
+        tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
+        try:
+            if repeat:
+                fitted = Image.new("RGBA", (width + tile_width, height + tile_height))
+                for y in range(-tile_height, height + tile_height, tile_height):
+                    for x in range(-tile_width, width + tile_width, tile_width):
+                        fitted.alpha_composite(tile, (x, y))
+                shifted = ImageChops.offset(
+                    fitted, offset[0] % tile_width, offset[1] % tile_height
+                )
+                fitted.close()
+                fitted = shifted.crop((0, 0, width, height))
+                shifted.close()
+            else:
+                fitted = ImageOps.fit(
+                    tile, (width, height), method=Image.Resampling.LANCZOS,
+                    centering=(0.5, 0.5),
+                )
+            if rotation:
+                rotated = fitted.rotate(rotation, resample=Image.Resampling.BICUBIC)
+                fitted.close()
+                fitted = rotated
+            original_rgb = source.convert("RGB")
+            material_rgb = fitted.convert("RGB")
+            try:
+                if preserve_shading:
+                    luminance = ImageOps.grayscale(original_rgb)
+                    shade = Image.merge("RGB", (luminance, luminance, luminance))
+                    shaded = ImageChops.multiply(material_rgb, shade)
+                    shade.close()
+                    material_rgb.close()
+                    material_rgb = shaded
+                blend_mask = Image.new("L", (width, height), round(opacity * 255))
+                if mask is not None:
+                    region_mask = mask.convert("L")
+                    combined_mask = ImageChops.multiply(blend_mask, region_mask)
+                    blend_mask.close()
+                    region_mask.close()
+                    blend_mask = combined_mask
+                blended = Image.composite(material_rgb, original_rgb, blend_mask)
+                alpha = source.getchannel("A")
+                try:
+                    result = Image.merge("RGBA", (*blended.split(), alpha))
+                finally:
+                    alpha.close()
+                    blended.close()
+                    blend_mask.close()
+                return result
+            finally:
+                original_rgb.close()
+                material_rgb.close()
+                fitted.close()
+        finally:
+            tile.close()
+    finally:
+        source.close()
+        material_rgba.close()
+        if generated_mask is not None:
+            generated_mask.close()
+
+
+def correct_wrapping(
+    image: Image.Image,
+    *,
+    horizontal: bool = False,
+    vertical: bool = False,
+    blend_width: int = 8,
+    strength: float = 1.0,
+    protected: Image.Image | None = None,
+) -> Image.Image:
+    """Blend opposite edge bands in place-independent, alpha-preserving form."""
+    _validate_atlas(image)
+    if (type(horizontal) is not bool or type(vertical) is not bool
+            or type(blend_width) is not int or blend_width < 1
+            or not math.isfinite(strength) or not 0 <= strength <= 1
+            or (protected is not None and protected.size != image.size)):
+        raise ValueError("Invalid wrapping correction settings")
+    rgba = image.convert("RGBA")
+    pixels = np.array(rgba, dtype=np.uint8, copy=True)
+    rgba.close()
+    if protected is not None:
+        protected_l = protected.convert("L")
+        protection = np.asarray(protected_l) > 0
+        protected_l.close()
+    else:
+        protection = None
+    height, width = pixels.shape[:2]
+    for axis, enabled, extent in ((1, horizontal, width), (0, vertical, height)):
+        if not enabled:
+            continue
+        band = min(blend_width, extent // 2)
+        if band < 1:
+            continue
+        for offset in range(band):
+            left = offset
+            right = extent - 1 - offset
+            weight = strength * (1.0 - offset / band)
+            if axis == 1:
+                first = pixels[:, left, :3].astype(np.float32)
+                second = pixels[:, right, :3].astype(np.float32)
+                average = (first + second) * 0.5
+                pfirst = protection[:, left] if protection is not None else np.zeros(height, bool)
+                psecond = protection[:, right] if protection is not None else np.zeros(height, bool)
+                pixels[:, left, :3] = np.where(
+                    pfirst[:, None], pixels[:, left, :3],
+                    np.rint(first * (1 - weight) + average * weight),
+                ).astype(np.uint8)
+                pixels[:, right, :3] = np.where(
+                    psecond[:, None], pixels[:, right, :3],
+                    np.rint(second * (1 - weight) + average * weight),
+                ).astype(np.uint8)
+            else:
+                first = pixels[left, :, :3].astype(np.float32)
+                second = pixels[right, :, :3].astype(np.float32)
+                average = (first + second) * 0.5
+                pfirst = protection[left, :] if protection is not None else np.zeros(width, bool)
+                psecond = protection[right, :] if protection is not None else np.zeros(width, bool)
+                pixels[left, :, :3] = np.where(
+                    pfirst[:, None], pixels[left, :, :3],
+                    np.rint(first * (1 - weight) + average * weight),
+                ).astype(np.uint8)
+                pixels[right, :, :3] = np.where(
+                    psecond[:, None], pixels[right, :, :3],
+                    np.rint(second * (1 - weight) + average * weight),
+                ).astype(np.uint8)
+    return Image.fromarray(pixels, "RGBA")
+
+
+def tiled_preview(image: Image.Image, columns: int = 3, rows: int = 3) -> Image.Image:
+    _validate_atlas(image)
+    if (type(columns) is not int or type(rows) is not int
+            or not 1 <= columns <= 8 or not 1 <= rows <= 8
+            or image.width * columns * image.height * rows > MAX_ATLAS_PIXELS):
+        raise ValueError("Tile preview exceeds supported dimensions")
+    preview = Image.new("RGBA", (image.width * columns, image.height * rows))
+    for y in range(rows):
+        for x in range(columns):
+            preview.paste(image, (x * image.width, y * image.height))
+    return preview
+
+
+def _validate_project(document: dict) -> dict:
+    expected = {"format", "version", "source", "size", "regions", "settings", "working_png"}
+    if type(document) is not dict or set(document) != expected:
+        raise ValueError("Invalid atlas project fields")
+    if document["format"] != "formatomancer-texture-atlas" or document["version"] != 1:
+        raise ValueError("Unsupported atlas project format/version")
+    if type(document["source"]) is not str or len(document["source"]) > 4096:
+        raise ValueError("Invalid atlas project source path")
+    size = document["size"]
+    if (type(size) is not list or len(size) != 2
+            or any(type(value) is not int or value < 1 for value in size)
+            or size[0] * size[1] > MAX_ATLAS_PIXELS):
+        raise ValueError("Invalid atlas project dimensions")
+    regions = document["regions"]
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized atlas region list")
+    names = set()
+    for region in regions:
+        _region_box(region, tuple(size))
+        name = region.get("name")
+        if type(name) is not str or not name.strip() or len(name) > 256:
+            raise ValueError("Invalid atlas region name")
+        allowed = {"name", "x", "y", "width", "height", "group", "locked", "points"}
+        if not set(region) <= allowed:
+            raise ValueError("Unsupported atlas region data")
+        if ("group" in region and (type(region["group"]) is not str or len(region["group"]) > 256)
+                or "locked" in region and type(region["locked"]) is not bool):
+            raise ValueError("Invalid atlas region properties")
+        if "points" in region:
+            points = region["points"]
+            if (type(points) is not list or len(points) < 3 or len(points) > 16_384
+                    or any(type(point) is not list or len(point) != 2
+                           or any(type(value) is not int for value in point)
+                           or not 0 <= point[0] < region["width"]
+                           or not 0 <= point[1] < region["height"]
+                           for point in points)):
+                raise ValueError("Invalid saved polygon selection")
+        names.add(name)
+    if type(document["settings"]) is not dict:
+        raise ValueError("Invalid atlas project settings")
+    working_png = document["working_png"]
+    if working_png is not None:
+        if type(working_png) is not str or len(working_png) > MAX_PROJECT_BYTES:
+            raise ValueError("Invalid embedded atlas image")
+        try:
+            raw = base64.b64decode(working_png, validate=True)
+            if len(raw) > MAX_ATLAS_PIXELS * 4 + 1024 * 1024:
+                raise ValueError("Embedded atlas image exceeds the size limit")
+            with io.BytesIO(raw) as stream:
+                with closing(Image.open(stream)) as image:
+                    if image.format != "PNG" or list(image.size) != size or getattr(image, "n_frames", 1) != 1:
+                        raise ValueError("Embedded atlas image does not match project dimensions")
+                    image.verify()
+        except Exception as error:
+            raise ValueError(f"Invalid embedded atlas image: {error}") from error
+    return document
+
+
+def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[int, int],
+                 regions: list[dict], settings: dict | None = None,
+                 working_image: Image.Image | None = None) -> None:
+    working_png = None
+    if working_image is not None:
+        _validate_atlas(working_image)
+        if working_image.size != tuple(image_size):
+            raise ValueError("Embedded atlas image dimensions do not match project")
+        buffer = io.BytesIO()
+        working_image.save(buffer, format="PNG")
+        working_png = base64.b64encode(buffer.getvalue()).decode("ascii")
+    document = _validate_project({
+        "format": "formatomancer-texture-atlas",
+        "version": 1,
+        "source": str(Path(source_path).resolve()),
+        "size": list(image_size),
+        "regions": regions,
+        "settings": settings or {},
+        "working_png": working_png,
+    })
+    payload = json.dumps(document, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+    if len(payload) > MAX_PROJECT_BYTES:
+        raise ValueError("Atlas project exceeds the 16 MiB limit")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def load_project(path: str | os.PathLike) -> dict:
+    with open(path, "rb") as handle:
+        payload = handle.read(MAX_PROJECT_BYTES + 1)
+    if len(payload) > MAX_PROJECT_BYTES:
+        raise ValueError("Atlas project exceeds the 16 MiB limit")
+    try:
+        document = json.loads(payload)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid atlas project JSON") from error
+    return _validate_project(document)
+
+
+def decode_project_image(document: dict) -> Image.Image | None:
+    document = _validate_project(document)
+    if document["working_png"] is None:
+        return None
+    raw = base64.b64decode(document["working_png"], validate=True)
+    with io.BytesIO(raw) as stream, closing(Image.open(stream)) as image:
+        image.load()
+        return image.convert("RGBA")
+
+
+def save_extractions(directory: str | os.PathLike, regions: list[tuple[str, Image.Image]]) -> list[str]:
+    target = Path(directory)
+    target.mkdir(parents=True, exist_ok=True)
+    outputs = []
+    for name, image in regions:
+        path = target / f"{name}.png"
+        with staged_output_path(path, overwrite=False) as staged:
+            image.save(staged, format="PNG")
+        outputs.append(str(path))
+    return outputs

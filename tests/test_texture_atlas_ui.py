@@ -1,0 +1,186 @@
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+from src.core.settings_manager import SettingsManager
+from src.ui.main_window import MainWindow
+from src.ui.texture_atlas_builder import AtlasCanvas, TextureAtlasBuilder
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def atlas_builder(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+    widget = TextureAtlasBuilder(settings)
+    pixels = np.zeros((20, 24, 4), dtype=np.uint8)
+    pixels[2:18, 2:22] = (70, 90, 110, 180)
+    image = Image.fromarray(pixels, "RGBA")
+    widget._load_atlas(str(tmp_path / "source.png"), image)
+    try:
+        yield widget
+    finally:
+        widget.close()
+        sip.delete(widget)
+        settings.sync()
+        sip.delete(settings._qs)
+        app.processEvents()
+
+
+def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
+        app, atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 10, 10)
+    region = builder._regions[0]
+    assert region["x"] == 2 and region["width"] == 10
+    assert builder._region_list.count() == 1
+
+    builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    builder._material_shading.setChecked(False)
+    builder._apply_material()
+    assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+    builder.undo()
+    assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
+    builder.redo()
+    assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+
+    builder._recovery_path = tmp_path / "recovery.atlas.json"
+    builder._autosave()
+    assert builder._recovery_path.is_file()
+    builder._regions[0]["name"] = "changed"
+    builder._load_project(str(builder._recovery_path))
+    assert builder._regions[0]["name"] == "Region 1"
+    assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+
+
+def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    builder._region_locked.setChecked(True)
+    builder._wrap_horizontal.setChecked(True)
+    builder._wrap_vertical.setChecked(True)
+    before = np.asarray(builder._working_image).copy()
+    builder._correct_seams()
+    assert np.array_equal(
+        np.asarray(builder._working_image)[2:10, 2:10],
+        before[2:10, 2:10],
+    )
+    builder._show_tiling_preview()
+    assert builder._preview_image.size == (72, 60)
+    builder._restore_atlas_view()
+
+    target = tmp_path / "reconstructed.png"
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+        return_value=(str(target), "PNG Image (*.png)"),
+    ):
+        builder._save_reconstruction()
+    with Image.open(target) as reconstructed:
+        assert reconstructed.size == builder._working_image.size
+        assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
+
+
+def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    builder._material_shading.setChecked(False)
+    builder._apply_material()
+    discarded_redo = builder._history[-1][0]
+    builder.undo()
+    builder._regions[0]["name"] = "renamed"
+    builder._push_history()
+    with pytest.raises(ValueError, match="closed"):
+        discarded_redo.getpixel((0, 0))
+
+    old_history_images = [image for image, _regions in builder._history]
+    old_working = builder._working_image
+    replacement = Image.new("RGBA", (4, 4), (1, 2, 3, 255))
+    builder._load_atlas(str(tmp_path / "replacement.png"), replacement)
+    for image in old_history_images:
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+    with pytest.raises(ValueError, match="closed"):
+        old_working.getpixel((0, 0))
+
+
+def test_replace_selected_region_uses_dialog_and_preserves_uvs(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    replacement_path = tmp_path / "replacement.png"
+    Image.new("RGBA", (3, 5), (190, 20, 40, 255)).save(replacement_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(replacement_path), "Images (*.png)"),
+    ):
+        builder._replace_selected()
+    assert builder._working_image.getpixel((5, 5)) == (190, 20, 40, 180)
+    assert builder._regions[0]["x"] == 2 and builder._regions[0]["y"] == 2
+    assert builder._regions[0]["width"] == 8 and builder._regions[0]["height"] == 8
+    replacement_path.unlink()
+
+
+def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_path):
+    canvas = AtlasCanvas()
+    image = Image.new("RGBA", (24, 20), (10, 30, 50, 255))
+    selections = []
+    canvas.selection_finished.connect(lambda *box: selections.append(box))
+    canvas.resize(480, 320)
+    canvas.set_image(image, [])
+    canvas.show()
+    canvas.set_selection_enabled(True)
+    app.processEvents()
+    start = canvas.mapFromScene(QPointF(2.5, 3.5))
+    end = canvas.mapFromScene(QPointF(12.5, 13.5))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), end, 20)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    app.processEvents()
+    assert selections == [(2, 3, 10, 10)]
+    polygons = []
+    canvas.polygon_finished.connect(polygons.append)
+    canvas.set_selection_mode("polygon")
+    canvas.set_selection_enabled(True)
+    points = [QPointF(3.5, 3.5), QPointF(16.5, 3.5), QPointF(8.5, 15.5)]
+    for point in points[:2]:
+        QTest.mouseClick(
+            canvas.viewport(), Qt.MouseButton.LeftButton,
+            pos=canvas.mapFromScene(point),
+        )
+    QTest.mouseDClick(
+        canvas.viewport(), Qt.MouseButton.LeftButton,
+        pos=canvas.mapFromScene(points[2]),
+    )
+    assert len(polygons) == 1
+    assert len(polygons[0]["points"]) >= 3
+    assert polygons[0]["width"] > 0 and polygons[0]["height"] > 0
+    canvas.close()
+    sip.delete(canvas)
+    image.close()
+
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "main-settings.ini")):
+        settings = SettingsManager()
+        window = MainWindow(settings)
+    try:
+        assert window._tabs.count() == 5
+        assert window._tabs.widget(3) is window._selective_alpha_tab
+        assert window._tabs.widget(4) is window._texture_atlas_tab
+        assert "Texture Atlas Builder" in window._tabs.tabBar().tabToolTip(4)
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+        app.processEvents()

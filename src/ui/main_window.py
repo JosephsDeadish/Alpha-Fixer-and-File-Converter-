@@ -28,6 +28,7 @@ from .converter_tool import ConverterTab, _converter_capability_details, _conver
 from .gif_builder import GifBuilderDialog, _gif_builder_capability_details
 from .history_tab import HistoryTab, _history_capability_details
 from .selective_alpha_tool import SelectiveAlphaTool, _selective_alpha_capability_details
+from .texture_atlas_builder import TextureAtlasBuilder
 from .settings_dialog import SettingsDialog
 from .theme_engine import (
     build_stylesheet, THEME_EFFECTS,
@@ -1429,16 +1430,19 @@ class MainWindow(QMainWindow):
         self._converter_tab = ConverterTab(self._settings)
         self._history_tab = HistoryTab(self._settings)
         self._selective_alpha_tab = SelectiveAlphaTool(self._settings)
+        self._texture_atlas_tab = TextureAtlasBuilder(self._settings)
         self._bg_host_widgets.extend([
             self._tabs,
             self._alpha_tab,
             self._converter_tab,
             self._history_tab,
             self._selective_alpha_tab,
+            self._texture_atlas_tab,
         ])
         self._register_shortcut_provider(self._alpha_tab)
         self._register_shortcut_provider(self._converter_tab)
         self._register_shortcut_provider(self._selective_alpha_tab)
+        self._register_shortcut_provider(self._texture_atlas_tab)
         self._register_shortcut_provider(GifBuilderDialog, owner_attr="_gif_builder_dlg")
         self._register_shortcut_provider(VideoToolDialog, owner_attr="_video_tool_dlg")
         self._alpha_tab.status_notice.connect(self._show_transient_status)
@@ -1447,6 +1451,7 @@ class MainWindow(QMainWindow):
         self._tabs.addTab(self._converter_tab, "🔄 Converter")
         self._tabs.addTab(self._history_tab, "📋 History")
         self._tabs.addTab(self._selective_alpha_tab, "🎨 Alpha Painter")
+        self._tabs.addTab(self._texture_atlas_tab, "🧩 Texture Atlas")
         # Refresh history whenever the user switches to it
         self._tabs.currentChanged.connect(self._on_tab_changed)
         cv.addWidget(self._tabs, 1)
@@ -2623,7 +2628,10 @@ class MainWindow(QMainWindow):
             "Converter — batch-convert images and textures with preview and failure reporting.",
             "History — review, filter, preview, and export prior batch/builder runs.",
             "Alpha Painter — paint and transform multi-zone alpha masks on one image.",
+            "Texture Atlas Builder — detect and edit 2D atlas regions, apply materials, correct wrapping, and rebuild without repacking UVs.",
         )
+        if self._tabs.count() > 4:
+            self._tabs.setTabText(4, "🧩  Texture Atlas")
         for idx, tip in enumerate(tab_tips):
             if idx < self._tabs.count():
                 self._tabs.tabBar().setTabToolTip(idx, tip)
@@ -3998,6 +4006,8 @@ class MainWindow(QMainWindow):
              lambda: self._tabs.setCurrentIndex(2)),
             ("tab_4",   "Ctrl+4",  "Switch to Alpha Painter tab", "Global",
              lambda: self._tabs.setCurrentIndex(3)),
+            ("tab_5",   "Ctrl+5",  "Switch to Texture Atlas Builder tab", "Global",
+             lambda: self._tabs.setCurrentIndex(4)),
         ]
 
         for sc_id, default_key, desc, group, slot in _DEFS:

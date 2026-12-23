@@ -1,0 +1,163 @@
+import json
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from src.core.texture_atlas import (
+    apply_material,
+    correct_wrapping,
+    detect_regions,
+    extract_region,
+    extract_regions,
+    load_project,
+    polygon_mask,
+    reconstruct_atlas,
+    replace_region,
+    save_extractions,
+    save_project,
+    tiled_preview,
+)
+
+
+def test_detection_extraction_and_reconstruction_keep_exact_rgba_and_uvs(tmp_path):
+    pixels = np.zeros((14, 24, 4), dtype=np.uint8)
+    pixels[2:10, 2:10] = (40, 100, 220, 91)
+    pixels[2:10, 14:22] = (220, 50, 90, 173)
+    original = Image.fromarray(pixels, "RGBA")
+    regions = detect_regions(original, alpha_threshold=0, opaque_gutters=False)
+    assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+        (2, 2, 8, 8), (14, 2, 8, 8)
+    ]
+    assert np.array_equal(np.asarray(reconstruct_atlas(original, regions)),
+                          np.asarray(original))
+    extracted = extract_region(original, regions[0])
+    assert extracted.getpixel((0, 0)) == (40, 100, 220, 91)
+    assert np.array_equal(
+        np.asarray(reconstruct_atlas(original, regions, {0: extracted})),
+        np.asarray(original),
+    )
+    scaled = reconstruct_atlas(original, regions, upscale=2)
+    assert scaled.size == (48, 28)
+    assert scaled.getpixel((4, 4)) == original.getpixel((2, 2))
+    with pytest.raises(ValueError, match="dimensions"):
+        reconstruct_atlas(original, regions, {0: Image.new("RGBA", (2, 2))})
+    with pytest.raises(ValueError, match="outside"):
+        extract_region(original, {"x": 20, "y": 2, "width": 8, "height": 8})
+    original.close()
+    extracted.close()
+    scaled.close()
+
+
+def test_shape_aware_material_application_preserves_alpha_and_protected_pixels():
+    original = Image.new("RGBA", (12, 12), (80, 90, 100, 177))
+    material = Image.new("RGBA", (3, 3), (240, 40, 20, 255))
+    region = {"name": "island", "x": 2, "y": 2, "width": 8, "height": 8}
+    mask = polygon_mask((8, 8), [(0, 0), (7, 0), (0, 7)])
+    result = apply_material(
+        original, region, material, mask=mask, opacity=1, repeat=True,
+        preserve_shading=False,
+    )
+    assert result.getpixel((0, 0))[:3] == (240, 40, 20)
+    assert result.getpixel((7, 7))[:3] == (80, 90, 100)
+    assert {result.getpixel((x, y))[3] for x in range(8) for y in range(8)} == {177}
+    assert original.getpixel((2, 2)) == (80, 90, 100, 177)
+    original.close()
+    material.close()
+    mask.close()
+    result.close()
+
+
+def test_polygon_region_extraction_and_replacement_respect_the_shape_mask():
+    original = Image.new("RGBA", (12, 12), (20, 40, 60, 200))
+    region = {
+        "name": "triangle", "x": 2, "y": 2, "width": 8, "height": 8,
+        "points": [[0, 0], [7, 0], [0, 7]],
+    }
+    extracted = extract_region(original, region)
+    assert extracted.getpixel((1, 1))[3] == 200
+    assert extracted.getpixel((7, 7))[3] == 0
+    replacement = Image.new("RGBA", (8, 8), (200, 30, 50, 255))
+    reconstructed = reconstruct_atlas(original, [region], {0: replacement})
+    assert reconstructed.getpixel((3, 3)) == (200, 30, 50, 255)
+    assert reconstructed.getpixel((9, 9)) == original.getpixel((9, 9))
+    original.close()
+    extracted.close()
+    replacement.close()
+    reconstructed.close()
+
+
+def test_replace_region_fits_image_and_preserves_original_transparency():
+    original = Image.new("RGBA", (8, 8), (20, 40, 60, 180))
+    original.putpixel((3, 3), (20, 40, 60, 0))
+    replacement = Image.new("RGBA", (2, 4), (200, 30, 50, 255))
+    region = {"name": "island", "x": 1, "y": 1, "width": 4, "height": 4}
+    result = replace_region(original, region, replacement)
+    assert result.getpixel((2, 2)) == (200, 30, 50, 180)
+    assert result.getpixel((3, 3))[3] == 0
+    assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+    original.close()
+    replacement.close()
+    result.close()
+
+
+def test_wrapping_blends_edges_and_corners_once_while_protecting_alpha():
+    pixels = np.zeros((8, 10, 4), dtype=np.uint8)
+    pixels[..., 3] = 137
+    pixels[:, 0, :3] = (0, 20, 40)
+    pixels[:, -1, :3] = (200, 220, 240)
+    pixels[0, :, :3] = (20, 40, 60)
+    pixels[-1, :, :3] = (180, 200, 220)
+    original = Image.fromarray(pixels, "RGBA")
+    protected = Image.new("L", original.size, 0)
+    protected.putpixel((0, 2), 255)
+    result = correct_wrapping(
+        original, horizontal=True, vertical=True, blend_width=2, protected=protected
+    )
+    array = np.asarray(result)
+    assert np.array_equal(array[:2, 0], array[:2, -1])
+    assert np.array_equal(array[3:, 0], array[3:, -1])
+    assert np.array_equal(array[0], array[-1])
+    assert array[2, 0, 3] == 137
+    assert np.array_equal(array[2, 0], pixels[2, 0])
+    assert np.array_equal(np.asarray(original), pixels)
+    preview = tiled_preview(result, 3, 2)
+    assert preview.size == (30, 16)
+    assert preview.getpixel((0, 0)) == result.getpixel((0, 0))
+    original.close()
+    protected.close()
+    result.close()
+    preview.close()
+
+
+def test_project_template_and_batch_extraction_persist_safely(tmp_path):
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 40))
+    regions = [
+        {"name": "Face/Front", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "Face/Front", "x": 4, "y": 4, "width": 4, "height": 4},
+    ]
+    project = tmp_path / "atlas.atlas.json"
+    save_project(project, str(tmp_path / "atlas.png"), image.size, regions,
+                 {"wrap_horizontal": True, "strength": 0.6})
+    loaded = load_project(project)
+    assert loaded["regions"] == regions
+    assert loaded["settings"]["wrap_horizontal"] is True
+    extracted = extract_regions(image, regions)
+    assert [name for name, _ in extracted] == ["Face_Front", "Face_Front_2"]
+    outputs = save_extractions(tmp_path / "regions", extracted)
+    sizes = []
+    for path in outputs:
+        with Image.open(path) as piece:
+            sizes.append(piece.size)
+    assert sizes == [(4, 4), (4, 4)]
+    with pytest.raises(FileExistsError):
+        save_extractions(tmp_path / "regions", extracted)
+
+    raw = json.loads(project.read_text())
+    raw["regions"][0]["x"] = -1
+    project.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="outside"):
+        load_project(project)
+    image.close()
+    for _, piece in extracted:
+        piece.close()
