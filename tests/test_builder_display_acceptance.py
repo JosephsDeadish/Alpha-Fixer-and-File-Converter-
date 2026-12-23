@@ -19,7 +19,9 @@ def app():
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
-def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size):
+def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size, monkeypatch):
+    monkeypatch.setattr("src.ui.gif_builder.fit_dialog_to_screen", lambda _dialog: None)
+    monkeypatch.setattr("src.ui.video_tool.fit_dialog_to_screen", lambda _dialog: None)
     source = tmp_path / "display-check.png"
     with Image.new("RGBA", (320, 180), "steelblue") as image:
         image.save(source)
@@ -42,6 +44,7 @@ def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size):
             else:
                 assert video_builder._preview_lbl.isVisible()
                 assert video_builder._timeline.isVisible()
+                assert video_builder._workspace_splitter.orientation().name == "Horizontal"
                 assert video_builder._content_scroll.isVisible()
                 assert video_builder._timeline_scroll.isVisible()
                 assert video_builder._content_scroll.horizontalScrollBar().maximum() == 0

@@ -3223,7 +3223,10 @@ class _ThumbnailTask(QRunnable):
         except Exception:
             result = None
         finally:
-            self._image.close()
+            try:
+                self._image.close()
+            except Exception:
+                pass
         self._signals.completed.emit(self._key, result)
 
 
@@ -3393,10 +3396,11 @@ class _HorizontalTimeline(QWidget):
             self._thumbnail_pool.start(_ThumbnailTask(
                 key, image, self._render_thumbnail, self._thumbnail_signals,
             ))
-        if self._thumbnail_pending and (
-            self._thumbnail_pool.activeThreadCount() < self._THUMB_WORKERS
-        ):
-            self._thumbnail_timer.start(0)
+        if self._thumbnail_pending and not self._thumbnail_timer.isActive():
+            delay = 0 if (
+                self._thumbnail_pool.activeThreadCount() < self._THUMB_WORKERS
+            ) else 10
+            self._thumbnail_timer.start(delay)
 
     def _thumbnail_completed(self, key, result):
         self._thumbnail_inflight.discard(key)

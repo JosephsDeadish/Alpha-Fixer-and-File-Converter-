@@ -242,6 +242,12 @@ def test_successfully_imported_video_is_inserted_in_all_timeline_models(workspac
     assert dialog._timeline._clips == dialog._clips
     assert dialog._timeline_summary_lbl.text().startswith("Timeline: 1 clip")
     assert "Added 1 clip in this import" in dialog._import_status_lbl.text()
+    for _ in range(100):
+        app.processEvents()
+        if dialog._timeline._thumbnail_key(clip) in dialog._timeline._thumbnails:
+            break
+        QTest.qWait(10)
+    assert dialog._timeline._thumbnail_key(clip) in dialog._timeline._thumbnails
 
 
 def test_timeline_drag_autoscroll_and_cancel(workspace, tmp_path):

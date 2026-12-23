@@ -120,6 +120,7 @@ jobs:
         run: |
           python -m pytest `
             tests/test_gif_builder_drag_regressions.py `
+            tests/test_video_workspace.py::test_successfully_imported_video_is_inserted_in_all_timeline_models `
             tests/test_video_workspace.py::test_timeline_drag_reorder_and_undo_redo `
             tests/test_video_workspace.py::test_timeline_drag_autoscroll_and_cancel `
             tests/test_builder_display_acceptance.py -v
