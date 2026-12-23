@@ -171,7 +171,7 @@ def test_direct_settings_export_serialization_failure_preserves_backup(dialog, t
 def test_tooltip_settings_controls_use_clearer_labels(dialog):
     widget, _manager = dialog
     assert widget._grp_misc.title() == "Tooltip Wording & Style"
-    assert widget._tooltip_mode_combo.currentText() in {"Normal", "Off", "Dumbed Down", "No Filter 🤬"}
+    assert widget._tooltip_mode_combo.currentText() in {"Normal", "Off", "Beginner", "No Filter 🤬"}
     assert widget._tooltip_mode_combo.accessibleName() in {"Tooltip wording mode", "Tooltip Wording"}
     assert widget._tooltip_style_combo.accessibleName() in {"Tooltip box style", "Tooltip Box Style"}
     assert "No Filter 🤬" in widget._tooltip_mode_combo.accessibleDescription()
@@ -180,7 +180,7 @@ def test_tooltip_settings_controls_use_clearer_labels(dialog):
     for mode, snippet in {
         "Normal": "straightforward guidance",
         "Off": "across the app",
-        "Dumbed Down": "snarkier tooltips",
+        "Beginner": "Simplified, shorter tooltips",
         "No Filter 🤬": "fully unfiltered No Filter 🤬 mode",
     }.items():
         mode_index = widget._tooltip_mode_combo.findText(mode)

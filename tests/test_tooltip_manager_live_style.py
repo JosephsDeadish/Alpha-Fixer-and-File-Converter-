@@ -127,7 +127,7 @@ def test_off_mode_suppresses_managed_native_and_item_tooltips(app, kind):
         widget.deleteLater()
 
 
-@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
 def test_registered_tooltips_use_selected_mode(app, mode):
     from src.ui.tooltip_manager import _MODE_TIPS
 
@@ -143,7 +143,7 @@ def test_registered_tooltips_use_selected_mode(app, mode):
     widget.deleteLater()
 
 
-@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
 def test_painter_registered_slot_tooltips_confirm_in_every_variant(app, mode):
     from src.ui.selective_alpha_tool import SelectiveAlphaTool
     from src.ui.tooltip_manager import _MODE_TIPS
@@ -184,7 +184,7 @@ def test_switching_modes_with_current_tooltip_clamps_cycle_index(app):
     manager.register(widget, "add_files")
     manager._last_shown_key = "add_files"
     manager._shown_idx["add_files"] = 100
-    settings.get.return_value = "Dumbed Down"
+    settings.get.return_value = "Beginner"
     event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
     with patch.object(QToolTip, "showText") as show:
         assert manager.eventFilter(widget, event)
@@ -192,7 +192,7 @@ def test_switching_modes_with_current_tooltip_clamps_cycle_index(app):
     widget.deleteLater()
 
 
-@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
 @pytest.mark.parametrize("key", ["timeline_move_earlier", "timeline_move_later"])
 def test_reorder_tooltips_are_present_for_each_wording_mode(app, mode, key):
     from src.ui.tooltip_manager import _MODE_TIPS
@@ -203,7 +203,7 @@ def test_reorder_tooltips_are_present_for_each_wording_mode(app, mode, key):
     assert ("earlier" if key.endswith("earlier") else "later") in variants[0].lower()
 
 
-@pytest.mark.parametrize("mode", ["Normal", "Dumbed Down", "No Filter 🤬"])
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
 @pytest.mark.parametrize(
     "key",
     ["video_undo", "video_redo", "project_save", "project_open", "project_recover"],
@@ -223,7 +223,16 @@ def test_history_and_project_tooltips_are_present_for_each_wording_mode(app, mod
 def test_builder_tooltips_have_mode_variants(key):
     from src.ui.tooltip_manager import _MODE_TIPS
 
-    for mode in ("Normal", "Dumbed Down", "No Filter 🤬"):
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
         variants = _MODE_TIPS[mode][0][key]
         assert len(variants) >= 3
         assert all(variant.strip() for variant in variants)
+
+
+def test_legacy_dumbed_down_setting_resolves_to_beginner(app):
+    from src.ui.tooltip_manager import TooltipManager, normalize_tooltip_mode
+
+    settings = Mock()
+    settings.get.return_value = "Dumbed Down"
+    assert normalize_tooltip_mode("Dumbed Down") == "Beginner"
+    assert TooltipManager(settings).mode() == "Beginner"

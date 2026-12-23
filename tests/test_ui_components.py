@@ -3916,7 +3916,7 @@ class TestTooltipManager(unittest.TestCase):
 
     def test_mode_returns_stored_mode(self):
         mgr = self._make_manager("Dumbed Down")
-        self.assertEqual(mgr.mode(), "Dumbed Down")
+        self.assertEqual(mgr.mode(), "Beginner")
 
     def test_mode_normalizes_legacy_no_filter_alias(self):
         mgr = self._make_manager("No Filter")
@@ -3962,7 +3962,7 @@ class TestTooltipManager(unittest.TestCase):
         self.assertEqual(len(TOOLTIP_MODES), 4)
         self.assertIn("Normal", TOOLTIP_MODES)
         self.assertIn("Off", TOOLTIP_MODES)
-        self.assertIn("Dumbed Down", TOOLTIP_MODES)
+        self.assertIn("Beginner", TOOLTIP_MODES)
         # No Filter 🤬 should be in the list
         self.assertTrue(any("No Filter" in m for m in TOOLTIP_MODES))
 
@@ -4152,7 +4152,7 @@ class TestTooltipManager(unittest.TestCase):
 
     def test_all_tip_variants_have_nonempty_rotating_entries(self):
         from src.ui.tooltip_manager import _NORMAL, _DUMBED, _VULGAR
-        for mode_name, tips_dict in [("Normal", _NORMAL), ("Dumbed", _DUMBED)]:
+        for mode_name, tips_dict in [("Normal", _NORMAL), ("Beginner", _DUMBED)]:
             for key, variants in tips_dict.items():
                 self.assertGreaterEqual(len(variants), 2,
                                         f"{mode_name}['{key}'] needs rotating variants")
@@ -4162,11 +4162,11 @@ class TestTooltipManager(unittest.TestCase):
             self.assertGreaterEqual(len(variants), 5,
                                     f"Vulgar['{key}'] should have at least 5 variants, got {len(variants)}")
 
-    def test_dumbed_down_tips_exist_for_all_normal_keys(self):
+    def test_beginner_tips_exist_for_all_normal_keys(self):
         from src.ui.tooltip_manager import _NORMAL, _DUMBED
         for key in _NORMAL:
             self.assertIn(key, _DUMBED,
-                          f"Missing Dumbed Down tip for key '{key}'")
+                          f"Missing Beginner tip for key '{key}'")
 
     def test_cycle_index_increments(self):
         mgr = self._make_manager("Normal")
@@ -4321,7 +4321,7 @@ class TestThemeMakerEffect(unittest.TestCase):
         _require_pyqt6(self)
         from src.ui.tooltip_manager import _NORMAL, _DUMBED, _VULGAR
         for mode_name, tips in [("Normal", _NORMAL),
-                                  ("Dumbed Down", _DUMBED),
+                                  ("Beginner", _DUMBED),
                                   ("No Filter", _VULGAR)]:
             self.assertIn("effect_combo", tips,
                           f"{mode_name} missing 'effect_combo' tip")
@@ -4343,7 +4343,7 @@ class TestThemeMakerEffect(unittest.TestCase):
         _require_pyqt6(self)
         from src.ui.tooltip_manager import _NORMAL, _DUMBED, _VULGAR
         for mode_name, tips in [("Normal", _NORMAL),
-                                  ("Dumbed Down", _DUMBED),
+                                  ("Beginner", _DUMBED),
                                   ("No Filter", _VULGAR)]:
             self.assertIn("recursive_check", tips,
                           f"{mode_name} missing 'recursive_check' tip")
@@ -4357,7 +4357,7 @@ class TestThemeMakerEffect(unittest.TestCase):
         new_keys = ("sound_check", "trail_check", "trail_color",
                     "cursor_combo", "font_size", "click_effects_check")
         for mode_name, tips in [("Normal", _NORMAL),
-                                  ("Dumbed Down", _DUMBED),
+                                  ("Beginner", _DUMBED),
                                   ("No Filter", _VULGAR)]:
             for key in new_keys:
                 self.assertIn(key, tips,

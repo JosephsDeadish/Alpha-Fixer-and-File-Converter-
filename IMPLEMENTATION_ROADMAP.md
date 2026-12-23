@@ -120,6 +120,12 @@ release until every required gate at the end passes.
 
 ### 5. Tooltip coverage and mode resolution
 
+- [x] Expose the simplified wording mode as **Beginner** and map legacy
+  `Dumbed Down` preferences to it without changing their saved tooltip content.
+  Focused tooltip-manager tests passed (41) and tooltip settings regressions
+  passed (4). A broader tooltip-selected UI component run passed 28 tests but
+  also hit an unrelated existing Painter tooltip-content assertion; this
+  stage's overall coverage remains incomplete.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants

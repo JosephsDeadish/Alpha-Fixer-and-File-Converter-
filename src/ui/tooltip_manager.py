@@ -5,7 +5,7 @@ Modes
 -----
   Normal        – helpful tips, cycles through 5 variants
   Off           – no tooltips
-  Dumbed Down   – simplified/funny tips that gently mock the user
+  Beginner      – simplified/funny tips that gently mock the user
   No Filter 🤬 – extremely vulgar, profanity-filled, still helpful
 
 Usage
@@ -470,7 +470,7 @@ _NORMAL: dict[str, list[str]] = {
         "Controls the tooltip writing style used across the app.",
         "Normal: straightforward, detailed help text that stays matched to the control.",
         "Off: disables tooltip popups.",
-        "Dumbed Down: shorter, snarkier help with the same basic guidance.",
+        "Beginner: shorter, snarkier help with the same basic guidance.",
         "No Filter 🤬: the fully unfiltered mode — profane, joke-heavy help that still explains the control.",
         "Mode changes the wording; Tooltip Style below changes the box look.",
         "Pick the mood you want from your tooltips: polite, snarky, or fully unfiltered No Filter 🤬.",
@@ -787,7 +787,7 @@ _NORMAL: dict[str, list[str]] = {
         "General settings for click effects, trails, cursor, font, tooltip style, and live preview helpers.",
         "Most settings apply immediately, so you can preview changes without clicking Apply.",
         "Trail and cursor options include theme-matched styles that automatically match the active theme.",
-        "Tooltip Mode changes how tips are written — Normal stays straightforward, Dumbed Down stays snarky, and No Filter 🤬 stays fully unfiltered.",
+        "Tooltip Mode changes how tips are written — Normal stays straightforward, Beginner stays snarky, and No Filter 🤬 stays fully unfiltered.",
         "Font size, live preview helpers, and reset options are here too.",
         "Changes update live for most controls, so you can tune the UI without restarting.",
         "Apply & Close commits all changes; Close without Apply discards unsaved changes.",
@@ -2750,7 +2750,7 @@ _NORMAL: dict[str, list[str]] = {
     ],
 }
 
-# Dumbed Down – mocking the user for needing tooltips, but still informative
+# Beginner – simplified, snarky help that remains informative
 _DUMBED: dict[str, list[str]] = {
     "add_files": [
         "You click this button. Files appear. It's amazing, really.",
@@ -3096,7 +3096,7 @@ _DUMBED: dict[str, list[str]] = {
         "This changes how tooltips work. You're reading one right now. Meta.",
         "Normal keeps the guidance straightforward and matched to the control.",
         "Off shuts tooltips down completely.",
-        "Dumbed Down keeps the hints shorter and snarkier.",
+        "Beginner keeps the hints shorter and snarkier.",
         "No Filter 🤬 keeps the guidance fully unfiltered while still matching the control.",
         "Mode changes the wording; Tooltip Style below changes the shell.",
         "Changing this affects all tooltips immediately. Like this one. Meta as ever.",
@@ -5337,10 +5337,10 @@ _VULGAR: dict[str, list[str]] = {
         "You're using No Filter 🤬 mode — the fully unfiltered mode — nothing gets sugar-coated.",
         "Off turns all this off. Boring, but fair.",
         "Normal is the polite version with clean, useful text that still matches the control.",
-        "Dumbed Down is for shorter snarky hints.",
+        "Beginner is for shorter snarky hints.",
         "No Filter 🤬 gives you helpful tips with profanity, jokes, and attitude.",
         "This selector decides whether the app talks like a librarian, a smartass, or a fully unfiltered goblin.",
-        "Normal is the polite version, Dumbed Down is the snarkier one, and No Filter 🤬 is the glorious fully unfiltered mode.",
+        "Normal is the polite version, Beginner is the snarkier one, and No Filter 🤬 is the glorious fully unfiltered mode.",
         "Mode changes the wording; Tooltip Style changes the shell.",
         "Switching to Normal would be a step backwards. You've tasted the forbidden fruit. Stay.",
         "The tooltip mode selector. Currently set to the objectively correct option. Don't touch it.",
@@ -6188,7 +6188,7 @@ _VULGAR: dict[str, list[str]] = {
         "General tab: effects, trails, cursors, fonts, tooltip mode, and the live preview.",
         "Everything in here applies instantly. No Apply button. No Save. Just real-time changes.",
         "Use-theme checkboxes automatically match the active theme's trail, effect, or cursor.",
-        "Tooltip Mode: Normal is helpful. Dumbed Down is snarky. No Filter 🤬 is the fully unfiltered mode.",
+        "Tooltip Mode: Normal is helpful. Beginner is snarky. No Filter 🤬 is the fully unfiltered mode.",
         "Font size, reset controls, and live preview helpers all live in this tab.",
         "This is where you turn the UI from utility into a glowing, clicking, trail-leaving circus.",
         "Tooltip mode selector lives here. Flip it when you want the app to be more polite or less polite.",
@@ -7324,21 +7324,24 @@ for _tips in (_NORMAL, _DUMBED, _VULGAR):
 
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),
+    "Beginner":         (_DUMBED, _FALLBACK_DUMBED),
+    # Keep the old internal key available to callers using persisted values.
     "Dumbed Down":      (_DUMBED, _FALLBACK_DUMBED),
     "No Filter 🤬": (_VULGAR, _FALLBACK_VULGAR),
 }
 
-TOOLTIP_MODES = ["Normal", "Off", "Dumbed Down", "No Filter 🤬"]
+TOOLTIP_MODES = ["Normal", "Off", "Beginner", "No Filter 🤬"]
 
 TOOLTIP_MODE_ITEM_TIPS = {
     "Normal": "Clean, detailed tooltips with straightforward guidance.",
     "Off": "Turns tooltip popups off across the app.",
-    "Dumbed Down": "Shorter, snarkier tooltips that still explain the control.",
+    "Beginner": "Simplified, shorter tooltips that still explain the control.",
     "No Filter 🤬": "The fully unfiltered No Filter 🤬 mode: profane, joke-heavy tooltips that still describe the control accurately.",
 }
 
 _TOOLTIP_MODE_ALIASES = {
     "No Filter": "No Filter 🤬",
+    "Dumbed Down": "Beginner",
 }
 
 

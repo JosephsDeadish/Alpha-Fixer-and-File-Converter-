@@ -293,7 +293,7 @@ Disk-backed offscreen MainWindow acceptance imports an image through the Convert
 - **Cycling tooltips** with 4 modes (Settings → General → Tooltip Mode):
   - **Normal** – 5 helpful variants per widget, cycles on each hover
   - **Off** – tooltips disabled
-  - **Dumbed Down** – simplified tips with gentle user-roasting
+  - **Beginner** – simplified tips with gentle user-roasting
   - **No Filter 🤬** – extremely vulgar, profanity-filled, and *still actually helpful*
 - All settings are persisted across sessions (last-used preset, format, quality, window geometry, etc.)
 - **Export / Import preferences** to a portable JSON file (Help → Export / Import Settings), including theme effects, layout density, custom shortcuts, notification preferences, and history tracking/retention policies. History entries and unlock progress are not part of this preferences backup.
@@ -1594,7 +1594,7 @@ src/
     settings_dialog.py   - Settings dialog (themes, effects, tooltip mode, unlock display)
     theme_engine.py      - Qt stylesheet generator + 57 theme palettes (18 preset + 39 hidden) + THEME_EFFECTS map
     click_effects.py     - Per-theme click particle overlay (blood, bats, stars, skulls, otters)
-    tooltip_manager.py   - Cycling tooltip engine: Normal / Off / Dumbed Down / No Filter
+    tooltip_manager.py   - Cycling tooltip engine: Normal / Off / Beginner / No Filter
     drop_list.py         - DropFileList: drag-and-drop, Delete key, right-click remove
     mouse_trail.py       - Mouse trail particle overlay (11 styles)
     sound_engine.py      - Click sound engine (QSoundEffect + fallback)
