@@ -1,0 +1,186 @@
+# FORMATOMANCER 3.0 implementation roadmap
+
+This roadmap tracks the remaining work requested for FORMATOMANCER 3.0. A
+checkbox means the stated implementation and acceptance evidence are complete;
+existing partial features, passing focused tests, or planned work do not count
+as completion. Work in dependency order, preserve existing preferences and
+features, and update this file as stages are verified. Do not publish the
+release until every required gate at the end passes.
+
+## Verified starting point
+
+- [x] Converter compact-layout fix is present; its focused layout suite passed
+  (45 tests).
+- [x] Texture Atlas Builder has foundational core/UI implementation; its
+  focused core/UI suites passed (16 tests). This does **not** establish the
+  full feature set below.
+- [x] Video Builder compact workspace was reflowed into a scrollable surface;
+  project-header acceptance (24 cases) and Video layout acceptance (28 tests)
+  passed.
+- [x] GIF import re-entrancy coverage was corrected to exercise a queued event
+  during import; all four project-I/O cases passed.
+- [x] Editor-project acceptance passed (326 passed, 1 skipped).
+- [x] A prior Windows build and DPI workflow (run 51435285663) passed before
+  the latest Video/GIF changes. It is not current Windows validation.
+- [ ] Whole-repository pytest is not complete. Its latest run was stopped at
+  about 32%; earlier broad runs also stalled or exposed failures.
+- [ ] CodeQL has not been run on the latest changes.
+- [ ] Current Windows validation, packaged executable verification, and
+  whole-application acceptance remain outstanding.
+- [ ] The repository currently identifies itself as Alpha Fixer and has
+  `src/version.py` at 2.0.0; FORMATOMANCER 3.0 branding is not complete.
+
+## Stages
+
+### 1. Stability, layout, performance, and regression baseline
+
+- [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
+  large-media tests; resolve real crashes, clipping, overflow, and acceptance
+  failures without hiding controls, raising minimum sizes as a workaround, or
+  weakening tests.
+- [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
+  for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
+  or disk-backed intermediates where measurements show they are needed.
+- [ ] Keep expensive work off the UI thread where appropriate; verify progress,
+  cancellation, partial-failure handling, and cleanup of workers, images,
+  temporary files, timers, and Qt resources.
+- [ ] Establish repeatable full-suite execution and record failures rather than
+  excluding tests or treating a timeout as a pass.
+- **Acceptance:** affected focused suites pass; resource and responsiveness
+  tests demonstrate bounded behavior; no unresolved known crash or layout
+  failure is labeled complete.
+
+### 2. Complete Texture Atlas Builder
+
+- [ ] Finish automatic/manual island detection, rectangular/irregular
+  selection, extraction, replacement, and exact reconstruction while preserving
+  placement, proportions, transparency, shading, and detail.
+- [ ] Implement user-texture material application with shape-aware warping,
+  control points, radial/directional mapping, repetition, and deformation.
+- [ ] Add seam suggestions with calibrated confidence, manual edge linking,
+  and corrections across regions, separate files, and self-connected textures.
+  Do not claim guaranteed detection from flat textures alone.
+- [ ] Support color, brightness, contrast, pattern, direction, and transparency
+  matching; simultaneous multi-edge/corner correction must preserve unaffected
+  pixels and intentional boundaries.
+- [ ] Add horizontal, vertical, mirrored, radial, both-axis, and custom
+  wrapping with live previews; templates, material libraries, seam
+  relationships, batch work, project persistence/recovery, and undo/redo.
+- [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
+  seam correction without making core use depend on 3D packages, external
+  applications, or online services.
+- [ ] Define an extensible offline extraction-adapter interface and add
+  verified adapters for explicitly supported formats. Document exact format
+  and version coverage; never claim universal game extraction support.
+- **Acceptance:** tests cover exact reconstruction, irregular regions,
+  perspective/shape warping, transparency, multi-edge seams, wrapping,
+  persistence/recovery, undo/redo, batch failures, and operation without
+  optional 3D dependencies.
+
+### 3. Theme and effects behavior
+
+- [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
+  sounds, and custom settings before changing resolution or lifecycle behavior.
+- [ ] Audit colors, backgrounds, button styles, click/hold effects, press
+  animation, ambience, flocks, drips, cursors/trails, banners, SVG animation,
+  welcome/splash screens, notifications, and sounds across themes and windows.
+- [ ] Standardize independent Off, Use Theme, and Custom resolution where
+  appropriate. Off wins; Theme and Custom cannot both apply; missing theme
+  configuration cannot inherit stale effects; switching themes cannot enable a
+  disabled effect. Turning an effect off immediately stops it and clears
+  existing particles/animations.
+- [ ] Centralize effect resolution, ownership, render layers, event routing,
+  coordinate/DPI mapping, and cleanup using existing systems where practical.
+  Decorative effects must not overlay controls/canvases/previews or enter
+  exported files.
+- [ ] Reproduce and fix the reported Panda Dark bamboo/bat flock and pink
+  configured cursor-trail/white rendered-trail discrepancies. Verify multi-
+  window behavior, positions, colors, clipping, and immediate disable.
+- **Acceptance:** automated precedence, live-update, theme-switch, disable,
+  cleanup, DPI, and multi-window tests pass for every effect category while
+  saved custom configurations remain unchanged unless explicitly edited.
+
+### 4. Settings and customization redesign
+
+- [ ] Reorganize Settings into compact, categorized pages with consistent
+  navigation; fix excessive/nested scrolling, oversized controls, empty space,
+  clipping, and inaccessible footer actions without removing capabilities.
+- [ ] Make checkbox checked/unchecked/disabled/hover/focus states unmistakable
+  across every theme.
+- [ ] Clearly distinguish saved custom, theme-provided, and active effect
+  configurations. Hide irrelevant controls when features are disabled without
+  clearing their saved values.
+- [ ] Add searchable settings, individual resets, dedicated effect previews,
+  and master disable-effects control.
+- [ ] Preserve automatic saving, immediate application, and preference backup
+  compatibility; migrate legacy values safely.
+- **Acceptance:** compact/large-font layouts and all themes retain reachable,
+  legible controls; search/reset/previews/master-off work; backup round trips
+  preserve existing custom preferences.
+
+### 5. Tooltip coverage and mode resolution
+
+- [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
+  dynamically created widgets across all six tools.
+- [ ] Use a centralized registry with stable identifiers and complete variants
+  for Normal, Beginner, and No Filter. Preserve existing useful content and
+  personality; No Filter remains funny/sarcastic and functionally accurate.
+- [ ] Update existing and newly created widgets immediately when the mode
+  changes. Missing variants must be surfaced and filled, never silently
+  replaced with Normal.
+- [ ] Keep tooltip-off behavior and accessibility names usable independently
+  of tooltip visibility.
+- **Acceptance:** registry completeness and mode-resolution tests cover every
+  registered control class, all three modes, runtime mode changes, and dynamic
+  widget creation.
+
+### 6. Application-wide UI consistency
+
+- [ ] Audit all six tools for naming, terminology, capitalization, icons,
+  shortcuts/shared actions, sizing, spacing, selection states, toolbars,
+  dialogs, errors, and empty states.
+- [ ] Reuse shared theme-aware components where this preserves each tool's
+  workflow; ensure all themes retain readable text, recognizable icons, and
+  clear interaction states.
+- **Acceptance:** shared conventions have focused tests and per-tool review;
+  no unnecessary workflow redesign or feature removal.
+
+### 7. FORMATOMANCER 3.0 branding and compatibility
+
+- [ ] Centralize application name/version and update the version to 3.0.0.
+  Use FORMATOMANCER consistently and FORMATOMANCER 3.0 for user-facing
+  branding; use `FORMATOMANCER.exe` for the primary Windows executable.
+- [ ] Audit window titles, splash/welcome/About, notifications, banners,
+  settings, tooltips, documentation/README, executable names, build
+  specifications, Windows metadata, archives, and release workflows.
+- [ ] Retain the former name only for required compatibility or historical
+  documentation. Preserve preferences, achievements, themes, presets,
+  shortcuts, history, projects, and backups with safe migration from legacy
+  identifiers/directories and supported project formats.
+- **Acceptance:** migration tests prove legacy data remains available and
+  unchanged; both packaged Windows executable variants show correct branding
+  and retain access to migrated data.
+
+### 8. Final release validation (hard release gate)
+
+- [ ] Test all six tools, every built-in/unlockable theme, every effect
+  category, and all tooltip modes.
+- [ ] Verify effect precedence/immediate disable, theme switching, settings
+  migration, cleanup, compact layouts, native Windows interactions, multiple
+  DPI scales, and extended sessions.
+- [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
+  recovery, batch operation, and operation without optional 3D dependencies.
+- [ ] Complete full regression tests, CodeQL, and secret scanning.
+- [ ] Build and verify both packaged Windows variants, including
+  `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
+- [ ] Update user/developer documentation and this roadmap with actual results;
+  list remaining limitations explicitly.
+- [ ] Release only after every required gate above is complete and verified.
+
+## Change tracking
+
+For each implementation stage, record its commit(s), focused/full test
+commands and results, Windows run/link where applicable, CodeQL and secret-scan
+results, and any remaining limitations here. Keep incomplete items unchecked.
+Do not treat a prior result as evidence for later code changes unless the
+relevant code and validation scope are unchanged.
