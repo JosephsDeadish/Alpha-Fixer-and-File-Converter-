@@ -130,6 +130,19 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
         assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
 
 
+def test_detection_limit_reports_error_without_discarding_existing_regions(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    original_regions = [region.copy() for region in builder._regions]
+    with patch("src.core.texture_atlas.detect_atlas_cells", return_value=[]), \
+            patch("src.core.texture_atlas.MAX_ISLAND_PIXELS", 10), \
+            patch.object(builder, "_show_error") as error:
+        builder._detect()
+    assert builder._regions == original_regions
+    assert error.call_count == 1
+    assert "manual selection" in str(error.call_args.args[1])
+
+
 def test_tiling_preview_mirrors_alternating_axes_and_updates_live(atlas_builder):
     builder = atlas_builder
     builder._working_image.putpixel((0, 0), (255, 0, 0, 255))

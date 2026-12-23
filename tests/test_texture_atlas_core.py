@@ -1,13 +1,16 @@
 import json
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 from PIL import Image
 
 from src.core.texture_atlas import (
+    MAX_ISLAND_PIXELS,
     apply_material,
     correct_wrapping,
     correct_linked_edges,
+    detect_islands,
     detect_regions,
     extract_region,
     extract_regions,
@@ -49,6 +52,132 @@ def test_detection_extraction_and_reconstruction_keep_exact_rgba_and_uvs(tmp_pat
     original.close()
     extracted.close()
     scaled.close()
+
+
+def test_alpha_island_detection_handles_irregular_separate_islands_and_noise():
+    pixels = np.zeros((16, 24, 4), dtype=np.uint8)
+    pixels[1:7, 2:8, :3] = (40, 80, 120)
+    pixels[1:7, 2:8, 3] = 200
+    pixels[4:7, 5:8, 3] = 0
+    pixels[10:14, 15:20, :3] = (220, 30, 50)
+    pixels[10:14, 15:20, 3] = 255
+    pixels[8, 1, 3] = 100
+    pixels[8, 2, 3] = 100
+    image = Image.fromarray(pixels, "RGBA")
+
+    islands = detect_islands(image, min_size=4, alpha_threshold=8)
+
+    assert [(r["x"], r["y"], r["width"], r["height"]) for r in islands] == [
+        (2, 1, 6, 6),
+        (15, 10, 5, 4),
+    ]
+    with pytest.raises(ValueError, match="island detection"):
+        detect_islands(image, min_size=True)
+    image.close()
+
+
+def test_island_fallback_when_grid_has_no_separators():
+    pixels = np.zeros((12, 12, 4), dtype=np.uint8)
+    pixels[1:5, 1:5] = (1, 2, 3, 255)
+    pixels[5:9, 5:9] = (4, 5, 6, 255)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        regions = detect_regions(image, opaque_gutters=False)
+        assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+            (1, 1, 4, 4), (5, 5, 4, 4),
+        ]
+    finally:
+        image.close()
+
+
+def test_grid_results_are_preserved_and_skip_island_detection():
+    pixels = np.zeros((16, 24, 4), dtype=np.uint8)
+    pixels[1:7, 2:8, 3] = 200
+    pixels[10:14, 15:20, 3] = 255
+    pixels[8, 1:3, 3] = 100
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        with patch("src.core.texture_atlas.detect_islands", side_effect=AssertionError):
+            regions = detect_regions(image, opaque_gutters=False)
+        assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+            (1, 1, 7, 6), (15, 10, 5, 4),
+        ]
+    finally:
+        image.close()
+
+
+def test_island_fallback_limits_and_opaque_fast_path():
+    size = (1024, 1024)
+    assert size[0] * size[1] > MAX_ISLAND_PIXELS
+    image = Image.new("RGBA", size, (20, 30, 40, 255))
+    try:
+        assert detect_islands(image) == []
+        assert detect_regions(image) == []
+        with patch("src.core.texture_atlas.detect_atlas_cells", return_value=[]):
+            image.putpixel((0, 0), (0, 0, 0, 0))
+            with pytest.raises(ValueError, match="limited to.*manual selection"):
+                detect_regions(image)
+    finally:
+        image.close()
+
+
+def test_large_grid_skips_island_fallback():
+    pixels = np.zeros((1024, 1024, 4), dtype=np.uint8)
+    pixels[20:500, 20:500] = (10, 20, 30, 255)
+    pixels[20:500, 524:1004] = (40, 50, 60, 255)
+    pixels[524:1004, 20:500] = (70, 80, 90, 255)
+    pixels[524:1004, 524:1004] = (100, 110, 120, 255)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        with patch("src.core.texture_atlas.detect_islands", side_effect=AssertionError):
+            regions = detect_regions(image, opaque_gutters=False)
+        assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+            (20, 20, 480, 480), (524, 20, 480, 480),
+            (20, 524, 480, 480), (524, 524, 480, 480),
+        ]
+    finally:
+        image.close()
+
+
+def test_island_fragmentation_is_bounded():
+    pixels = np.zeros((256, 256, 4), dtype=np.uint8)
+    pixels[::2, ::2, 3] = 255
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        with pytest.raises(ValueError, match="complexity limit"):
+            detect_islands(image, min_size=1)
+    finally:
+        image.close()
+
+
+def test_island_fallback_at_complexity_limit_is_bounded_and_sorted():
+    pixels = np.zeros((512, 512, 4), dtype=np.uint8)
+    pixels[::2, ::16, 3] = 255
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        regions = detect_islands(image, min_size=1)
+        assert len(regions) == 4096
+        assert (regions[0]["x"], regions[0]["y"]) == (0, 0)
+        assert (regions[-1]["x"], regions[-1]["y"]) == (496, 254)
+    finally:
+        image.close()
+
+
+def test_islands_join_adjacent_runs_without_joining_diagonals():
+    pixels = np.zeros((8, 12, 4), dtype=np.uint8)
+    pixels[1, 1:4, 3] = 255
+    pixels[1, 6:9, 3] = 255
+    pixels[2, 3:7, 3] = 255
+    pixels[3, 6, 3] = 255
+    pixels[4, 7, 3] = 255
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        assert [(r["x"], r["y"], r["width"], r["height"])
+                for r in detect_islands(image, min_size=1)] == [
+            (1, 1, 8, 3), (7, 4, 1, 1),
+        ]
+    finally:
+        image.close()
 
 
 def test_shape_aware_material_application_preserves_alpha_and_protected_pixels():

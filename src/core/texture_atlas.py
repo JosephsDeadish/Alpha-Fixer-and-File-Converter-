@@ -19,6 +19,8 @@ from .atomic_output import staged_output_path
 MAX_ATLAS_PIXELS = 16_000_000
 MAX_REGIONS = 4096
 MAX_PROJECT_BYTES = 96 * 1024 * 1024
+MAX_ISLAND_PIXELS = 262_144
+MAX_ISLAND_RUNS = 8192
 
 
 def _validate_atlas(image: Image.Image) -> None:
@@ -63,10 +65,126 @@ def detect_regions(
         )
     finally:
         rgba.close()
-    return [
-        {"name": f"Region {index + 1}", "x": x, "y": y, "width": width, "height": height}
-        for index, (x, y, width, height) in enumerate(boxes)
-    ][:MAX_REGIONS]
+    if boxes:
+        return [
+            {"name": f"Region {index + 1}", "x": x, "y": y, "width": width, "height": height}
+            for index, (x, y, width, height) in enumerate(boxes[:MAX_REGIONS])
+        ]
+
+    regions = detect_islands(image, min_size=min_size, alpha_threshold=alpha_threshold)
+    for index, region in enumerate(regions):
+        region["name"] = f"Region {index + 1}"
+    return regions
+
+
+def detect_islands(
+    image: Image.Image,
+    *,
+    min_size: int = 4,
+    alpha_threshold: int = 8,
+) -> list[dict]:
+    """Return bounded 4-connected alpha-component boxes, not polygon masks.
+
+    Uniformly foreground or background images have no distinguishable islands.
+    Large or highly fragmented inputs are rejected rather than blocking the UI.
+    """
+    _validate_atlas(image)
+    if (type(min_size) is not int or min_size < 1
+            or type(alpha_threshold) is not int
+            or not 0 <= alpha_threshold <= 255):
+        raise ValueError("Invalid atlas island detection settings")
+
+    if (alpha_threshold == 255
+            or (image.mode in ("1", "L", "RGB", "CMYK", "YCbCr")
+                and "transparency" not in image.info)):
+        return []
+    if "A" in image.getbands():
+        alpha_image = image.getchannel("A")
+    else:
+        rgba = image.convert("RGBA")
+        try:
+            alpha_image = rgba.getchannel("A")
+        finally:
+            rgba.close()
+    try:
+        low, high = alpha_image.getextrema()
+        if low > alpha_threshold or high <= alpha_threshold:
+            return []
+        if image.width * image.height > MAX_ISLAND_PIXELS:
+            raise ValueError(
+                f"Alpha island detection is limited to {MAX_ISLAND_PIXELS:,} pixels; "
+                "use manual selection for this atlas"
+            )
+        foreground = np.asarray(alpha_image) > alpha_threshold
+    finally:
+        alpha_image.close()
+    # Identify horizontal runs in NumPy; union overlapping runs in adjacent rows.
+    padded = np.pad(foreground, ((0, 0), (1, 1)))
+    changes = np.diff(padded.astype(np.int8), axis=1)
+    starts = np.flatnonzero(changes == 1)
+    ends = np.flatnonzero(changes == -1)
+    if len(starts) > MAX_ISLAND_RUNS:
+        raise ValueError(
+            f"Alpha island detection exceeds the {MAX_ISLAND_RUNS:,}-run complexity limit; "
+            "use manual selection for this atlas"
+        )
+    stride = image.width + 1
+    parents = list(range(len(starts)))
+
+    def root(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    previous_start = previous_end = 0
+    current = 0
+    previous_y = -2
+    while current < len(starts):
+        y = int(starts[current] // stride)
+        end = current
+        while end < len(starts) and starts[end] // stride == y:
+            end += 1
+        if y == previous_y + 1:
+            candidate = previous_start
+            for index in range(current, end):
+                left = int(starts[index] % stride)
+                right = int(ends[index] % stride)
+                while candidate < previous_end and ends[candidate] % stride <= left:
+                    candidate += 1
+                other = candidate
+                while other < previous_end and starts[other] % stride < right:
+                    first_root, other_root = root(index), root(other)
+                    if first_root != other_root:
+                        parents[first_root] = other_root
+                    other += 1
+        previous_start, previous_end = current, end
+        previous_y, current = y, end
+
+    bounds = {}
+    for index, (start, end) in enumerate(zip(starts, ends)):
+        y = int(start // stride)
+        left, right = int(start % stride), int(end % stride)
+        component = root(index)
+        if component not in bounds:
+            bounds[component] = [left, y, right, y + 1]
+        else:
+            box = bounds[component]
+            box[0] = min(box[0], left)
+            box[2] = max(box[2], right)
+            box[3] = y + 1
+
+    islands = []
+    for left, top, right, bottom in bounds.values():
+        box_width, box_height = right - left, bottom - top
+        if box_width >= min_size and box_height >= min_size:
+            islands.append({
+                "x": left, "y": top, "width": box_width, "height": box_height,
+            })
+    islands.sort(key=lambda region: (region["y"], region["x"]))
+    for index, island in enumerate(islands):
+        island["name"] = f"Island {index + 1}"
+    return islands[:MAX_REGIONS]
 
 
 def extract_region(image: Image.Image, region: dict) -> Image.Image:
