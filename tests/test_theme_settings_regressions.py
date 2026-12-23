@@ -258,7 +258,7 @@ def test_history_tracking_controls_have_screen_reader_descriptions(dialog):
     widget, _manager = dialog
     controls = [
         (widget._chk_track_converter, "Save Converter history", "Save File Converter batches to history when enabled."),
-        (widget._chk_track_alpha, "Save Alpha & RGBA Adjuster history", "Save Alpha & RGBA Adjuster batches to history when enabled."),
+        (widget._chk_track_alpha, "Save Alpha Fixer history", "Save Alpha Fixer batches to history when enabled."),
         (widget._chk_track_sel_alpha, "Save Alpha Painter history", "Save Alpha Painter runs to history when enabled."),
         (widget._chk_track_gif, "Save GIF Builder history", "Save GIF Builder exports to history when enabled."),
         (widget._chk_track_video, "Save Video Builder history", "Save Video Builder exports to history when enabled."),
@@ -266,9 +266,19 @@ def test_history_tracking_controls_have_screen_reader_descriptions(dialog):
     for control, name, tip in controls:
         assert control.accessibleName() == name
         assert tip in control.accessibleDescription()
-    assert widget._chk_track_alpha.text() == "Alpha & RGBA Adjuster"
-    assert "Alpha & RGBA Adjuster" in widget._history_max_alpha_spin.toolTip()
-    assert widget._history_max_alpha_spin.toolTip().startswith("Maximum history entries for the Alpha & RGBA Adjuster")
+    assert widget._chk_track_alpha.text() == "Alpha Fixer"
+    assert "Alpha Fixer" in widget._history_max_alpha_spin.toolTip()
+    assert widget._history_max_alpha_spin.toolTip().startswith("Maximum history entries for Alpha Fixer")
+
+
+def test_tutorial_uses_current_app_and_tool_names():
+    from src.ui.tutorial_dialog import _TUTORIAL_STEPS
+    from src.version import APP_DISPLAY_NAME
+
+    assert _TUTORIAL_STEPS[0]["title"] == f"Welcome to {APP_DISPLAY_NAME}!"
+    assert _TUTORIAL_STEPS[2]["title"] == "Alpha Fixer"
+    assert "<b>Alpha Fixer</b>" in _TUTORIAL_STEPS[2]["body"]
+    assert "Alpha Fixer" in _TUTORIAL_STEPS[3]["tip"]
 
 
 def test_malformed_saved_theme_settings_emit_warning_and_fall_back(dialog, caplog):

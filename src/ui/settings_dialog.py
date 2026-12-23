@@ -2837,7 +2837,7 @@ class SettingsDialog(QDialog):
         )
         hist_gl.addWidget(self._history_max_conv_spin, 2, 1, Qt.AlignmentFlag.AlignLeft)
 
-        hist_gl.addWidget(QLabel("  Alpha & RGBA Adjuster:"), 3, 0)
+        hist_gl.addWidget(QLabel("  Alpha Fixer:"), 3, 0)
         self._history_max_alpha_spin = QSpinBox()
         self._history_max_alpha_spin.setRange(0, 5000)
         self._history_max_alpha_spin.setSpecialValueText("default")
@@ -2845,7 +2845,7 @@ class SettingsDialog(QDialog):
         self._history_max_alpha_spin.setSuffix("  entries")
         self._history_max_alpha_spin.setMaximumWidth(130)
         self._history_max_alpha_spin.setToolTip(
-            "Maximum history entries for the Alpha & RGBA Adjuster (0 keeps the default above)."
+            "Maximum history entries for Alpha Fixer (0 keeps the default above)."
         )
         hist_gl.addWidget(self._history_max_alpha_spin, 3, 1, Qt.AlignmentFlag.AlignLeft)
 
@@ -2906,12 +2906,12 @@ class SettingsDialog(QDialog):
         )
         hist_gl.addWidget(self._chk_track_converter, 8, 0)
 
-        self._chk_track_alpha = QCheckBox("Alpha & RGBA Adjuster")
+        self._chk_track_alpha = QCheckBox("Alpha Fixer")
         self._chk_track_alpha.setChecked(True)
         self._chk_track_alpha.setToolTip(
-            "Save Alpha & RGBA Adjuster batches to history when enabled."
+            "Save Alpha Fixer batches to history when enabled."
         )
-        self._chk_track_alpha.setAccessibleName("Save Alpha & RGBA Adjuster history")
+        self._chk_track_alpha.setAccessibleName("Save Alpha Fixer history")
         self._chk_track_alpha.setAccessibleDescription(self._chk_track_alpha.toolTip())
         hist_gl.addWidget(self._chk_track_alpha, 9, 0)
 

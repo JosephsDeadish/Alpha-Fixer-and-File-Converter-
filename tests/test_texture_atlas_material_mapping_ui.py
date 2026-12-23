@@ -1,13 +1,13 @@
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageOps
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from src.core.texture_atlas import apply_material
+from src.core.texture_atlas import apply_material, load_project, save_project
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
 
@@ -55,7 +55,8 @@ def test_apply_closes_untracked_previous_atlas_after_history_copy(builder):
 
     builder._apply_material()
 
-    assert previous.im is None
+    with pytest.raises(ValueError, match="closed"):
+        previous.getpixel((0, 0))
     builder.undo()
     assert builder._working_image.tobytes() == original
 
@@ -174,3 +175,96 @@ def test_drag_perspective_corner_updates_only_preview_until_apply(builder):
     expected = builder._preview_image.tobytes()
     builder._apply_material()
     assert builder._working_image.tobytes() == expected
+
+
+def test_all_region_scope_preview_apply_undo_and_locked_overlap(builder):
+    builder._regions = [
+        {"name": "first", "x": 0, "y": 0, "width": 4, "height": 5},
+        {"name": "polygon", "x": 5, "y": 1, "width": 5, "height": 7,
+         "points": [[0, 0], [4, 0], [0, 6]]},
+        {"name": "locked", "x": 1, "y": 1, "width": 2, "height": 2, "locked": True},
+    ]
+    builder._selected = 2
+    builder._push_history()
+    before = builder._working_image.tobytes()
+    history = builder._history_index
+    builder._material_shading.setChecked(False)
+    builder._material_rotation.setValue(31)
+    builder._material_scope.setCurrentIndex(1)
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+    assert builder._working_image.tobytes() == before
+    assert builder._history_index == history
+    preview = builder._preview_image
+    assert preview.getpixel((0, 0)) == (240, 20, 40, 130)
+    assert preview.getpixel((5, 1)) == (240, 20, 40, 130)
+    assert preview.getpixel((2, 2)) == (90, 90, 90, 130)
+    assert preview.getpixel((9, 7)) == (90, 90, 90, 130)
+    expected = preview.tobytes()
+    builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    assert builder._history_index == history + 1
+    builder.undo()
+    assert builder._working_image.tobytes() == before
+    builder.redo()
+    assert builder._working_image.tobytes() == expected
+
+
+def test_scope_persistence_defaults_and_unsupported_mapping(builder, tmp_path):
+    builder._material_scope.setCurrentIndex(1)
+    path = tmp_path / "scope.json"
+    save_project(path, "atlas.png", builder._working_image.size, builder._regions,
+                 builder._project_settings())
+    settings = load_project(path)["settings"]
+    builder._material_scope.setCurrentIndex(0)
+    builder._restore_project_settings(settings)
+    assert builder._material_scope.currentData() == "all"
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("radial"))
+    QTest.qWait(150)
+    before = builder._working_image.tobytes()
+    assert builder._preview_image is None
+    builder._apply_material()
+    assert builder._working_image.tobytes() == before
+    assert "requires planar" in builder._status.text()
+    builder._restore_project_settings({"material_scope": "invalid"})
+    assert builder._material_scope.currentData() == "selected"
+    builder._material_scope.setCurrentIndex(1)
+    builder._restore_project_settings({})
+    assert builder._material_scope.currentData() == "selected"
+
+
+def test_all_region_render_failure_does_not_change_atlas_or_history(builder):
+    builder._material_scope.setCurrentIndex(1)
+    builder._material_preview_timer.stop()
+    before = builder._working_image.tobytes()
+    history = builder._history_index
+    with patch("src.ui.texture_atlas_builder.apply_material_regions",
+               side_effect=ValueError("pixel working limit")), \
+            patch.object(builder, "_show_error") as error:
+        builder._apply_material()
+    error.assert_called_once()
+    assert builder._working_image.tobytes() == before
+    assert builder._history_index == history
+
+
+def test_nonrepeating_all_region_preview_and_apply_fit_once_each(builder):
+    builder._regions = [
+        {"name": "first", "x": 0, "y": 0, "width": 3, "height": 4},
+        {"name": "second", "x": 5, "y": 2, "width": 4, "height": 3},
+    ]
+    builder._selected = 0
+    builder._push_history()
+    before = builder._working_image.tobytes()
+    builder._material_shading.setChecked(False)
+    builder._material_scope.setCurrentIndex(1)
+    builder._material_repeat.setChecked(False)
+    with patch("src.core.texture_atlas.ImageOps.fit", wraps=ImageOps.fit) as fit:
+        QTest.qWait(150)
+        assert fit.call_count == 1
+        assert builder._working_image.tobytes() == before
+        expected = builder._preview_image.tobytes()
+        builder._apply_material()
+        assert fit.call_count == 2
+    assert builder._working_image.tobytes() == expected
+    builder.undo()
+    assert builder._working_image.tobytes() == before

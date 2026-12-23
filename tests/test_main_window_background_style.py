@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, Qt
-from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtCore import QCoreApplication, QEvent, QMimeData, QPointF, Qt, QUrl
+from PyQt6.QtGui import QColor, QDropEvent, QFont, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QLineEdit, QListWidget, QPushButton,
@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.core.settings_manager import SettingsManager
-from src.ui.main_window import MainWindow
+from src.ui.main_window import MainWindow, _resolve_trail_appearance
 from src.ui.settings_dialog import SettingsDialog
 
 
@@ -30,6 +30,66 @@ def restore_application_typography_and_stylesheet(app):
     yield
     app.setFont(original_font)
     app.setStyleSheet(original_stylesheet)
+
+
+def test_trail_appearance_resolver_is_available_at_module_scope():
+    assert _resolve_trail_appearance({
+        "use_theme_trail": False,
+        "trail_color": "#f080ff",
+        "trail_style": "sparkle",
+    }) == ("#f080ff", "sparkle")
+
+
+def test_main_window_uses_alpha_fixer_name_in_visible_tab_help(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+        window = MainWindow(settings)
+    try:
+        window._update_tab_labels()
+        assert "Alpha Fixer" in window._tabs.tabText(0)
+        assert "Alpha Fixer" in window._tabs.tabBar().tabToolTip(0)
+        assert window._shortcut_map["tab_1"]["desc"] == "Switch to Alpha Fixer tab"
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
+@pytest.mark.parametrize("choice", ["Alpha Fixer", "Converter"])
+def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
+        app, tmp_path, choice):
+    active_tab = object()
+    alpha_tab = Mock()
+    converter_tab = Mock()
+    tabs = Mock()
+    tabs.currentWidget.return_value = active_tab
+    tabs.tabText.return_value = "History"
+    window = SimpleNamespace(
+        _tabs=tabs, _alpha_tab=alpha_tab, _converter_tab=converter_tab,
+    )
+    source = tmp_path / "dropped.png"
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(source))])
+    event = QDropEvent(
+        QPointF(0, 0), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    with patch("PyQt6.QtWidgets.QInputDialog.getItem",
+               return_value=(choice, True)) as choose:
+        MainWindow.dropEvent(window, event)
+
+    assert event.isAccepted()
+    assert choose.call_args.args[3] == ["Alpha Fixer", "Converter"]
+    if choice == "Alpha Fixer":
+        alpha_tab._add_to_list.assert_called_once_with([str(source)])
+        tabs.setCurrentWidget.assert_called_once_with(alpha_tab)
+        converter_tab._add_to_list.assert_not_called()
+    else:
+        converter_tab._add_to_list.assert_called_once_with([str(source)])
+        tabs.setCurrentWidget.assert_called_once_with(converter_tab)
+        alpha_tab._add_to_list.assert_not_called()
 
 
 @pytest.mark.parametrize("auto_fill", [False, True])

@@ -54,9 +54,14 @@ does not require a 3D model, internet access, or an external application.
 - Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
   mirroring, blending, and repeat variation. Source alpha and region placement
   are preserved; source shading can be retained.
-- Material application is per region. Automatic mesh deformation, contour
-  extraction, and continuous mapping across multiple regions or files are not
-  provided.
+- Alternatively choose **All unlocked regions (planar)** to preview and apply
+  one atlas-coordinate pattern across rectangular and polygon regions. Locked
+  shapes remain unchanged, including where they overlap unlocked regions.
+  Without repetition, the material is fitted to the atlas once per preview or
+  application. Each unlocked region is limited to 4 million pixels and the sum
+  of all region bounding-box areas to 16 million pixels.
+- Automatic mesh deformation, contour extraction, cross-file continuity and
+  self-wrap relationships are not provided.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

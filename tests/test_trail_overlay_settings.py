@@ -2,8 +2,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QImage, QPainter
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from src.ui.main_window import MainWindow
+from src.ui.mouse_trail import MouseTrailOverlay
 
 
 @pytest.mark.parametrize(
@@ -50,3 +55,37 @@ def test_dialog_trail_resolver_matches_saved_defaults_and_theme_fallback(
     overlay.set_color.assert_called_once_with(expected_color)
     overlay.set_style.assert_called_once_with(expected_style)
     overlay.set_enabled.assert_called_once_with(True)
+
+
+def test_emoji_trail_renders_with_configured_custom_color():
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    overlay = MouseTrailOverlay(parent)
+    image = QImage(64, 64, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    try:
+        overlay.set_color("#ff69b4")
+        overlay._trail.append((24, 24, 1.0, "✦"))
+        painter = QPainter(image)
+        painter.setPen(Qt.PenStyle.NoPen)
+        overlay._paint_emoji(painter)
+        painter.end()
+        colors = [
+            image.pixelColor(x, y)
+            for y in range(image.height())
+            for x in range(image.width())
+            if image.pixelColor(x, y).alpha() > 0
+        ]
+        assert colors
+        color = max(colors, key=lambda rendered: rendered.alpha())
+        assert color.red() > color.blue() > color.green(), color.getRgb()
+        assert abs(color.green() - 105) < 20
+        assert abs(color.blue() - 180) < 20
+        assert len(overlay._emoji_image_cache) == 1
+        overlay.set_color("#1e90ff")
+        assert not overlay._emoji_image_cache
+    finally:
+        overlay.close()
+        sip.delete(overlay)
+        sip.delete(parent)
+        app.processEvents()

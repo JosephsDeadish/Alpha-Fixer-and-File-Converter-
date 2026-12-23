@@ -3918,6 +3918,16 @@ class TestTooltipManager(unittest.TestCase):
         mgr = self._make_manager()
         self.assertIsNotNone(mgr)
 
+    def test_alpha_fixer_history_and_shared_zone_tips_in_each_mode(self):
+        from src.ui.tooltip_manager import _MODE_TIPS
+
+        for mode in ("Normal", "Beginner", "No Filter 🤬"):
+            tips, _fallback = _MODE_TIPS[mode]
+            for key in ("history_max_alpha_spin", "history_track_alpha", "sa_import_shared"):
+                for text in tips[key]:
+                    self.assertIn("Alpha Fixer", text)
+                    self.assertNotIn("Alpha & RGBA Adjuster", text)
+
     def test_mode_returns_stored_mode(self):
         mgr = self._make_manager("Dumbed Down")
         self.assertEqual(mgr.mode(), "Beginner")
@@ -8193,7 +8203,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             self.assertIn("report formats", tab._capability_lbl.toolTip().lower())
             self.assertTrue(tab._sub_tabs.usesScrollButtons())
             self.assertFalse(tab._sub_tabs.tabBar().expanding())
-            self.assertEqual(tab._sub_tabs.tabBar().tabToolTip(1), "Alpha & RGBA Adjuster history")
+            self.assertEqual(tab._sub_tabs.tabBar().tabToolTip(1), "Alpha Fixer history")
             self.assertIn("field expressions", tab._vid_search.accessibleDescription().lower())
             self.assertIn("csv, json, html, or text", tab._btn_export.accessibleDescription().lower())
             tab._sub_tabs.setCurrentIndex(4)
@@ -8752,7 +8762,7 @@ class TestSelectiveAlphaToolSlots(unittest.TestCase):
         self.assertIn("bring them onto the canvas", import_box.accessibleDescription().lower())
         self.assertIn("copy one zone", import_box.accessibleDescription().lower())
         self.assertIn("Import the shared zones", self._widget._btn_import_shared.toolTip())
-        self.assertIn("Alpha & RGBA Adjuster", self._widget._btn_import_shared.toolTip())
+        self.assertIn("Alpha Fixer", self._widget._btn_import_shared.toolTip())
         self.assertIn("Choose the zone to edit", self._widget._active_zone_combo.toolTip())
         self.assertIn("editable zones", self._widget._btn_import_shared.accessibleDescription().lower())
         self.assertIn("clipboard", self._widget._btn_import_zone_to_clipboard.toolTip().lower())
@@ -8996,8 +9006,22 @@ class TestThemeBannerMessages(unittest.TestCase):
 
     def test_get_theme_banner_fallback(self):
         from src.ui.theme_engine import get_theme_banner
+        from src.version import APP_DISPLAY_NAME
         result = get_theme_banner("NonExistentTheme12345")
-        self.assertIn("FORMATOMANCER 3.0", result)
+        self.assertIn(APP_DISPLAY_NAME, result)
+
+    def test_all_banner_data_uses_current_display_name(self):
+        from src.ui.theme_engine import THEME_BANNER, THEME_BANNER_FRAMES, get_theme_banner, get_theme_banner_frames
+        from src.version import APP_DISPLAY_NAME
+
+        for name, banner in THEME_BANNER.items():
+            self.assertIn(APP_DISPLAY_NAME, banner)
+            self.assertEqual(get_theme_banner(name), banner)
+            self.assertEqual(get_theme_banner_frames(name), [banner])
+        for frames in THEME_BANNER_FRAMES.values():
+            for frame in frames:
+                self.assertIn(APP_DISPLAY_NAME, frame)
+                self.assertNotIn("Alpha & RGBA Adjuster", frame)
 
     def test_get_theme_status_fallback(self):
         from src.ui.theme_engine import get_theme_status
@@ -9678,7 +9702,7 @@ class TestThemeTabLabels(unittest.TestCase):
     def test_labels_contain_tab_names(self):
         from src.ui.theme_engine import get_theme_tab_labels
         labels = get_theme_tab_labels("Bat Cave")
-        self.assertIn("Alpha & RGBA Adjuster", labels[0])
+        self.assertIn("Alpha Fixer", labels[0])
         self.assertIn("Converter", labels[1])
         self.assertIn("History", labels[2])
 

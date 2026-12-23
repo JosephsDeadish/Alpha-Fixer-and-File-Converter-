@@ -120,9 +120,8 @@ release until every required gate at the end passes.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
-  perspective corners, and an explicit Apply action. Core tests passed (10);
-  material UI tests passed (19) before a later image-ownership fix. A regression
-  for that fix was added but is not yet run. This is a generic 2D workflow, not
+  perspective corners, and an explicit Apply action. The image-ownership
+  regression now passes in the 60-test Atlas core/UI run. This is a generic 2D workflow, not
   a tested library of per-category presets or geometry-aware 3D projection.
 - [x] Add adjustable scale, rotation/direction, offset, repetition, horizontal
   and vertical mirroring, blend opacity, source-shading preservation, and
@@ -131,9 +130,21 @@ release until every required gate at the end passes.
   respectively).
 - [ ] Add arbitrary mesh deformation, editable curvature, and mapping controls
   beyond the four perspective corners. These are not implemented.
+- [x] Apply one planar material in atlas coordinates across unlocked rectangular
+  and polygon regions in the current atlas, with non-destructive preview,
+  alpha, shading, masks, locked-overlap protection and one undo checkpoint.
+  Repeating and atlas-fitted modes, rotated phase and project scope persistence
+  are covered by the 60-test Atlas core/UI run. Each unlocked region is limited
+  to 4 million pixels and the sum of all region bounding-box areas to 16 million.
+- [x] Bound repeated preparation in all-region rendering: fit the
+  non-repeating atlas-sized material and build its sampling array once per
+  preview or application, reusing them across regions and releasing them on
+  success or failure. Focused material core tests passed (16); the Atlas
+  core/UI rerun passed (63), including preview, apply and undo.
 - [ ] Support material continuity and seamless connections across multiple
-  regions, separate texture files, and self-wrapping textures. Current
-  application is per selected region; there is no cross-file mapping graph.
+  regions, separate texture files, and self-wrapping textures. Only the
+  current-atlas planar scope above is implemented; there is no cross-file
+  mapping graph or self-wrap relationship.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Existing grid/alpha detection and bounding-box fallback do not satisfy this
@@ -141,7 +152,7 @@ release until every required gate at the end passes.
 - [ ] Add explicit placement/orientation/dimension overrides and material
   continuity across regions and files. Current operations preserve the source
   extent and alpha by default and offer opacity/shading/variation controls, but
-  do not expose all requested per-region overrides or continuity.
+  do not expose all requested per-region overrides or cross-file continuity.
 - [ ] Keep all core atlas workflows offline and independent of external
   applications, network services, and optional 3D dependencies.
 - [ ] Add seam suggestions with calibrated confidence, manual edge linking,
@@ -172,6 +183,9 @@ release until every required gate at the end passes.
   overlay paths passed manual and theme-mode resolver cases (6); related theme
   trail regressions passed (8). This does not complete effect ownership,
   Off/Theme/Custom auditing, or reproduce the referenced screenshots.
+- [x] Restore the cursor-trail appearance resolver at module scope; its new
+  isolated regression passed (1 test, reported separately). Visual trail
+  rendering and the broader effects audit remain open.
 - [x] Default optional button-press animation to off while retaining an
   explicitly saved opt-in. The disk-backed default/preservation test passed,
   as did the updated main-window fallback contract test.
@@ -341,6 +355,15 @@ release until every required gate at the end passes.
 - [x] Update README feature terminology for Alpha Fixer and Texture Atlas
   Builder and document the relocated controls; focused branding/documentation
   tests passed (3).
+- [x] Update visible Alpha Fixer naming in theme banners/tab labels, History,
+  Settings, tutorial, tooltip variants, and Alpha Painter cross-tool guidance.
+  Focused branding/UI checks passed (20 tests, 1,038 deselected); persisted
+  history/settings identifiers remain unchanged.
+- [x] Update and verify the MainWindow Alpha Fixer tab label, tooltip,
+  shortcut description, and drag-target choices/routing. Focused
+  cross-surface tests passed (3).
+- [ ] Audit remaining branding surfaces and both Windows packages; broad
+  visual, migration, metadata, and distribution coverage remains open.
 - **Acceptance:** migration tests prove legacy data remains available and
   unchanged; both packaged Windows executable variants show correct branding
   and retain access to migrated data.

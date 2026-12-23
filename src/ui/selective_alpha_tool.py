@@ -203,7 +203,7 @@ def _selective_alpha_capability_details() -> str:
             "",
             "Alpha Painter tools available here:",
             f"• Paint, flood-fill, move, and transform {SELECTIVE_ALPHA_UI_ZONE_COUNT} independent alpha zones.",
-            "• Import shared zones from Alpha & RGBA Adjuster, bring them onto the canvas, save them to a full zone layout slot, or copy a single zone to the zone clipboard.",
+            "• Import shared zones from Alpha Fixer, bring them onto the canvas, save them to a full zone layout slot, or copy a single zone to the zone clipboard.",
             "• Preview overlays, alpha labels, and the saved result before exporting the edited image.",
         ]
     )
@@ -1378,16 +1378,16 @@ class SelectiveAlphaCanvas(QWidget):
         act_paste_all = menu.addAction("Paste All Zones")
         act_paste_all.setEnabled(self.has_image() and self._paste_all_available)
         menu.addSeparator()
-        act_paste_alpha = menu.addAction("📋  Paste Shared Zone from Alpha & RGBA Adjuster")
+        act_paste_alpha = menu.addAction("📋  Paste Shared Zone from Alpha Fixer")
         act_paste_alpha.setEnabled(self.has_image() and self._alpha_paste_available)
         act_paste_alpha.setToolTip(
-            "Paste the shared zone received from the Alpha & RGBA Adjuster\n"
+            "Paste the shared zone received from Alpha Fixer\n"
             "into the currently active zone, keeping its current alpha value."
         )
-        act_paste_all_alpha = menu.addAction("📋  Paste All Shared Zones from Alpha & RGBA Adjuster")
+        act_paste_all_alpha = menu.addAction("📋  Paste All Shared Zones from Alpha Fixer")
         act_paste_all_alpha.setEnabled(self.has_image() and self._alpha_paste_available)
         act_paste_all_alpha.setToolTip(
-            "Replace the current masks with the shared zones from the Alpha & RGBA Adjuster,\n"
+            "Replace the current masks with the shared zones from Alpha Fixer,\n"
             "including their alpha values. Undo restores the previous masks and alpha values."
         )
         try:
@@ -1999,7 +1999,7 @@ class SelectiveAlphaTool(QWidget):
                 return (
                     "Next step: open an image, then import the shared zones. If you want to reuse the layout later, save it to a full zone layout slot or copy one zone to the zone clipboard."
                 )
-            return "Next step: open an image, or import shared zones from Alpha & RGBA Adjuster if you already copied them."
+            return "Next step: open an image, or import shared zones from Alpha Fixer if you already copied them."
         if result_ready:
             if has_shared_zones:
                 return (
@@ -2016,7 +2016,7 @@ class SelectiveAlphaTool(QWidget):
     @staticmethod
     def _shared_zone_import_instructions() -> str:
         return (
-            "In Alpha & RGBA Adjuster: enable 'Highlight Alpha Values', right-click the preview area, then choose 'Copy zones → Alpha Painter tool' to send the highlighted zones into Alpha Painter's shared-zone import buffer."
+            "In Alpha Fixer: enable 'Highlight Alpha Values', right-click the preview area, then choose 'Copy zones → Alpha Painter tool' to send the highlighted zones into Alpha Painter's shared-zone import buffer."
         )
 
     @classmethod
@@ -2125,7 +2125,7 @@ class SelectiveAlphaTool(QWidget):
             "Keeps the open, import, paint, clipboard, and save actions together so the main workflow is easy to scan."
         )
         wf_box.setToolTip(
-            "Open an image first, import shared zones if you already copied them in Alpha & RGBA Adjuster, paint or edit the alpha zones, use the clipboard helpers when needed, and save the result."
+            "Open an image first, import shared zones if you already copied them in Alpha Fixer, paint or edit the alpha zones, use the clipboard helpers when needed, and save the result."
         )
         wf_lay = QVBoxLayout(wf_box)
         wf_lay.setContentsMargins(6, 6, 6, 6)
@@ -2153,7 +2153,7 @@ class SelectiveAlphaTool(QWidget):
         self._session_status_lbl.hide()
         wf_lay.addWidget(self._session_status_lbl)
         self._next_step_lbl = QLabel(
-            "Next step: open an image to start painting, or import shared zones from Alpha & RGBA Adjuster if you already copied them."
+            "Next step: open an image to start painting, or import shared zones from Alpha Fixer if you already copied them."
         )
         self._next_step_lbl.setWordWrap(True)
         self._next_step_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2969,14 +2969,14 @@ class SelectiveAlphaTool(QWidget):
         import_box = QGroupBox("Import Shared Zones")
         import_box.setAccessibleName("Alpha Painter shared zone import")
         import_box.setAccessibleDescription(
-            "Imports shared zones from Alpha & RGBA Adjuster, then lets you bring them onto the canvas, save them to a full zone layout slot, or copy one zone to the zone clipboard for reuse."
+            "Imports shared zones from Alpha Fixer, then lets you bring them onto the canvas, save them to a full zone layout slot, or copy one zone to the zone clipboard for reuse."
         )
         iv = QVBoxLayout(import_box)
         iv.setContentsMargins(10, 8, 10, 8)
         iv.setSpacing(8)
 
         import_note = QLabel(
-            "Import shared zones from Alpha & RGBA Adjuster, then bring them onto the canvas, save them to a full zone layout slot, or copy one zone to the zone clipboard for quick reuse."
+            "Import shared zones from Alpha Fixer, then bring them onto the canvas, save them to a full zone layout slot, or copy one zone to the zone clipboard for quick reuse."
         )
         import_note.setWordWrap(True)
         import_note.setProperty("toolGuidance", True)
@@ -3002,12 +3002,12 @@ class SelectiveAlphaTool(QWidget):
         self._btn_import_shared = QPushButton("Import")
         self._btn_import_shared.setEnabled(False)
         self._btn_import_shared.setToolTip(
-            "Import the shared zones from Alpha & RGBA Adjuster into the Alpha Painter canvas.\n\n"
+            "Import the shared zones from Alpha Fixer into the Alpha Painter canvas.\n\n"
             "Each detected alpha value becomes its own editable zone on the canvas, ready to refine, save to a full zone layout slot, or reuse from the zone clipboard."
         )
         self._btn_import_shared.setAccessibleName("Import shared zones to canvas")
         self._btn_import_shared.setAccessibleDescription(
-            "Imports shared zones from Alpha & RGBA Adjuster into the Alpha Painter canvas and turns them into editable zones you can refine, save to a full zone layout slot, or copy to the zone clipboard."
+            "Imports shared zones from Alpha Fixer into the Alpha Painter canvas and turns them into editable zones you can refine, save to a full zone layout slot, or copy to the zone clipboard."
         )
         self._btn_import_shared.clicked.connect(self._on_import_shared_zones)
         iv.addWidget(self._btn_import_shared)
@@ -4136,9 +4136,9 @@ class SelectiveAlphaTool(QWidget):
         """Paste the first shared zone from the Alpha/RGBA tool into the active zone (item 67)."""
         if not self._shared_zones:
             QMessageBox.information(
-                self, "No zone from Alpha & RGBA Adjuster",
-                "No zones have been copied from the Alpha & RGBA Adjuster yet.\n\n"
-                "In the Alpha & RGBA Adjuster tab, right-click the preview and\n"
+                self, "No zone from Alpha Fixer",
+                "No zones have been copied from Alpha Fixer yet.\n\n"
+                "In the Alpha Fixer tab, right-click the preview and\n"
                 "choose 'Copy zones → Alpha Painter tool'."
             )
             return
@@ -4439,7 +4439,7 @@ class SelectiveAlphaTool(QWidget):
         if not self._shared_zones:
             QMessageBox.information(
                 self, "No zones to import",
-                "No zones have been copied from the Alpha & RGBA Adjuster yet.\n\n"
+                "No zones have been copied from Alpha Fixer yet.\n\n"
                 + self._shared_zone_import_instructions()
             )
             return

@@ -208,3 +208,110 @@ def test_perspective_rejects_degenerate_quad_and_region_size_limit(monkeypatch):
         texture_atlas.apply_material(original, region, material)
     original.close()
     material.close()
+
+
+@pytest.mark.parametrize("repeat", [True, False])
+def test_atlas_coordinate_regions_match_whole_atlas_transform(repeat):
+    pixels = np.full((9, 13, 4), (120, 80, 40, 127), dtype=np.uint8)
+    pixels[0, 0, 3] = 0
+    original = Image.fromarray(pixels, "RGBA")
+    material = Image.fromarray(np.random.default_rng(42).integers(
+        0, 256, (3, 5, 4), dtype=np.uint8), "RGBA")
+    regions = [
+        {"x": 0, "y": 0, "width": 4, "height": 5},
+        {"x": 4, "y": 1, "width": 6, "height": 7,
+         "points": [[0, 0], [5, 0], [5, 6], [0, 4]]},
+        {"x": 10, "y": 2, "width": 3, "height": 4, "locked": True},
+        {"x": 2, "y": 2, "width": 2, "height": 2, "locked": True},
+        {"x": 1, "y": 1, "width": 3, "height": 3},
+    ]
+    options = dict(rotation=37, direction=13, offset=(-2, 3), scale=1.4,
+                   repeat=repeat, mirror=(True, True), opacity=0.65,
+                   preserve_shading=True, variation=0.5 if repeat else 0)
+    result = texture_atlas.apply_material_regions(original, regions, material, **options)
+    whole = texture_atlas.apply_material(
+        original, {"x": 0, "y": 0, "width": 13, "height": 9}, material, **options
+    )
+    coverage = Image.new("L", original.size, 0)
+    draw = ImageDraw.Draw(coverage)
+    draw.rectangle((0, 0, 3, 4), fill=255)
+    draw.polygon([(4, 1), (9, 1), (9, 7), (4, 5)], fill=255)
+    draw.rectangle((1, 1, 3, 3), fill=255)
+    draw.rectangle((2, 2, 3, 3), fill=0)
+    draw.rectangle((10, 2, 12, 5), fill=0)
+    mask = (np.asarray(coverage) > 0) & (pixels[:, :, 3] > 0)
+    expected = pixels.copy()
+    expected[mask] = np.asarray(whole)[mask]
+    assert np.array_equal(np.asarray(result), expected)
+    for image in (original, material, result, whole, coverage):
+        image.close()
+
+
+def test_atlas_region_scope_validates_mapping_and_total_work(monkeypatch):
+    original = Image.new("RGBA", (8, 8), "white")
+    material = Image.new("RGB", (2, 2), "red")
+    regions = [{"x": 0, "y": 0, "width": 6, "height": 6},
+               {"x": 1, "y": 1, "width": 6, "height": 6}]
+    with pytest.raises(ValueError, match="planar"):
+        texture_atlas.apply_material_regions(original, regions, material, mapping="radial")
+    with pytest.raises(ValueError, match="No unlocked"):
+        texture_atlas.apply_material_regions(original, [{**regions[0], "locked": True}], material)
+    monkeypatch.setattr(texture_atlas, "MAX_ATLAS_PIXELS", 64)
+    with pytest.raises(ValueError, match="total pixel"):
+        texture_atlas.apply_material_regions(original, regions, material)
+    original.close()
+    material.close()
+
+
+def test_atlas_region_scope_accepts_rgb_original():
+    original = Image.new("RGB", (3, 2), "white")
+    material = Image.new("RGB", (1, 1), "red")
+    result = texture_atlas.apply_material_regions(
+        original, [{"x": 0, "y": 0, "width": 2, "height": 2}], material,
+        preserve_shading=False,
+    )
+    assert result.getpixel((1, 1)) == (255, 0, 0, 255)
+    assert result.getpixel((2, 1)) == (255, 255, 255, 255)
+    result.close()
+    original.close()
+    material.close()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_atlas_fitted_tile_and_pixels_are_prepared_once_and_closed(monkeypatch, fail):
+    original = Image.new("RGBA", (16, 8), (120, 80, 40, 127))
+    material = Image.new("RGBA", (2, 3), (200, 30, 60, 255))
+    regions = [{"x": x, "y": y, "width": 1, "height": 1}
+               for y in range(8) for x in range(16)]
+    fits = []
+    pixel_arrays = []
+    fit = texture_atlas.ImageOps.fit
+    sample = texture_atlas._material_map
+
+    def record_fit(*args, **kwargs):
+        tile = fit(*args, **kwargs)
+        fits.append(tile)
+        return tile
+
+    def record_sample(*args, **kwargs):
+        pixel_arrays.append(kwargs["tile_pixels"])
+        if fail and len(pixel_arrays) == 2:
+            raise ValueError("sampling failed")
+        return sample(*args, **kwargs)
+
+    monkeypatch.setattr(texture_atlas.ImageOps, "fit", record_fit)
+    monkeypatch.setattr(texture_atlas, "_material_map", record_sample)
+    if fail:
+        with pytest.raises(ValueError, match="sampling failed"):
+            texture_atlas.apply_material_regions(original, regions, material, repeat=False)
+    else:
+        result = texture_atlas.apply_material_regions(original, regions, material, repeat=False)
+        assert len(pixel_arrays) == len(regions)
+        assert result.getpixel((15, 7))[3] == 127
+        result.close()
+    assert len(fits) == 1
+    assert all(pixels is pixel_arrays[0] for pixels in pixel_arrays)
+    with pytest.raises(ValueError, match="closed"):
+        fits[0].getpixel((0, 0))
+    original.close()
+    material.close()

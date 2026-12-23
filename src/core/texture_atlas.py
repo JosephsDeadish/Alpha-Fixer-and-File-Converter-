@@ -416,10 +416,14 @@ def _material_map(
     mirror: tuple[bool, bool],
     variation: float,
     perspective_points: tuple[tuple[float, float], ...] | None,
+    coordinate_origin: tuple[int, int] = (0, 0),
+    coordinate_size: tuple[int, int] | None = None,
+    tile_pixels: np.ndarray | None = None,
 ) -> Image.Image:
     """Sample a bounded-size texture map in chunks of target coordinates."""
     width, height = size
-    tile_pixels = np.asarray(tile, dtype=np.uint8)
+    if tile_pixels is None:
+        tile_pixels = np.asarray(tile, dtype=np.uint8)
     mapped = np.empty((height, width, 3), dtype=np.uint8)
     homography = (
         _material_perspective_transform(perspective_points)
@@ -427,7 +431,8 @@ def _material_map(
     )
     radians = math.radians(angle)
     cosine, sine = math.cos(radians), math.sin(radians)
-    center_x, center_y = (width - 1) / 2, (height - 1) / 2
+    coordinate_width, coordinate_height = coordinate_size or size
+    center_x, center_y = (coordinate_width - 1) / 2, (coordinate_height - 1) / 2
     max_radius = max(1.0, min(width, height) / 2)
     quad_width = quad_height = None
     if perspective_points is not None:
@@ -471,8 +476,10 @@ def _material_map(
             else:
                 sample_x, sample_y = u * (tile.width - 1), v * (tile.height - 1)
         else:
-            sample_x = dx * cosine - dy * sine + center_x
-            sample_y = dx * sine + dy * cosine + center_y
+            atlas_dx = x + coordinate_origin[0] - center_x
+            atlas_dy = y + coordinate_origin[1] - center_y
+            sample_x = atlas_dx * cosine - atlas_dy * sine + center_x
+            sample_y = atlas_dx * sine + atlas_dy * cosine + center_y
 
         sample_x = np.clip(
             sample_x - (offset[0] % tile.width),
@@ -551,6 +558,8 @@ def apply_material(
     direction: float = 0.0,
     mirror: bool | tuple[bool, bool] = False,
     perspective_points: tuple[tuple[float, float], ...] | None = None,
+    coordinate_space: str = "region",
+    _tile_cache: dict | None = None,
 ) -> Image.Image:
     """Apply a repeating or fitted 2D material within an atlas region.
 
@@ -569,7 +578,8 @@ def apply_material(
     The result retains source alpha and, by default, modulates material color
     with source luminance. The returned image is the region crop, not a full
     atlas. Sampling uses bounded chunks and rejects regions larger than
-    ``MAX_MATERIAL_PIXELS``.
+    ``MAX_MATERIAL_PIXELS``. Atlas coordinates are available for planar mapping;
+    a non-repeating material is fitted to the atlas instead of the region.
     """
     _validate_atlas(original)
     _validate_atlas(material)
@@ -586,6 +596,8 @@ def apply_material(
             or type(offset) not in (tuple, list) or len(offset) != 2
             or any(type(value) is not int for value in offset)
             or mapping not in ("planar", "radial", "perspective")
+            or coordinate_space not in ("region", "atlas")
+            or (coordinate_space == "atlas" and mapping != "planar")
             or type(repeat) is not bool or type(preserve_shading) is not bool
             or (variation > 0 and not repeat)):
         raise ValueError("Invalid material transform")
@@ -636,32 +648,44 @@ def apply_material(
             mask = combined_mask
 
     source = original.crop(box).convert("RGBA")
-    material_rgba = material.convert("RGBA")
     tile = None
+    cached = False
     try:
-        if repeat:
-            tile_width = max(1, round(material_rgba.width * scale))
-            tile_height = max(1, round(material_rgba.height * scale))
-            if tile_width * tile_height > MAX_ATLAS_PIXELS:
-                raise ValueError("Scaled material tile exceeds the pixel working limit")
-            tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
+        if _tile_cache is not None and "tile" in _tile_cache:
+            tile = _tile_cache["tile"]
+            cached = True
         else:
-            if mapping == "planar":
-                tile = ImageOps.fit(
-                    material_rgba, (width, height),
-                    method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
-                )
-            else:
-                tile = material_rgba.copy()
-        if tile.width * tile.height > MAX_ATLAS_PIXELS:
-            raise ValueError("Scaled material tile exceeds the pixel working limit")
+            material_rgba = material.convert("RGBA")
+            try:
+                if repeat:
+                    tile_width = max(1, round(material_rgba.width * scale))
+                    tile_height = max(1, round(material_rgba.height * scale))
+                    if tile_width * tile_height > MAX_ATLAS_PIXELS:
+                        raise ValueError("Scaled material tile exceeds the pixel working limit")
+                    tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
+                elif mapping == "planar":
+                    tile = ImageOps.fit(
+                        material_rgba, original.size if coordinate_space == "atlas" else (width, height),
+                        method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
+                    )
+                else:
+                    tile = material_rgba.copy()
+            finally:
+                material_rgba.close()
+            if tile.width * tile.height > MAX_ATLAS_PIXELS:
+                raise ValueError("Scaled material tile exceeds the pixel working limit")
+            if _tile_cache is not None:
+                _tile_cache["tile"] = tile
+                cached = True
+                _tile_cache["pixels"] = np.asarray(tile, dtype=np.uint8)
         fitted = _material_map(
             (width, height), tile, mapping=mapping, angle=rotation + direction,
             offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
             perspective_points=perspective_quad,
+            coordinate_origin=box[:2] if coordinate_space == "atlas" else (0, 0),
+            coordinate_size=original.size if coordinate_space == "atlas" else None,
+            tile_pixels=_tile_cache["pixels"] if _tile_cache is not None else None,
         )
-        tile.close()
-        tile = None
         original_rgb = source.convert("RGB")
         material_rgb = fitted
         try:
@@ -693,8 +717,7 @@ def apply_material(
             material_rgb.close()
     finally:
         source.close()
-        material_rgba.close()
-        if tile is not None:
+        if tile is not None and not cached:
             tile.close()
         if generated_mask is not None:
             generated_mask.close()
@@ -702,6 +725,79 @@ def apply_material(
             combined_mask.close()
         if perspective_mask is not None:
             perspective_mask.close()
+
+
+def apply_material_regions(
+    original: Image.Image,
+    regions: list[dict],
+    material: Image.Image,
+    **options,
+) -> Image.Image:
+    """Apply one atlas-coordinate planar material to unlocked regions.
+
+    Locked shapes take precedence over overlapping unlocked shapes. Overlapping
+    unlocked shapes are sampled from the original, so they are blended once.
+    """
+    _validate_atlas(original)
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized region list")
+    if ("coordinate_space" in options or "_tile_cache" in options
+            or options.get("mapping", "planar") != "planar"):
+        raise ValueError("Multiple regions require atlas-coordinate planar mapping")
+    boxes = [_region_box(region, original.size) for region in regions]
+    unlocked = [(region, box) for region, box in zip(regions, boxes)
+                if not region.get("locked", False)]
+    if not unlocked:
+        raise ValueError("No unlocked regions")
+    if sum((box[2] - box[0]) * (box[3] - box[1])
+           for box in boxes) > MAX_ATLAS_PIXELS:
+        raise ValueError("Material regions exceed the total pixel working limit")
+
+    protected = Image.new("L", original.size, 0)
+    output = None
+    tile_cache = {}
+    try:
+        for region, box in zip(regions, boxes):
+            if not region.get("locked", False):
+                continue
+            if region.get("points") is not None:
+                with closing(polygon_mask((region["width"], region["height"]), region["points"])) as shape:
+                    protected.paste(255, box[:2], shape)
+            else:
+                ImageDraw.Draw(protected).rectangle(
+                    (box[0], box[1], box[2] - 1, box[3] - 1), fill=255
+                )
+        output = original.convert("RGBA")
+        for region, box in unlocked:
+            with closing(original.crop(box).convert("RGBA")) as crop, closing(crop.getchannel("A")) as alpha:
+                shape = alpha.point(lambda value: 255 if value else 0)
+            try:
+                if region.get("points") is not None:
+                    with closing(polygon_mask(shape.size, region["points"])) as polygon:
+                        combined = ImageChops.multiply(shape, polygon)
+                    shape.close()
+                    shape = combined
+                with closing(protected.crop(box)) as locked, closing(ImageChops.invert(locked)) as allowed:
+                    combined = ImageChops.multiply(shape, allowed)
+                shape.close()
+                shape = combined
+                with closing(apply_material(
+                    original, region, material, mask=shape,
+                    coordinate_space="atlas", _tile_cache=tile_cache, **options,
+                )) as replacement:
+                    output.paste(replacement, box[:2], shape)
+            finally:
+                shape.close()
+        return output
+    except Exception:
+        if output is not None:
+            output.close()
+        raise
+    finally:
+        protected.close()
+        if "tile" in tile_cache:
+            tile_cache["tile"].close()
+        tile_cache.clear()
 
 
 def correct_wrapping(

@@ -125,9 +125,12 @@ def test_gif_column_help_matches_optimize_and_loop_fields(history):
 
 
 def test_alpha_history_search_copy_uses_consistent_wording(history):
-    assert history._alpha_search.accessibleName() == "Filter Alpha & RGBA Adjuster history"
-    assert "Alpha & RGBA Adjuster" in history._sub_tabs.tabToolTip(1)
-    assert "Alpha & RGBA Adjuster" in history._capability_lbl.toolTip()
+    assert history._alpha_search.accessibleName() == "Filter Alpha Fixer history"
+    assert "Alpha Fixer" in history._sub_tabs.tabToolTip(1)
+    assert "Alpha Fixer" in history._sub_tabs.tabText(1)
+    assert "Alpha Fixer" in history._capability_lbl.toolTip()
+    assert history._alpha_tree.accessibleName() == "Alpha Fixer history table"
+    assert "run Alpha Fixer" in history._alpha_summary.text()
 
 
 def test_history_overview_labels_have_screen_reader_copy(history):
@@ -147,7 +150,7 @@ def test_history_overview_labels_have_screen_reader_copy(history):
     assert "Converter" in history._sub_tabs.accessibleDescription()
     for summary, name in [
         (history._conv_summary, "Converter history summary"),
-        (history._alpha_summary, "Alpha & RGBA Adjuster history summary"),
+        (history._alpha_summary, "Alpha Fixer history summary"),
         (history._sel_summary, "Alpha Painter history summary"),
         (history._gif_summary, "GIF Builder history summary"),
         (history._vid_summary, "Video Builder history summary"),

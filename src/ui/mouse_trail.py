@@ -30,7 +30,9 @@ import random
 from PyQt6.QtCore import Qt, QTimer, QEvent, QObject
 
 try:
-    from PyQt6.QtGui import QColor, QPainter, QBrush, QFont, QPen, QPainterPath
+    from PyQt6.QtGui import (
+        QColor, QImage, QPainter, QBrush, QFont, QFontMetrics, QPen, QPainterPath,
+    )
 except (ImportError, OSError, RuntimeError):
     class _QtFallbackObject:
         def __init__(self, *args, **kwargs):
@@ -65,6 +67,13 @@ except (ImportError, OSError, RuntimeError):
     class QPainter(_QtFallbackObject):
         class RenderHint:
             Antialiasing = 0
+
+    class QImage(_QtFallbackObject):
+        class Format:
+            Format_ARGB32_Premultiplied = 0
+
+    class QFontMetrics(_QtFallbackObject):
+        pass
 
     class QBrush(_QtFallbackObject):
         pass
@@ -133,6 +142,7 @@ class MouseTrailOverlay(QWidget):
 
         self._main_window = main_window
         self._color = QColor("#e94560")
+        self._emoji_image_cache: dict[tuple[str, int], QImage] = {}
         # deque of (x, y, alpha_fraction, style_data) where 1.0 = freshest, 0.0 = invisible
         self._trail: deque = deque(maxlen=50)
         self._enabled = False
@@ -204,7 +214,10 @@ class MouseTrailOverlay(QWidget):
             self.hide()
 
     def set_color(self, color: str) -> None:
-        self._color = QColor(color)
+        updated = QColor(color)
+        if updated != self._color:
+            self._emoji_image_cache.clear()
+        self._color = updated
 
     def set_style(self, style: str) -> None:
         """Set trail style to one of the names in ``_ALL_STYLES``."""
@@ -458,6 +471,7 @@ class MouseTrailOverlay(QWidget):
         except AttributeError:
             font.setFamily(_EMOJI_FONT_FAMILIES)
         painter.setFont(font)
+        metrics = QFontMetrics(font)
         # Limit the number of emoji drawText calls per frame to prevent
         # font-rendering storms when moving the mouse quickly over a long trail.
         max_emit = 12
@@ -469,11 +483,39 @@ class MouseTrailOverlay(QWidget):
             x, y, alpha_frac = entry[0], entry[1], entry[2]
             emoji = entry[3] if len(entry) > 3 and entry[3] else "✨"
             alpha = max(0, min(255, int(alpha_frac * 210 * max_opacity)))
-            # Tint text using alpha via composition
+            width = max(1, metrics.horizontalAdvance(emoji))
+            height = max(1, metrics.height())
+            cache_key = (emoji, self._color.rgba())
+            tinted = self._emoji_image_cache.get(cache_key)
+            if tinted is None:
+                mask = QImage(
+                    width, height, QImage.Format.Format_ARGB32_Premultiplied
+                )
+                mask.fill(Qt.GlobalColor.transparent)
+                mask_painter = QPainter(mask)
+                mask_painter.setFont(font)
+                mask_painter.setPen(QColor("#ffffff"))
+                mask_painter.drawText(0, metrics.ascent(), emoji)
+                mask_painter.end()
+
+                tinted = QImage(
+                    width, height, QImage.Format.Format_ARGB32_Premultiplied
+                )
+                tinted.fill(self._color)
+                tint_painter = QPainter(tinted)
+                tint_painter.setCompositionMode(
+                    QPainter.CompositionMode.CompositionMode_DestinationIn
+                )
+                tint_painter.drawImage(0, 0, mask)
+                tint_painter.end()
+                self._emoji_image_cache[cache_key] = tinted
             painter.setOpacity(alpha / 255.0)
-            painter.drawText(x - 8, y + 8, emoji)
+            painter.drawImage(
+                x - 8, y + 8 - metrics.ascent(), tinted
+            )
             emitted += 1
         painter.setOpacity(1.0)
+        painter.setPen(Qt.PenStyle.NoPen)
 
     def _paint_comet(self, painter: QPainter) -> None:
         """Paint a tapered comet-tail: wide bright head tapering to thin faint tail."""

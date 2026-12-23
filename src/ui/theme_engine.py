@@ -2179,6 +2179,7 @@ THEME_BANNER = {
     "Snake Pit":         "🐍☠  Alpha & RGBA Adjuster  |  File Converter  ☠🐍",
     "Slime":             "🟢🫧  Alpha & RGBA Adjuster  |  File Converter  🫧🟢",
 }
+THEME_BANNER = {name: _brand_banner(text) for name, text in THEME_BANNER.items()}
 
 THEME_STATUS_MESSAGES = {
     "Panda Dark":      "🐼  Panda Dark — Ready to chew some bamboo!",
@@ -2403,7 +2404,7 @@ def get_theme_tab_labels(theme_name: str) -> tuple[str, str, str]:
     """
     e = _THEME_TAB_EMOJIS.get(theme_name, _DEFAULT_TAB_EMOJIS)
     return (
-        f"{e[0]}  Alpha & RGBA Adjuster",
+        f"{e[0]}  Alpha Fixer",
         f"{e[1]}  Converter",
         f"{e[2]}  History",
     )
@@ -2686,6 +2687,10 @@ THEME_BANNER_FRAMES: dict[str, list[str]] = {
         "🌇🌟✨  Alpha & RGBA Adjuster  |  File Converter  ✨🌟🌇",
         "🌅✨🌇  Alpha & RGBA Adjuster  |  File Converter  🌇✨🌅",
     ],
+}
+THEME_BANNER_FRAMES = {
+    name: [_brand_banner(frame) for frame in frames]
+    for name, frames in THEME_BANNER_FRAMES.items()
 }
 
 

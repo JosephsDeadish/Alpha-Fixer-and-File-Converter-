@@ -56,29 +56,29 @@ except AttributeError:
     _SCREEN_CHANGE_INTERNAL = QEvent.Type(214)  # type: ignore[assignment]
 
 
-    def _resolve_trail_appearance(settings) -> tuple[str, str]:
-        """Resolve one color/style pair for every mouse-trail overlay."""
-        if not settings.get("use_theme_trail", False):
-            return (
-                settings.get("trail_color", "#e94560"),
-                settings.get("trail_style", "dots"),
-            )
+def _resolve_trail_appearance(settings) -> tuple[str, str]:
+    """Resolve one color/style pair for every mouse-trail overlay."""
+    if not settings.get("use_theme_trail", False):
+        return (
+            settings.get("trail_color", "#e94560"),
+            settings.get("trail_style", "dots"),
+        )
 
-        theme = settings.get_theme()
-        color = theme.get("_trail_color") or "#e94560"
-        if "_trail" in theme:
-            style = theme["_trail"] or "dots"
+    theme = settings.get_theme()
+    color = theme.get("_trail_color") or "#e94560"
+    if "_trail" in theme:
+        style = theme["_trail"] or "dots"
+    else:
+        effect = theme.get("_effect", "default")
+        if effect == "fairy":
+            style = "fairy"
+        elif effect in ("ocean", "mermaid", "ripple"):
+            style = "wave"
+        elif effect in ("sparkle", "ice"):
+            style = "sparkle"
         else:
-            effect = theme.get("_effect", "default")
-            if effect == "fairy":
-                style = "fairy"
-            elif effect in ("ocean", "mermaid", "ripple"):
-                style = "wave"
-            elif effect in ("sparkle", "ice"):
-                style = "sparkle"
-            else:
-                style = "dots"
-        return color, style
+            style = "dots"
+    return color, style
 
 
 def _apply_dwm_title_bar_color(hwnd: int, hex_color: str) -> bool:
@@ -2684,7 +2684,7 @@ class MainWindow(QMainWindow):
             theme_name = self._settings.get("theme", "Panda Dark")
             self._tabs.setTabText(len(self._tab_base_labels), f"{get_theme_icon(theme_name)}🎨  Selective α")
         tab_tips = (
-            "Alpha & RGBA Adjuster — queue files, preview changes, and process alpha/RGBA fixes.",
+            "Alpha Fixer — queue files, preview changes, and process alpha/RGBA fixes.",
             "Converter — batch-convert images and textures with preview and failure reporting.",
             "History — review, filter, preview, and export prior batch/builder runs.",
             "Alpha Painter — paint and transform multi-zone alpha masks on one image.",
@@ -4088,7 +4088,7 @@ class MainWindow(QMainWindow):
             ("quit",    "Ctrl+Q",  "Quit the application",               "Global", self.close),
             ("settings","Ctrl+,",  "Open Settings",                      "Global", self._open_settings),
             ("help",    "F1",      "Open Keyboard Shortcuts help window", "Global", self._show_shortcuts),
-            ("tab_1",   "Ctrl+1",  "Switch to Alpha & RGBA Adjuster tab","Global",
+            ("tab_1",   "Ctrl+1",  "Switch to Alpha Fixer tab","Global",
              lambda: self._tabs.setCurrentIndex(0)),
             ("tab_2",   "Ctrl+2",  "Switch to File Converter tab",       "Global",
              lambda: self._tabs.setCurrentIndex(1)),
@@ -4897,7 +4897,7 @@ class MainWindow(QMainWindow):
 
         # For History, Settings, Selective Alpha tabs → ask the user
         from PyQt6.QtWidgets import QInputDialog
-        choices = ["Alpha & RGBA Adjuster", "Converter"]
+        choices = ["Alpha Fixer", "Converter"]
         choice, ok = QInputDialog.getItem(
             self,
             "Open With…",
@@ -4907,7 +4907,7 @@ class MainWindow(QMainWindow):
         )
         if not ok:
             return
-        if choice == "Alpha & RGBA Adjuster":
+        if choice == "Alpha Fixer":
             self._tabs.setCurrentWidget(self._alpha_tab)
             self._alpha_tab._add_to_list(paths)
         else:

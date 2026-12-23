@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, apply_material, correct_linked_edges, correct_wrapping, decode_project_image,
+    MAX_ATLAS_PIXELS, apply_material, apply_material_regions, correct_linked_edges, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     save_extractions, save_project,
@@ -514,6 +514,9 @@ class TextureAtlasBuilder(QWidget):
         for label, value in (("Planar", "planar"), ("Radial / curved", "radial"),
                              ("Perspective", "perspective")):
             self._material_mapping.addItem(label, value)
+        self._material_scope = QComboBox()
+        self._material_scope.addItem("Selected region", "selected")
+        self._material_scope.addItem("All unlocked regions (planar)", "all")
         self._material_direction = QDoubleSpinBox()
         self._material_direction.setRange(-180, 180)
         self._material_mirror_x = QCheckBox("Mirror alternating columns")
@@ -541,6 +544,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_live_preview.setChecked(True)
         form.addRow("Blend strength %", self._material_opacity)
         form.addRow("Mapping", self._material_mapping)
+        form.addRow("Scope", self._material_scope)
         form.addRow("Direction °", self._material_direction)
         form.addRow("Pattern scale", self._material_scale)
         form.addRow("Rotation °", self._material_rotation)
@@ -559,7 +563,7 @@ class TextureAtlasBuilder(QWidget):
         hint = QLabel("In perspective preview, drag yellow corners on the canvas.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self._button("Apply to selected region", self._apply_material, layout)
+        self._button("Apply material to scope", self._apply_material, layout)
         for control in (self._material_opacity, self._material_scale, self._material_rotation,
                         self._material_offset_x, self._material_offset_y, self._material_direction,
                         self._material_variation,
@@ -570,6 +574,7 @@ class TextureAtlasBuilder(QWidget):
                         self._material_live_preview):
             control.toggled.connect(self._schedule_material_preview)
         self._material_mapping.currentIndexChanged.connect(self._material_mapping_changed)
+        self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
         self._material_mapping_changed()
         return page
@@ -975,15 +980,36 @@ class TextureAtlasBuilder(QWidget):
                 or self._inspector.currentIndex() != 1
                 or not self._material_live_preview.isChecked()
                 or self._working_image is None or self._material is None
-                or not 0 <= self._selected < len(self._regions)
-                or self._regions[self._selected].get("locked", False)):
+                or not self._material_targets_available()):
             self._material_preview_timer.stop()
             if self._preview_kind == "material":
                 self._restore_atlas_view()
             return
         self._material_preview_timer.start()
 
+    def _material_targets_available(self) -> bool:
+        if self._material_scope.currentData() == "all":
+            return (self._material_mapping.currentData() == "planar"
+                    and any(not region.get("locked", False) for region in self._regions))
+        return (0 <= self._selected < len(self._regions)
+                and not self._regions[self._selected].get("locked", False))
+
     def _render_material(self) -> Image.Image:
+        if self._material_scope.currentData() == "all":
+            return apply_material_regions(
+                self._working_image, self._regions, self._material,
+                opacity=self._material_opacity.value() / 100,
+                scale=self._material_scale.value(),
+                rotation=self._material_rotation.value(),
+                offset=(self._material_offset_x.value(), self._material_offset_y.value()),
+                repeat=self._material_repeat.isChecked(),
+                preserve_shading=self._material_shading.isChecked(),
+                variation=(self._material_variation.value()
+                           if self._material_repeat.isChecked() else 0.0),
+                mapping=self._material_mapping.currentData(),
+                direction=self._material_direction.value(),
+                mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
+            )
         region = self._regions[self._selected]
         box = (region["x"], region["y"],
                region["x"] + region["width"], region["y"] + region["height"])
@@ -1038,8 +1064,7 @@ class TextureAtlasBuilder(QWidget):
     def _show_material_preview(self) -> None:
         if (self._inspector.currentIndex() != 1 or not self._material_live_preview.isChecked()
                 or self._working_image is None or self._material is None
-                or not 0 <= self._selected < len(self._regions)
-                or self._regions[self._selected].get("locked", False)):
+                or not self._material_targets_available()):
             return
         try:
             preview = self._render_material()
@@ -1062,19 +1087,21 @@ class TextureAtlasBuilder(QWidget):
             self._set_status(f"Material preview unavailable: {error}")
 
     def _apply_material(self) -> None:
-        if (not self._require_image() or self._material is None
-                or not 0 <= self._selected < len(self._regions)):
+        if not self._require_image() or self._material is None:
             self._set_status("Load a material and select an unlocked region.")
             return
-        if self._regions[self._selected].get("locked", False):
-            self._set_status("Unlock this region before applying a material.")
+        if not self._material_targets_available():
+            if self._material_scope.currentData() == "all":
+                self._set_status("All-region application requires planar mapping and at least one unlocked region.")
+            else:
+                self._set_status("Select an unlocked region before applying a material.")
             return
         self._material_preview_timer.stop()
         try:
             previous = self._working_image
             self._working_image = self._render_material()
             try:
-                self._after_image_change("Material applied within selected region; original alpha and UV placement retained.")
+                self._after_image_change("Material applied to scope; original alpha and UV placement retained.")
             finally:
                 if (previous is not self._working_image
                         and previous is not self._source_image
@@ -1430,6 +1457,7 @@ class TextureAtlasBuilder(QWidget):
             "material_repeat": self._material_repeat.isChecked(),
             "material_shading": self._material_shading.isChecked(),
             "material_mapping": self._material_mapping.currentData(),
+            "material_scope": self._material_scope.currentData(),
             "material_direction": self._material_direction.value(),
             "material_variation": self._material_variation.value(),
             "material_mirror_x": self._material_mirror_x.isChecked(),
@@ -1477,6 +1505,9 @@ class TextureAtlasBuilder(QWidget):
         index = self._material_mapping.findData(mapping)
         if index >= 0:
             self._material_mapping.setCurrentIndex(index)
+        scope = settings.get("material_scope")
+        index = self._material_scope.findData(scope) if type(scope) is str else -1
+        self._material_scope.setCurrentIndex(index if index >= 0 else 0)
         for key, control in (("material_mirror_x", self._material_mirror_x),
                              ("material_mirror_y", self._material_mirror_y)):
             if type(settings.get(key)) is bool:

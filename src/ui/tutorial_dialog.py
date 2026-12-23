@@ -7,6 +7,7 @@ the application with fun, friendly descriptions and keyboard-shortcut hints.
 
 from html import escape
 from ..core.settings_manager import SELECTIVE_ALPHA_UI_ZONE_COUNT
+from ..version import APP_DISPLAY_NAME
 
 from ._ui_utils import fit_dialog_to_screen
 
@@ -21,7 +22,7 @@ from PyQt6.QtWidgets import (
 _TUTORIAL_STEPS = [
     {
         "icon": "🐼",
-        "title": "Welcome to FORMATOMANCER 3.0!",
+        "title": f"Welcome to {APP_DISPLAY_NAME}!",
         "body": (
             "This app lets you <b>convert images between formats</b>, "
             "<b>fix or adjust transparency (alpha channels)</b>, and "
@@ -50,9 +51,9 @@ _TUTORIAL_STEPS = [
     },
     {
         "icon": "🖼",
-        "title": "Alpha & RGBA Adjuster",
+        "title": "Alpha Fixer",
         "body": (
-            "The <b>Alpha & RGBA Adjuster</b> lets you globally change the "
+            "The <b>Alpha Fixer</b> lets you globally change the "
             "transparency of images — increase it, decrease it, or clamp it to "
             "a specific range.\n\n"
             "• Use the <b>Alpha sliders</b> to set min / max / target values.\n"
@@ -77,7 +78,7 @@ _TUTORIAL_STEPS = [
             "• Press <b>Ctrl+Z</b> to undo strokes, or the floating Undo button.\n\n"
             "When you're happy, click <b>Save Result</b> to write the new PNG."
         ),
-        "tip": "💡  Tip: Right-click on the canvas to paste zones from the Alpha Adjuster.",
+        "tip": "💡  Tip: Right-click on the canvas to paste zones from Alpha Fixer.",
         "body_is_html": True,
         "shortcut": "Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save",
     },
