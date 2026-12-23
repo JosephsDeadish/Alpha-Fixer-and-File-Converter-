@@ -2460,7 +2460,7 @@ _NORMAL: dict[str, list[str]] = {
         "Use to preview the image under a zone without deleting the zone. Very handy.",
     ],
     "sa_zone_copy_mask": [
-        "Copy this zone's painted area into the zone clipboard for another zone. The clipboard holds one zone; copying again replaces it.",
+        "One painted zone at a time: copy this zone's painted area into the zone clipboard for another zone. The clipboard holds one zone; copying again replaces it.",
         "Once copied, Paste Zone becomes available on the other zones.",
         "The zone clipboard stores the exact pixels painted in this zone.",
         "Use Copy + Paste to duplicate the painted area from one zone into another zone without repainting it.",
@@ -2472,7 +2472,7 @@ _NORMAL: dict[str, list[str]] = {
         "Shared-zone tip: copy one painted zone, then reuse it elsewhere without redrawing the whole layout.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into this zone. Replace overwrites existing paint; Add coverage keeps existing paint and adds the source.",
+        "Copy a zone first to enable Paste. Then paste the zone clipboard; choose Replace to overwrite existing paint or Add coverage to keep it and add the source.",
         "Copy a zone first to enable this button.",
         "The paste is undoable with the Undo drawing button.",
         "Replace overwrites existing paint; Add coverage retains it and adds the source.",
@@ -4691,7 +4691,7 @@ _DUMBED: dict[str, list[str]] = {
         "Use to preview the image under a zone without deleting the zone. Very handy.",
     ],
     "sa_zone_copy_mask": [
-        "Copy this zone to the zone clipboard for another zone. It holds one zone; copying again replaces it.",
+        "Copy this zone. Its painted area goes to the zone clipboard, which holds one zone; copying again replaces it.",
         "After copying, every zone's Paste button becomes available.",
         "Copy once, paste anywhere. Efficient.",
         "One zone clipboard. If you copy again you replace the first copy.",
@@ -4702,7 +4702,7 @@ _DUMBED: dict[str, list[str]] = {
         "Copy one painted zone, then reuse it elsewhere instead of redrawing the whole thing.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into this zone. Replace overwrites existing paint; Add coverage keeps existing paint and adds the source.",
+        "Copy a zone first to enable Paste. The zone clipboard is pasted here; Replace mode replaces what was here, while Add coverage keeps existing paint and adds the source.",
         "Need to copy first. Copy button. Same zone row. You've got this.",
         "It's undoable. Undo drawing button covers it.",
         "Replace overwrites the zone; Add coverage keeps existing paint.",
@@ -7000,7 +7000,7 @@ _VULGAR: dict[str, list[str]] = {
         "Toggle visibility per-zone. See exactly how each zone sits against the source image without the blob in the way.",
     ],
     "sa_zone_copy_mask": [
-        "Copy this zone to the zone clipboard for another zone. It holds one zone; copying again replaces it.",
+        "Copy this zone's painted area to the zone clipboard, which holds one zone—no fluff, just pixels. Copying again replaces it.",
         "After copying, Paste Zone lights up on the other zones.",
         "One zone clipboard slot. Copy again and you replace the previous copy.",
         "Use this to apply the same painted pattern to multiple zones without repainting.",
@@ -7011,7 +7011,7 @@ _VULGAR: dict[str, list[str]] = {
         "Copy the shared zone once and reuse that damn thing anywhere else instead of tracing it again.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into this zone. Replace overwrites existing paint; Add coverage keeps existing paint and adds the source.",
+        "Paste the zone clipboard here. Replace overwrites existing paint; Add coverage keeps it and adds the source. No fluff.",
         "Need to copy first. If Paste is greyed out, you haven't copied anything yet.",
         "Paste is undoable with the Undo drawing button.",
         "Replace overwrites the zone; Add coverage keeps existing paint.",

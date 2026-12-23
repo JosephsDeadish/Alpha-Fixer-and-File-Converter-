@@ -133,9 +133,14 @@ release until every required gate at the end passes.
 - [x] Expose the simplified wording mode as **Beginner** and map legacy
   `Dumbed Down` preferences to it without changing their saved tooltip content.
   Focused tooltip-manager tests passed (41) and tooltip settings regressions
-  passed (4). A broader tooltip-selected UI component run passed 28 tests but
-  also hit an unrelated existing Painter tooltip-content assertion; this
-  stage's overall coverage remains incomplete.
+  passed (4). After correcting the stale Painter claims below, tooltip tests
+  passed across the manager/settings suites (45) and selected UI component
+  checks (29 tests, 1,665 subtests); full registry-wide coverage remains open.
+- [x] Repair outdated Painter zone-clipboard tooltip claims across Normal,
+  Beginner, and No Filter, including the one-zone clipboard limit and
+  replacement/add-coverage behavior. The focused content acceptance case
+  passed (1 test, 1,597 subtests), and the broader selected tooltip checks
+  passed as noted above; the full tooltip audit remains open.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants
