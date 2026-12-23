@@ -303,6 +303,24 @@ def test_disclosure_keys_preserve_generated_preview_and_preferences(app, convert
                       converter._compare._raw_after)
 
 
+def test_default_png_advanced_tab_starts_at_dds_array_layer(app, converter):
+    converter._advanced_toggle.setChecked(False)
+    converter._preview_debounce.stop()
+    converter.resize(900, 700)
+    converter.show()
+    settle(app)
+    assert converter._fmt_combo.currentData()[0] == "PNG"
+
+    converter._advanced_toggle.setFocus()
+    QTest.keyClick(converter._advanced_toggle, Qt.Key.Key_Space)
+    settle(app)
+    QTest.keyClick(converter._advanced_toggle, Qt.Key.Key_Tab)
+    assert app.focusWidget() is converter._dds_array_layer_check
+
+    QTest.keyClick(converter._dds_array_layer_check, Qt.Key.Key_Backtab)
+    assert app.focusWidget() is converter._advanced_toggle
+
+
 def test_saved_options_initially_collapsed_and_format_aware(app, converter):
     settings = converter._settings
     settings.set("last_converter_format", "JPEG")

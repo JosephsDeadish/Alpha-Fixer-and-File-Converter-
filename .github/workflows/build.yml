@@ -68,6 +68,8 @@ jobs:
             --require-wand-runtime --require-bundled-imagemagick `
             --require-bundled-default-theme-svg --require-packaged-bundle-ready `
             --require-no-packaged-asset-gaps `
+            --run-gui-acceptance --gui-scale-factor 1 --gui-scale-factor 1.5 `
+            --gui-scale-factor 2 --gui-output-dir dist\validation-reports\gui-acceptance `
             --json-out dist\validation-reports\release-offline-${{ matrix.bundle_kind }}.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

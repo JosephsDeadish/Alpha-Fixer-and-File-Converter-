@@ -7490,47 +7490,27 @@ class TooltipManager(QObject):
     def register(self, widget, tip_key: str) -> None:
         """Map widget → tip_key so tooltips cycle through variants.
 
-        Connects to widget.destroyed to remove the stale id() entry when the
-        widget is deleted.  Without this cleanup, a new widget allocated later
-        could inherit the same CPython id() and receive the wrong tooltip.
-        A weakref is also stored so even if the destroyed signal fires late the
-        staleness check in eventFilter will reject dead entries immediately.
+        A weak reference removes stale entries when the Python wrapper is
+        collected, and lets eventFilter reject entries for a different object.
         """
         import weakref as _weakref
         wid = id(widget)
         self._widget_keys[wid] = tip_key
-        # Store a weak reference for liveness verification in eventFilter.
+        manager_ref = _weakref.ref(self)
+
+        def _widget_cleanup(ref):
+            manager = manager_ref()
+            if manager is not None and manager._widget_refs.get(wid) is ref:
+                manager._widget_keys.pop(wid, None)
+                manager._widget_refs.pop(wid, None)
+
         try:
-            self._widget_refs[wid] = _weakref.ref(widget)
+            self._widget_refs[wid] = _weakref.ref(widget, _widget_cleanup)
         except TypeError:
             # Some objects do not support weak references; proceed without.
             self._widget_refs.pop(wid, None)
         # Ensure native tooltip is cleared so we control it fully
         widget.setToolTip("")
-        # Remove the id mapping when the widget is destroyed so that a later
-        # widget allocated at the same address does not accidentally pick up
-        # this tip key (e.g., settings-dialog widgets vs main-tool widgets).
-        # Use a named inner function rather than a lambda with keyword-only
-        # default args to avoid a TypeError in PyQt6 6.11+ where the signal
-        # dispatcher introspects the slot signature differently.
-        import functools as _functools
-
-        def _widget_cleanup(captured_wid, *_args):
-            # Guard against the race where Python reuses the same memory
-            # address for a new widget before the destroyed signal fires for
-            # the old one.  If the weakref at this address still resolves to a
-            # live object, a new widget was re-registered at that address after
-            # the old widget was destroyed — do not remove its entry.
-            _ref = self._widget_refs.get(captured_wid)
-            if _ref is not None and _ref() is not None:
-                return
-            self._widget_keys.pop(captured_wid, None)
-            self._widget_refs.pop(captured_wid, None)
-
-        try:
-            widget.destroyed.connect(_functools.partial(_widget_cleanup, wid))
-        except Exception:
-            pass
 
     def register_tab_bar(self, tab_bar, tip_keys: list) -> None:
         """Register a QTabBar so each tab index maps to its own tip_key.

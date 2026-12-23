@@ -3931,6 +3931,32 @@ class TestTooltipManager(unittest.TestCase):
         btn.deleteLater()
         self._app.processEvents()
 
+    def test_registered_widget_cleanup_after_manager_teardown(self):
+        import gc
+        import weakref
+        from PyQt6.QtCore import QCoreApplication, QEvent
+        from PyQt6.QtWidgets import QCheckBox
+
+        mgr = self._make_manager()
+        widget = QCheckBox()
+        widget_id = id(widget)
+        mgr.register(widget, "add_files")
+        widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        del widget
+        gc.collect()
+        self.assertNotIn(widget_id, mgr._widget_keys)
+        self.assertNotIn(widget_id, mgr._widget_refs)
+
+        widget = QCheckBox()
+        mgr.register(widget, "add_files")
+        manager_ref = weakref.ref(mgr)
+        del mgr
+        gc.collect()
+        self.assertIsNone(manager_ref())
+        widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
     def test_tooltip_modes_list_has_four_entries(self):
         from src.ui.tooltip_manager import TOOLTIP_MODES
         self.assertEqual(len(TOOLTIP_MODES), 4)

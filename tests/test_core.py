@@ -8723,19 +8723,34 @@ class TestRound46SelectiveAlphaUIFixes(unittest.TestCase):
         )
 
     def test_paste_from_slot_calls_set_mask_from_array(self):
-        """_on_paste_from_slot must call canvas.set_mask_from_array to apply
-        the saved mask onto the active zone."""
-        src = self._src()
-        match = re.search(
-            r"def _on_paste_from_slot\(self.*?\n(?=    def |\Z)", src, re.S
+        """Pasting a saved slot applies it to the active zone through the helper."""
+        try:
+            from src.ui.selective_alpha_tool import SelectiveAlphaTool
+        except ImportError:
+            self.skipTest("PyQt6 not available in this environment")
+
+        tool = mock.Mock()
+        mask = object()
+        tool._mask_slots = [mask]
+        tool._paste_preview_open = False
+        tool._paste_mode_combo.currentData.return_value = "replace"
+        tool._paste_sizing_combo.currentData.return_value = "stretch"
+        tool._paste_preview_check.isChecked.return_value = False
+        tool._canvas.has_image.return_value = True
+        tool._canvas.get_active_zone.return_value = 3
+        tool._canvas.set_mask_from_array.return_value = True
+        tool._sound = None
+        tool._paste_single_zone = lambda *args: SelectiveAlphaTool._paste_single_zone(
+            tool, *args
         )
-        self.assertIsNotNone(match, "_on_paste_from_slot body not found")
-        body = match.group(0)
-        self.assertIn(
-            "set_mask_from_array",
-            body,
-            "_on_paste_from_slot must call canvas.set_mask_from_array()",
-        )
+
+        SelectiveAlphaTool._on_paste_from_slot(tool, 0)
+
+        tool._canvas.set_mask_from_array.assert_called_once()
+        args, kwargs = tool._canvas.set_mask_from_array.call_args
+        self.assertEqual(args[0], 3)
+        self.assertIs(args[1], mask)
+        self.assertEqual(kwargs, {"sizing": "stretch"})
 
     def test_saved_masks_group_present_in_setup_ui(self):
         """_setup_ui must create a 'Saved Masks' QGroupBox."""
@@ -9359,8 +9374,14 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertNotIn("format versions 5 and 7", src)
 
     def test_alpha_processor_write_support_matches_documented_handlers(self):
+        from src.core.alpha_processor import SUPPORTED_READ, SUPPORTED_WRITE
+
+        self.assertEqual(SUPPORTED_WRITE, SUPPORTED_READ - {".svgz"})
+        self.assertNotIn(".svgz", SUPPORTED_WRITE)
+        for ext in (".svg", ".xnb", ".tim"):
+            self.assertIn(ext, SUPPORTED_WRITE)
+
         src = self._src("core/alpha_processor.py")
-        self.assertIn("SUPPORTED_WRITE = set(SUPPORTED_READ)", src)
         self.assertIn('if ext == ".xnb":', src)
         self.assertIn('if ext == ".svg":', src)
         self.assertIn('if ext == ".tim":', src)
@@ -9368,7 +9389,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
     def test_readme_documents_tim_converter_output(self):
         src = self._src("../README.md")
         self.assertIn("SVG, XNB, and TIM can be saved after processing.", src)
-        self.assertIn("**Supported formats:** PNG, JPEG (including `.jfif` / `.jpe`), BMP, TIFF, WEBP, TGA, ICO, GIF, DDS, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG, JPEG2000, XNB, TIM", src)
+        self.assertIn("**Supported formats:** PNG, JPEG (including `.jfif` / `.jpe`), BMP, TIFF, WEBP, TGA, ICO, GIF, DDS, PBM, PGM, PNM, PPM, PCX, AVIF, QOI, SVG (also SVGZ input), JPEG2000, XNB, TIM", src)
 
     def test_preview_pane_handles_already_disconnected_movies(self):
         src = self._src("ui/preview_pane.py")
@@ -9721,11 +9742,26 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("if self._mp4_export_available:", src)
 
     def test_preview_zoom_scales_from_fit_size(self):
+        try:
+            from PyQt6.QtCore import QSize
+            from PyQt6.QtGui import QPixmap
+            from PyQt6.QtWidgets import QApplication
+            from src.ui.preview_pane import BeforeAfterWidget
+        except ImportError:
+            self.skipTest("PyQt6 not available in this environment")
+
+        self._qapp = QApplication.instance() or QApplication(sys.argv)
+        preview = BeforeAfterWidget()
+        preview.resize(200, 100)
+        pix = QPixmap(400, 200)
+        preview._pix_before = pix
+        self.addCleanup(preview.close)
+
+        self.assertEqual(preview._image_rect(pix).size(), QSize(200, 100))
+        preview.zoom_in()
+        self.assertEqual(preview._image_rect(pix).size(), QSize(250, 125))
+
         src = self._src("ui/preview_pane.py")
-        self.assertIn("fit_ratio = min(w / max(1, pix.width()), h / max(1, pix.height()))", src)
-        self.assertIn("fit_w = max(1, int(round(pix.width() * fit_ratio)))", src)
-        self.assertIn("fit_h = max(1, int(round(pix.height() * fit_ratio)))", src)
-        self.assertIn("max(1, int(round(fit_w * zoom)))", src)
         self.assertIn("self._raw_before = qimg.copy()", src)
         self.assertIn("def set_before(self, qimg: QImage, *, store_raw: bool = True, stop_movie: bool = True) -> None:", src)
         self.assertIn("if store_raw:", src)

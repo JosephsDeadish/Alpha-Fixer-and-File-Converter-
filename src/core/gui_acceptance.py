@@ -125,6 +125,8 @@ def run_gui_acceptance(app, window, output_directory: str) -> None:
                             first = (tab._binary_cut_check if tool_name == "alpha"
                                      else tab._quality_spin if tab._quality_spin.isEnabled()
                                      else tab._dds_variant_combo if tab._dds_variant_combo.isVisible()
+                                     else tab._dds_array_layer_check
+                                     if tab._dds_array_layer_check.isVisible()
                                      else tab._keep_metadata_check)
                             assert app.focusWidget() is first
                             focus_visible(tab, first)
