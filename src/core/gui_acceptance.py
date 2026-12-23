@@ -39,6 +39,14 @@ def _write_acceptance_report(output, report, started):
     )
 
 
+def _fit_requested_geometry(window, size):
+    from PyQt6.QtCore import QSize
+
+    geometry = window.geometry()
+    geometry.setSize(QSize(*size))
+    return window._fit_geometry_to_screen(geometry)
+
+
 def run_gui_acceptance(app, window, output_directory: str) -> None:
     from PyQt6.QtCore import QPoint, Qt
     from PyQt6.QtTest import QTest
@@ -92,17 +100,23 @@ def run_gui_acceptance(app, window, output_directory: str) -> None:
         for theme_name, theme in (("dark", DEFAULT_THEME), ("light", LIGHT_THEME)):
             window._settings.set_theme(theme)
             window._apply_theme()
-            for size_name, size in (("compact", (900, 700)), ("normal", (1200, 800))):
-                window.resize(*size)
+            for size_name, requested_size in (("compact", (900, 700)), ("normal", (1200, 800))):
+                fitted_geometry = _fit_requested_geometry(window, requested_size)
+                window.setGeometry(fitted_geometry)
                 settle()
-                assert (window.width(), window.height()) == size
+                size = (fitted_geometry.width(), fitted_geometry.height())
+                actual_size = (window.width(), window.height())
+                assert actual_size == size, (
+                    f"window size {actual_size} did not match screen-fitted target {size}"
+                )
                 for tool_name, tab in (("alpha", window._alpha_tab),
                                        ("converter", window._converter_tab)):
                     window._tabs.setCurrentWidget(tab)
                     tab._advanced_toggle.setChecked(False)
                     settle()
                     before, preferences = snapshot(tab), settings_snapshot()
-                    case = {"theme": theme_name, "size": list(size), "tool": tool_name,
+                    case = {"theme": theme_name, "size": list(size),
+                            "requested_size": list(requested_size), "tool": tool_name,
                             "passed": False, "screenshots": []}
                     report["cases"].append(case)
                     focus_visible(tab, tab._advanced_toggle)

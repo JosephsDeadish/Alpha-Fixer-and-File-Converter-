@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from PyQt6 import sip
+from PyQt6.QtCore import QRect
 
 from src.core import gui_acceptance, settings_manager
 
@@ -30,6 +31,25 @@ def test_report_never_certifies_process_exit(directory, assertions_passed):
     assert saved["overall_acceptance"] == (
         "pending_external_clean_exit" if assertions_passed else "failed_gui_assertions"
     )
+
+
+def test_requested_window_geometry_is_fitted_to_screen():
+    requested = []
+    expected = QRect(20, 30, 1028, 749)
+
+    def fit_geometry(geometry):
+        requested.append(QRect(geometry))
+        return QRect(expected)
+
+    window = SimpleNamespace(
+        geometry=lambda: QRect(50, 60, 900, 700),
+        _fit_geometry_to_screen=fit_geometry,
+    )
+
+    fitted = gui_acceptance._fit_requested_geometry(window, (1200, 800))
+
+    assert requested == [QRect(50, 60, 1200, 800)]
+    assert fitted == expected
 
 
 def test_failed_gui_assertion_reports_before_close(directory):
