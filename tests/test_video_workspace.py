@@ -162,7 +162,10 @@ def test_timeline_drag_reorder_and_undo_redo(workspace, tmp_path, source, destin
     QTest.mouseMove(timeline, drop, delay=1)
     app.processEvents()
     assert timeline._insertion == destination
-    assert (timeline.grab().toImage().pixelColor(drop.x(), 35)
+    grab = timeline.grab()
+    image = grab.toImage()
+    scale = grab.devicePixelRatioF()
+    assert (image.pixelColor(round(drop.x() * scale), round(35 * scale))
             == timeline.palette().highlight().color())
     QTest.mouseRelease(timeline, Qt.MouseButton.LeftButton, pos=drop)
     app.processEvents()
