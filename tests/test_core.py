@@ -39,6 +39,22 @@ def make_rgba_image(w=4, h=4, alpha=128) -> Image.Image:
     return Image.fromarray(arr, "RGBA")
 
 
+class TestLinuxRuntimeAudit(unittest.TestCase):
+    def test_missing_xcb_shape_is_reported_before_qt_startup(self):
+        import main
+
+        def load_library(name):
+            if name == "libxcb-shape.so.0":
+                raise OSError("missing library")
+            return object()
+
+        with mock.patch.object(main.sys, "platform", "linux"), \
+                mock.patch.object(main.ctypes, "CDLL", side_effect=load_library), \
+                mock.patch("builtins.print"):
+            self.assertEqual(main._missing_linux_runtime_libs(), ["libxcb-shape.so.0"])
+            self.assertFalse(main._check_system_libs())
+
+
 class TestOptionalFeatureReadinessNotice(unittest.TestCase):
     def setUp(self):
         import main
@@ -9271,12 +9287,14 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("libxcb-keysyms1", src)
         self.assertIn("libxcb-render-util0", src)
         self.assertIn("libxcb-util1", src)
+        self.assertIn("libxcb-shape0", src)
         self.assertIn("libxcb-xkb1", src)
         self.assertIn("libxkbcommon-x11-0", src)
 
     def test_linux_startup_hints_cover_qxcb_runtime_packages(self):
         src = self._src("../main.py")
         self.assertIn("libxcb-cursor.so.0", src)
+        self.assertIn("libxcb-shape.so.0", src)
         self.assertIn("libxkbcommon-x11.so.0", src)
         self.assertIn("Install the Qt X11/XCB support libraries for your distribution", src)
 
