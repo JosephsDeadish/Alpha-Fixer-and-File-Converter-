@@ -320,7 +320,9 @@ release until every required gate at the end passes.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
 - [ ] CodeQL is unverified: the invocation after commit `3de9d9c` timed out
   with an instruction not to retry; later code changes therefore have no
-  CodeQL result in this session.
+  CodeQL result in that session. The invocation after the current implementation
+  stages also timed out and instructed not to retry, so CodeQL remains
+  unverified for the current changes.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
@@ -360,3 +362,5 @@ relevant code and validation scope are unchanged.
   'layout or footer or guidance or custom_background'` passed 140 tests after
   the search fix. All of these tests used offscreen Qt. These results do not
   replace full-suite or Windows validation.
+- The current-stage CodeQL invocation timed out and instructed not to retry.
+  Secret scans of the changed files found no secrets. No release was published.
