@@ -22,8 +22,9 @@ release until every required gate at the end passes.
 - [x] Editor-project acceptance passed (326 passed, 1 skipped).
 - [x] A prior Windows build and DPI workflow (run 51435285663) passed before
   the latest Video/GIF changes. It is not current Windows validation.
-- [ ] Whole-repository pytest is not complete. Its latest run was stopped at
-  about 32%; earlier broad runs also stalled or exposed failures.
+- [ ] Whole-repository pytest is not complete. A run after branding was stopped
+  at 31% before the flock lifecycle change; no failure had been reported before
+  it was stopped. Earlier broad runs also stalled or exposed failures.
 - [ ] CodeQL has not been run on the latest changes.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding.
@@ -109,6 +110,13 @@ release until every required gate at the end passes.
   mode keeps the explicitly selected bats style. The background-style suite
   passed (16 tests). The reported screenshots were unavailable, so this does
   not establish visual reproduction or resolve the broader effect audit.
+- [x] Separate background-flock ownership from banner-animation ownership.
+  Previously, starting background flock marked the banner animation active,
+  so disabling background flock could leave the shared emitter running. The
+  corrected lifecycle stops the emitter and removes only its owned particles,
+  preserving unrelated click particles and an independently enabled banner.
+  Background-style regressions passed (18), MainWindow lifecycle passed (18),
+  and theme-effect mapping checks passed (7).
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
@@ -201,7 +209,8 @@ release until every required gate at the end passes.
   `pytest tests/test_batch_builder_ux_regressions.py::test_real_completion_feedback`
   (6 passed). Windows validation remains open; PR build run 51448666005 was
   `action_required`, pre-branding dispatched run 51448328831 completed
-  successfully, and current-source run 51449850515 is in progress.
+  successfully, and run 51449850515 was building commit `518e3a2` before the
+  flock lifecycle change, so it is not current validation for that change.
 - [ ] Finish consistent FORMATOMANCER branding across remaining application
   surfaces and use `FORMATOMANCER.exe` for the primary Windows executable.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,

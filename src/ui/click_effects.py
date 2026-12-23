@@ -41,9 +41,9 @@ _EMOJI_FONT_LIST = ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "
 class _Particle:
     """A single animated particle."""
     __slots__ = ("x", "y", "vx", "vy", "life", "max_life",
-                 "kind", "size", "base_size", "color", "text")
+                 "kind", "size", "base_size", "color", "text", "source")
 
-    def __init__(self, x, y, vx, vy, life, kind, size, color, text=""):
+    def __init__(self, x, y, vx, vy, life, kind, size, color, text="", source=""):
         self.x = float(x)
         self.y = float(y)
         self.vx = float(vx)
@@ -55,6 +55,7 @@ class _Particle:
         self.base_size = float(size)  # original size used for wing-flap animation
         self.color = color
         self.text = text  # emoji / char for text-type particles
+        self.source = source
 
     @property
     def alpha_frac(self) -> float:
@@ -2232,7 +2233,7 @@ class _BannerFlock(QObject):
                 x_start + i * 28, y_start,
                 speed, random.uniform(-0.4, 0.4), life,
                 "bat_fly", random.uniform(18, 26),
-                QColor(self._color), self._emoji,
+                QColor(self._color), self._emoji, "banner_flock",
             )
             self._overlay._add_particle(p)
 
@@ -2519,25 +2520,38 @@ class ClickEffectsOverlay(QWidget):
         """
         self._banner_flock_active = enabled
         if enabled:
-            if self._banner_flock is None:
-                self._banner_flock = _BannerFlock(self, emoji, color)
-            else:
-                self._banner_flock.set_emoji(emoji, color)
-            self.show()
-            if not self._timer.isActive():
-                self._timer.start()
-            self._banner_flock.start()
+            self._start_banner_flock(emoji, color)
         else:
-            # Only physically stop the flock animation when bg_flock is not
-            # keeping it alive independently (bg_flock delegates here but must
-            # survive banner-animation resets during theme changes).
+            # Only physically stop the shared emitter when the background
+            # flock is not keeping it alive independently.
             if self._banner_flock is not None and not self._bg_flock_enabled:
                 self._banner_flock.stop()
+                self._clear_banner_flock_particles()
             # If nothing else needs the overlay, stop the timer and hide.
             if (not self._enabled and not self._bg_drip_enabled
-                    and not self._bg_ambient_enabled and not self._bg_flock_enabled):
+                    and not self._bg_ambient_enabled and not self._bg_flock_enabled
+                    and not self._particles and not self._hold_active):
                 self._timer.stop()
                 self.hide()
+
+    def _start_banner_flock(self, emoji: str, color: str) -> None:
+        if self._banner_flock is None:
+            self._banner_flock = _BannerFlock(self, emoji, color)
+        else:
+            self._banner_flock.set_emoji(emoji, color)
+        self.show()
+        if not self._timer.isActive():
+            self._timer.start()
+        self._banner_flock.start()
+
+    def _clear_banner_flock_particles(self) -> None:
+        remaining = [
+            particle for particle in self._particles
+            if particle.source != "banner_flock"
+        ]
+        if len(remaining) != len(self._particles):
+            self._particles = remaining
+            self.update()
 
     def set_effect(self, effect_key: str) -> None:
         self._effect_key = effect_key if effect_key in _SPAWNERS else "default"
@@ -2746,16 +2760,19 @@ class ClickEffectsOverlay(QWidget):
         """Enable or disable a background flock independently of the banner animation."""
         self._bg_flock_enabled = enabled
         if enabled:
-            # Delegate to banner_flock mechanism (reuses same overlay infrastructure)
-            self.set_banner_flock(True, emoji, color)
+            # Share the emitter without changing the independently-owned
+            # banner-animation active flag.
+            self._start_banner_flock(emoji, color)
         else:
             # When disabling bg_flock we must physically stop the flock object
             # unless the banner animation is also using it.
             if not self._banner_flock_active and self._banner_flock is not None:
                 self._banner_flock.stop()
+                self._clear_banner_flock_particles()
             # Hide/stop the overlay if nothing else is active
             if (not self._enabled and not self._banner_flock_active
-                    and not self._bg_drip_enabled and not self._bg_ambient_enabled):
+                    and not self._bg_drip_enabled and not self._bg_ambient_enabled
+                    and not self._particles and not self._hold_active):
                 self._timer.stop()
                 self.hide()
 

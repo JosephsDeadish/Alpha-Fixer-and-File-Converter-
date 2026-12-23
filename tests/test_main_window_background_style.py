@@ -401,3 +401,60 @@ def test_panda_dark_theme_flock_precedence(enabled, use_theme, style, expected):
     MainWindow._apply_bg_flock(window)
 
     effects.set_bg_flock.assert_called_once_with(*expected)
+
+
+def test_disabling_background_flock_stops_and_clears_only_its_particles(app):
+    from src.ui.click_effects import ClickEffectsOverlay, _Particle
+
+    host = QWidget()
+    host.resize(400, 200)
+    overlay = ClickEffectsOverlay(host)
+    unrelated = _Particle(20, 20, 0, 0, 2, "spark", 10, QColor("#fff"), "✨")
+    try:
+        overlay.set_bg_flock(True, "🦇", "#7b2dff")
+        flock = overlay._banner_flock
+        assert flock is not None
+        assert not overlay._banner_flock_active
+        flock._launch()
+        overlay._particles.append(unrelated)
+        assert any(particle.source == "banner_flock" for particle in overlay._particles)
+
+        overlay.set_bg_flock(False)
+
+        assert not overlay._bg_flock_enabled
+        assert not overlay._banner_flock_active
+        assert not flock._timer.isActive()
+        assert overlay._particles == [unrelated]
+        assert overlay._timer.isActive()
+    finally:
+        overlay.close()
+        sip.delete(host)
+
+
+def test_background_flock_disable_preserves_independent_banner_animation(app):
+    from src.ui.click_effects import ClickEffectsOverlay
+
+    host = QWidget()
+    host.resize(400, 200)
+    overlay = ClickEffectsOverlay(host)
+    try:
+        overlay.set_banner_flock(True, "🐼", "#e94560")
+        overlay.set_bg_flock(True, "🦇", "#7b2dff")
+        flock = overlay._banner_flock
+        assert flock is not None
+        flock._launch()
+        particles = list(overlay._particles)
+
+        overlay.set_bg_flock(False)
+
+        assert overlay._banner_flock_active
+        assert flock._timer.isActive()
+        assert overlay._particles == particles
+
+        overlay.set_banner_flock(False)
+
+        assert not flock._timer.isActive()
+        assert not overlay._particles
+    finally:
+        overlay.close()
+        sip.delete(host)
