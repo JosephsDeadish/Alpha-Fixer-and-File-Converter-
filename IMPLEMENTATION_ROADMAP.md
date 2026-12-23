@@ -195,6 +195,13 @@ release until every required gate at the end passes.
   replacement/add-coverage behavior. The focused content acceptance case
   passed (1 test, 1,597 subtests), and the broader selected tooltip checks
   passed as noted above; the full tooltip audit remains open.
+- [x] Replace generic fallback copy for 25 registered controls with all three
+  variants, reject missing or incomplete registered keys, normalize invalid
+  modes, and dismiss stale tooltips on mode change. Tooltip coverage and
+  settings-focused checks passed (66 tests, 68 subtests). Five broader settings
+  layout/hint-count failures were observed while settings changes were in
+  progress and remain under investigation; complete control inventory and runtime coverage remain
+  open.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants

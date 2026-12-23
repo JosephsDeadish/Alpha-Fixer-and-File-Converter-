@@ -1,3 +1,5 @@
+import ast
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -236,3 +238,119 @@ def test_legacy_dumbed_down_setting_resolves_to_beginner(app):
     settings.get.return_value = "Dumbed Down"
     assert normalize_tooltip_mode("Dumbed Down") == "Beginner"
     assert TooltipManager(settings).mode() == "Beginner"
+
+
+def test_all_registered_tooltip_keys_have_variants_in_every_public_mode():
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    ui_root = Path(__file__).resolve().parents[1] / "src" / "ui"
+    registered_keys = set()
+    for source in ui_root.glob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr == "register" and len(node.args) > 1:
+                tip_key = node.args[1]
+                if isinstance(tip_key, ast.Constant) and isinstance(tip_key.value, str):
+                    registered_keys.add(tip_key.value)
+            elif node.func.attr == "register_tab_bar" and len(node.args) > 1:
+                keys = node.args[1]
+                if isinstance(keys, (ast.List, ast.Tuple)):
+                    registered_keys.update(
+                        item.value for item in keys.elts
+                        if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                    )
+
+    assert registered_keys
+    mode_keysets = [
+        set(_MODE_TIPS[mode][0])
+        for mode in ("Normal", "Beginner", "No Filter 🤬")
+    ]
+    assert mode_keysets[0] == mode_keysets[1] == mode_keysets[2]
+    assert all(
+        variants and all(isinstance(text, str) and text.strip() for text in variants)
+        for mode in ("Normal", "Beginner", "No Filter 🤬")
+        for variants in _MODE_TIPS[mode][0].values()
+    )
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        variants = _MODE_TIPS[mode][0]
+        assert registered_keys <= variants.keys(), (mode, registered_keys - variants.keys())
+        assert all(
+            variants[key] and all(text.strip() for text in variants[key])
+            for key in registered_keys
+        ), mode
+
+
+def test_register_surfaces_incomplete_variants_without_clearing_native_or_accessible_help(app, monkeypatch):
+    from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+
+    settings = Mock()
+    settings.get.return_value = "Normal"
+    manager = TooltipManager(settings)
+    widget = QPushButton()
+    widget.setToolTip("Native help")
+    widget.setAccessibleName("Accessible help")
+    widget.setAccessibleDescription("Accessible description")
+    monkeypatch.setitem(_MODE_TIPS["Beginner"][0], "add_files", [])
+
+    with pytest.raises(KeyError, match="Beginner"):
+        manager.register(widget, "add_files")
+
+    assert widget.toolTip() == "Native help"
+    assert widget.accessibleName() == "Accessible help"
+    assert widget.accessibleDescription() == "Accessible description"
+    widget.deleteLater()
+
+
+def test_mode_switch_hides_stale_tip_and_new_widgets_resolve_current_mode(app):
+    from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS, normalize_tooltip_mode
+
+    class MutableSettings:
+        value = "Normal"
+
+        def get(self, key, default=None):
+            return self.value
+
+    settings = MutableSettings()
+    manager = TooltipManager(settings)
+    existing = QPushButton()
+    manager.register(existing, "add_files")
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show, \
+            patch.object(QToolTip, "hideText") as hide:
+        assert manager.eventFilter(existing, event)
+        assert show.call_args.args[1] == _MODE_TIPS["Normal"][0]["add_files"][0]
+
+        settings.value = "Beginner"
+        assert manager.eventFilter(existing, event)
+        assert show.call_args.args[1] == _MODE_TIPS["Beginner"][0]["add_files"][0]
+        hide.assert_called_once_with()
+
+        newly_created = QPushButton()
+        manager.register(newly_created, "add_files")
+        assert manager.eventFilter(newly_created, event)
+        assert show.call_args.args[1] == _MODE_TIPS["Beginner"][0]["add_files"][0]
+
+    settings.value = "not-a-mode"
+    assert normalize_tooltip_mode(settings.value) == "Normal"
+    existing.deleteLater()
+    newly_created.deleteLater()
+
+
+def test_off_mode_keeps_accessible_name_and_description(app):
+    settings = Mock()
+    settings.get.return_value = "Off"
+    manager = TooltipManager(settings)
+    widget = QPushButton()
+    widget.setAccessibleName("Save project")
+    widget.setAccessibleDescription("Saves the current project.")
+    manager.register(widget, "project_save")
+
+    assert widget.accessibleName() == "Save project"
+    assert widget.accessibleDescription() == "Saves the current project."
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show:
+        assert manager.eventFilter(widget, event)
+        show.assert_not_called()
+    widget.deleteLater()

@@ -14,7 +14,9 @@ Usage
     mgr.install_on_app(QApplication.instance())
     mgr.register(my_button, "add_files")
 
-Tip variants are stored in this file.  Add new tip keys for new widgets.
+Tip variants are stored in this file. Add each registered key to Normal,
+Beginner, and No Filter; incomplete or unknown registered keys raise instead
+of silently falling back to generic wording.
 
 The active mode is stored in settings under the key "tooltip_mode".
 """
@@ -7322,6 +7324,153 @@ for _tips in (_NORMAL, _DUMBED, _VULGAR):
             for tip in _tips[_slot_action]
         ]
 
+# Explicit wording for registered controls that previously relied on the
+# generic fallback.  Keep the Normal copy aligned with the useful native help.
+_REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
+    "alpha_atlas_detect_check": (
+        "Detect sprite-atlas cells in the preview by finding mostly transparent seams. Draws colored boxes around detected regions; works independently of the alpha heat-map.",
+        "Find sprite sections in the preview and draw boxes around them. This only changes what you see, not the saved image.",
+        "Find sprite cells by their transparent seams and draw boxes in the preview. It does not change the output file, so don't panic.",
+    ),
+    "notif_overlay_check": (
+        "When enabled, achievement and unlock notifications appear as a floating overlay above the main window. A short status-bar summary remains separate.",
+        "Show achievement and unlock messages in a small floating banner. A short message also stays in the status bar.",
+        "Show achievement and unlock messages in a floating banner. The status bar still gets its own short update—no tab-row pileup.",
+    ),
+    "use_theme_notif_check": (
+        "Automatically choose floating-notification colors and emoji to match the active theme. Uncheck to use the default style.",
+        "Match notification colors and emoji to the current theme. Turn this off to keep the default look.",
+        "Let the active theme pick notification colors and emoji. Uncheck it if you'd rather keep the default style.",
+    ),
+    "ui_scale_combo": (
+        "Scale the application's base font size for all UI elements. Changes apply immediately; no restart is needed.",
+        "Make the app text and controls larger or smaller. The change appears right away.",
+        "Scale the app's text and controls. It applies immediately, because apparently restarting just to resize text would be silly.",
+    ),
+    "history_max_spin": (
+        "Default maximum number of history entries kept per tool or builder. Non-zero per-tool limits override this value. Oldest entries are removed when the limit is reached. Default: 50; maximum: 5000.",
+        "Choose the usual history limit for each tool. A tool-specific number below can override it; older entries are removed first.",
+        "Set the default history limit for tools and builders. Specific limits below override it; the oldest entries get trimmed first.",
+    ),
+    "history_max_conv_spin": (
+        "Maximum history entries for the File Converter. 0 keeps the shared default limit.",
+        "Set the File Converter's history limit. 0 means use the shared default.",
+        "Limit saved File Converter history. Set it to 0 to use the shared default—zero does not mean zero thinking required.",
+    ),
+    "history_max_alpha_spin": (
+        "Maximum history entries for the Alpha & RGBA Adjuster. 0 keeps the shared default limit.",
+        "Set the Alpha & RGBA Adjuster's history limit. 0 means use the shared default.",
+        "Limit saved Alpha & RGBA Adjuster history. Set it to 0 for the shared default, not an empty history.",
+    ),
+    "history_max_sel_spin": (
+        "Maximum history entries for Alpha Painter. 0 keeps the shared default limit.",
+        "Set Alpha Painter's history limit. 0 means use the shared default.",
+        "Limit saved Alpha Painter history. Set it to 0 for the shared default; the paint still works either way.",
+    ),
+    "history_max_gif_spin": (
+        "Maximum history entries for the GIF Builder. 0 keeps the shared default limit.",
+        "Set the GIF Builder's history limit. 0 means use the shared default.",
+        "Limit saved GIF Builder history. Set it to 0 for the shared default—no need to make history disappear.",
+    ),
+    "history_max_video_spin": (
+        "Maximum history entries for the Video Builder. 0 keeps the shared default limit.",
+        "Set the Video Builder's history limit. 0 means use the shared default.",
+        "Limit saved Video Builder history. Set it to 0 for the shared default; it won't fix a bad export, but it keeps the log.",
+    ),
+    "history_track_converter": (
+        "Save File Converter batches to history when enabled.",
+        "Keep a history entry for each File Converter batch.",
+        "Save File Converter batches in history. Future-you may want to know what happened.",
+    ),
+    "history_track_alpha": (
+        "Save Alpha & RGBA Adjuster batches to history when enabled.",
+        "Keep a history entry for each Alpha & RGBA Adjuster batch.",
+        "Save Alpha & RGBA Adjuster batches in history. Pixels don't keep their own diary.",
+    ),
+    "history_track_sel_alpha": (
+        "Save Alpha Painter runs to history when enabled.",
+        "Keep a history entry for each Alpha Painter run.",
+        "Save Alpha Painter runs in history. Your brush strokes won't document themselves.",
+    ),
+    "history_track_gif": (
+        "Save GIF Builder exports to history when enabled.",
+        "Keep a history entry for each GIF Builder export.",
+        "Save GIF Builder exports in history. Yes, even the one with 400 frames.",
+    ),
+    "history_track_video": (
+        "Save Video Builder exports to history when enabled.",
+        "Keep a history entry for each Video Builder export.",
+        "Save Video Builder exports in history. Your clips are not going to file the paperwork.",
+    ),
+    "history_gif_tree": (
+        "Browse GIF Builder history. Search above to filter rows by text or field expressions; hover column headers for field details.",
+        "Browse past GIF exports. Search above to find entries, and hover a column heading to learn what it shows.",
+        "Browse GIF exports here. Search above; the column headings explain their fields if you hover instead of guessing.",
+    ),
+    "history_vid_tree": (
+        "Browse Video Builder history. Search above to filter rows by text or field expressions; hover column headers for field details.",
+        "Browse past video exports. Search above to find entries, and hover a column heading to learn what it shows.",
+        "Browse video exports here. Search above; hover a column heading for details rather than interrogating the table.",
+    ),
+    "history_gif_summary": (
+        "Summarizes the number of GIF Builder history entries and their status mix.",
+        "Shows how many GIF exports are saved and their overall status.",
+        "Counts the saved GIF exports and their status mix. Yes, that's what a summary does.",
+    ),
+    "history_vid_summary": (
+        "Summarizes the number of Video Builder history entries and their status mix.",
+        "Shows how many video exports are saved and their overall status.",
+        "Counts the saved video exports and their status mix. Numbers: still useful.",
+    ),
+    "rgba_mode_toggle": (
+        "Switch between individual RGBA delta inputs and a color-wheel picker. In wheel mode, 128 is neutral; lower or higher values decrease or increase that channel, including alpha.",
+        "Choose separate RGBA number fields or the color wheel. In wheel mode, 128 means no change; lower and higher values adjust that channel.",
+        "Switch between RGBA sliders-as-numbers and the color wheel. 128 is neutral; lower or higher values change the channel, including alpha. That's the whole deal.",
+    ),
+    "rgba_wheel_button": (
+        "Open the color-wheel picker for RGBA adjustments. In wheel mode, 128 is neutral; lower or higher channel values decrease or increase that channel, including alpha.",
+        "Choose a color for RGBA adjustments. A channel value of 128 is unchanged; lower or higher values adjust it.",
+        "Pick the RGBA adjustment color here. 128 means neutral; lower or higher values change the channel. The wheel is not a mysterious portal.",
+    ),
+    "sa_zoom_overlay": (
+        "Use the overlay buttons to zoom the Alpha Painter canvas out, fit it to the window, or zoom in. Ctrl+scroll also changes zoom.",
+        "Zoom the Alpha Painter canvas out or in, or fit it to the window. Ctrl+scroll works too.",
+        "Zoom the Alpha Painter canvas, or fit the whole thing in the window. Ctrl+scroll also works; no ceremonial button pressing required.",
+    ),
+    "sa_history_overlay": (
+        "Undo or redo canvas strokes, highlight transparent pixels, show zone alpha labels, or hide and show all zone overlays. Undo and redo shortcuts: Ctrl+Z and Ctrl+Y.",
+        "Undo or redo strokes, change canvas highlights and labels, or show and hide all zones. Ctrl+Z undoes; Ctrl+Y redoes.",
+        "Undo/redo strokes, toggle highlights and labels, or hide/show every zone overlay. Ctrl+Z and Ctrl+Y are right there if clicking is too much.",
+    ),
+    "sa_import_shared": (
+        "Import shared zones from Alpha & RGBA Adjuster into the Alpha Painter canvas. Each detected alpha value becomes an editable zone.",
+        "Bring shared zones from Alpha & RGBA Adjuster onto the Alpha Painter canvas as editable zones.",
+        "Bring the shared zones from Alpha & RGBA Adjuster into Alpha Painter as editable zones. No zone left behind.",
+    ),
+    "sa_import_zone_clipboard": (
+        "Copy one shared zone into the Alpha Painter zone clipboard. If several zones are ready, choose one; paste it into the active zone with Paste Zone.",
+        "Copy one shared zone to the Alpha Painter zone clipboard, then use Paste Zone on the active zone.",
+        "Copy one shared zone into the Painter clipboard, pick which one if needed, then paste it into the active zone. Clipboard: not just for text.",
+    ),
+}
+
+for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTROL_TIPS.items():
+    _NORMAL[_tip_key] = [
+        _normal_tip,
+        f"{_normal_tip}\nThe visible label and section heading show where this control applies.",
+    ]
+    _DUMBED[_tip_key] = [
+        _beginner_tip,
+        f"{_beginner_tip}\nThe label and nearby heading are there to help you spot it.",
+    ]
+    _VULGAR[_tip_key] = [
+        _unfiltered_tip,
+        f"{_unfiltered_tip}\nThe label says it too, but I can't read it for you, damn it.",
+        f"{_unfiltered_tip}\nNo magic here; it's the control's job, for fuck's sake.",
+        f"{_unfiltered_tip}\nStill unclear? Hover again before blaming the damned button.",
+        f"{_unfiltered_tip}\nCongratulations, the tooltip has done its damn job.",
+    ]
+
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),
     "Beginner":         (_DUMBED, _FALLBACK_DUMBED),
@@ -7347,9 +7496,25 @@ _TOOLTIP_MODE_ALIASES = {
 
 def normalize_tooltip_mode(mode: str | None) -> str:
     if mode is None:
-        return _SettingsManager._DEFAULTS.get("tooltip_mode", "No Filter 🤬")
-    mode = str(mode).strip()
-    return _TOOLTIP_MODE_ALIASES.get(mode, mode)
+        mode = _SettingsManager._DEFAULTS.get("tooltip_mode", "No Filter 🤬")
+    mode = _TOOLTIP_MODE_ALIASES.get(str(mode).strip(), str(mode).strip())
+    return mode if mode in TOOLTIP_MODES else "Normal"
+
+
+def _validate_tip_key(tip_key: str) -> None:
+    """Reject missing/incomplete registry entries instead of hiding them with fallback copy."""
+    if not isinstance(tip_key, str):
+        raise TypeError("Tooltip keys must be strings.")
+    missing_modes = []
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        variants = _MODE_TIPS[mode][0].get(tip_key)
+        if not variants or any(not isinstance(text, str) or not text.strip() for text in variants):
+            missing_modes.append(mode)
+    if missing_modes:
+        raise KeyError(
+            f"Tooltip key {tip_key!r} has no complete variants for: "
+            + ", ".join(missing_modes)
+        )
 
 # ---------------------------------------------------------------------------
 # TooltipManager
@@ -7461,6 +7626,7 @@ class TooltipManager(QObject):
         # Active theme name injected by MainWindow on every theme change.
         self._active_theme_name: str = ""
         self._app_stylesheet: str | None = None
+        self._active_mode: str | None = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -7496,6 +7662,7 @@ class TooltipManager(QObject):
         A weak reference removes stale entries when the Python wrapper is
         collected, and lets eventFilter reject entries for a different object.
         """
+        _validate_tip_key(tip_key)
         import weakref as _weakref
         wid = id(widget)
         self._widget_keys[wid] = tip_key
@@ -7523,6 +7690,8 @@ class TooltipManager(QObject):
         Also registers the parent QTabWidget (if any) so tooltip events
         dispatched at the container level are handled correctly.
         """
+        for tip_key in tip_keys:
+            _validate_tip_key(tip_key)
         bar_id = id(tab_bar)
         self._tab_bar_keys[bar_id] = list(tip_keys)
         # Keep a strong Python reference so id(tab_bar) stays stable.
@@ -7560,7 +7729,11 @@ class TooltipManager(QObject):
 
     def mode(self) -> str:
         default = _SettingsManager._DEFAULTS.get("tooltip_mode", "No Filter 🤬")
-        return normalize_tooltip_mode(self._settings.get("tooltip_mode", default))
+        mode = normalize_tooltip_mode(self._settings.get("tooltip_mode", default))
+        if self._active_mode is not None and mode != self._active_mode:
+            self._hide_active_tooltip()
+        self._active_mode = mode
+        return mode
 
     def _cleanup_tab_bar(self, bar_id: int) -> None:
         """Remove all refs for a destroyed QTabBar to prevent stale-ref scans."""
@@ -7701,8 +7874,10 @@ class TooltipManager(QObject):
             QToolTip.hideText()
             return True
 
-        tips_dict, fallback = _MODE_TIPS.get(mode, _MODE_TIPS["Normal"])
-        variants = tips_dict.get(key, fallback)
+        tips_dict, _fallback = _MODE_TIPS[mode]
+        variants = tips_dict.get(key)
+        if not variants:
+            raise KeyError(f"Tooltip key {key!r} has no variants for mode {mode!r}.")
         n = len(variants)
 
         # Only advance the cycle counter when the user moves to a different
