@@ -70,6 +70,38 @@ def test_shape_aware_material_application_preserves_alpha_and_protected_pixels()
     result.close()
 
 
+def test_repeated_material_offset_is_region_sized_and_preserves_source_alpha():
+    original = Image.new("RGBA", (6, 3), (30, 40, 50, 173))
+    material = Image.new("RGBA", (2, 1))
+    material.putpixel((0, 0), (250, 10, 20, 255))
+    material.putpixel((1, 0), (5, 230, 40, 255))
+    region = {"name": "island", "x": 1, "y": 1, "width": 4, "height": 1}
+
+    result = apply_material(
+        original, region, material, repeat=True, offset=(1, 0),
+        preserve_shading=False,
+    )
+    assert [result.getpixel((x, 0))[:3] for x in range(4)] == [
+        (5, 230, 40), (250, 10, 20), (5, 230, 40), (250, 10, 20),
+    ]
+    assert np.all(np.asarray(result)[..., 3] == 173)
+    original.close()
+    material.close()
+    result.close()
+
+
+def test_material_scale_rejects_oversized_tile_before_resizing():
+    original = Image.new("RGBA", (8, 8), (20, 30, 40, 150))
+    material = Image.new("RGBA", (300, 300), (200, 80, 60, 255))
+    region = {"name": "small", "x": 2, "y": 2, "width": 4, "height": 4}
+
+    with pytest.raises(ValueError, match="pixel working limit"):
+        apply_material(original, region, material, scale=16, repeat=True)
+    assert original.getpixel((2, 2)) == (20, 30, 40, 150)
+    original.close()
+    material.close()
+
+
 def test_polygon_region_extraction_and_replacement_respect_the_shape_mask():
     original = Image.new("RGBA", (12, 12), (20, 40, 60, 200))
     region = {

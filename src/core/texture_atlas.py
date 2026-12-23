@@ -300,62 +300,66 @@ def apply_material(
     source = original.crop(box).convert("RGBA")
     material_rgba = material.convert("RGBA")
     try:
-        tile_width = max(1, round(material_rgba.width * scale))
-        tile_height = max(1, round(material_rgba.height * scale))
-        tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
-        try:
-            if repeat:
-                fitted = Image.new("RGBA", (width + tile_width, height + tile_height))
-                for y in range(-tile_height, height + tile_height, tile_height):
-                    for x in range(-tile_width, width + tile_width, tile_width):
-                        fitted.alpha_composite(tile, (x, y))
-                shifted = ImageChops.offset(
-                    fitted, offset[0] % tile_width, offset[1] % tile_height
-                )
-                fitted.close()
-                fitted = shifted.crop((0, 0, width, height))
-                shifted.close()
-            else:
-                fitted = ImageOps.fit(
-                    tile, (width, height), method=Image.Resampling.LANCZOS,
-                    centering=(0.5, 0.5),
-                )
-            if rotation:
-                rotated = fitted.rotate(rotation, resample=Image.Resampling.BICUBIC)
-                fitted.close()
-                fitted = rotated
-            original_rgb = source.convert("RGB")
-            material_rgb = fitted.convert("RGB")
+        if repeat:
+            tile_width = max(1, round(material_rgba.width * scale))
+            tile_height = max(1, round(material_rgba.height * scale))
+            if tile_width * tile_height > MAX_ATLAS_PIXELS:
+                raise ValueError("Scaled material tile exceeds the pixel working limit")
+            tile = material_rgba.resize(
+                (tile_width, tile_height), Image.Resampling.LANCZOS
+            )
             try:
-                if preserve_shading:
-                    luminance = ImageOps.grayscale(original_rgb)
-                    shade = Image.merge("RGB", (luminance, luminance, luminance))
-                    shaded = ImageChops.multiply(material_rgb, shade)
-                    shade.close()
-                    material_rgb.close()
-                    material_rgb = shaded
-                blend_mask = Image.new("L", (width, height), round(opacity * 255))
-                if mask is not None:
-                    region_mask = mask.convert("L")
-                    combined_mask = ImageChops.multiply(blend_mask, region_mask)
-                    blend_mask.close()
-                    region_mask.close()
-                    blend_mask = combined_mask
-                blended = Image.composite(material_rgb, original_rgb, blend_mask)
-                alpha = source.getchannel("A")
-                try:
-                    result = Image.merge("RGBA", (*blended.split(), alpha))
-                finally:
-                    alpha.close()
-                    blended.close()
-                    blend_mask.close()
-                return result
+                tile_pixels = np.asarray(tile, dtype=np.uint8)
+                x_indices = (
+                    np.arange(width, dtype=np.int64) - (offset[0] % tile_width)
+                ) % tile_width
+                y_indices = (
+                    np.arange(height, dtype=np.int64) - (offset[1] % tile_height)
+                ) % tile_height
+                fitted = Image.fromarray(
+                    tile_pixels[y_indices[:, None], x_indices[None, :]], "RGBA"
+                )
             finally:
-                original_rgb.close()
+                tile.close()
+        else:
+            fitted = ImageOps.fit(
+                material_rgba, (width, height), method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.5),
+            )
+        if rotation:
+            rotated = fitted.rotate(rotation, resample=Image.Resampling.BICUBIC)
+            fitted.close()
+            fitted = rotated
+        original_rgb = source.convert("RGB")
+        material_rgb = fitted.convert("RGB")
+        try:
+            if preserve_shading:
+                luminance = ImageOps.grayscale(original_rgb)
+                shade = Image.merge("RGB", (luminance, luminance, luminance))
+                shaded = ImageChops.multiply(material_rgb, shade)
+                shade.close()
                 material_rgb.close()
-                fitted.close()
+                material_rgb = shaded
+            blend_mask = Image.new("L", (width, height), round(opacity * 255))
+            if mask is not None:
+                region_mask = mask.convert("L")
+                combined_mask = ImageChops.multiply(blend_mask, region_mask)
+                blend_mask.close()
+                region_mask.close()
+                blend_mask = combined_mask
+            blended = Image.composite(material_rgb, original_rgb, blend_mask)
+            alpha = source.getchannel("A")
+            try:
+                result = Image.merge("RGBA", (*blended.split(), alpha))
+            finally:
+                alpha.close()
+                blended.close()
+                blend_mask.close()
+            return result
         finally:
-            tile.close()
+            original_rgb.close()
+            material_rgb.close()
+            fitted.close()
     finally:
         source.close()
         material_rgba.close()

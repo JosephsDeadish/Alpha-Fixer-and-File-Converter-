@@ -34,6 +34,12 @@ release until every required gate at the end passes.
 
 ### 1. Stability, layout, performance, and regression baseline
 
+- [x] Bound Atlas material tiling: render only the selected region, avoid the
+  expanded tile canvas and per-tile Python loops, and reject scaled tiles above
+  the configured pixel working limit before allocating them. Atlas core/UI
+  suites passed (22 tests) including offset/alpha semantics and oversized-scale
+  rejection. This is one targeted guard, not completion of the application-wide
+  memory/performance audit.
 - [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
   large-media tests; resolve real crashes, clipping, overflow, and acceptance
   failures without hiding controls, raising minimum sizes as a workaround, or
