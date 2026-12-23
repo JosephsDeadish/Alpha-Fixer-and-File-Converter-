@@ -123,7 +123,9 @@ jobs:
             tests/test_video_workspace.py::test_successfully_imported_video_is_inserted_in_all_timeline_models `
             tests/test_video_workspace.py::test_timeline_drag_reorder_and_undo_redo `
             tests/test_video_workspace.py::test_timeline_drag_autoscroll_and_cancel `
-            tests/test_builder_display_acceptance.py -v
+            tests/test_builder_display_acceptance.py `
+            tests/test_texture_atlas_core.py `
+            tests/test_texture_atlas_ui.py -v
 
       - name: Upload builder screenshots
         if: always()
