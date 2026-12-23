@@ -61,6 +61,17 @@ def settings_session(tmp_path):
     app.setStyleSheet(stylesheet)
 
 
+def test_optional_button_animation_defaults_off_and_keeps_saved_opt_in(settings_session):
+    _app, launch, _open_settings, _widgets = settings_session
+    settings = launch()
+    assert settings.get("button_anim_enabled") is False
+    settings.set("button_anim_enabled", True)
+    settings.sync()
+
+    reopened = launch()
+    assert reopened.get("button_anim_enabled") is True
+
+
 def _run_main_window_settings(window, action):
     outcomes = []
 

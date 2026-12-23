@@ -9721,7 +9721,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
 
     def test_button_anim_settings_use_explicit_fallbacks(self):
         src = self._src("ui/main_window.py")
-        self.assertIn('self._settings.get("button_anim_enabled", True)', src)
+        self.assertIn('self._settings.get("button_anim_enabled", False)', src)
         self.assertIn('self._settings.get("use_theme_button_anim", True)', src)
 
     def test_video_probe_uses_duration_only_after_reader_and_ffmpeg_fallbacks(self):

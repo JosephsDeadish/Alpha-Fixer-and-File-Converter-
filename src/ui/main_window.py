@@ -1652,7 +1652,7 @@ class MainWindow(QMainWindow):
         """Enable or disable button press animations to match the active settings."""
         if self._button_anim is None:
             return
-        enabled = self._settings.get("button_anim_enabled", True)
+        enabled = self._settings.get("button_anim_enabled", False)
         if not enabled:
             self._button_anim.set_enabled(False)
             return

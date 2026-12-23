@@ -101,6 +101,9 @@ release until every required gate at the end passes.
   overlay paths passed manual and theme-mode resolver cases (6); related theme
   trail regressions passed (8). This does not complete effect ownership,
   Off/Theme/Custom auditing, or reproduce the referenced screenshots.
+- [x] Default optional button-press animation to off while retaining an
+  explicitly saved opt-in. The disk-backed default/preservation test passed,
+  as did the updated main-window fallback contract test.
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
