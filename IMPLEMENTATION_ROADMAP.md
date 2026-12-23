@@ -52,6 +52,11 @@ release until every required gate at the end passes.
 
 ### 2. Complete Texture Atlas Builder
 
+- [x] Add a core-only linked-edge blending primitive with forward/reversed
+  alignment, irregular-mask protection, alpha preservation, and unchanged
+  non-target pixels. The Atlas core suite passed (9 tests) and the existing
+  Atlas UI suite passed (9 tests); this does not yet expose manual links in
+  the UI or provide persistent/multi-edge seam relationships.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail.

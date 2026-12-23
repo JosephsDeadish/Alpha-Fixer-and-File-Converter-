@@ -7,6 +7,7 @@ from PIL import Image
 from src.core.texture_atlas import (
     apply_material,
     correct_wrapping,
+    correct_linked_edges,
     detect_regions,
     extract_region,
     extract_regions,
@@ -150,6 +151,57 @@ def test_wrapping_blends_edges_and_corners_once_while_protecting_alpha():
     protected.close()
     result.close()
     preview.close()
+
+
+def test_linked_edge_correction_preserves_alpha_and_unlinked_pixels():
+    pixels = np.zeros((8, 12, 4), dtype=np.uint8)
+    pixels[..., :] = (10, 20, 30, 77)
+    pixels[2:6, 3, :3] = (20, 40, 60)
+    pixels[2:6, 7, :3] = (220, 200, 180)
+    image = Image.fromarray(pixels, "RGBA")
+    first = {"name": "left", "x": 1, "y": 2, "width": 3, "height": 4}
+    second = {"name": "right", "x": 7, "y": 2, "width": 3, "height": 4}
+
+    corrected = correct_linked_edges(
+        image, first, "right", second, "left", blend_width=2
+    )
+    result = np.asarray(corrected)
+    assert np.array_equal(result[2:6, 3, :3], result[2:6, 7, :3])
+    assert np.array_equal(result[..., 3], pixels[..., 3])
+    assert np.array_equal(result[:, :1], pixels[:, :1])
+    assert np.array_equal(result[:, 4:7], pixels[:, 4:7])
+    assert np.array_equal(result[:, 9:], pixels[:, 9:])
+    assert np.array_equal(np.asarray(image), pixels)
+
+    reversed_result = correct_linked_edges(
+        image, first, "right", second, "left", reverse_alignment=True
+    )
+    reversed_pixels = np.asarray(reversed_result)
+    assert np.array_equal(reversed_pixels[2, 3, :3], reversed_pixels[5, 7, :3])
+    assert np.array_equal(reversed_pixels[5, 3, :3], reversed_pixels[2, 7, :3])
+    image.close()
+    corrected.close()
+    reversed_result.close()
+
+
+def test_linked_edge_correction_respects_irregular_region_mask():
+    image = Image.new("RGBA", (10, 6), (0, 0, 0, 123))
+    for y in range(4):
+        image.putpixel((3, y + 1), (20, 30, 40, 123))
+        image.putpixel((6, y + 1), (220, 210, 200, 123))
+    first = {
+        "name": "triangle", "x": 0, "y": 1, "width": 4, "height": 4,
+        "points": [[0, 0], [3, 0], [0, 3]],
+    }
+    second = {"name": "rectangle", "x": 6, "y": 1, "width": 2, "height": 4}
+
+    corrected = correct_linked_edges(image, first, "right", second, "left")
+    assert corrected.getpixel((3, 1))[:3] == corrected.getpixel((6, 1))[:3]
+    for y in range(2, 5):
+        assert corrected.getpixel((3, y)) == image.getpixel((3, y))
+        assert corrected.getpixel((6, y)) == image.getpixel((6, y))
+    image.close()
+    corrected.close()
 
 
 def test_project_template_and_batch_extraction_persist_safely(tmp_path):

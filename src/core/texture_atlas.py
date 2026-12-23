@@ -430,6 +430,100 @@ def correct_wrapping(
     return Image.fromarray(pixels, "RGBA")
 
 
+def correct_linked_edges(
+    image: Image.Image,
+    first_region: dict,
+    first_edge: str,
+    second_region: dict,
+    second_edge: str,
+    *,
+    blend_width: int = 1,
+    strength: float = 1.0,
+    reverse_alignment: bool = False,
+) -> Image.Image:
+    """Blend a manually paired edge strip without changing alpha or other pixels."""
+    _validate_atlas(image)
+    edges = {"left", "right", "top", "bottom"}
+    if (type(first_edge) is not str or first_edge not in edges
+            or type(second_edge) is not str or second_edge not in edges
+            or type(blend_width) is not int or not 1 <= blend_width <= 1024
+            or not math.isfinite(strength) or not 0 <= strength <= 1
+            or type(reverse_alignment) is not bool):
+        raise ValueError("Invalid linked-edge correction settings")
+
+    first_box = _region_box(first_region, image.size)
+    second_box = _region_box(second_region, image.size)
+
+    def edge_shape(edge: str, box: tuple[int, int, int, int]) -> tuple[int, int]:
+        width, height = box[2] - box[0], box[3] - box[1]
+        return (height, width) if edge in {"left", "right"} else (width, height)
+
+    first_length, first_depth = edge_shape(first_edge, first_box)
+    second_length, second_depth = edge_shape(second_edge, second_box)
+    width = min(blend_width, first_depth, second_depth)
+
+    rgba = image.convert("RGBA")
+    try:
+        original = np.asarray(rgba, dtype=np.uint8).copy()
+    finally:
+        rgba.close()
+    output = original.copy()
+
+    def shape_mask(region: dict, box: tuple[int, int, int, int]) -> np.ndarray | None:
+        points = region.get("points")
+        if points is None:
+            return None
+        mask = polygon_mask((box[2] - box[0], box[3] - box[1]), points)
+        try:
+            return np.asarray(mask) > 0
+        finally:
+            mask.close()
+
+    first_mask = shape_mask(first_region, first_box)
+    second_mask = shape_mask(second_region, second_box)
+
+    def position(
+        edge: str, box: tuple[int, int, int, int], along: int, depth: int,
+    ) -> tuple[int, int]:
+        x0, y0, x1, y1 = box
+        if edge == "left":
+            return x0 + depth, y0 + along
+        if edge == "right":
+            return x1 - 1 - depth, y0 + along
+        if edge == "top":
+            return x0 + along, y0 + depth
+        return x0 + along, y1 - 1 - depth
+
+    for along_first in range(first_length):
+        if first_length == 1 or second_length == 1:
+            along_second = 0
+        else:
+            fraction = along_first / (first_length - 1)
+            if reverse_alignment:
+                fraction = 1 - fraction
+            along_second = round(fraction * (second_length - 1))
+        for depth in range(width):
+            first_xy = position(first_edge, first_box, along_first, depth)
+            second_xy = position(second_edge, second_box, along_second, depth)
+            first_local = (first_xy[0] - first_box[0], first_xy[1] - first_box[1])
+            second_local = (second_xy[0] - second_box[0], second_xy[1] - second_box[1])
+            if (first_xy == second_xy
+                    or (first_mask is not None and not first_mask[first_local[1], first_local[0]])
+                    or (second_mask is not None and not second_mask[second_local[1], second_local[0]])):
+                continue
+            first_color = original[first_xy[1], first_xy[0], :3].astype(np.float32)
+            second_color = original[second_xy[1], second_xy[0], :3].astype(np.float32)
+            average = (first_color + second_color) * 0.5
+            weight = strength * (blend_width - depth) / blend_width
+            output[first_xy[1], first_xy[0], :3] = np.rint(
+                first_color * (1 - weight) + average * weight
+            ).astype(np.uint8)
+            output[second_xy[1], second_xy[0], :3] = np.rint(
+                second_color * (1 - weight) + average * weight
+            ).astype(np.uint8)
+    return Image.fromarray(output, "RGBA")
+
+
 def tiled_preview(image: Image.Image, columns: int = 3, rows: int = 3) -> Image.Image:
     _validate_atlas(image)
     if (type(columns) is not int or type(rows) is not int
