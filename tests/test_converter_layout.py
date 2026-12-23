@@ -135,6 +135,33 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
                         converter._source_info_lbl.text(), converter._output_info_lbl.text())
 
 
+def test_narrow_splitter_stacks_right_grid_without_horizontal_overflow(app, converter):
+    converter.resize(792, 620)
+    converter.show()
+    settle(app)
+    for expanded in (False, True):
+        converter._advanced_toggle.setChecked(expanded)
+        settle(app)
+        assert all(
+            scroll.horizontalScrollBar().maximum() == 0
+            for scroll in (converter._content_scroll, converter._left_scroll,
+                           converter._right_scroll)
+        )
+
+    converter.resize(1200, 620)
+    settle(app)
+    assert converter._splitter.orientation() == Qt.Orientation.Horizontal
+    converter.resize(792, 620)
+    settle(app)
+    converter._advanced_toggle.setChecked(True)
+    settle(app)
+    assert all(
+        scroll.horizontalScrollBar().maximum() == 0
+        for scroll in (converter._content_scroll, converter._left_scroll,
+                       converter._right_scroll)
+    )
+
+
 @pytest.mark.parametrize("size", [(480, 400), (1200, 800)])
 def test_queue_shows_multiple_files_and_precedes_output(app, converter, size):
     converter._file_list.addItems([f"queued-{i}.png" for i in range(5)])

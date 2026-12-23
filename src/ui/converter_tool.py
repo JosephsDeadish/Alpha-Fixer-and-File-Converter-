@@ -963,6 +963,24 @@ class ConverterTab(QWidget):
         available = self._content_scroll.viewport().width()
         return available < max(760, self.fontMetrics().height() * 38)
 
+    @staticmethod
+    def _responsive_grid_minimum_width(grid, rows) -> int:
+        column_widths = [0] * max((len(row) for row in rows), default=0)
+        for row in rows:
+            for column, control in enumerate(row):
+                column_widths[column] = max(
+                    column_widths[column], control.minimumSizeHint().width()
+                )
+        spacing = grid.horizontalSpacing()
+        if spacing < 0:
+            spacing = grid.spacing()
+        margins = grid.contentsMargins()
+        return (
+            sum(column_widths)
+            + max(0, len(column_widths) - 1) * spacing
+            + margins.left() + margins.right()
+        )
+
     def _reflow_controls(self):
         available = self._content_scroll.viewport().width()
         compact = self._is_compact_layout()
@@ -984,16 +1002,23 @@ class ConverterTab(QWidget):
             QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         )
         for grid, rows in self._responsive_grids:
-            grid.setColumnStretch(0, 1 if compact else 0)
-            grid.setColumnStretch(1, 0 if compact else 1)
+            stack_grid = compact or (
+                self._right_scroll.viewport().width()
+                < self._responsive_grid_minimum_width(grid, rows)
+            )
+            grid.setColumnStretch(0, 1 if stack_grid else 0)
+            grid.setColumnStretch(1, 0 if stack_grid else 1)
             for row in rows:
                 for control in row:
                     grid.removeWidget(control)
             for row_index, row in enumerate(rows):
                 for column, control in enumerate(row):
-                    grid.addWidget(control, row_index * 3 + column if compact else row_index,
-                                   0 if compact else column,
-                                   1, 1 if compact or len(row) > 1 else 2)
+                    grid.addWidget(
+                        control,
+                        row_index * 3 + column if stack_grid else row_index,
+                        0 if stack_grid else column,
+                        1, 1 if stack_grid or len(row) > 1 else 2,
+                    )
         for layout, controls in self._responsive_rows:
             width = min(available, layout.parentWidget().width()) - 40
             required = sum(control.minimumSizeHint().width() for control in controls)
