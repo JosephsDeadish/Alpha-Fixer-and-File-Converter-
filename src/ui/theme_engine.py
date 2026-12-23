@@ -5,18 +5,18 @@ and provides helper utilities.
 from typing import Optional
 
 try:
-    from ..version import APP_NAME
+    from ..version import APP_DISPLAY_NAME
 except Exception:
     try:
-        from src.version import APP_NAME  # type: ignore[no-redef]
+        from src.version import APP_DISPLAY_NAME  # type: ignore[no-redef]
     except Exception:
-        APP_NAME = "FORMATOMANCER: Alpha & Media Alchemy"
+        APP_DISPLAY_NAME = "FORMATOMANCER"
 
 _LEGACY_APP_BANNER = "Alpha & RGBA Adjuster  |  File Converter"
 
 
 def _brand_banner(text: str) -> str:
-    return text.replace(_LEGACY_APP_BANNER, APP_NAME)
+    return text.replace(_LEGACY_APP_BANNER, APP_DISPLAY_NAME)
 
 
 _NAMED_COLORS = {
@@ -2248,7 +2248,7 @@ THEME_STATUS_MESSAGES = {
 
 def get_theme_banner(theme_name: str) -> str:
     """Return the header banner text for *theme_name*, falling back to default."""
-    return _brand_banner(THEME_BANNER.get(theme_name, f"🐼  {APP_NAME}"))
+    return _brand_banner(THEME_BANNER.get(theme_name, f"🐼  {APP_DISPLAY_NAME}"))
 
 
 # Single representative emoji for each theme — used for the animated banner icon.

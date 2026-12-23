@@ -1,9 +1,8 @@
-"""
-Version information for FORMATOMANCER: Alpha & Media Alchemy.
-"""
+"""Central version and branding identifiers for FORMATOMANCER."""
 
-__version__ = "2.0.0"
-__version_tuple__ = (2, 0, 0)
-APP_NAME = "FORMATOMANCER: Alpha & Media Alchemy"
+__version__ = "3.0.0"
+__version_tuple__ = (3, 0, 0)
+APP_NAME = "FORMATOMANCER"
+APP_DISPLAY_NAME = f"{APP_NAME} {__version_tuple__[0]}.{__version_tuple__[1]}"
 APP_INTERNAL_NAME = "FORMATOMANCER"
 ORG_NAME = "PandaTools"

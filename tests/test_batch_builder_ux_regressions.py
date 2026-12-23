@@ -23,7 +23,7 @@ from src.ui.gif_builder import GifBuilderDialog
 from src.ui.video_tool import VideoToolDialog
 from src.ui.theme_engine import PRESET_THEMES, HIDDEN_THEMES, build_stylesheet
 from src.ui.history_tab import HistoryTab
-from src.version import APP_NAME
+from src.version import APP_DISPLAY_NAME
 
 
 @pytest.fixture(scope="module")
@@ -206,7 +206,7 @@ def test_real_completion_feedback(tool, stopped, success, errors, total, pct, pr
     assert tool._status_lbl.text().startswith(prefix)
     assert tool._btn_run.isEnabled()
     assert not tool._btn_stop.isEnabled()
-    assert APP_NAME in tool.windowTitle()
+    assert APP_DISPLAY_NAME in tool.windowTitle()
     assert tool._log.toPlainText().count(f"─── {prefix}") == 1
 
 

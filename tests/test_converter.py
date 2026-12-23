@@ -56,7 +56,7 @@ from src.core.runtime_validation import (
     materialize_manifest_entries,
 )
 from src.core.worker import AlphaWorker, ConverterWorker
-from src.version import APP_NAME
+from src.version import APP_NAME, APP_DISPLAY_NAME, __version__
 
 
 def _make_png(path: str, w=8, h=8, alpha=200):
@@ -3419,7 +3419,9 @@ class TestConvertFile(unittest.TestCase):
             self.assertEqual(save_dds.call_args.kwargs["variant"], "rgba")
 
     def test_app_name_has_new_branding(self):
-        self.assertEqual(APP_NAME, "FORMATOMANCER: Alpha & Media Alchemy")
+        self.assertEqual(APP_NAME, "FORMATOMANCER")
+        self.assertEqual(APP_DISPLAY_NAME, "FORMATOMANCER 3.0")
+        self.assertEqual(__version__, "3.0.0")
 
     def test_dds_to_png_uses_native_loader_when_available(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -3584,18 +3584,16 @@ class AlphaFixerTab(QWidget):
             )
         # Restore the window title after processing
         try:
-            from ..version import __version__, APP_NAME
+            from ..version import APP_DISPLAY_NAME
         except Exception:
             try:
-                from src.version import __version__, APP_NAME  # type: ignore[no-redef]
+                from src.version import APP_DISPLAY_NAME  # type: ignore[no-redef]
             except Exception:
-                __version__ = ""
-                APP_NAME = "FORMATOMANCER: Alpha & Media Alchemy"
+                APP_DISPLAY_NAME = "FORMATOMANCER"
         win = self.window()
         if win is not None:
-            ver_str = f"  v{__version__}" if __version__ else ""
             win.setWindowTitle(
-                f"🐼 {APP_NAME}{ver_str}"
+                f"🐼 {APP_DISPLAY_NAME}"
             )
         # Refresh compare for currently selected file to show the processed result
         if self._preview_path and success > 0:

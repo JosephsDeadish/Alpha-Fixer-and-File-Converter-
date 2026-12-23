@@ -183,9 +183,14 @@ release until every required gate at the end passes.
 
 ### 7. FORMATOMANCER 3.0 branding and compatibility
 
-- [ ] Centralize application name/version and update the version to 3.0.0.
-  Use FORMATOMANCER consistently and FORMATOMANCER 3.0 for user-facing
-  branding; use `FORMATOMANCER.exe` for the primary Windows executable.
+- [x] Centralize the 3.0.0 version, base application name, and `FORMATOMANCER
+  3.0` display name; apply the display name to the main window, About panel,
+  splash, theme-banner fallback, restored tool titles, and welcome heading.
+  Focused branding/theme/UI tests passed (10 tests) and updated modules compiled.
+  This does not complete documentation, packaging, Windows metadata, or legacy
+  data migration.
+- [ ] Finish consistent FORMATOMANCER branding across remaining application
+  surfaces and use `FORMATOMANCER.exe` for the primary Windows executable.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,
   settings, tooltips, documentation/README, executable names, build
   specifications, Windows metadata, archives, and release workflows.
