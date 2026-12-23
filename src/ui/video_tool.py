@@ -3625,6 +3625,7 @@ class VideoToolDialog(QDialog):
         self._export_canceling = False
         self._close_after_export = False
         self._export_deferred_result = None
+        self._close_cleanup_complete = False
         self._export_progress = None
         self._export_copy_jobs = deque()
         self._export_poll = QTimer(self)
@@ -6882,6 +6883,7 @@ class VideoToolDialog(QDialog):
                 self.done(result)
 
     def showEvent(self, event) -> None:
+        self._close_cleanup_complete = False
         super().showEvent(event)
         if hasattr(self, "_project"):
             self._project.resume_session()
@@ -6986,6 +6988,25 @@ class VideoToolDialog(QDialog):
         self._update_preview()
         self._reset_video_history()
 
+    def _finish_close_cleanup(self) -> None:
+        if self._close_cleanup_complete:
+            return
+        self._close_cleanup_complete = True
+        parent = self.parentWidget()
+        parent_is_closing = bool(
+            parent is not None
+            and (
+                getattr(parent, "_shutdown_complete", False)
+                or getattr(parent, "_builder_shutdown_requested", False)
+                or self in (getattr(parent, "_builder_shutdown_pending", None) or ())
+            )
+        )
+        try:
+            if not parent_is_closing:
+                self._workspace_settings.sync()
+        finally:
+            self._release_clips()
+
     def closeEvent(self, event) -> None:
         self._preview_timer.stop()
         self._layout_timer.stop()
@@ -6999,8 +7020,7 @@ class VideoToolDialog(QDialog):
         if hasattr(self, "_project") and not self._project.allow_close(self.close):
             event.ignore()
             return
-        self._workspace_settings.sync()
-        self._release_clips()
+        self._finish_close_cleanup()
         super().closeEvent(event)
 
     def done(self, result: int) -> None:
@@ -7013,6 +7033,5 @@ class VideoToolDialog(QDialog):
             return
         if hasattr(self, "_project") and not self._project.allow_close(lambda: self.done(result)):
             return
-        self._workspace_settings.sync()
-        self._release_clips()
+        self._finish_close_cleanup()
         super().done(result)

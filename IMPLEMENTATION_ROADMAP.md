@@ -56,10 +56,12 @@ release until every required gate at the end passes.
 - [x] Stream Video Builder GIF exports instead of retaining the rendered
   sequence, coalesce identical frames with GIF delay-limit splitting, and
   retain cancellation/staged-output cleanup. Combined video responsiveness
-  and precise-frame suites reported 202 passed, 1 skipped, and 5 failures:
-  five main-window shutdown cases expected one settings sync but observed
-  three. Nine selected GIF cases also passed with Pillow 10.0.0. The shutdown
-  failures remain unresolved and prevent completion of the stability gate.
+  and precise-frame suites initially reported five shutdown failures caused by
+  duplicate dialog and main-window settings syncs. Idempotent dialog cleanup
+  and coordinated parent shutdown fixed those cases; responsiveness,
+  precise-frame, and workspace suites then passed (218 passed, 1 skipped).
+  That run preceded the final settings edits. Nine selected GIF cases also
+  passed with Pillow 10.0.0.
 - [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
   large-media tests; resolve real crashes, clipping, overflow, and acceptance
   failures without hiding controls, raising minimum sizes as a workaround, or
@@ -78,6 +80,12 @@ release until every required gate at the end passes.
 
 ### 2. Complete Texture Atlas Builder
 
+- [x] Add an alpha-island bounding-box fallback when grid detection finds no
+  regions, preserving existing grid results and bounding fallback pixel count
+  and fragmentation. Atlas core/UI suites passed (36 tests); 300 randomized
+  comparisons passed. Large or highly fragmented fallback inputs require
+  manual selection; irregular contour masks and synchronous grid detection
+  remain open.
 - [x] Add a core-only linked-edge blending primitive with forward/reversed
   alignment, irregular-mask protection, alpha preservation, and unchanged
   non-target pixels. The Atlas core suite passed (9 tests) and the existing
@@ -173,6 +181,14 @@ release until every required gate at the end passes.
 
 ### 4. Settings and customization redesign
 
+- [x] Add settings search, individual resets, a saved-value-preserving
+  visual-effects override, clearer checkbox states, and compact footer
+  improvements. After the final search changes, settings acceptance passed
+  (44 tests), as did selected layout/background cases (140 tests).
+  Background-style/lifecycle regressions passed (39 tests) before the final
+  search changes. Earlier, broader tooltip/theme settings (641 tests) and
+  settings/trail/live-restoration (51 tests) passed before later edits; they
+  need rerunning on the final state. This is not a complete theme/effect audit.
 - [ ] Reorganize Settings into compact, categorized pages with consistent
   navigation; fix excessive/nested scrolling, oversized controls, empty space,
   clipping, and inaccessible footer actions without removing capabilities.
@@ -205,10 +221,11 @@ release until every required gate at the end passes.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
-  settings-focused checks passed (66 tests, 68 subtests). Five broader settings
-  layout/hint-count failures were observed while settings changes were in
-  progress and remain under investigation; complete control inventory and runtime coverage remain
-  open.
+  settings-focused checks passed (66 tests, 68 subtests). Five settings
+  layout/hint-count failures observed during concurrent work were subsequently
+  resolved; tooltip/theme settings regressions passed (641 tests before the
+  final settings reset-scope edits). Complete control inventory and runtime
+  coverage remain open.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants
@@ -333,3 +350,13 @@ relevant code and validation scope are unchanged.
   `pytest -q tests/test_atomic_output_noreplace.py tests/test_svgz_input.py`
   (70 passed); and `pytest -q tests/test_tim_handler.py tests/test_xnb_handler.py`
   (45 passed). All ran with offscreen Qt.
+- Commits `cf684a2` and `c00c9b9`: GIF streaming and bounded Atlas islands;
+  results for those and the subsequent shutdown fix are in stages 1 and 2. Atlas tests
+  used `pytest -q tests/test_texture_atlas_core.py tests/test_texture_atlas_ui.py`;
+  Video used `pytest -q tests/test_video_export_responsiveness.py
+  tests/test_video_precise_frames.py tests/test_video_workspace.py`.
+- Settings follow-up: `pytest -q tests/test_settings_acceptance.py` passed
+  44 tests and `pytest -q tests/test_theme_settings_regressions.py -k
+  'layout or footer or guidance or custom_background'` passed 140 tests after
+  the search fix. All of these tests used offscreen Qt. These results do not
+  replace full-suite or Windows validation.

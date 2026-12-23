@@ -1630,6 +1630,9 @@ class MainWindow(QMainWindow):
         """Set the click-effects overlay to match the active theme's effect key."""
         if self._click_effects is None:
             return
+        if self._settings.get("effects_disabled", False):
+            self._click_effects.set_enabled(False)
+            return
         theme = self._settings.get_theme()
         theme_name = theme.get("name", "Panda Dark")
         # Built-in themes use their mapped effect; custom themes use their metadata.
@@ -1652,6 +1655,9 @@ class MainWindow(QMainWindow):
         """Enable or disable button press animations to match the active settings."""
         if self._button_anim is None:
             return
+        if self._settings.get("effects_disabled", False):
+            self._button_anim.set_enabled(False)
+            return
         enabled = self._settings.get("button_anim_enabled", False)
         if not enabled:
             self._button_anim.set_enabled(False)
@@ -1667,6 +1673,9 @@ class MainWindow(QMainWindow):
         """Apply hold-click effect settings (item 48/49)."""
         if self._click_effects is None:
             return
+        if self._settings.get("effects_disabled", False):
+            self._click_effects.set_hold_effects(False)
+            return
         if self._settings_dialog_active:
             self._click_effects.set_hold_effects(False)
             return
@@ -1674,7 +1683,8 @@ class MainWindow(QMainWindow):
 
     def _apply_hold_effects_to(self, overlay) -> None:
         """Apply current hold-click settings to a specific click-effects overlay."""
-        enabled = self._settings.get("hold_effects_enabled", False)
+        enabled = (self._settings.get("hold_effects_enabled", False)
+                   and not self._settings.get("effects_disabled", False))
         if not enabled:
             overlay.set_hold_effects(False)
             return
@@ -1689,6 +1699,9 @@ class MainWindow(QMainWindow):
     def _apply_bg_drip(self) -> None:
         """Apply the background drip effect based on current settings."""
         if self._click_effects is None:
+            return
+        if self._settings.get("effects_disabled", False):
+            self._click_effects.set_bg_drip("blood", False)
             return
         enabled = self._settings.get("bg_drip_enabled", False)
         if not enabled:
@@ -1716,6 +1729,9 @@ class MainWindow(QMainWindow):
     def _apply_bg_flock(self) -> None:
         """Apply the background flock effect based on current settings."""
         if self._click_effects is None:
+            return
+        if self._settings.get("effects_disabled", False):
+            self._click_effects.set_bg_flock(False)
             return
         enabled = self._settings.get("bg_flock_enabled", False)
         if not enabled:
@@ -1751,6 +1767,9 @@ class MainWindow(QMainWindow):
     def _apply_bg_ambient(self) -> None:
         """Apply the background ambient effect based on current settings."""
         if self._click_effects is None:
+            return
+        if self._settings.get("effects_disabled", False):
+            self._click_effects.set_bg_ambient("none", False)
             return
         enabled = self._settings.get("bg_ambient_enabled", False)
         if not enabled:
@@ -2140,7 +2159,10 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         # Show the floating toast overlay if enabled (item 66)
-        if not self._settings.get("notif_overlay_enabled", True):
+        if (
+            not self._settings.get("notif_overlay_enabled", True)
+            or self._settings.get("effects_disabled", False)
+        ):
             return
         try:
             theme = self._settings.get_theme()
@@ -2154,6 +2176,11 @@ class MainWindow(QMainWindow):
 
     def _apply_cursor(self):
         app = QApplication.instance()
+        if self._settings.get("effects_disabled", False):
+            self._stop_cursor_anim()
+            while app is not None and app.overrideCursor() is not None:
+                app.restoreOverrideCursor()
+            return
         cursor_enabled = self._settings.get("cursor_enabled", False)
         if not cursor_enabled:
             # Custom cursor disabled — restore system default cursor on all windows.
@@ -2556,29 +2583,7 @@ class MainWindow(QMainWindow):
         # the correct theme name.
         if self._tooltip_mgr is not None:
             self._tooltip_mgr.set_active_theme(theme_name)
-        # Update the banner emoji widget to the theme's representative icon.
-        icon = get_theme_icon(theme_name)
-        animated = self._settings.get("animated_banner_enabled", False)
-        # Determine the animation mode: use theme's _banner_anim if the
-        # "Use theme animation" setting is on, otherwise the manual setting.
-        if self._settings.get("banner_use_theme_anim", True):
-            anim_mode = theme.get("_banner_anim", "spin")
-        else:
-            anim_mode = self._settings.get("banner_anim_style", "spin")
-        # "flock" has moved to Background Effects; map it to "bounce" for banner.
-        if anim_mode == "flock":
-            anim_mode = "bounce"
-        if self._banner_emoji_left is not None:
-            self._banner_emoji_left.set_emoji(icon)
-            self._banner_emoji_left.set_mode(anim_mode)
-            self._banner_emoji_left.set_animated(animated)
-        if self._banner_emoji_right is not None:
-            self._banner_emoji_right.set_emoji(icon)
-            self._banner_emoji_right.set_mode(anim_mode)
-            self._banner_emoji_right.set_animated(animated)
-        if self._click_effects is not None:
-            trail_color = theme.get("_trail_color", "#e94560")
-            self._click_effects.set_banner_flock(False, icon, trail_color)
+        self._apply_banner_animation()
         # Keep static text label; update it to the theme banner (without emojis)
         if self._banner_lbl is not None:
             self._banner_lbl.setText(APP_DISPLAY_NAME)
@@ -2599,8 +2604,6 @@ class MainWindow(QMainWindow):
         self._refresh_window_icon(theme_name)
         # Update toolbar icon to match the current theme
         self._refresh_toolbar_icon(theme_name)
-        # Refresh SVG badge to match new theme
-        self._refresh_svg_badge()
         # Keep trail and click-effects in sync with the active theme.
         # These overlays are created in _setup_effects() which runs after the
         # first _apply_theme() call, so guard with None checks.
@@ -2640,6 +2643,35 @@ class MainWindow(QMainWindow):
         # Apply custom background if enabled (item 81).
         self._apply_custom_background()
 
+    def _apply_banner_animation(self):
+        theme = self._settings.get_theme()
+        icon = get_theme_icon(theme.get("name", "Custom"))
+        animated = (
+            self._settings.get("animated_banner_enabled", False)
+            and not self._settings.get("effects_disabled", False)
+        )
+        # Determine the animation mode: use theme's _banner_anim if the
+        # "Use theme animation" setting is on, otherwise the manual setting.
+        if self._settings.get("banner_use_theme_anim", True):
+            anim_mode = theme.get("_banner_anim", "spin")
+        else:
+            anim_mode = self._settings.get("banner_anim_style", "spin")
+        # "flock" has moved to Background Effects; map it to "bounce" for banner.
+        if anim_mode == "flock":
+            anim_mode = "bounce"
+        if self._banner_emoji_left is not None:
+            self._banner_emoji_left.set_emoji(icon)
+            self._banner_emoji_left.set_mode(anim_mode)
+            self._banner_emoji_left.set_animated(animated)
+        if self._banner_emoji_right is not None:
+            self._banner_emoji_right.set_emoji(icon)
+            self._banner_emoji_right.set_mode(anim_mode)
+            self._banner_emoji_right.set_animated(animated)
+        if self._click_effects is not None:
+            trail_color = theme.get("_trail_color", "#e94560")
+            self._click_effects.set_banner_flock(False, icon, trail_color)
+        self._refresh_svg_badge()
+
     def _update_tab_labels(self):
         """Write the theme-specific label to every tab (no animation prefix)."""
         for i, base in enumerate(self._tab_base_labels):
@@ -2669,7 +2701,8 @@ class MainWindow(QMainWindow):
         animated media player is used to fill it.  When disabled or using the
         theme background the overlay is hidden.
         """
-        enabled = bool(self._settings.get("custom_bg_enabled", False))
+        enabled = (bool(self._settings.get("custom_bg_enabled", False))
+                   and not self._settings.get("effects_disabled", False))
         use_theme = bool(self._settings.get("use_theme_bg", False))
         path = str(self._settings.get("custom_bg_path", "")).strip()
 
@@ -3228,7 +3261,8 @@ class MainWindow(QMainWindow):
         if self._svg_badge is None:
             return
         # Hide badge entirely when animations are disabled
-        if not self._settings.get("animated_banner_enabled", False):
+        if (not self._settings.get("animated_banner_enabled", False)
+                or self._settings.get("effects_disabled", False)):
             self._svg_badge.hide()
             return
         theme = self._settings.get_theme()
@@ -3383,10 +3417,12 @@ class MainWindow(QMainWindow):
                 dlg_overlay.set_custom_emoji(custom_emoji.split() if custom_emoji.strip() else [])
                 dlg_overlay.set_enabled(
                     self._settings.get("click_effects_enabled", False)
+                    and not self._settings.get("effects_disabled", False)
                 )
                 self._apply_hold_effects_to(dlg_overlay)
                 # Mirror bg drip / flock / ambient so all effects show in the dialog too.
-                if self._settings.get("bg_drip_enabled", False):
+                if (self._settings.get("bg_drip_enabled", False)
+                        and not self._settings.get("effects_disabled", False)):
                     use_theme_drip = self._settings.get("use_theme_drip", False)
                     if use_theme_drip:
                         eff = theme.get("_effect", "default")
@@ -3402,7 +3438,8 @@ class MainWindow(QMainWindow):
                         drip_type = self._settings.get("bg_drip_type", "blood")
                     if drip_type:
                         dlg_overlay.set_bg_drip(drip_type, True)
-                if self._settings.get("bg_flock_enabled", False):
+                if (self._settings.get("bg_flock_enabled", False)
+                        and not self._settings.get("effects_disabled", False)):
                     use_theme_flock = self._settings.get("use_theme_flock", False)
                     _FLOCK_EMOJI_DLG = {
                         "bats": "🦇", "fairies": "🧚", "fish": "🐟",
@@ -3422,7 +3459,8 @@ class MainWindow(QMainWindow):
                         flock_emoji = _FLOCK_EMOJI_DLG.get(flock_style, "🦇")
                         flock_color = self._settings.get("trail_color", "#e94560")
                         dlg_overlay.set_bg_flock(True, flock_emoji, flock_color)
-                if self._settings.get("bg_ambient_enabled", False):
+                if (self._settings.get("bg_ambient_enabled", False)
+                        and not self._settings.get("effects_disabled", False)):
                     use_theme_ambient = self._settings.get("use_theme_ambient", False)
                     if use_theme_ambient:
                         from .theme_engine import THEME_AMBIENT_MAP
@@ -3448,8 +3486,8 @@ class MainWindow(QMainWindow):
                 dlg_trail.setGeometry(dlg.rect())
                 dlg_trail.raise_()
                 self._apply_trail_to(dlg_trail)
-                if self._settings.get("trail_enabled", False):
-                    dlg_trail.set_enabled(True)
+                if (self._settings.get("trail_enabled", False)
+                        and not self._settings.get("effects_disabled", False)):
                     # Pause the main-window trail so both overlays don't compete
                     # for mouse-move events and draw trails on the wrong window
                     # (item 2 — trail appears on main window while cursor is in
@@ -3470,6 +3508,13 @@ class MainWindow(QMainWindow):
             if _ov is None:
                 return
             try:
+                if self._settings.get("effects_disabled", False):
+                    _ov.set_enabled(False)
+                    _ov.set_hold_effects(False)
+                    _ov.set_bg_drip("blood", False)
+                    _ov.set_bg_flock(False)
+                    _ov.set_bg_ambient("none", False)
+                    return
                 _theme = self._settings.get_theme()
                 _effect_key = (_theme.get("_effect")
                                or THEME_EFFECTS.get(_theme.get("name", ""), "default"))
@@ -3546,7 +3591,6 @@ class MainWindow(QMainWindow):
                 return
             try:
                 self._apply_trail_to(_tr)
-                _tr.set_enabled(self._settings.get("trail_enabled", False))
             except Exception:
                 pass
 
@@ -3606,6 +3650,7 @@ class MainWindow(QMainWindow):
             try:
                 self._click_effects.set_enabled(
                     self._settings.get("click_effects_enabled", False)
+                    and not self._settings.get("effects_disabled", False)
                 )
                 self._apply_hold_effects()
             except Exception:
@@ -3616,6 +3661,7 @@ class MainWindow(QMainWindow):
             try:
                 self._trail_overlay.set_enabled(
                     self._settings.get("trail_enabled", False)
+                    and not self._settings.get("effects_disabled", False)
                 )
             except Exception:
                 pass
@@ -3624,7 +3670,8 @@ class MainWindow(QMainWindow):
         """Apply the current trail settings to *overlay* (a MouseTrailOverlay)."""
         if overlay is None:
             return
-        trail_enabled = self._settings.get("trail_enabled", False)
+        trail_enabled = (self._settings.get("trail_enabled", False)
+                         and not self._settings.get("effects_disabled", False))
         color, style = _resolve_trail_appearance(self._settings)
         overlay.set_color(color)
         overlay.set_style(style)
@@ -3662,7 +3709,8 @@ class MainWindow(QMainWindow):
     def _sync_dialog_trail_overlays(self) -> None:
         from .mouse_trail import MouseTrailOverlay
 
-        trail_enabled = self._settings.get("trail_enabled", False)
+        trail_enabled = (self._settings.get("trail_enabled", False)
+                         and not self._settings.get("effects_disabled", False))
         for dlg in self._iter_visible_top_level_windows():
             self._enable_mouse_tracking_recursive(dlg)
             overlays = [
@@ -3674,7 +3722,6 @@ class MainWindow(QMainWindow):
                 overlay.setGeometry(dlg.rect())
                 overlay.raise_()
                 self._apply_trail_to(overlay)
-                overlay.set_enabled(True)
                 continue
             for index, overlay in enumerate(overlays):
                 try:
@@ -3684,6 +3731,23 @@ class MainWindow(QMainWindow):
                     overlay.setGeometry(dlg.rect())
                     overlay.raise_()
                     self._apply_trail_to(overlay)
+                except RuntimeError:
+                    pass
+
+    def _sync_dialog_click_overlays(self) -> None:
+        from .click_effects import ClickEffectsOverlay
+
+        enabled = (self._settings.get("click_effects_enabled", False)
+                   and not self._settings.get("effects_disabled", False))
+        for dlg in self._iter_visible_top_level_windows():
+            overlays = [child for child in dlg.children()
+                        if isinstance(child, ClickEffectsOverlay)]
+            if enabled and not overlays:
+                self._auto_attach_effects_to_dialog(dlg)
+                continue
+            for overlay in overlays:
+                try:
+                    overlay.set_enabled(enabled)
                 except RuntimeError:
                     pass
 
@@ -3716,6 +3780,7 @@ class MainWindow(QMainWindow):
                 "use_theme_hold_effects", "hold_effects_key",
             )),
             "click_effects_enabled": settings.get("click_effects_enabled", False),
+            "effects_disabled": settings.get("effects_disabled", False),
             "button_animation": get_values((
                 "button_anim_enabled", "use_theme_button_anim", "button_anim_style",
             )),
@@ -3803,8 +3868,30 @@ class MainWindow(QMainWindow):
         if "click_effects_enabled" in changed and self._click_effects is not None:
             _apply(lambda: self._click_effects.set_enabled(
                 self._settings.get("click_effects_enabled", False)
+                and not self._settings.get("effects_disabled", False)
                 and not self._settings_dialog_active
             ))
+        if "effects_disabled" in changed:
+            for method in (
+                self._apply_theme_effect,
+                self._apply_bg_drip,
+                self._apply_bg_flock,
+                self._apply_bg_ambient,
+                self._apply_hold_effects,
+                self._apply_trail,
+                self._apply_cursor,
+                self._apply_button_anim,
+                self._apply_banner_animation,
+                self._apply_custom_background,
+            ):
+                _apply(method)
+            if self._click_effects is not None:
+                _apply(lambda: self._click_effects.set_enabled(
+                    self._settings.get("click_effects_enabled", False)
+                    and not self._settings.get("effects_disabled", False)
+                    and not self._settings_dialog_active
+                ))
+            _apply(self._sync_dialog_click_overlays)
 
         if "shortcuts" in changed:
             _apply(self._apply_shortcut_settings)
@@ -3925,6 +4012,10 @@ class MainWindow(QMainWindow):
     def _apply_trail(self):
         """Apply trail color, style, length, fade speed, intensity and enabled state."""
         if self._trail_overlay is None:
+            return
+        if self._settings.get("effects_disabled", False):
+            self._trail_overlay.set_enabled(False)
+            self._sync_dialog_trail_overlays()
             return
         color, style = _resolve_trail_appearance(self._settings)
         self._trail_overlay.set_color(color)
@@ -4610,8 +4701,10 @@ class MainWindow(QMainWindow):
     def _auto_attach_effects_to_dialog(self, dlg: "QWidget") -> None:
         """Attach trail and click-effects overlays to *dlg* if effects are on (item 2)."""
         try:
-            trail_enabled = self._settings.get("trail_enabled", False)
-            effects_enabled = self._settings.get("click_effects_enabled", False)
+            trail_enabled = (self._settings.get("trail_enabled", False)
+                             and not self._settings.get("effects_disabled", False))
+            effects_enabled = (self._settings.get("click_effects_enabled", False)
+                               and not self._settings.get("effects_disabled", False))
             if not (trail_enabled or effects_enabled):
                 return
             self._enable_mouse_tracking_recursive(dlg)
@@ -4628,7 +4721,6 @@ class MainWindow(QMainWindow):
                 _trail.setGeometry(dlg.rect())
                 _trail.raise_()
                 self._apply_trail_to(_trail)
-                _trail.set_enabled(True)
 
             # --- click effects overlay ---
             if effects_enabled and self._click_effects is not None:
@@ -4841,6 +4933,7 @@ class MainWindow(QMainWindow):
             if (dialog := getattr(self, attr, None)) is not None and dialog.is_exporting()
         ]
         if active:
+            self._builder_shutdown_requested = True
             event.ignore()
             pending = getattr(self, "_builder_shutdown_pending", None)
             if pending is None:
@@ -4856,6 +4949,12 @@ class MainWindow(QMainWindow):
         if not approve_parent_projects(
                 [getattr(self, attr, None) for attr in ("_gif_builder_dlg", "_video_tool_dlg")],
                 self.close):
+            if getattr(self, "_builder_shutdown_requested", False):
+                try:
+                    self._settings.sync()
+                except Exception:
+                    pass
+                self._builder_shutdown_requested = False
             event.ignore()
             return
         self._shutdown_complete = True

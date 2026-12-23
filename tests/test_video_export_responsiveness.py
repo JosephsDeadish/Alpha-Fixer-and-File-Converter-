@@ -866,6 +866,14 @@ def parented_video(tmp_path, video_app):
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def test_standalone_video_dialog_close_syncs_workspace_settings_once(parented_video, video_app):
+    _, widget, settings, _, _ = parented_video
+    with patch.object(settings, "sync", wraps=settings.sync) as sync:
+        widget.close()
+        video_app.processEvents()
+        sync.assert_called_once()
+
+
 @pytest.mark.parametrize("stage", ["gif_save", "mp4_mux"])
 def test_real_main_window_shutdown_defers_parented_video_encoder_cleanup(parented_video, tmp_path, stage):
     window, widget, settings, info, error = parented_video

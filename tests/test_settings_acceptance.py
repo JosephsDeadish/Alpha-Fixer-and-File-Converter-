@@ -20,7 +20,7 @@ def app():
 
 
 @pytest.fixture
-def dialog(tmp_path):
+def dialog(app, tmp_path):
     with patch("src.core.settings_manager._settings_ini_path",
                return_value=str(tmp_path / "settings.ini")):
         manager = SettingsManager()
@@ -469,6 +469,280 @@ def test_ui_scale_preview_reflects_layout_controls(app, dialog):
     assert widget._scale_preview_frame.layout().contentsMargins().left() == 12
     assert "border-radius: 16px" in widget._scale_preview_frame.styleSheet()
     assert "button height 32px" in widget._scale_preview_detail.text().lower()
+
+
+def test_settings_search_reveals_matching_category(dialog):
+    widget, _manager = dialog
+    widget._settings_search.setText("UI scale")
+    app = QApplication.instance()
+    app.processEvents()
+    assert widget._settings_tabs.currentIndex() == 1
+    assert "match" in widget._settings_search_status.text()
+    widget._settings_search.clear()
+    app.processEvents()
+    assert widget._settings_search_status.text() == ""
+
+
+def test_settings_search_restores_explicitly_hidden_groups(app, dialog):
+    widget, manager = dialog
+    before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
+    widget._grp_custom_bg.hide()
+    widget._settings_search.setText("custom background")
+    assert widget._grp_custom_bg.isHidden()
+    widget._settings_search.setText("history")
+    widget._settings_search.clear()
+    assert widget._grp_custom_bg.isHidden()
+    assert not widget._grp_misc.isHidden()
+    assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
+
+
+def test_search_keeps_visibility_changes_made_while_filtering(app, dialog):
+    from PyQt6.QtWidgets import QGroupBox
+
+    widget, manager = dialog
+    conditional = QGroupBox("Conditional background option")
+    widget._custom_bg_sub.layout().addWidget(conditional)
+    conditional.hide()
+    widget._custom_bg_check.toggled.connect(conditional.setVisible)
+    widget.show()
+    app.processEvents()
+
+    widget._settings_search.setText("background")
+    widget._custom_bg_check.setChecked(True)
+    assert manager.get("custom_bg_enabled") is True
+    assert not widget._custom_bg_sub.isHidden()
+    assert not conditional.isHidden()
+    widget._settings_search.clear()
+    app.processEvents()
+    assert not conditional.isHidden()
+    assert conditional.isVisible()
+
+    widget._settings_search.setText("history")
+    widget._custom_bg_check.setChecked(False)
+    widget._settings_search.clear()
+    app.processEvents()
+    assert conditional.isHidden()
+    assert widget._custom_bg_sub.isHidden()
+
+
+def test_click_effect_reset_resets_manual_style_without_other_theme_changes(app, dialog):
+    widget, manager = dialog
+    widget._use_theme_effect_check.setChecked(False)
+    widget._effect_combo.setCurrentIndex(widget._effect_combo.findData("fire"))
+    assert manager.get_theme()["_effect"] == "fire"
+    original = manager.get_theme()
+    widget._reset_setting("click_effects")
+    assert manager.get_theme() == {**original, "_effect": "default"}
+    assert manager.get("last_effect_key_pref") == "default"
+    assert widget._effect_combo.currentData() == "default"
+    widget._use_theme_effect_check.setChecked(True)
+    widget._use_theme_effect_check.setChecked(False)
+    assert manager.get_theme()["_effect"] == "default"
+
+
+def test_master_disable_live_updates_dialog_trails_banner_and_background(
+        settings_session, tmp_path):
+    from PyQt6.QtWidgets import QDialog
+    from src.ui.click_effects import ClickEffectsOverlay
+    from src.ui.main_window import MainWindow
+    from src.ui.mouse_trail import MouseTrailOverlay
+
+    app, launch, _, widgets = settings_session
+    manager = launch()
+    background = tmp_path / "master-background.png"
+    Image.new("RGBA", (4, 4), (20, 40, 60, 255)).save(background)
+    for key, value in {
+        "trail_enabled": True, "trail_color": "#cc3399", "trail_style": "wave",
+        "click_effects_enabled": True, "animated_banner_enabled": True,
+        "banner_use_theme_anim": False, "banner_anim_style": "spin",
+        "custom_bg_enabled": True, "custom_bg_path": str(background),
+    }.items():
+        manager.set(key, value)
+    window = MainWindow(manager)
+    widgets.append(window)
+    window.show()
+    child = QDialog(window)
+    widgets.append(child)
+    child.show()
+    app.processEvents()
+    window._apply_settings_now(force=True)
+    app.processEvents()
+    assert window._banner_emoji_left._timer.isActive()
+    assert window._banner_emoji_right._timer.isActive()
+    assert not window._bg_overlay.isHidden()
+    if window._svg_badge is not None:
+        assert not window._svg_badge.isHidden()
+
+    def check_toggle(dialog):
+        app.processEvents()
+        def overlay(parent):
+            return next(item for item in parent.children()
+                        if isinstance(item, MouseTrailOverlay))
+
+        assert overlay(child)._enabled
+        assert overlay(dialog)._enabled
+        overlay(child)._trail.append((1, 2, 1.0, None))
+        overlay(dialog)._trail.append((1, 2, 1.0, None))
+        child_click = next(item for item in child.children()
+                           if isinstance(item, ClickEffectsOverlay))
+        assert child_click._enabled
+        dialog._master_effects_check.setChecked(True)
+        window._apply_settings_now()
+        app.processEvents()
+        assert not window._trail_overlay._enabled
+        assert not overlay(child)._enabled
+        assert not overlay(dialog)._enabled
+        assert not overlay(child)._trail
+        assert not overlay(dialog)._trail
+        assert not child_click._enabled
+        assert not window._banner_emoji_left._timer.isActive()
+        assert not window._banner_emoji_right._timer.isActive()
+        assert window._bg_overlay.isHidden()
+        assert dialog._settings_bg_overlay.isHidden()
+        if window._svg_badge is not None:
+            assert window._svg_badge.isHidden()
+        assert manager.get("trail_enabled") is True
+        assert manager.get("animated_banner_enabled") is True
+        assert manager.get("custom_bg_path") == str(background)
+        # A window first shown under master-off must not attach an active trail.
+        new_child = QDialog(window)
+        widgets.append(new_child)
+        new_child.show()
+        app.processEvents()
+        assert not any(item._enabled for item in new_child.children()
+                       if isinstance(item, MouseTrailOverlay))
+        dialog._master_effects_check.setChecked(False)
+        window._apply_settings_now()
+        app.processEvents()
+        assert overlay(child)._enabled
+        assert overlay(dialog)._enabled
+        assert overlay(new_child)._enabled
+        assert child_click._enabled
+        assert not window._click_effects._enabled
+        assert window._banner_emoji_left._timer.isActive()
+        assert window._banner_emoji_right._timer.isActive()
+        assert not window._bg_overlay.isHidden()
+        if window._svg_badge is not None:
+            assert not window._svg_badge.isHidden()
+        dialog._master_effects_check.setChecked(True)
+        window._apply_settings_now()
+
+    _run_main_window_settings(window, check_toggle)
+    assert not window._trail_overlay._enabled
+    assert not window._click_effects._enabled
+    assert manager.get("trail_enabled") is True
+
+    def reopen_disabled(dialog):
+        app.processEvents()
+        assert dialog._master_effects_check.isChecked()
+        assert not next(item for item in dialog.children()
+                        if isinstance(item, MouseTrailOverlay))._enabled
+        assert not next(item for item in dialog.children()
+                        if isinstance(item, ClickEffectsOverlay))._enabled
+        assert dialog._settings_bg_overlay.isHidden()
+        assert not window._banner_emoji_left._timer.isActive()
+        dialog._master_effects_check.setChecked(False)
+        window._apply_settings_now()
+        assert not window._click_effects._enabled
+
+    _run_main_window_settings(window, reopen_disabled)
+    assert window._click_effects._enabled
+    assert window._trail_overlay._enabled
+
+
+def test_master_disable_stops_and_restores_animated_background(settings_session, tmp_path):
+    from src.ui.main_window import MainWindow
+
+    app, launch, _, widgets = settings_session
+    manager = launch()
+    background = tmp_path / "animated-background.gif"
+    first = Image.new("RGBA", (4, 4), "red")
+    second = Image.new("RGBA", (4, 4), "blue")
+    first.save(background, save_all=True, append_images=[second], duration=100, loop=0)
+    manager.set("custom_bg_enabled", True)
+    manager.set("custom_bg_path", str(background))
+    window = MainWindow(manager)
+    widgets.append(window)
+    window.show()
+    app.processEvents()
+    assert window._bg_movie is not None
+    assert window._bg_movie.state() == window._bg_movie.MovieState.Running
+    manager.set("effects_disabled", True)
+    window._apply_settings_now()
+    assert window._bg_movie is None
+    assert window._bg_overlay.isHidden()
+    assert manager.get("custom_bg_enabled") is True
+    manager.set("effects_disabled", False)
+    window._apply_settings_now()
+    assert window._bg_movie is not None
+    assert window._bg_movie.state() == window._bg_movie.MovieState.Running
+
+
+def test_master_effect_disable_preserves_individual_preferences(dialog):
+    widget, manager = dialog
+    widget._trail_check.setChecked(True)
+    widget._click_effects_theme_check.setChecked(True)
+    widget._bg_drip_check.setChecked(True)
+    manager.sync()
+
+    widget._master_effects_check.setChecked(True)
+    app = QApplication.instance()
+    app.processEvents()
+    assert manager.get("effects_disabled") is True
+    assert not widget._trail_check.isEnabled()
+    assert not widget._click_effects_theme_check.isEnabled()
+    assert not widget._bg_drip_check.isEnabled()
+    assert manager.get("trail_enabled") is True
+    assert manager.get("click_effects_enabled") is True
+    assert manager.get("bg_drip_enabled") is True
+
+    widget._master_effects_check.setChecked(False)
+    assert manager.get("effects_disabled") is False
+    assert widget._trail_check.isEnabled()
+    assert widget._click_effects_theme_check.isEnabled()
+    assert widget._bg_drip_check.isEnabled()
+
+
+def test_individual_setting_reset_preserves_other_preferences(dialog):
+    widget, manager = dialog
+    manager.set("tooltip_mode", "Beginner")
+    manager.set("tooltip_style", "Neon")
+    manager.set("font_size", 18)
+    manager.set("ui_scale", "Giant")
+    manager.set("btn_height", "Comfortable")
+    manager.set("widget_spacing", "Relaxed")
+    manager.set("border_radius", "Pill")
+    manager.set("panel_padding", "Spacious")
+    manager.sync()
+    widget._reset_setting("tooltip")
+    assert manager.get("tooltip_mode") == "No Filter 🤬"
+    assert manager.get("tooltip_style") == "Neon"
+    assert manager.get("font_size") == 18
+    assert manager.get("ui_scale") == "Giant"
+    widget._reset_setting("ui_scale")
+    assert manager.get("ui_scale") == "Normal"
+    assert manager.get("font_size") == 18
+    assert manager.get("tooltip_style") == "Neon"
+    assert manager.get("btn_height") == "Comfortable"
+    assert manager.get("widget_spacing") == "Relaxed"
+    assert manager.get("border_radius") == "Pill"
+    assert manager.get("panel_padding") == "Spacious"
+    manager.set("effects_disabled", True)
+    manager.set("bg_drip_enabled", True)
+    widget._reset_setting("background_effects")
+    assert manager.get("effects_disabled") is True
+    assert manager.get("bg_drip_enabled") is False
+
+
+def test_settings_dialog_checkbox_state_styles_are_explicit(dialog):
+    widget, _manager = dialog
+    stylesheet = widget.styleSheet()
+    assert "indicator:unchecked" in stylesheet
+    assert "indicator:checked" in stylesheet
+    assert "indicator:unchecked:hover" in stylesheet
+    assert "indicator:checked:hover" in stylesheet
+    assert "indicator:disabled" in stylesheet
+    assert "indicator:enabled:focus" in stylesheet
 
 
 def test_ui_scale_preview_updates_theme_colors(dialog):

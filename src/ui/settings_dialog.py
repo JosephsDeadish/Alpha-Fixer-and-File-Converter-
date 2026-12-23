@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QColorDialog, QGroupBox, QScrollArea,
     QMessageBox, QInputDialog, QSpinBox, QFileDialog, QSlider,
     QAbstractButton, QAbstractItemView, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox,
-    QFrame, QPlainTextEdit, QTextEdit,
+    QFrame, QPlainTextEdit, QTextEdit, QSizePolicy,
 )
 
 from .theme_engine import DEFAULT_THEME, PRESET_THEMES, HIDDEN_THEMES, THEME_DESCRIPTIONS, THEME_EFFECTS
@@ -440,6 +440,21 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
+        search_row = QHBoxLayout()
+        search_label = QLabel("Search settings:")
+        self._settings_search = QLineEdit()
+        self._settings_search.setClearButtonEnabled(True)
+        self._settings_search.setPlaceholderText("Find a setting, control, or category…")
+        self._settings_search.setAccessibleName("Search settings")
+        self._settings_search.setAccessibleDescription(
+            "Search all settings categories and reveal the matching controls."
+        )
+        search_label.setBuddy(self._settings_search)
+        search_row.addWidget(search_label)
+        search_row.addWidget(self._settings_search, 1)
+        self._settings_search_status = QLabel("")
+        search_row.addWidget(self._settings_search_status)
+        layout.addLayout(search_row)
         self._custom_bg_overlay = _BackgroundPreviewLabel(self)
         self._custom_bg_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._custom_bg_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -452,6 +467,12 @@ class SettingsDialog(QDialog):
         self.setStyleSheet(
             self.styleSheet()
             + (
+                f'\nQCheckBox::indicator:unchecked {{ border: 2px solid {self._theme.get("border", "#888888")}; background: {self._theme.get("input_bg", "#202020")}; }}'
+                f'\nQCheckBox::indicator:checked {{ border: 2px solid {self._theme.get("accent", "#e94560")}; background: {self._theme.get("accent", "#e94560")}; }}'
+                f'\nQCheckBox::indicator:unchecked:hover {{ border: 3px solid {self._theme.get("text", "#ffffff")}; }}'
+                f'\nQCheckBox::indicator:checked:hover {{ border: 3px solid {self._theme.get("text", "#ffffff")}; background: {self._theme.get("accent", "#e94560")}; }}'
+                f'\nQCheckBox::indicator:disabled {{ border: 2px dashed {self._theme.get("text_secondary", "#999999")}; background: {self._theme.get("surface", "#303030")}; }}'
+                f'\nQCheckBox::indicator:enabled:focus {{ border: 3px dotted {self._theme.get("text", "#ffffff")}; }}'
                 '\nQWidget[customBgTransparent="true"],'
                 '\nQLabel[customBgTransparent="true"],'
                 '\nQGroupBox[customBgTransparent="true"],'
@@ -472,8 +493,8 @@ class SettingsDialog(QDialog):
             )
         )
         self._live_settings_note = QLabel(
-            "Changes save automatically and apply immediately unless a control says otherwise. "
-            "Close keeps your changes; there is no Apply or Cancel step, so toggles and previews update live."
+            "Changes save automatically; toggles and previews update live. "
+            "Close keeps your changes."
         )
         self._live_settings_note.setWordWrap(True)
         layout.addWidget(self._live_settings_note)
@@ -502,6 +523,17 @@ class SettingsDialog(QDialog):
         )
         effects_intro.setWordWrap(True)
         ev.addWidget(effects_intro)
+        self._master_effects_check = QCheckBox("Master disable: turn off all visual effects")
+        self._master_effects_check.setObjectName("masterEffectsCheck")
+        self._master_effects_check.setAccessibleName("Master disable visual effects")
+        self._master_effects_check.setAccessibleDescription(
+            "Immediately suppress all decorative visual effects while preserving every saved individual effect preference."
+        )
+        self._master_effects_check.setToolTip(
+            "Off/disabled effects are unmistakable: check to stop every decorative visual effect immediately.\n"
+            "Uncheck to restore the saved enabled settings below; this control never clears saved choices."
+        )
+        ev.addWidget(self._master_effects_check)
 
         # ---- Preset GroupBox ----
         self._grp_preset_select = QGroupBox("Theme Presets, Backup, and Recovery")
@@ -1107,8 +1139,9 @@ class SettingsDialog(QDialog):
             self._custom_bg_status_lbl.setText(status_text)
             self._custom_bg_status_lbl.setVisible(bool(status_text))
             _refresh_recent_background_combo(path)
-            _update_custom_bg_preview(enabled, use_theme, path)
-            _update_settings_background_overlay(enabled, use_theme, path)
+            preview_enabled = enabled and not self._master_effects_check.isChecked()
+            _update_custom_bg_preview(preview_enabled, use_theme, path)
+            _update_settings_background_overlay(preview_enabled, use_theme, path)
 
         self._custom_bg_check.toggled.connect(lambda _: _update_custom_bg_state())
         self._use_theme_bg_check.toggled.connect(lambda _: _update_custom_bg_state())
@@ -3015,6 +3048,29 @@ class SettingsDialog(QDialog):
             "Resets unlock flags and click count while preserving the rest of your settings, theme choices, and live preview setup."
         )
         btn_row.addWidget(self._btn_reset_unlocks)
+        self._individual_reset_combo = QComboBox()
+        self._individual_reset_combo.setAccessibleName("Individual setting to reset")
+        self._individual_reset_combo.addItem("UI scale", "ui_scale")
+        self._individual_reset_combo.addItem("Tooltip wording", "tooltip")
+        self._individual_reset_combo.addItem("Application sounds", "sound")
+        self._individual_reset_combo.addItem("Mouse trail", "trail")
+        self._individual_reset_combo.addItem("Custom cursor", "cursor")
+        self._individual_reset_combo.addItem("Click effects", "click_effects")
+        self._individual_reset_combo.addItem("Hold-click effects", "hold_effects")
+        self._individual_reset_combo.addItem("Background effects", "background_effects")
+        self._individual_reset_combo.addItem("Button press animation", "button_animation")
+        self._individual_reset_combo.addItem("Banner animation", "banner_animation")
+        self._individual_reset_combo.addItem("Custom background", "custom_background")
+        self._btn_reset_setting = QPushButton("Reset Selected Setting…")
+        self._btn_reset_setting.setAccessibleName("Reset selected setting")
+        self._btn_reset_setting.setToolTip("Reset only the selected setting category; other saved preferences remain unchanged.")
+        reset_group = QGroupBox("Reset an Individual Setting")
+        individual_reset_layout = QVBoxLayout(reset_group)
+        self._individual_reset_combo.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self._btn_reset_setting.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        individual_reset_layout.addWidget(self._individual_reset_combo)
+        individual_reset_layout.addWidget(self._btn_reset_setting)
+        gv.addWidget(reset_group)
         btn_row.addStretch(1)
         self._btn_close = QPushButton("Close")
         self._btn_close.setObjectName("accent")
@@ -3045,6 +3101,7 @@ class SettingsDialog(QDialog):
         )
         self._theme_preset_combo.currentIndexChanged.connect(self._update_delete_btn)
         self._theme_search.textChanged.connect(self._on_theme_search_changed)
+        self._settings_search.textChanged.connect(self._on_settings_search_changed)
         self._btn_save_theme.clicked.connect(self._save_custom_theme)
         self._btn_delete_theme.clicked.connect(self._delete_custom_theme)
         self._btn_export_theme.clicked.connect(self._export_preferences_backup)
@@ -3052,6 +3109,8 @@ class SettingsDialog(QDialog):
         self._btn_close.clicked.connect(self.accept)
         self._btn_reset.clicked.connect(self._reset_all_settings)
         self._btn_reset_unlocks.clicked.connect(self._reset_unlocks_only)
+        self._btn_reset_setting.clicked.connect(self._reset_selected_setting)
+        self._master_effects_check.toggled.connect(self._on_master_effects_changed)
         self._effect_combo.currentIndexChanged.connect(self._on_effect_changed_live)
         self._btn_emoji_add.clicked.connect(self._add_emoji)
         self._btn_emoji_clear.clicked.connect(self._clear_emoji)
@@ -3147,6 +3206,177 @@ class SettingsDialog(QDialog):
         """Filter the theme combo to show only themes matching *text*."""
         self._flush_pending_preferences()
         self._rebuild_theme_combo(filter_text=text)
+
+    def _setting_widget_text(self, widget: QWidget) -> str:
+        """Collect readable text for settings search, without changing tooltip source."""
+        parts = []
+        try:
+            parts.append(widget.text())
+        except AttributeError:
+            pass
+        if isinstance(widget, QGroupBox):
+            parts.append(widget.title())
+        try:
+            parts.append(widget.accessibleName())
+            parts.append(widget.accessibleDescription())
+            parts.append(widget.toolTip())
+        except AttributeError:
+            pass
+        if isinstance(widget, QComboBox):
+            parts.extend(str(widget.itemText(i)) for i in range(widget.count()))
+            parts.extend(str(widget.itemData(i)) for i in range(widget.count()))
+        return " ".join(str(part) for part in parts if part)
+
+    def _settings_search_wrapper(self, group: QGroupBox) -> QWidget | None:
+        wrappers = getattr(self, "_settings_search_wrappers", None)
+        if wrappers is None:
+            wrappers = self._settings_search_wrappers = {}
+        if group in wrappers:
+            return wrappers[group]
+
+        target = group
+        parent = group.parentWidget()
+        if parent is not None and isinstance(parent.parentWidget(), QScrollArea):
+            scroll = parent.parentWidget()
+            if scroll.widget() is group:
+                target = scroll
+                parent = scroll.parentWidget()
+        layout = parent.layout() if parent is not None else None
+        if layout is None:
+            return None
+
+        hidden = target.isHidden()
+        wrapper = QWidget(parent)
+        wrapper.setProperty("customBgTransparent", True)
+        wrapper_layout = QVBoxLayout(wrapper)
+        wrapper_layout.setContentsMargins(0, 0, 0, 0)
+        wrapper_layout.setSpacing(0)
+        item = layout.replaceWidget(target, wrapper)
+        if item is None:
+            wrapper.deleteLater()
+            return None
+        wrapper_layout.addWidget(target)
+        target.setVisible(not hidden)
+        wrappers[group] = wrapper
+        return wrapper
+
+    def _on_settings_search_changed(self, text: str) -> None:
+        """Filter categorized settings and reveal the first matching page."""
+        needle = text.casefold().strip()
+        first_match = -1
+        match_count = 0
+        for tab_index in range(self._settings_tabs.count()):
+            tab = self._settings_tabs.widget(tab_index)
+            tab_match = False
+            groups = tab.findChildren(QGroupBox)
+            for group in groups:
+                wrapper = (self._settings_search_wrapper(group) if needle else
+                           getattr(self, "_settings_search_wrappers", {}).get(group))
+                if wrapper is None:
+                    continue
+                if not needle:
+                    wrapper.setVisible(True)
+                    continue
+                haystack = self._setting_widget_text(group)
+                for child in group.findChildren(QWidget):
+                    haystack += " " + self._setting_widget_text(child)
+                matched = needle in haystack.casefold()
+                wrapper.setVisible(matched)
+                if matched:
+                    tab_match = True
+                    match_count += 1
+            if tab_match and first_match < 0:
+                first_match = tab_index
+        if needle and first_match >= 0:
+            self._settings_tabs.setCurrentIndex(first_match)
+            self._settings_search_status.setText(
+                f"{match_count} match{'es' if match_count != 1 else ''}"
+            )
+        elif needle:
+            self._settings_search_status.setText("No matches")
+        else:
+            self._settings_search_status.setText("")
+
+    def _apply_master_effects_state(self, disabled: bool) -> None:
+        """Suppress visual effect controls without clearing their saved values."""
+        effect_controls = (
+            getattr(self, "_click_effects_theme_check", None),
+            getattr(self, "_hold_effects_check", None),
+            getattr(self, "_bg_drip_check", None),
+            getattr(self, "_bg_flock_check", None),
+            getattr(self, "_bg_ambient_check", None),
+            getattr(self, "_cursor_enable_check", None),
+            getattr(self, "_cursor_anim_check", None),
+            getattr(self, "_trail_check", None),
+            getattr(self, "_button_anim_check", None),
+            getattr(self, "_animated_banner_check", None),
+            getattr(self, "_notif_overlay_check", None),
+            getattr(self, "_custom_bg_check", None),
+        )
+        for control in effect_controls:
+            if control is not None:
+                control.setEnabled(not disabled)
+
+    def _on_master_effects_changed(self, checked: bool) -> None:
+        self._settings.set("effects_disabled", bool(checked))
+        self._apply_master_effects_state(bool(checked))
+        self._update_custom_bg_state()
+        self.settings_changed.emit()
+
+    def _reset_selected_setting(self) -> None:
+        setting_id = self._individual_reset_combo.currentData()
+        label = self._individual_reset_combo.currentText()
+        reply = QMessageBox.question(
+            self,
+            f"Reset {label}?",
+            f"Reset only '{label}' to its factory default.\n\n"
+            "All other saved preferences will remain unchanged.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self._reset_setting(setting_id)
+            QMessageBox.information(
+                self, "Setting Reset",
+                f"{label} reset to its factory default.",
+            )
+
+    def _reset_setting(self, setting_id: str) -> None:
+        """Reset one setting category and reload controls while preserving unrelated values."""
+        self._flush_pending_preferences()
+        category_defaults = {
+            "ui_scale": {"ui_scale": "Normal"},
+            "tooltip": {"tooltip_mode": "No Filter 🤬"},
+            "sound": {"sound_enabled": False, "sound_volume": 50, "click_sound_path": "",
+                      "use_theme_sound": False, "sound_manual_profile": "soft",
+                      "sound_theme_change": False, "sound_tab_switch": False, "sound_drag_enter": False},
+            "trail": {"trail_enabled": False, "trail_color": "#e94560", "trail_style": "dots",
+                      "use_theme_trail": False, "trail_length": 50, "trail_fade_speed": 5, "trail_intensity": 100},
+            "cursor": {"cursor_enabled": False, "cursor": "Default", "use_theme_cursor": False,
+                       "cursor_anim_enabled": True},
+            "click_effects": {"click_effects_enabled": False, "use_theme_effect": False,
+                              "last_effect_key_pref": "default"},
+            "hold_effects": {"hold_effects_enabled": False, "hold_effects_key": "bubble",
+                             "use_theme_hold_effects": False},
+            "background_effects": {"bg_drip_enabled": False, "bg_drip_type": "blood", "use_theme_drip": False,
+                                   "bg_flock_enabled": False, "bg_flock_style": "bats", "use_theme_flock": False,
+                                   "bg_ambient_enabled": False, "bg_ambient_type": "none", "use_theme_ambient": False},
+            "button_animation": {"button_anim_enabled": False, "button_anim_style": "press",
+                                 "use_theme_button_anim": True},
+            "banner_animation": {"animated_banner_enabled": False, "banner_anim_style": "spin",
+                                 "banner_use_theme_anim": True},
+            "custom_background": {"custom_bg_enabled": False, "use_theme_bg": False, "custom_bg_path": ""},
+        }
+        for key, value in category_defaults.get(setting_id, {}).items():
+            self._settings.set(key, value)
+        if setting_id == "click_effects":
+            self._theme = dict(self._theme)
+            self._theme["_effect"] = "default"
+            self._settings.set_theme(self._theme)
+            self.theme_changed.emit(self._theme)
+        self._settings.sync()
+        self._load_values()
+        self.settings_changed.emit()
 
     def eventFilter(self, watched, event):
         if (watched is self._theme_search and event.type() == QEvent.Type.KeyPress
@@ -3259,7 +3489,7 @@ class SettingsDialog(QDialog):
         # Block signals for all controls so loading initial values doesn't
         # trigger save-and-emit loops.
         controls = [
-            self._theme_preset_combo, self._effect_combo, self._sound_check,
+            self._theme_preset_combo, self._effect_combo, self._sound_check, self._master_effects_check,
             self._use_theme_sound_check, self._trail_check,
             self._trail_color_btn, self._trail_style_combo, self._use_theme_trail_check,
             self._cursor_enable_check, self._cursor_combo, self._use_theme_cursor_check,
@@ -3448,6 +3678,9 @@ class SettingsDialog(QDialog):
             bool(self._settings.get("history_track_video_builder", True))
         )
         # Sync Theme-tab on/off + use-theme checkboxes with persisted values
+        effects_disabled = bool(self._settings.get("effects_disabled", False))
+        self._master_effects_check.setChecked(effects_disabled)
+        self._apply_master_effects_state(effects_disabled)
         click_effects_enabled = self._settings.get("click_effects_enabled", False)
         self._click_effects_theme_check.setChecked(click_effects_enabled)
         use_theme_effect = self._settings.get("use_theme_effect", False)

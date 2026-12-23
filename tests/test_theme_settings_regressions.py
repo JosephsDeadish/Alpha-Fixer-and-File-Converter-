@@ -1160,6 +1160,37 @@ def test_settings_footer_stacks_on_small_screen_and_restores_without_changes(dia
     assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
 
 
+@pytest.mark.parametrize("pixels", [13, 24, 32])
+def test_individual_reset_controls_remain_reachable_on_small_screen(dialog, app, pixels):
+    from src.ui.theme_engine import build_stylesheet
+
+    widget, manager = dialog
+    before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
+    screen = Mock()
+    screen.availableGeometry.return_value = QRect(0, 0, 640, 600)
+    with patch.object(widget, "screen", return_value=screen):
+        widget.setStyleSheet(build_stylesheet(PRESET_THEMES["Panda Dark"])
+                             + f"\nQWidget {{ font-size: {pixels}px; }}")
+        widget.show()
+        widget._fit_to_screen()
+        widget._settings_tabs.setCurrentIndex(1)
+        scroll = widget._settings_tabs.widget(1)
+        for _ in range(3):
+            app.processEvents()
+        for control in (widget._individual_reset_combo, widget._btn_reset_setting):
+            scroll.ensureWidgetVisible(control, 0, 0)
+            for _ in range(3):
+                app.processEvents()
+            rect = QRect(control.mapTo(scroll.viewport(), control.rect().topLeft()),
+                         control.size())
+            assert scroll.viewport().rect().contains(rect)
+            assert control.width() >= control.sizeHint().width()
+        for button in (widget._btn_reset, widget._btn_reset_unlocks, widget._btn_close):
+            assert widget.rect().contains(button.geometry())
+            assert button.width() >= button.sizeHint().width()
+    assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
+
+
 @pytest.mark.parametrize("name", ["Panda Dark", "Panda Light"])
 def test_settings_footer_adapts_to_live_font_changes_without_resize(dialog, app, name):
     from src.ui.theme_engine import build_stylesheet
