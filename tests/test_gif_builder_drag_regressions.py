@@ -301,8 +301,8 @@ def test_offscreen_drop_updates_playback_and_export(builder, app, tmp_path):
 
 def test_real_internal_drag_keeps_multi_frame_order_playback_and_export_synchronized(
         builder, app, tmp_path):
-    if app.platformName() != "xcb":
-        pytest.skip("native QTest drag requires the XCB platform")
+    if app.platformName() not in {"xcb", "windows"}:
+        pytest.skip("native QTest drag requires XCB or the Windows Qt platform")
 
     dialog, entries = builder
     frame_list = dialog._frame_list

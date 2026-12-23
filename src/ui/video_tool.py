@@ -62,7 +62,8 @@ from .video_preview_audio import PreviewAudioController, QtAudioBackend, clip_au
 from .clock_timecode import ClockTimecodeEdit
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QSignalBlocker, pyqtSignal, QRect, QPoint,
+    Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QSignalBlocker,
+    QObject, QRunnable, QThreadPool, pyqtSignal, QRect, QPoint,
 )
 from PyQt6.QtGui import (
     QImage, QPixmap, QKeySequence, QShortcut, QIcon, QPainter, QColor, QPen,
@@ -3204,6 +3205,28 @@ class _ClipListWidget(QListWidget):
         super().dropEvent(event)
 
 
+class _ThumbnailSignals(QObject):
+    completed = pyqtSignal(object, object)
+
+
+class _ThumbnailTask(QRunnable):
+    def __init__(self, key, image, render, signals):
+        super().__init__()
+        self._key = key
+        self._image = image
+        self._render = render
+        self._signals = signals
+
+    def run(self):
+        try:
+            result = self._render(self._image)
+        except Exception:
+            result = None
+        finally:
+            self._image.close()
+        self._signals.completed.emit(self._key, result)
+
+
 class _HorizontalTimeline(QWidget):
     """A frame-based view of the builder's existing clip sequence."""
 
@@ -3212,6 +3235,7 @@ class _HorizontalTimeline(QWidget):
     _MAX_WIDTH = 1000000
     _THUMB_SIZE = QSize(80, 45)
     _THUMB_LIMIT = 128
+    _THUMB_WORKERS = 2
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -3222,7 +3246,12 @@ class _HorizontalTimeline(QWidget):
         self._zoom = 80
         self._thumbnails = OrderedDict()
         self._thumbnail_pending = OrderedDict()
+        self._thumbnail_inflight = set()
         self._thumbnail_missing = set()
+        self._thumbnail_pool = QThreadPool(self)
+        self._thumbnail_pool.setMaxThreadCount(self._THUMB_WORKERS)
+        self._thumbnail_signals = _ThumbnailSignals(self)
+        self._thumbnail_signals.completed.connect(self._thumbnail_completed)
         self._thumbnail_timer = QTimer(self)
         self._thumbnail_timer.setSingleShot(True)
         self._thumbnail_timer.timeout.connect(self._render_next_thumbnail)
@@ -3249,6 +3278,10 @@ class _HorizontalTimeline(QWidget):
             key for key in self._thumbnail_missing
             if key[0]() in self._clips and key[0]().trim_start == key[1]
         }
+        self._thumbnail_pending = OrderedDict(
+            (key, value) for key, value in self._thumbnail_pending.items()
+            if key[0]() in self._clips and key[0]().trim_start == key[1]
+        )
         self._fps = max(1, fps)
         self._playhead = playhead
         self._selected = selected
@@ -3281,74 +3314,103 @@ class _HorizontalTimeline(QWidget):
         if key not in self._thumbnails:
             self._store_thumbnail(key, pixmap)
 
-    def _render_thumbnail(self, clip):
-        """Use already-decoded source data; never open a reader for a thumbnail."""
+    def _thumbnail_source(self, clip):
+        """Snapshot decoded source pixels before the bounded thumbnail worker runs."""
         from PIL import Image
 
         getter = clip._get_frame
-        image = None
-        owned = False
         if isinstance(getter, _ImageFrameGetter):
-            image = getter._img
-        elif isinstance(getter, _SequenceFrameGetter) and getter._frames:
-            image = getter._frames[min(clip.trim_start, len(getter._frames) - 1)]
+            return getter._img.copy()
+        if isinstance(getter, _SequenceFrameGetter) and getter._frames:
+            return getter._frames[min(clip.trim_start, len(getter._frames) - 1)].copy()
         elif isinstance(getter, _VideoFrameGetter):
-            array = (getter._prefetched_frame if clip.trim_start == 0 else None)
-            if array is None and getter._last_idx == clip.trim_start:
-                array = getter._last_frame
+            with getter._lock:
+                array = getter._prefetched_frame if clip.trim_start == 0 else None
+                if array is None and getter._last_idx == clip.trim_start:
+                    array = getter._last_frame
+                if array is not None:
+                    array = array.copy()
             if array is not None:
-                try:
-                    image = Image.fromarray(array)
-                except Exception:
-                    return None
-                owned = True
-        if image is None:
-            return None
+                return Image.fromarray(array)
+        return None
+
+    @classmethod
+    def _render_thumbnail(cls, image):
+        """Resize already-decoded pixels off the UI thread; never open a reader."""
+        from PIL import Image
+
+        thumbnail = None
         try:
             width, height = image.size
-            scale = min(80 / max(1, width), 45 / max(1, height), 1)
+            scale = min(
+                cls._THUMB_SIZE.width() / max(1, width),
+                cls._THUMB_SIZE.height() / max(1, height), 1,
+            )
             thumbnail = image.resize((max(1, round(width * scale)),
                                       max(1, round(height * scale))),
-                                     Image.Resampling.BILINEAR)
-            try:
-                return _pil_to_pixmap(thumbnail)
-            finally:
-                thumbnail.close()
+                                     Image.Resampling.BILINEAR).convert("RGBA")
+            return thumbnail.width, thumbnail.height, thumbnail.tobytes()
         except Exception:
             return None
         finally:
-            if owned:
-                image.close()
+            if thumbnail is not None:
+                thumbnail.close()
 
     def prime_video_thumbnail(self, clip):
-        if isinstance(clip._get_frame, _VideoFrameGetter):
-            pixmap = self._render_thumbnail(clip)
-            if pixmap is not None:
-                self._store_thumbnail(self._thumbnail_key(clip), pixmap)
+        self._queue_thumbnail(clip)
+
+    def _mark_thumbnail_missing(self, key):
+        self._thumbnail_missing.add(key)
+        if len(self._thumbnail_missing) > self._THUMB_LIMIT:
+            self._thumbnail_missing.pop()
 
     def _queue_thumbnail(self, clip):
         key = self._thumbnail_key(clip)
-        if key not in self._thumbnails and key not in self._thumbnail_missing:
+        if (key not in self._thumbnails and key not in self._thumbnail_missing
+                and key not in self._thumbnail_pending
+                and key not in self._thumbnail_inflight
+                and len(self._thumbnail_pending) + len(self._thumbnail_inflight)
+                < self._THUMB_LIMIT):
             self._thumbnail_pending[key] = None
-            while len(self._thumbnail_pending) > self._THUMB_LIMIT:
-                self._thumbnail_pending.popitem(last=False)
             if not self._thumbnail_timer.isActive():
                 self._thumbnail_timer.start(0)
 
     def _render_next_thumbnail(self):
-        if not self._thumbnail_pending:
-            return
-        key, _ = self._thumbnail_pending.popitem(last=False)
+        while (self._thumbnail_pending
+               and self._thumbnail_pool.activeThreadCount() < self._THUMB_WORKERS):
+            key, _ = self._thumbnail_pending.popitem(last=False)
+            clip = key[0]()
+            if clip is None or clip not in self._clips or clip.trim_start != key[1]:
+                continue
+            try:
+                image = self._thumbnail_source(clip)
+            except Exception:
+                image = None
+            if image is None:
+                self._mark_thumbnail_missing(key)
+                continue
+            self._thumbnail_inflight.add(key)
+            self._thumbnail_pool.start(_ThumbnailTask(
+                key, image, self._render_thumbnail, self._thumbnail_signals,
+            ))
+        if self._thumbnail_pending and (
+            self._thumbnail_pool.activeThreadCount() < self._THUMB_WORKERS
+        ):
+            self._thumbnail_timer.start(0)
+
+    def _thumbnail_completed(self, key, result):
+        self._thumbnail_inflight.discard(key)
         clip = key[0]()
         if clip is not None and clip in self._clips and clip.trim_start == key[1]:
-            pixmap = self._render_thumbnail(clip)
-            if pixmap is None:
-                self._thumbnail_missing.add(key)
-                if len(self._thumbnail_missing) > self._THUMB_LIMIT:
-                    self._thumbnail_missing.pop()
+            if result is None:
+                self._mark_thumbnail_missing(key)
             else:
-                self._store_thumbnail(key, pixmap)
-        if self._thumbnail_pending:
+                width, height, data = result
+                image = QImage(
+                    data, width, height, width * 4, QImage.Format.Format_RGBA8888,
+                ).copy()
+                self._store_thumbnail(key, QPixmap.fromImage(image))
+        if self._thumbnail_pending and not self._thumbnail_timer.isActive():
             self._thumbnail_timer.start(0)
 
     def _scale(self):

@@ -68,6 +68,8 @@ jobs:
             --require-wand-runtime --require-bundled-imagemagick `
             --require-bundled-default-theme-svg --require-packaged-bundle-ready `
             --require-no-packaged-asset-gaps `
+            --run-gui-acceptance --gui-scale-factor 1 --gui-scale-factor 1.5 `
+            --gui-scale-factor 2 --gui-output-dir dist\validation-reports\gui-acceptance `
             --json-out dist\validation-reports\release-offline-${{ matrix.bundle_kind }}.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -90,3 +92,43 @@ jobs:
             dist/validation-reports/
           retention-days: 90
           if-no-files-found: error
+
+  windows-builder-qt:
+    name: Native Windows builder Qt – scale ${{ matrix.qt_scale_factor }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        qt_scale_factor: [1, 1.5, 2]
+    env:
+      QT_SCALE_FACTOR: ${{ matrix.qt_scale_factor }}
+      BUILDER_ACCEPTANCE_SCREENSHOT_DIR: build/qt-acceptance
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install application and test dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run native pointer, workspace, and DPI acceptance tests
+        run: |
+          python -m pytest `
+            tests/test_gif_builder_drag_regressions.py `
+            tests/test_video_workspace.py::test_timeline_drag_reorder_and_undo_redo `
+            tests/test_video_workspace.py::test_timeline_drag_autoscroll_and_cancel `
+            tests/test_builder_display_acceptance.py -v
+
+      - name: Upload builder screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-builder-screenshots-scale-${{ matrix.qt_scale_factor }}
+          path: build/qt-acceptance/
+          retention-days: 30
+          if-no-files-found: warn

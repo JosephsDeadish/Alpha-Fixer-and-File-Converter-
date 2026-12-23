@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QPoint, QSettings, Qt
+from PyQt6.QtCore import QPoint, QSettings, QThread, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -186,8 +186,12 @@ def test_timeline_thumbnails_are_bounded_and_reused(workspace, tmp_path):
         Image.new("RGB", (400, 200), color).save(path)
         paths.append(str(path))
     dialog._load_image_paths(paths)
-    for _ in range(30):
+    for _ in range(100):
         app.processEvents()
+        if all(dialog._timeline._thumbnail_key(clip) in dialog._timeline._thumbnails
+               for clip in dialog._clips):
+            break
+        QTest.qWait(10)
     timeline = dialog._timeline
     assert all(timeline._thumbnail_key(clip) in timeline._thumbnails for clip in dialog._clips)
     assert all(pixmap.width() <= 80 and pixmap.height() <= 45
@@ -201,10 +205,43 @@ def test_timeline_thumbnails_are_bounded_and_reused(workspace, tmp_path):
 
     getter = _VideoFrameGetter("unused", 2, np.zeros((60, 120, 3), dtype=np.uint8))
     clip = _ClipEntry("unused", 2, getter, clip_type="video")
+    timeline.set_state([*timeline._clips, clip], timeline._fps, timeline._playhead,
+                       timeline._selected)
     with patch.object(getter, "_open_reader", side_effect=AssertionError("unexpected decode")):
-        timeline.prime_video_thumbnail(clip)
+        render_threads = []
+        original_render = timeline._render_thumbnail
+
+        def record_render_thread(image):
+            render_threads.append(QThread.currentThread())
+            return original_render(image)
+
+        with patch.object(timeline, "_render_thumbnail", side_effect=record_render_thread):
+            timeline.prime_video_thumbnail(clip)
+            for _ in range(100):
+                app.processEvents()
+                if timeline._thumbnail_key(clip) in timeline._thumbnails:
+                    break
+                QTest.qWait(10)
     assert timeline._thumbnail_key(clip) in timeline._thumbnails
     assert getter._prefetched_frame is not None
+    assert render_threads and all(thread != app.thread() for thread in render_threads)
+    assert timeline._thumbnail_pool.maxThreadCount() == timeline._THUMB_WORKERS == 2
+
+
+def test_successfully_imported_video_is_inserted_in_all_timeline_models(workspace):
+    app, _, create = workspace
+    dialog = create()
+    getter = _VideoFrameGetter("generated.mp4", 3, np.zeros((40, 80, 3), dtype=np.uint8))
+    clip = _ClipEntry("generated.mp4", 3, getter, frame_size=(80, 40))
+    with patch("src.ui.video_tool._load_video_clip", return_value=clip):
+        dialog._load_video_paths(["generated.mp4"])
+
+    assert dialog._clips == [clip]
+    assert dialog._clip_list.count() == 1
+    assert dialog._clip_list.clip_for_item(dialog._clip_list.item(0)) is clip
+    assert dialog._timeline._clips == dialog._clips
+    assert dialog._timeline_summary_lbl.text().startswith("Timeline: 1 clip")
+    assert "Added 1 clip in this import" in dialog._import_status_lbl.text()
 
 
 def test_timeline_drag_autoscroll_and_cancel(workspace, tmp_path):
