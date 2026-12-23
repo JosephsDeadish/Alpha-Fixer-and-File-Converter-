@@ -120,6 +120,20 @@ class TestOptionalFeatureReadinessNotice(unittest.TestCase):
 
 
 class TestAppPaths(unittest.TestCase):
+    def test_user_data_directory_preserves_legacy_identifier(self):
+        from src.core import app_paths
+        from src.core.settings_manager import APP_NAME
+        from src.version import LEGACY_APP_IDENTIFIER
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(app_paths.sys, "platform", "win32"):
+                with mock.patch.dict(app_paths.os.environ, {"LOCALAPPDATA": directory}):
+                    self.assertEqual(
+                        app_paths.user_data_directory(),
+                        Path(directory) / LEGACY_APP_IDENTIFIER,
+                    )
+        self.assertEqual(APP_NAME, LEGACY_APP_IDENTIFIER)
+
     def test_writable_app_directory_logs_when_falling_back(self):
         from src.core import app_paths
 

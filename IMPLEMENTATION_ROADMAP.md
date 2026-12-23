@@ -29,8 +29,10 @@ release until every required gate at the end passes.
 - [ ] CodeQL has not been run on the latest changes.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding.
-- [ ] The repository currently identifies itself as Alpha Fixer and has
-  `src/version.py` at 2.0.0; FORMATOMANCER 3.0 branding is not complete.
+- [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
+  internal, and legacy storage identifiers; primary UI/package surfaces use
+  the new brand. Remaining surfaces, Windows metadata, and data migration are
+  still incomplete.
 
 ## Stages
 
@@ -232,6 +234,10 @@ release until every required gate at the end passes.
   user-facing package description. Focused platform/path and validation-profile
   checks passed (7 tests). This does not substitute for packaged executable
   verification.
+- [x] Centralize the legacy per-user folder and settings filename identifier
+  without changing existing paths or stored preferences. App-path compatibility
+  and frozen settings/log fallback tests passed (3 tests); migration to any new
+  storage identifier remains open.
 - [ ] Verify both Windows package variants emit `FORMATOMANCER.exe`; finish
   consistent branding across remaining app surfaces and Windows metadata.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,

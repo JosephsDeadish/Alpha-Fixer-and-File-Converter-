@@ -15,8 +15,9 @@ from PyQt6.QtCore import QSettings
 
 from .app_paths import writable_app_directory
 from .atomic_output import staged_output_path
+from ..version import LEGACY_APP_IDENTIFIER
 
-APP_NAME = "AlphaFixerConverter"
+APP_NAME = LEGACY_APP_IDENTIFIER
 ORG_NAME = "PandaTools"
 logger = logging.getLogger(__name__)
 

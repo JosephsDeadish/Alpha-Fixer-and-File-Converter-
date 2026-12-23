@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 import tempfile
 
+from ..version import LEGACY_APP_IDENTIFIER
+
 logger = logging.getLogger(__name__)
 
 
@@ -16,7 +18,7 @@ def user_data_directory() -> Path:
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return base / "AlphaFixerConverter"
+    return base / LEGACY_APP_IDENTIFIER
 
 
 def writable_app_directory(preferred: Path, subdirectory: str = "") -> Path:
