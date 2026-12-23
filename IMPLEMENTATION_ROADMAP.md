@@ -69,6 +69,11 @@ release until every required gate at the end passes.
   integration, and self-connected opposite-edge handling. Atlas core/UI tests
   passed together (20 tests); cross-file/persistent seam graphs, confidence
   suggestions, and simultaneous multi-edge/corner correction remain open.
+- [x] Add alternating horizontal/vertical mirror choices to the Atlas tiled
+  preview and refresh the view when counts or mirror modes change. Core and UI
+  suites passed together (26 tests), including exact pixel/alpha arrangement,
+  unchanged source pixels, boolean validation, and live dimension updates.
+  Radial/custom wrap modes and project-persisted tiling options remain open.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail.

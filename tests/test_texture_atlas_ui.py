@@ -96,6 +96,31 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
         assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
 
 
+def test_tiling_preview_mirrors_alternating_axes_and_updates_live(atlas_builder):
+    builder = atlas_builder
+    builder._working_image.putpixel((0, 0), (255, 0, 0, 255))
+    builder._tile_columns.setValue(2)
+    builder._tile_rows.setValue(2)
+    builder._tile_mirror_x.setChecked(True)
+    builder._tile_mirror_y.setChecked(True)
+
+    builder._show_tiling_preview()
+
+    assert builder._preview_image.size == (48, 40)
+    assert builder._preview_image.getpixel((0, 0)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((47, 0)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((0, 39)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((47, 39)) == (255, 0, 0, 255)
+
+    builder._tile_columns.setValue(3)
+    assert builder._preview_image.size == (72, 40)
+    assert builder._preview_image.getpixel((48, 0)) == (255, 0, 0, 255)
+
+    builder._tile_mirror_y.setChecked(False)
+    assert builder._preview_image.getpixel((0, 20)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((0, 39)) == (0, 0, 0, 0)
+
+
 def test_manually_linked_region_edges_preserve_pixels_and_support_undo(atlas_builder):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 4, 4)

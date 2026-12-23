@@ -185,6 +185,37 @@ def test_wrapping_blends_edges_and_corners_once_while_protecting_alpha():
     preview.close()
 
 
+def test_tiled_preview_mirrors_alternate_columns_and_rows_without_mutating_source():
+    pixels = np.array(
+        [
+            [[1, 2, 3, 4], [5, 6, 7, 8]],
+            [[9, 10, 11, 12], [13, 14, 15, 16]],
+        ],
+        dtype=np.uint8,
+    )
+    original = Image.fromarray(pixels, "RGBA")
+    preview = tiled_preview(original, 2, 2, mirror_x=True, mirror_y=True)
+    expected = np.concatenate(
+        [
+            np.concatenate([pixels, pixels[:, ::-1]], axis=1),
+            np.concatenate([pixels[::-1], pixels[::-1, ::-1]], axis=1),
+        ],
+        axis=0,
+    )
+    assert np.array_equal(np.asarray(preview), expected)
+    assert np.array_equal(np.asarray(original), pixels)
+    original.close()
+    preview.close()
+
+
+@pytest.mark.parametrize("mirror_x,mirror_y", [(1, False), (False, None)])
+def test_tiled_preview_requires_boolean_mirror_modes(mirror_x, mirror_y):
+    original = Image.new("RGBA", (2, 2), (10, 20, 30, 40))
+    with pytest.raises(ValueError, match="Tile preview"):
+        tiled_preview(original, mirror_x=mirror_x, mirror_y=mirror_y)
+    original.close()
+
+
 def test_linked_edge_correction_preserves_alpha_and_unlinked_pixels():
     pixels = np.zeros((8, 12, 4), dtype=np.uint8)
     pixels[..., :] = (10, 20, 30, 77)

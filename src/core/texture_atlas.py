@@ -544,17 +544,50 @@ def correct_linked_edges(
     return Image.fromarray(output, "RGBA")
 
 
-def tiled_preview(image: Image.Image, columns: int = 3, rows: int = 3) -> Image.Image:
+def tiled_preview(
+    image: Image.Image,
+    columns: int = 3,
+    rows: int = 3,
+    *,
+    mirror_x: bool = False,
+    mirror_y: bool = False,
+) -> Image.Image:
     _validate_atlas(image)
     if (type(columns) is not int or type(rows) is not int
             or not 1 <= columns <= 8 or not 1 <= rows <= 8
+            or type(mirror_x) is not bool or type(mirror_y) is not bool
             or image.width * columns * image.height * rows > MAX_ATLAS_PIXELS):
         raise ValueError("Tile preview exceeds supported dimensions")
-    preview = Image.new("RGBA", (image.width * columns, image.height * rows))
-    for y in range(rows):
-        for x in range(columns):
-            preview.paste(image, (x * image.width, y * image.height))
-    return preview
+    preview = None
+    source = None
+    try:
+        source = image if image.mode == "RGBA" else image.convert("RGBA")
+        preview = Image.new("RGBA", (image.width * columns, image.height * rows))
+        for y in range(rows):
+            for x in range(columns):
+                flip_x = mirror_x and x % 2 == 1
+                flip_y = mirror_y and y % 2 == 1
+                if flip_x and flip_y:
+                    tile = source.transpose(Image.Transpose.ROTATE_180)
+                elif flip_x:
+                    tile = source.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                elif flip_y:
+                    tile = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                else:
+                    tile = source
+                try:
+                    preview.paste(tile, (x * image.width, y * image.height))
+                finally:
+                    if tile is not source:
+                        tile.close()
+        return preview
+    except Exception:
+        if preview is not None:
+            preview.close()
+        raise
+    finally:
+        if source is not None and source is not image:
+            source.close()
 
 
 def _validate_project(document: dict) -> dict:

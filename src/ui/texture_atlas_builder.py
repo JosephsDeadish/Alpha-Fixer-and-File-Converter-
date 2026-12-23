@@ -534,12 +534,20 @@ class TextureAtlasBuilder(QWidget):
         self._tile_rows = QSpinBox()
         self._tile_rows.setRange(1, 8)
         self._tile_rows.setValue(3)
+        self._tile_mirror_x = QCheckBox("Mirror alternate columns")
+        self._tile_mirror_y = QCheckBox("Mirror alternate rows")
         form = QFormLayout()
         form.addRow("Columns", self._tile_columns)
         form.addRow("Rows", self._tile_rows)
+        form.addRow("", self._tile_mirror_x)
+        form.addRow("", self._tile_mirror_y)
         layout.addLayout(form)
         self._button("Show repeated preview", self._show_tiling_preview, layout)
         self._button("Return to atlas", self._restore_atlas_view, layout)
+        self._tile_columns.valueChanged.connect(self._refresh_tiling_preview_if_active)
+        self._tile_rows.valueChanged.connect(self._refresh_tiling_preview_if_active)
+        self._tile_mirror_x.toggled.connect(self._refresh_tiling_preview_if_active)
+        self._tile_mirror_y.toggled.connect(self._refresh_tiling_preview_if_active)
         return page
 
     def _build_reconstruction_panel(self) -> QWidget:
@@ -949,7 +957,11 @@ class TextureAtlasBuilder(QWidget):
         preview = None
         try:
             preview = tiled_preview(
-                self._working_image, self._tile_columns.value(), self._tile_rows.value()
+                self._working_image,
+                self._tile_columns.value(),
+                self._tile_rows.value(),
+                mirror_x=self._tile_mirror_x.isChecked(),
+                mirror_y=self._tile_mirror_y.isChecked(),
             )
             if self._preview_image is not None:
                 self._preview_image.close()
@@ -959,6 +971,8 @@ class TextureAtlasBuilder(QWidget):
             self._canvas.set_selection_enabled(False)
             self._set_status(
                 f"Repeated preview · {self._tile_columns.value()} × {self._tile_rows.value()} · "
+                f"mirror columns: {'on' if self._tile_mirror_x.isChecked() else 'off'} · "
+                f"mirror rows: {'on' if self._tile_mirror_y.isChecked() else 'off'} · "
                 "use Return to atlas before editing."
             )
         except Exception as error:
@@ -966,6 +980,10 @@ class TextureAtlasBuilder(QWidget):
         finally:
             if preview is not None:
                 preview.close()
+
+    def _refresh_tiling_preview_if_active(self, *_args) -> None:
+        if self._preview_image is not None:
+            self._show_tiling_preview()
 
     def _restore_atlas_view(self) -> None:
         if self._preview_image is not None:
