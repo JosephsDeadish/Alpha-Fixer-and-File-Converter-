@@ -374,3 +374,30 @@ def test_svg_custom_background_loads_as_static_image(app, tmp_path):
         sip.delete(window)
         settings.sync()
         sip.delete(settings._qs)
+
+
+@pytest.mark.parametrize(
+    "enabled,use_theme,style,expected",
+    [
+        (False, True, "bats", (False,)),
+        (True, True, "bats", (False,)),
+        (True, False, "bats", (True, "🦇", "#e94560")),
+    ],
+)
+def test_panda_dark_theme_flock_precedence(enabled, use_theme, style, expected):
+    from src.ui.theme_engine import PRESET_THEMES
+
+    settings = Mock()
+    values = {
+        "bg_flock_enabled": enabled,
+        "use_theme_flock": use_theme,
+        "bg_flock_style": style,
+    }
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
+    effects = Mock()
+    window = SimpleNamespace(_settings=settings, _click_effects=effects)
+
+    MainWindow._apply_bg_flock(window)
+
+    effects.set_bg_flock.assert_called_once_with(*expected)

@@ -104,6 +104,11 @@ release until every required gate at the end passes.
 - [x] Default optional button-press animation to off while retaining an
   explicitly saved opt-in. The disk-backed default/preservation test passed,
   as did the updated main-window fallback contract test.
+- [x] Add direct runtime flock-precedence acceptance for Panda Dark: theme
+  flock mode disables flock when the theme defines no `_flock`, while manual
+  mode keeps the explicitly selected bats style. The background-style suite
+  passed (16 tests). The reported screenshots were unavailable, so this does
+  not establish visual reproduction or resolve the broader effect audit.
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
@@ -195,8 +200,8 @@ release until every required gate at the end passes.
   (3 passed), and
   `pytest tests/test_batch_builder_ux_regressions.py::test_real_completion_feedback`
   (6 passed). Windows validation remains open; PR build run 51448666005 was
-  `action_required`, and dispatched run 51448328831 was still in progress on
-  the pre-branding commit when checked.
+  `action_required`, pre-branding dispatched run 51448328831 completed
+  successfully, and current-source run 51449850515 is in progress.
 - [ ] Finish consistent FORMATOMANCER branding across remaining application
   surfaces and use `FORMATOMANCER.exe` for the primary Windows executable.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,
