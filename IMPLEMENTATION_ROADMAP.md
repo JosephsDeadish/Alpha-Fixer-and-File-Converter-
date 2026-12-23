@@ -188,7 +188,15 @@ release until every required gate at the end passes.
   splash, theme-banner fallback, restored tool titles, and welcome heading.
   Focused branding/theme/UI tests passed (10 tests) and updated modules compiled.
   This does not complete documentation, packaging, Windows metadata, or legacy
-  data migration.
+  data migration. Validation on commit `518e3a2`: secret scan found no secrets,
+  CodeQL found 0 alerts, and focused commands passed:
+  `pytest tests/test_converter.py -k app_name` (1 passed),
+  `pytest tests/test_ui_components.py -k 'get_theme_banner_fallback or unknown_theme_returns_single_frame or tutorial_step_starts_at_top_after_scrolling'`
+  (3 passed), and
+  `pytest tests/test_batch_builder_ux_regressions.py::test_real_completion_feedback`
+  (6 passed). Windows validation remains open; PR build run 51448666005 was
+  `action_required`, and dispatched run 51448328831 was still in progress on
+  the pre-branding commit when checked.
 - [ ] Finish consistent FORMATOMANCER branding across remaining application
   surfaces and use `FORMATOMANCER.exe` for the primary Windows executable.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,
