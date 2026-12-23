@@ -207,6 +207,12 @@ release until every required gate at the end passes.
 
 ### 6. Application-wide UI consistency
 
+- [x] Add explicit accessible names to Converter file/folder/clear/browse
+  actions and GIF Builder add/remove/clear/export actions. Converter layout
+  passed (46 tests); GIF layout and Video accessibility checks passed
+  (16 tests), and cross-builder action checks passed (3 tests). Video's
+  primary actions and Painter workflow/slot actions already had names.
+  Complete application-wide accessibility and consistency review remains open.
 - [ ] Audit all six tools for naming, terminology, capitalization, icons,
   shortcuts/shared actions, sizing, spacing, selection states, toolbars,
   dialogs, errors, and empty states.

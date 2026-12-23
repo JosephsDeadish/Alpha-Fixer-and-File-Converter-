@@ -62,6 +62,18 @@ def visible(builder, control):
     assert viewport.rect().contains(control.mapTo(viewport, control.rect().bottomRight()))
 
 
+def test_primary_timeline_actions_have_explicit_accessible_names(builder):
+    controls = {
+        builder._btn_add: "Add media to GIF timeline",
+        builder._btn_remove: "Remove selected frame",
+        builder._btn_clear: "Clear GIF frame timeline",
+        builder._btn_export: "Export GIF timeline",
+    }
+
+    for control, expected_name in controls.items():
+        assert control.accessibleName() == expected_name
+
+
 def controls(builder):
     return [
         builder._btn_add, builder._btn_remove, builder._btn_clear,

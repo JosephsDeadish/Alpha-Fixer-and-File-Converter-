@@ -972,6 +972,7 @@ class GifBuilderDialog(QDialog):
         # Toolbar
         tb = QHBoxLayout()
         self._btn_add = QPushButton("➕  Add Media")
+        self._btn_add.setAccessibleName("Add media to GIF timeline")
         self._btn_add.setToolTip(
             "Add one or more images or video files to the GIF timeline.\n"
             "Supports PNG, JPEG, WEBP (including all animation frames), BMP, TIFF, GIF (all frames), "
@@ -983,11 +984,13 @@ class GifBuilderDialog(QDialog):
         tb.addWidget(self._btn_add, 2)
 
         self._btn_remove = QPushButton("🗑  Remove")
+        self._btn_remove.setAccessibleName("Remove selected frame")
         self._btn_remove.setToolTip("Remove selected frame(s).  Shortcut: Delete")
         self._btn_remove.clicked.connect(self._remove_selected)
         tb.addWidget(self._btn_remove, 1)
 
         self._btn_clear = QPushButton("✖  Clear All")
+        self._btn_clear.setAccessibleName("Clear GIF frame timeline")
         self._btn_clear.setToolTip("Remove all frames.")
         self._btn_clear.clicked.connect(self._clear_all)
         tb.addWidget(self._btn_clear, 1)
@@ -1255,6 +1258,7 @@ class GifBuilderDialog(QDialog):
         # Export row
         export_row = QHBoxLayout()
         self._btn_export = QPushButton("💾  Export GIF…")
+        self._btn_export.setAccessibleName("Export GIF timeline")
         self._btn_export.setToolTip(
             "Export the current frame timeline as a GIF. GIF supports binary transparency; "
             "pixels with alpha below 128 become transparent. Shortcut: Ctrl+S"

@@ -252,8 +252,11 @@ class ConverterTab(QWidget):
 
         btn_row = QHBoxLayout()
         self._btn_add_files = QPushButton("Add Files")
+        self._btn_add_files.setAccessibleName("Add files to conversion queue")
         self._btn_add_folder = QPushButton("Add Folder")
+        self._btn_add_folder.setAccessibleName("Add folder to conversion queue")
         self._btn_clear = QPushButton("Clear")
+        self._btn_clear.setAccessibleName("Clear conversion queue")
         btn_row.addWidget(self._btn_add_files)
         btn_row.addWidget(self._btn_add_folder)
         btn_row.addWidget(self._btn_clear)
@@ -291,6 +294,7 @@ class ConverterTab(QWidget):
         if saved_out:
             self._out_dir_edit.setText(saved_out)
         self._btn_out_dir = QPushButton("Browse…")
+        self._btn_out_dir.setAccessibleName("Choose output folder")
         self._btn_out_dir.setMinimumWidth(80)
         self._btn_out_dir.setMinimumHeight(28)
         go_layout.addWidget(self._out_dir_edit, 0, 1)

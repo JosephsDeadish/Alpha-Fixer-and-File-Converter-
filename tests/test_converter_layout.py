@@ -83,6 +83,18 @@ def visible(widget, control):
     assert viewport.rect().contains(control.mapTo(viewport, control.rect().bottomRight()))
 
 
+def test_primary_queue_actions_have_explicit_accessible_names(converter):
+    controls = {
+        converter._btn_add_files: "Add files to conversion queue",
+        converter._btn_add_folder: "Add folder to conversion queue",
+        converter._btn_clear: "Clear conversion queue",
+        converter._btn_out_dir: "Choose output folder",
+    }
+
+    for control, expected_name in controls.items():
+        assert control.accessibleName() == expected_name
+
+
 def controls(widget):
     return [
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
