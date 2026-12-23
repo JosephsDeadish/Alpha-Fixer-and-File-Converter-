@@ -1214,6 +1214,10 @@ class TextureAtlasBuilder(QWidget):
             "material_offset_y": self._material_offset_y.value(),
             "material_repeat": self._material_repeat.isChecked(),
             "material_shading": self._material_shading.isChecked(),
+            "tile_columns": self._tile_columns.value(),
+            "tile_rows": self._tile_rows.value(),
+            "tile_mirror_x": self._tile_mirror_x.isChecked(),
+            "tile_mirror_y": self._tile_mirror_y.isChecked(),
         }
 
     def _restore_project_settings(self, settings: dict) -> None:
@@ -1244,6 +1248,18 @@ class TextureAtlasBuilder(QWidget):
             self._material_shading.setChecked(settings["material_shading"])
         self._wrap_horizontal.setChecked(settings.get("wrap_horizontal") is True)
         self._wrap_vertical.setChecked(settings.get("wrap_vertical") is True)
+        for key, control, default in (
+            ("tile_columns", self._tile_columns, 3),
+            ("tile_rows", self._tile_rows, 3),
+        ):
+            value = settings.get(key)
+            control.setValue(value if type(value) is int else default)
+        for key, control in (
+            ("tile_mirror_x", self._tile_mirror_x),
+            ("tile_mirror_y", self._tile_mirror_y),
+        ):
+            value = settings.get(key)
+            control.setChecked(value if type(value) is bool else False)
 
     def _schedule_autosave(self) -> None:
         if self._source_image is not None and self._working_image is not None:

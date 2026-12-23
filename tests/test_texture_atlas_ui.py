@@ -51,6 +51,9 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
     builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
     builder._material_shading.setChecked(False)
     builder._material_offset_x.setValue(3)
+    builder._tile_columns.setValue(5)
+    builder._tile_rows.setValue(2)
+    builder._tile_mirror_x.setChecked(True)
     builder._apply_material()
     assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
     builder.undo()
@@ -67,6 +70,37 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
     assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
     assert builder._material_offset_x.value() == 3
     assert builder._material_shading.isChecked() is False
+    assert builder._tile_columns.value() == 5
+    assert builder._tile_rows.value() == 2
+    assert builder._tile_mirror_x.isChecked() is True
+    assert builder._tile_mirror_y.isChecked() is False
+
+
+def test_legacy_or_invalid_tiling_settings_restore_safe_defaults(atlas_builder):
+    builder = atlas_builder
+    builder._tile_columns.setValue(6)
+    builder._tile_rows.setValue(4)
+    builder._tile_mirror_x.setChecked(True)
+    builder._tile_mirror_y.setChecked(True)
+
+    builder._restore_project_settings({})
+
+    assert builder._tile_columns.value() == 3
+    assert builder._tile_rows.value() == 3
+    assert builder._tile_mirror_x.isChecked() is False
+    assert builder._tile_mirror_y.isChecked() is False
+
+    builder._restore_project_settings({
+        "tile_columns": True,
+        "tile_rows": 99,
+        "tile_mirror_x": "yes",
+        "tile_mirror_y": True,
+    })
+
+    assert builder._tile_columns.value() == 3
+    assert builder._tile_rows.value() == 8
+    assert builder._tile_mirror_x.isChecked() is False
+    assert builder._tile_mirror_y.isChecked() is True
 
 
 def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, tmp_path):

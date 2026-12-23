@@ -74,7 +74,11 @@ release until every required gate at the end passes.
   preview and refresh the view when counts or mirror modes change. Core and UI
   suites passed together (26 tests), including exact pixel/alpha arrangement,
   unchanged source pixels, boolean validation, and live dimension updates.
-  Radial/custom wrap modes and project-persisted tiling options remain open.
+  Persist row/column counts and mirror choices with project/recovery settings;
+  older or invalid settings restore safe defaults. The expanded Atlas core/UI
+  suites passed together (27 tests), including project round-trip, safe
+  defaults, boolean/type checks, and spin-box range clamping. Radial/custom
+  wrap modes remain open.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail.
