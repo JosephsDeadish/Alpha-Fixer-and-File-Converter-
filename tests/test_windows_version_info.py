@@ -1,5 +1,6 @@
 import sys
 import types
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,8 +10,10 @@ from src.version import APP_DISPLAY_NAME, APP_INTERNAL_NAME, ORG_NAME, __version
 
 
 def test_windows_version_resource_uses_central_brand():
-    with patch.dict(sys.modules, {"pefile": types.ModuleType("pefile")}), \
-            patch.object(PyInstaller.compat, "win32api", create=True):
+    with ExitStack() as stack:
+        if sys.platform != "win32":
+            stack.enter_context(patch.dict(sys.modules, {"pefile": types.ModuleType("pefile")}))
+            stack.enter_context(patch.object(PyInstaller.compat, "win32api", create=True))
         from scripts.windows_version_info import windows_version_info
 
         resource = windows_version_info()
