@@ -458,3 +458,68 @@ def test_background_flock_disable_preserves_independent_banner_animation(app):
     finally:
         overlay.close()
         sip.delete(host)
+
+
+def test_background_drip_disable_clears_only_drip_particles(app):
+    from src.ui.click_effects import ClickEffectsOverlay, _Particle
+
+    host = QWidget()
+    host.resize(400, 200)
+    overlay = ClickEffectsOverlay(host)
+    drip_particle = _Particle(20, 20, 0, 1, 2, "blood_drip", 5, QColor("#900"), source="bg_drip")
+    unrelated = _Particle(30, 30, 0, 1, 2, "spark", 5, QColor("#fff"), "✨")
+    try:
+        overlay.set_bg_drip("blood", True)
+        overlay._particles.extend((drip_particle, unrelated))
+        overlay.set_bg_drip("blood", False)
+
+        assert overlay._particles == [unrelated]
+        assert not overlay._bg_drip_enabled
+        assert not overlay._gore_drip._timer.isActive()
+        assert overlay._timer.isActive()
+    finally:
+        overlay.close()
+        sip.delete(host)
+
+
+def test_background_drip_disable_stops_overlay_after_clearing_owned_particles(app):
+    from src.ui.click_effects import ClickEffectsOverlay, _Particle
+
+    host = QWidget()
+    host.resize(400, 200)
+    overlay = ClickEffectsOverlay(host)
+    try:
+        overlay.set_bg_drip("water", True)
+        overlay._particles.append(
+            _Particle(20, 20, 0, 1, 2, "water_drip", 5, QColor("#09c"), source="bg_drip")
+        )
+        overlay.set_bg_drip("water", False)
+
+        assert not overlay._particles
+        assert not overlay._timer.isActive()
+        assert overlay.isHidden()
+    finally:
+        overlay.close()
+        sip.delete(host)
+
+
+def test_switching_background_drip_type_clears_old_drip_particles(app):
+    from src.ui.click_effects import ClickEffectsOverlay, _Particle
+
+    host = QWidget()
+    host.resize(400, 200)
+    overlay = ClickEffectsOverlay(host)
+    old_drip = _Particle(20, 20, 0, 1, 2, "blood_drip", 5, QColor("#900"), source="bg_drip")
+    unrelated = _Particle(30, 30, 0, 1, 2, "spark", 5, QColor("#fff"), "✨")
+    try:
+        overlay.set_bg_drip("blood", True)
+        overlay._particles.extend((old_drip, unrelated))
+        overlay.set_bg_drip("water", True)
+
+        assert overlay._particles == [unrelated]
+        assert overlay._bg_drip_type == "water"
+        assert not overlay._gore_drip._timer.isActive()
+        assert overlay._water_drip._timer.isActive()
+    finally:
+        overlay.close()
+        sip.delete(host)

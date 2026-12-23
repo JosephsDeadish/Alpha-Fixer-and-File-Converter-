@@ -24,6 +24,7 @@ import subprocess
 from pathlib import Path
 
 from src.core.app_paths import writable_app_directory
+from src.version import APP_DISPLAY_NAME
 from src.core.runtime_validation import (
     enrich_dds_manifest_entries,
     execute_dds_manifest,
@@ -1978,7 +1979,7 @@ def _acquire_single_instance_lock():
     box.setWindowTitle("Already Running  🐼")
     box.setIcon(QMessageBox.Icon.Warning)
     box.setText(
-        "<b>Alpha Fixer &amp; File Converter is already open.</b><br><br>"
+        f"<b>{APP_DISPLAY_NAME} is already open.</b><br><br>"
         "Only one instance can run at a time.<br>"
         "Please check your taskbar or bring the existing window to the front."
     )

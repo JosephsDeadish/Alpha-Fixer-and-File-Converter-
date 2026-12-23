@@ -633,7 +633,7 @@ class _GoreDrip(QObject):
             p = _Particle(
                 x + random.uniform(-8, 8), y,
                 vx, vy, life,
-                kind, size, color, "",
+                kind, size, color, "", "bg_drip",
             )
             self._overlay._particles.append(p)
 
@@ -648,7 +648,7 @@ class _GoreDrip(QObject):
                 self._overlay._particles.append(_Particle(
                     x + random.uniform(-4, 4), splat_y,
                     svx, svy, random.uniform(0.4, 0.9),
-                    "circle", random.uniform(3, 7), splat_color, "",
+                    "circle", random.uniform(3, 7), splat_color, "", "bg_drip",
                 ))
 
         if not self._overlay._timer.isActive():
@@ -1006,7 +1006,7 @@ class _WaterDrip(QObject):
             p = _Particle(
                 x + random.uniform(-6, 6), y,
                 vx, vy, life,
-                kind, size, color, "",
+                kind, size, color, "", "bg_drip",
             )
             self._overlay._add_particle(p)
 
@@ -2545,9 +2545,12 @@ class ClickEffectsOverlay(QWidget):
         self._banner_flock.start()
 
     def _clear_banner_flock_particles(self) -> None:
+        self._clear_particles_from_source("banner_flock")
+
+    def _clear_particles_from_source(self, source: str) -> None:
         remaining = [
             particle for particle in self._particles
-            if particle.source != "banner_flock"
+            if particle.source != source
         ]
         if len(remaining) != len(self._particles):
             self._particles = remaining
@@ -2723,8 +2726,11 @@ class ClickEffectsOverlay(QWidget):
         The drip overlay is independent of the click-effects enabled state so
         blood/water drips can run even when click effects are off.
         """
+        drip_type = drip_type if drip_type in ("blood", "water") else "blood"
+        if not enabled or (self._bg_drip_enabled and drip_type != self._bg_drip_type):
+            self._clear_particles_from_source("bg_drip")
         self._bg_drip_enabled = enabled
-        self._bg_drip_type = drip_type if drip_type in ("blood", "water") else "blood"
+        self._bg_drip_type = drip_type
 
         if enabled:
             # Make overlay visible and timer running
@@ -2752,7 +2758,9 @@ class ClickEffectsOverlay(QWidget):
             if self._water_drip:
                 self._water_drip.stop()
             # Hide if nothing else needs the overlay
-            if not self._enabled and not self._banner_flock_active and not self._bg_ambient_enabled and not self._bg_flock_enabled:
+            if (not self._enabled and not self._banner_flock_active
+                    and not self._bg_ambient_enabled and not self._bg_flock_enabled
+                    and not self._particles and not self._hold_active):
                 self._timer.stop()
                 self.hide()
 

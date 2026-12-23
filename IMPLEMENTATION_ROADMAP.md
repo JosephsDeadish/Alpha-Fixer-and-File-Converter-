@@ -44,6 +44,11 @@ release until every required gate at the end passes.
   suites passed (22 tests) including offset/alpha semantics and oversized-scale
   rejection. This is one targeted guard, not completion of the application-wide
   memory/performance audit.
+- [x] Re-run Alpha, Converter, and Video compact-layout suites (114 passed),
+  and media-recovery, worker-cancellation, and malformed-image suites
+  (48 passed, 7 subtests). These runs preceded subsequent UI edits and are a
+  partial baseline only; other layouts, lifecycle/project coverage, and
+  large-media acceptance remain open.
 - [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
   large-media tests; resolve real crashes, clipping, overflow, and acceptance
   failures without hiding controls, raising minimum sizes as a workaround, or
@@ -129,6 +134,11 @@ release until every required gate at the end passes.
   preserving unrelated click particles and an independently enabled banner.
   Background-style regressions passed (18), MainWindow lifecycle passed (18),
   and theme-effect mapping checks passed (7).
+- [x] Track ownership of background blood/water drips and clear their
+  particles immediately when disabled or when the drip type changes, without
+  removing unrelated particles or interrupting active hold effects.
+  Background-style regressions passed (21 tests). Other effect categories and
+  multi-window/DPI acceptance remain open.
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
@@ -238,6 +248,12 @@ release until every required gate at the end passes.
   without changing existing paths or stored preferences. App-path compatibility
   and frozen settings/log fallback tests passed (3 tests); migration to any new
   storage identifier remains open.
+- [x] Use the current display name in the single-instance notice and supply
+  centrally derived Windows version information to both PyInstaller specs.
+  Packaging/branding tests passed (31 tests), including serialization of the
+  version resource and both lock outcomes. The legacy lock path is unchanged
+  so old and new builds still prevent concurrent instances. Actual Windows
+  executable metadata and packaged builds remain unverified.
 - [ ] Verify both Windows package variants emit `FORMATOMANCER.exe`; finish
   consistent branding across remaining app surfaces and Windows metadata.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,

@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(".").resolve()))
 from scripts.bundle_dependencies import add_analysis_notices, collect_release_dependencies
+from scripts.windows_version_info import windows_version_info
 
 _version_ns = {}
 exec(Path("src/version.py").read_text(), _version_ns)
@@ -33,6 +34,7 @@ exe = EXE(
     strip=False, upx=False, console=False, disable_windowed_traceback=False,
     argv_emulation=False, target_arch=None, codesign_identity=None,
     entitlements_file=None, icon="src/assets/icon.ico",
+    version=windows_version_info() if sys.platform == "win32" else None,
 )
 if sys.platform == "darwin":
     app = BUNDLE(
