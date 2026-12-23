@@ -11,9 +11,86 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 logger = logging.getLogger(__name__)
 
+_MAX_GIF_FRAME_DURATION_MS = 65_535 * 10
+
 
 class ExportCanceled(Exception):
     pass
+
+
+class _IncrementalGifWriter:
+    """Write GIF frames as they are rendered instead of retaining the sequence."""
+
+    def __init__(self, path, fps):
+        from PIL import GifImagePlugin
+
+        self._duration = max(1, int(round(1000.0 / fps)))
+        self._file = open(path, "wb")
+        self._frame_count = 0
+        self._gif = GifImagePlugin
+        self._pending_frame = None
+        self._pending_duration = 0
+
+    def append(self, image):
+        if self._pending_frame is not None:
+            from PIL import ImageChops
+
+            difference = ImageChops.difference(self._pending_frame, image)
+            try:
+                if difference.getbbox(alpha_only=False) is None:
+                    self._pending_duration += self._duration
+                    return
+            finally:
+                difference.close()
+            self._write_pending()
+
+        self._pending_frame = image.copy()
+        self._pending_duration = self._duration
+
+    def _write_pending(self):
+        image, self._pending_frame = self._pending_frame, None
+        mode_frame = self._gif._normalize_mode(image)
+        frame = mode_frame
+        try:
+            frame = self._gif._normalize_palette(frame, None, {})
+            if self._frame_count == 0:
+                header, _ = self._gif.getheader(frame, info={"loop": 0})
+                self._file.writelines(header)
+            parameters = {
+                "disposal": 2,
+                "include_color_table": self._frame_count > 0,
+            }
+            if "transparency" in frame.info:
+                parameters["transparency"] = frame.info["transparency"]
+            remaining = self._pending_duration
+            while remaining > 0:
+                duration = min(remaining, _MAX_GIF_FRAME_DURATION_MS)
+                self._file.writelines(
+                    self._gif.getdata(frame, duration=duration, **parameters)
+                )
+                self._frame_count += 1
+                remaining -= duration
+        finally:
+            image.close()
+            if frame is not mode_frame:
+                frame.close()
+            if mode_frame is not image:
+                mode_frame.close()
+
+    def finish(self):
+        if self._pending_frame is not None:
+            self._write_pending()
+        if self._frame_count == 0:
+            raise RuntimeError("Cannot export a GIF with no rendered frames.")
+        self._file.write(b";")
+        self._file.close()
+
+    def abort(self):
+        if self._pending_frame is not None:
+            self._pending_frame.close()
+            self._pending_frame = None
+        if not self._file.closed:
+            self._file.close()
 
 
 def source_frame_index(clip, output_index):
@@ -214,7 +291,7 @@ class VideoExportWorker(QThread):
         from src.ui._ui_utils import staged_output_path
 
         settings = self.settings
-        gif_frames = []
+        gif_writer = None
         writer = None
         silent_path = None
         staged_path = None
@@ -244,6 +321,8 @@ class VideoExportWorker(QThread):
                             render_path, format="FFMPEG", fps=settings.fps,
                             codec="libx264", pixelformat="yuv420p", macro_block_size=1,
                         )
+                    else:
+                        gif_writer = _IncrementalGifWriter(staged_path, settings.fps)
                     total = sum(int(c["active_frames"]) for c in self.clips)
                     index = 0
                     self.stage = "frame rendering"
@@ -259,8 +338,7 @@ class VideoExportWorker(QThread):
                                 framed = _fit_frame_to_canvas(filtered, settings.canvas_size, settings.format)
                                 self.checkpoint()
                                 if settings.format == "gif":
-                                    gif_frames.append(framed)
-                                    framed = None
+                                    gif_writer.append(framed)
                                 else:
                                     rgb = framed.convert("RGB")
                                     writer.append_data(np.array(rgb))
@@ -276,6 +354,11 @@ class VideoExportWorker(QThread):
                         # clip throughout a long multi-clip export.
                         if isinstance(clip["frame_getter"], _VideoFrameGetter):
                             clip["frame_getter"]._close_reader()
+                    if settings.format == "gif":
+                        self.stage = "GIF assembly"
+                        self.progress.emit(total, "Saving GIF… Cancel will discard the encoded result.")
+                        gif_writer.finish()
+                        gif_writer = None
                     render_complete = True
                 finally:
                     # Windows cannot remove an FFmpeg stage while its writer
@@ -294,14 +377,7 @@ class VideoExportWorker(QThread):
                             if render_complete:
                                 raise
                 self.checkpoint()
-                if settings.format == "gif":
-                    self.stage = "GIF assembly"
-                    self.progress.emit(total, "Saving GIF… Cancel will discard the encoded result.")
-                    gif_frames[0].save(
-                        staged_path, format="GIF", save_all=True, append_images=gif_frames[1:],
-                        duration=max(1, int(round(1000.0 / settings.fps))), loop=0, disposal=2,
-                    )
-                elif settings.audio:
+                if settings.format == "mp4" and settings.audio:
                     self.stage = "audio muxing"
                     self.progress.emit(total, "Mixing source audio into MP4…")
                     try:
@@ -337,6 +413,8 @@ class VideoExportWorker(QThread):
         finally:
             if locked:
                 self._publish_lock.release()
+            if gif_writer is not None:
+                gif_writer.abort()
             if staged_path is not None:
                 try:
                     Path(staged_path).unlink(missing_ok=True)
@@ -347,8 +425,6 @@ class VideoExportWorker(QThread):
                     Path(silent_path).unlink(missing_ok=True)
                 except OSError:
                     logger.warning("Video export cleanup could not remove silent temp file: %s", silent_path, exc_info=True)
-            for frame in gif_frames:
-                frame.close()
             for clip in self.clips:
                 try:
                     clip["frame_getter"]._close_reader()

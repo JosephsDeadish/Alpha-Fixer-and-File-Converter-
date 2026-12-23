@@ -99,17 +99,18 @@ def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tm
                 hold()
             super().close()
 
-    real_filter, real_save = vt._apply_filter, Image.Image.save
+    real_filter = vt._apply_filter
+    real_append = video_export._IncrementalGifWriter.append
 
     def render(image, key):
         if stage == "render":
             hold()
         return real_filter(image, key)
 
-    def save(image, path, *args, **kwargs):
+    def append_gif(writer, image):
         if stage == "gif_save":
             hold()
-        return real_save(image, path, *args, **kwargs)
+        return real_append(writer, image)
 
     def mux(*args):
         hold()
@@ -119,7 +120,7 @@ def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tm
     try:
         with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(destination), "")), \
                 patch.object(vt, "_apply_filter", render), \
-                patch.object(Image.Image, "save", save), \
+                patch.object(video_export._IncrementalGifWriter, "append", append_gif), \
                 patch("imageio.get_writer", side_effect=lambda path, **kw: SlowWriter(path)), \
                 patch.object(dialog, "_should_mux_audio", return_value=stage == "mux"), \
                 patch.object(video_export, "mux_mp4_audio", mux):
@@ -158,15 +159,15 @@ def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tm
 @pytest.mark.parametrize("action", ["close", "reject", "accept"])
 def test_dialog_exit_defers_until_native_thread_and_source_cleanup(dialog, tmp_path, action):
     entered, release = Event(), Event()
-    real_save = Image.Image.save
+    real_append = video_export._IncrementalGifWriter.append
 
-    def save(image, *args, **kwargs):
+    def append_gif(writer, image):
         entered.set()
         assert release.wait(8)
-        return real_save(image, *args, **kwargs)
+        return real_append(writer, image)
 
     with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(tmp_path / "out.gif"), "")), \
-            patch.object(Image.Image, "save", save):
+            patch.object(video_export._IncrementalGifWriter, "append", append_gif):
         dialog.show()
         dialog._export()
         pump_until(entered.is_set)
@@ -221,7 +222,7 @@ def test_export_error_preserves_destination_cleans_resources_and_emits_finished(
     dialog.export_finished.connect(finished)
     target = {
         "render": "src.ui.video_tool._apply_filter",
-        "save": "PIL.Image.Image.save",
+        "save": "src.core.video_export._IncrementalGifWriter.append",
         "publish": "os.replace",
         "snapshot": "PIL.Image.Image.copy",
     }[stage]
@@ -357,6 +358,74 @@ def test_real_gif_success_reopens_and_snapshots_history_preferences(dialog, tmp_
     assert dialog._record_export_history.call_args.kwargs["preferences"].fps == 12
     assert not worker.clips[0]["frame_getter"]._frames
     dialog._test_info.assert_called_once()
+
+
+def test_gif_export_encodes_each_frame_before_rendering_the_next(dialog, tmp_path):
+    output = tmp_path / "streamed.gif"
+    dialog._fps_slider.setValue(12)
+    dialog._clips[0].still_duration_frames = 6
+    rendered = appended = 0
+    writers = []
+    real_filter = vt._apply_filter
+    real_append = video_export._IncrementalGifWriter.append
+
+    def render(image, key):
+        nonlocal rendered
+        assert appended == rendered
+        if writers:
+            assert writers[0]._pending_frame is not None
+            assert writers[0]._frame_count <= 1
+        rendered += 1
+        return real_filter(image, key)
+
+    def append_gif(writer, image):
+        nonlocal appended
+        assert rendered == appended + 1
+        if not writers:
+            writers.append(writer)
+        real_append(writer, image)
+        assert writer._pending_frame is not None
+        appended += 1
+
+    with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(output), "")), \
+            patch.object(vt, "_apply_filter", render), \
+            patch.object(video_export._IncrementalGifWriter, "append", append_gif):
+        dialog._export()
+        worker = dialog._export_worker
+        wait_for_video_export(dialog)
+
+    assert rendered == appended == 6
+    with Image.open(output) as result:
+        assert result.n_frames == 1
+        assert result.info["duration"] == 490
+        with result.convert("RGB") as frame:
+            assert frame.getpixel((0, 0)) == (120, 40, 20)
+    assert not worker.clips[0]["frame_getter"]._frames
+    dialog._test_error.assert_not_called()
+
+
+def test_incremental_gif_splits_coalesced_delay_at_16_bit_limit(tmp_path):
+    output = tmp_path / "long-identical.gif"
+    writer = video_export._IncrementalGifWriter(output, fps=10)
+    try:
+        with Image.new("RGBA", (1, 1), (12, 34, 56, 255)) as frame:
+            for _ in range(6_554):
+                writer.append(frame)
+        writer.finish()
+    except Exception:
+        writer.abort()
+        raise
+
+    with Image.open(output) as result:
+        durations = []
+        assert result.n_frames == 2
+        for index in range(result.n_frames):
+            result.seek(index)
+            durations.append(result.info["duration"])
+            with result.convert("RGB") as frame:
+                assert frame.getpixel((0, 0)) == (12, 34, 56)
+    assert durations == [655_350, 50]
+    assert sum(durations) == 6_554 * 100
 
 
 @pytest.mark.parametrize("start,end,speed,required", [
@@ -806,12 +875,12 @@ def test_real_main_window_shutdown_defers_parented_video_encoder_cleanup(parente
     output = tmp_path / f"parented.{fmt}"
     output.write_bytes(b"original")
     entered, release = Event(), Event()
-    real_save = Image.Image.save
+    real_append = video_export._IncrementalGifWriter.append
 
-    def save(image, *args, **kwargs):
+    def append_gif(writer, image):
         entered.set()
         assert release.wait(10)
-        return real_save(image, *args, **kwargs)
+        return real_append(writer, image)
 
     def mux(*args):
         entered.set()
@@ -820,7 +889,7 @@ def test_real_main_window_shutdown_defers_parented_video_encoder_cleanup(parente
         Path(args[1]).write_bytes(b"muxed")
 
     with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(output), "")), \
-            patch.object(Image.Image, "save", save), \
+            patch.object(video_export._IncrementalGifWriter, "append", append_gif), \
             patch("imageio.get_writer", side_effect=lambda path, **kw: Writer(path)), \
             patch.object(video_export, "mux_mp4_audio", mux), \
             patch.object(widget, "_should_mux_audio", return_value=stage == "mp4_mux"), \
@@ -887,16 +956,16 @@ def test_reused_video_dialog_reopens_without_released_clip_rows(parented_video, 
 
     if deferred:
         entered, release = Event(), Event()
-        original_save = Image.Image.save
+        original_append = video_export._IncrementalGifWriter.append
 
-        def save(image, *args, **kwargs):
+        def append_gif(writer, image):
             entered.set()
             assert release.wait(10)
-            return original_save(image, *args, **kwargs)
+            return original_append(writer, image)
 
         with patch.object(vt.QFileDialog, "getSaveFileName",
                           return_value=(str(tmp_path / "canceled.gif"), "")), \
-                patch.object(Image.Image, "save", save):
+                patch.object(video_export._IncrementalGifWriter, "append", append_gif):
             try:
                 widget._export()
                 pump_until(entered.is_set)
@@ -1038,6 +1107,7 @@ def test_main_window_waits_for_both_real_gif_and_video_workers(parented_video, t
     video_entered, video_release = Event(), Event()
     gif_entered, gif_release = Event(), Event()
     original_save = Image.Image.save
+    original_append = video_export._IncrementalGifWriter.append
 
     def save(image, *args, **kwargs):
         entered, release = ((video_entered, video_release) if image.size == (18, 20)
@@ -1046,9 +1116,15 @@ def test_main_window_waits_for_both_real_gif_and_video_workers(parented_video, t
         assert release.wait(10)
         return original_save(image, *args, **kwargs)
 
+    def append_gif(writer, image):
+        video_entered.set()
+        assert video_release.wait(10)
+        return original_append(writer, image)
+
     with patch.object(vt.QFileDialog, "getSaveFileName",
                       side_effect=[(str(video_output), ""), (str(gif_output), "")]), \
             patch.object(Image.Image, "save", save), \
+            patch.object(video_export._IncrementalGifWriter, "append", append_gif), \
             patch.object(vt.QMessageBox, "question",
                          return_value=vt.QMessageBox.StandardButton.Discard) as project_close_question, \
             patch.object(video, "request_export_cancel", wraps=video.request_export_cancel) as cancel_video, \

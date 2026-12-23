@@ -53,6 +53,13 @@ release until every required gate at the end passes.
   not establish broader export or malformed-media coverage.
 - [x] Re-run TIM and XNB handler regressions (45 passed). This does not
   establish coverage of all supported formats or large-media behavior.
+- [x] Stream Video Builder GIF exports instead of retaining the rendered
+  sequence, coalesce identical frames with GIF delay-limit splitting, and
+  retain cancellation/staged-output cleanup. Combined video responsiveness
+  and precise-frame suites reported 202 passed, 1 skipped, and 5 failures:
+  five main-window shutdown cases expected one settings sync but observed
+  three. Nine selected GIF cases also passed with Pillow 10.0.0. The shutdown
+  failures remain unresolved and prevent completion of the stability gate.
 - [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
   large-media tests; resolve real crashes, clipping, overflow, and acceptance
   failures without hiding controls, raising minimum sizes as a workaround, or
