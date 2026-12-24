@@ -976,10 +976,7 @@ class TextureAtlasBuilder(QWidget):
         if not hasattr(self, "_seam_link_list"):
             return
         self._seam_link_list.clear()
-        self._seam_links = [
-            link for link in self._seam_links
-            if 0 <= link[0] < len(self._regions) and 0 <= link[2] < len(self._regions)
-        ]
+        self._seam_links = self._validated_seam_links(self._seam_links)
         for first_index, first_edge, second_index, second_edge, reverse in self._seam_links:
             first = self._regions[first_index]["name"]
             second = self._regions[second_index]["name"]
@@ -987,6 +984,22 @@ class TextureAtlasBuilder(QWidget):
             self._seam_link_list.addItem(
                 f"{first} · {first_edge} ↔ {second} · {second_edge} ({alignment})"
             )
+
+    def _validated_seam_links(self, records) -> list[tuple[int, str, int, str, bool]]:
+        if type(records) is not list:
+            return []
+        valid = []
+        for record in records:
+            if type(record) not in (list, tuple) or len(record) != 5:
+                continue
+            first, first_edge, second, second_edge, reverse = record
+            if (type(first) is int and 0 <= first < len(self._regions)
+                    and type(second) is int and 0 <= second < len(self._regions)
+                    and type(first_edge) is str and first_edge in ("left", "right", "top", "bottom")
+                    and type(second_edge) is str and second_edge in ("left", "right", "top", "bottom")
+                    and type(reverse) is bool):
+                valid.append((first, first_edge, second, second_edge, reverse))
+        return valid
 
     def _queue_linked_region_edge(self) -> None:
         first_index = self._linked_first_region.currentData()
@@ -1009,16 +1022,21 @@ class TextureAtlasBuilder(QWidget):
         ))
         self._refresh_queued_seam_link_list()
         self._set_status(f"Queued {len(self._seam_links)} seam link(s).")
+        self._schedule_autosave()
 
     def _remove_queued_seam_link(self) -> None:
         row = self._seam_link_list.currentRow()
         if 0 <= row < len(self._seam_links):
             self._seam_links.pop(row)
             self._refresh_queued_seam_link_list()
+            self._schedule_autosave()
 
     def _clear_queued_seam_links(self) -> None:
+        changed = bool(self._seam_links)
         self._seam_links.clear()
         self._refresh_queued_seam_link_list()
+        if changed:
+            self._schedule_autosave()
 
     def _blend_queued_seam_links(self) -> None:
         if not self._require_image():
@@ -1948,7 +1966,7 @@ class TextureAtlasBuilder(QWidget):
             self._regions = copy.deepcopy(document["regions"])
             self._selected = 0 if self._regions else -1
             self._restore_project_settings(document["settings"])
-            self._after_region_change("Opened saved atlas project/template.")
+            self._after_region_change("Opened saved atlas project/template.", clear_links=False)
             self._autosave_timer.stop()
         except Exception as error:
             self._show_error("Cannot open atlas project", error)
@@ -1968,6 +1986,7 @@ class TextureAtlasBuilder(QWidget):
             "wrap_vertical": self._wrap_vertical.isChecked(),
             "blend_width": self._seam_width.value(),
             "blend_strength": self._seam_strength.value(),
+            "seam_links": [list(link) for link in self._validated_seam_links(self._seam_links)],
             "upscale": self._upscale.value(),
             "material_opacity": self._material_opacity.value(),
             "material_scale": self._material_scale.value(),
@@ -1995,6 +2014,8 @@ class TextureAtlasBuilder(QWidget):
         }
 
     def _restore_project_settings(self, settings: dict) -> None:
+        self._seam_links = self._validated_seam_links(settings.get("seam_links"))
+        self._refresh_queued_seam_link_list()
         for key, control, default in (
             ("detection_min", self._detect_min, 4),
             ("alpha_threshold", self._detect_alpha, 8),
@@ -2180,8 +2201,9 @@ class TextureAtlasBuilder(QWidget):
         self._set_status("Restored atlas undo/redo checkpoint.")
         self._schedule_autosave()
 
-    def _after_region_change(self, message: str) -> None:
-        self._clear_queued_seam_links()
+    def _after_region_change(self, message: str, *, clear_links: bool = True) -> None:
+        if clear_links:
+            self._clear_queued_seam_links()
         self._push_history()
         self._refresh_region_list()
         self._refresh_canvas()

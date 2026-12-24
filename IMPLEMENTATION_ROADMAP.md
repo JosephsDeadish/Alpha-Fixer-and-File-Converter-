@@ -59,11 +59,13 @@ release until every required gate at the end passes.
   or explain the cumulative full-suite crash. A separate process-isolated
   229-test ordered selection (layout/UX predecessors plus the target, omitting
   temporary-directory fixtures) also passed without a crash under Python 3.12,
-  PyQt 6.12.2 / Qt 6.12.0. A process-isolated replay of the exact 1,780-test
-  collection prefix on the `f5a8b33` snapshot reached the stylesheet-update
-  target (collection position 1,780) and segfaulted there at 96%. This confirms
-  cumulative reproduction but does not identify a predecessor or root cause;
-  systematic sequence reduction is still in progress.
+  PyQt 6.12.2 / Qt 6.12.0. On the `f5a8b33` snapshot, one process-isolated
+  replay of the exact 1,780-test prefix segfaulted at the stylesheet-update
+  target (collection position 1,780), while two subsequent exact-prefix
+  replays passed. The target alone and the first 889 predecessors plus target
+  passed; the second-half selection plus target timed out after 160 seconds.
+  The crash is intermittent, the timeout is unresolved, and no trigger or root
+  cause has been established.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -644,12 +646,14 @@ relevant code and validation scope are unchanged.
 - Commit `ae25d42`: added fixed-boundary 4×4 Atlas mesh material mapping and
   Settings search reveal after scrolling. The implementation agents reported
   135 focused Atlas tests and 21 focused Settings tests passing. Secret
-  scanning found no secrets. A faulthandler-enabled 1,780-test prefix replay
-  on the `f5a8b33` snapshot reproduced the native GIF stylesheet-update
-  segfault at the target, but did not yet identify its cause. Latest Windows
-  workflows `51488690873` and `51488690956` are `action_required` with zero
-  jobs; CodeQL remains unavailable for a retry. Full regression, Windows
-  packaging, CodeQL, migration, and release-gate validation remain incomplete.
+  scanning found no secrets. Crash-reduction runs against the `f5a8b33`
+  snapshot yielded one 1,780-test prefix segfault, two later exact-prefix
+  passes, passes for target-alone and first-half-plus-target, and a
+  second-half-plus-target timeout at 160 seconds. The failure remains
+  intermittent with no known cause. At that commit, Windows workflows
+  `51488690873` and `51488690956` were `action_required` with zero jobs;
+  CodeQL remained unavailable for a retry. Full regression, Windows packaging,
+  CodeQL, migration, and release-gate validation remain incomplete.
 - Commit `5a34083`: added theme-aware painted checkbox indicators for
   checked/unchecked, disabled, hover, and focus states, plus visual, keyboard,
   and saved-preference regressions. Focused command:
