@@ -84,11 +84,11 @@ release until every required gate at the end passes.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `16f9c19` and later remain unverified. Respect the no-retry restriction.
+  code: `730944a` and later remain unverified. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51491836861](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491836861)
-  and [fresh-machine validation 51491836849](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491836849);
+  [Windows build 51492465848](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51492465848)
+  and [fresh-machine validation 51492465859](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51492465859);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -465,6 +465,14 @@ release until every required gate at the end passes.
   runtime in all three modes (5 focused tests); an additional tooltip-manager
   registry check passed (1 test, 636 deselected). Other tools and unregistered
   video controls still require a complete inventory.
+- [x] Register Settings search, theme/background override, effects, sound-file,
+  cursor, layout, reset, close, and Settings-tab controls with complete
+  Normal/Beginner/No Filter wording. Recovery/reset copy now explains what is
+  restored and what is retained. The focused Settings tooltip/live-style suite
+  passed (60 tests). A broader run reported 105 passed, 3 failed; two
+  assertions were fixed but the broader run was not repeated, and
+  `test_custom_background_preview_animates_video_files` remains blocked by
+  missing `imageio`. Legacy tooltip variants are not all individually audited.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -595,7 +603,7 @@ release until every required gate at the end passes.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `16f9c19` and latest code remain unverified. Respect the no-retry
+  changes; `730944a` and latest code remain unverified. Respect the no-retry
   restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
   incomplete.
 - [ ] Build and verify both packaged Windows variants, including
@@ -735,3 +743,14 @@ relevant code and validation scope are unchanged.
   `51491836849` are `action_required` with zero jobs. Broader tooltip inventory,
   full regression, current CodeQL, Windows/package, and release-gate validation
   remain incomplete.
+- Commit `730944a`: expanded Settings tooltip registrations and recovery/reset
+  wording. Focused command:
+  `QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_settings_tooltips.py
+  tests/test_tooltip_manager_live_style.py --basetemp=.diagnostic-work/settings-tooltip-focused`
+  passed (60). The broader command reported 105 passed and 3 failed; it was
+  not rerun after two assertion fixes, while
+  `tests/test_settings_acceptance.py::test_custom_background_preview_animates_video_files`
+  is blocked by missing `imageio`. Secret scanning found no secrets. Latest
+  Windows runs `51492465848` and `51492465859` are `action_required` with zero
+  jobs. Legacy tooltips, full Settings acceptance, CodeQL, Windows/package, and
+  release-gate validation remain incomplete.
