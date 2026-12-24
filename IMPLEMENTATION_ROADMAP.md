@@ -46,6 +46,8 @@ working feature or focused test result does not complete a stage.
   `test_frame_grid_reflows_when_application_font_stylesheet_changes` at line
   113, after four earlier failures whose identities were not emitted before
   the process abort. This is the same unresolved GIF stylesheet-change crash;
+  this full run predates the subsequent cross-file repeat-factor commit
+  `d4ccc78`; no whole-suite pass has been obtained for current code.
   the target module and smaller predecessor sequences have passed, but the
   cumulative trigger remains unresolved. A fail-fast replay stopped earlier at
   `test_unknown_page_count_preserves_first_page_and_discloses_limit` after
@@ -110,14 +112,16 @@ working feature or focused test result does not complete a stage.
   say whether uncommitted changes were included. It cannot certify the current
   code: `b4c6cc5` and later remain unverified. A further scan after
   `ee1ba58` also timed out and explicitly instructed not to rerun; it returned
-  no alert result and therefore does not validate that commit. A scan timed
+  no alert result and therefore does not validate that commit. Current
+  `d4ccc78` includes later multi-file material changes and has no successful
+  CodeQL result. A scan timed
   out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
   but not included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The current commit's
-  [Windows build 51519983611](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51519983611)
+  [Windows build 51521196640](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51521196640)
   and
-  [fresh-machine validation 51519983733](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51519983733)
+  [fresh-machine validation 51521196657](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51521196657)
   are `action_required` with zero jobs. The repository owner must open each
   link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result; the previous `51493960912` and
@@ -719,8 +723,8 @@ working feature or focused test result does not complete a stage.
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
   changes; the scan after `ee1ba58` also timed out with explicit instruction
-  not to rerun. Latest code remains unverified. Earlier failed, timed-out, and
-  budget-exhausted attempts remain incomplete.
+  not to rerun. Later code at `d4ccc78` has no successful CodeQL result.
+  Earlier failed, timed-out, and budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
