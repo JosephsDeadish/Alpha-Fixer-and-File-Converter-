@@ -157,6 +157,11 @@ working feature or focused test result does not complete a stage.
   result. A scan timed
   out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
   but not included. Respect the no-retry restriction.
+  The implementing agent reported an initial zero-alert scan and a later
+  timeout, without identifying the scanned commit or scope. The required
+  post-commit scan for the Details change did not start because the tool's
+  budget was exhausted and instructed not to retry. Current code therefore
+  remains unverified by CodeQL.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. On latest code `508fbec`,
   [Windows build 51525115709](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525115709)
@@ -176,6 +181,12 @@ working feature or focused test result does not complete a stage.
   [fresh-machine validation 51528652454](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51528652454)
   likewise report `action_required`; owner approval, execution, and successful
   validation are still required.
+  The later Windows build
+  [51610690503](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51610690503)
+  and fresh-machine validation
+  [51610690545](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51610690545)
+  at `e86a731` also require action; the latter had zero jobs. Neither validates
+  the later Details changes.
   Approval is not a passing result; the previous `51493960912` and
   `51493960854` runs were also action-required.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
