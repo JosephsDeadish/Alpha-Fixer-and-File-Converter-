@@ -185,6 +185,12 @@ release until every required gate at the end passes.
   existing grid/alpha paths. Core regressions passed (45 tests). Flat or
   border-touching objects, background-colored details, noisy backgrounds,
   large images and highly fragmented inputs remain ambiguous or unsupported.
+- [x] Extend the uniform-opaque-border fallback to textured regions with
+  partially transparent edges while respecting the alpha threshold and
+  preserving transparent holes. Transparent-border images retain the alpha
+  island fallback, including flat islands. Atlas core/UI/material regressions
+  passed (91 tests). General opaque segmentation and editable contours remain
+  open.
 - [ ] Support material continuity and seamless connections across multiple
   regions, separate texture files, and self-wrapping textures. Only the
   current-atlas planar scope above is implemented; there is no cross-file

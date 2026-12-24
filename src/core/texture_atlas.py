@@ -98,8 +98,14 @@ def detect_regions(
         opaque_regions = []
         if (not boxes and opaque_gutters and alpha_threshold < 255
                 and image.width * image.height <= MAX_ISLAND_PIXELS
-                and np.all(pixels[:, :, 3] == 255)):
-            opaque_regions = _detect_opaque_background_islands(pixels, min_size)
+                and pixels[0, 0, 3] == 255
+                and np.all(pixels[0] == pixels[0, 0])
+                and np.all(pixels[-1] == pixels[0, 0])
+                and np.all(pixels[:, 0] == pixels[0, 0])
+                and np.all(pixels[:, -1] == pixels[0, 0])):
+            opaque_regions = _detect_opaque_background_islands(
+                pixels, min_size, alpha_threshold,
+            )
     finally:
         rgba.close()
     if boxes:
@@ -116,15 +122,19 @@ def detect_regions(
     return regions
 
 
-def _detect_opaque_background_islands(pixels: np.ndarray, min_size: int) -> list[dict]:
-    """Find textured components surrounded by an exact, dominant border color."""
-    rgb = pixels[:, :, :3]
-    background = rgb[0, 0]
-    if not (np.all(rgb[0] == background) and np.all(rgb[-1] == background)
-            and np.all(rgb[:, 0] == background)
-            and np.all(rgb[:, -1] == background)):
+def _detect_opaque_background_islands(
+    pixels: np.ndarray, min_size: int, alpha_threshold: int,
+) -> list[dict]:
+    """Find textured components against an exact border, including soft edges."""
+    background = pixels[0, 0]
+    if not (np.all(pixels[0] == background) and np.all(pixels[-1] == background)
+            and np.all(pixels[:, 0] == background)
+            and np.all(pixels[:, -1] == background)):
         return []
-    foreground = np.any(rgb != background, axis=2)
+    foreground = (
+        (pixels[:, :, 3] > alpha_threshold)
+        & np.any(pixels != background, axis=2)
+    )
     count = int(np.count_nonzero(foreground))
     if not count or count * 2 > foreground.size:
         return []
@@ -146,8 +156,8 @@ def _detect_opaque_background_islands(pixels: np.ndarray, min_size: int) -> list
     for region in regions:
         x, y = region["x"], region["y"]
         first_y, first_left, _ = region["mask_runs"][0]
-        first = rgb[y + first_y, x + first_left]
-        if any(np.any(rgb[y + row, x + left:x + right] != first)
+        first = pixels[y + first_y, x + first_left, :3]
+        if any(np.any(pixels[y + row, x + left:x + right, :3] != first)
                for row, left, right in region["mask_runs"]):
             textured.append(region)
     return textured

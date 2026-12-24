@@ -192,6 +192,42 @@ def test_opaque_textured_islands_preserve_shapes_holes_and_reconstruction():
         image.close()
 
 
+def test_opaque_background_detection_keeps_antialiased_alpha_edges_and_holes():
+    pixels = np.full((18, 18, 4), (7, 11, 13, 255), dtype=np.uint8)
+    _, x = np.indices((10, 10))
+    texture = np.zeros((10, 10, 4), dtype=np.uint8)
+    texture[:, :, 0] = 24
+    texture[:, :, 1] = 27
+    texture[:, :, 2] = 29
+    texture[:, :, 3] = 255
+    texture[:, 6:, 0] = 24 + x[:, 6:] % 2
+    texture[0, :, 3] = 96
+    texture[-1, :, 3] = 96
+    texture[:, 0, 3] = 96
+    texture[:, -1, 3] = 96
+    texture[4:6, 4:6] = (7, 11, 13, 0)
+    pixels[4:14, 4:14] = texture
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        regions = detect_regions(image)
+        assert [(region["x"], region["y"], region["width"], region["height"])
+                for region in regions] == [(4, 4, 10, 10)]
+        thresholded = detect_regions(image, alpha_threshold=100)
+        assert [(region["x"], region["y"], region["width"], region["height"])
+                for region in thresholded] == [(5, 5, 8, 8)]
+        extracted = extract_region(image, regions[0])
+        rebuilt = reconstruct_atlas(image, regions, {0: extracted})
+        try:
+            assert extracted.getpixel((1, 0))[3] == 96
+            assert extracted.getpixel((4, 4))[3] == 0
+            assert np.array_equal(np.asarray(rebuilt), pixels)
+        finally:
+            extracted.close()
+            rebuilt.close()
+    finally:
+        image.close()
+
+
 def test_opaque_fallback_requires_opt_in_and_reliable_background():
     pixels = _opaque_irregular_atlas()
     image = Image.fromarray(pixels, "RGBA")
@@ -272,6 +308,29 @@ def test_partially_transparent_image_keeps_alpha_fallback():
         assert regions[0]["mask_runs"] == expected[0]["mask_runs"]
         assert (regions[0]["x"], regions[0]["y"],
                 regions[0]["width"], regions[0]["height"]) == (0, 0, 18, 18)
+    finally:
+        image.close()
+
+
+def test_transparent_border_keeps_both_textured_and_flat_alpha_islands():
+    pixels = np.zeros((20, 28, 4), dtype=np.uint8)
+    pixels[2:8, 2:8] = (40, 80, 120, 255)
+    pixels[11:17, 18:24] = (40, 80, 120, 255)
+    pixels[11:17, 21:24, 0] = np.array(
+        [[60, 70, 80]] * 6, dtype=np.uint8,
+    )
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        expected = detect_islands(image)
+        with (patch("src.core.texture_atlas.detect_atlas_cells", return_value=[]),
+              patch("src.core.texture_atlas._detect_opaque_background_islands",
+                    side_effect=AssertionError)):
+            regions = detect_regions(image)
+        assert [(region["x"], region["y"], region["width"], region["height"])
+                for region in regions] == [(2, 2, 6, 6), (18, 11, 6, 6)]
+        assert [region["mask_runs"] for region in regions] == [
+            region["mask_runs"] for region in expected
+        ]
     finally:
         image.close()
 
