@@ -26,6 +26,8 @@ MATERIAL_PRESET_DEFAULTS = {
     "material_mirror_y": False,
     "material_custom_points": False,
     "material_points": [[0.0, 0.0] for _ in range(4)],
+    "material_mesh_custom": False,
+    "material_mesh_points": [[1/3, 1/3], [2/3, 1/3], [1/3, 2/3], [2/3, 2/3]],
 }
 
 _INTEGER_RANGES = {
@@ -47,6 +49,7 @@ _BOOLEAN_KEYS = {
     "material_mirror_x",
     "material_mirror_y",
     "material_custom_points",
+    "material_mesh_custom",
 }
 
 
@@ -81,7 +84,7 @@ def validate_material_settings(settings: object) -> dict:
         validated[key] = float(value)
 
     mapping = settings.get("material_mapping", validated["material_mapping"])
-    if mapping not in ("planar", "radial", "perspective"):
+    if mapping not in ("planar", "radial", "perspective", "mesh"):
         raise ValueError("Invalid material preset setting: material_mapping")
     validated["material_mapping"] = mapping
 
@@ -102,6 +105,13 @@ def validate_material_settings(settings: object) -> dict:
     validated["material_points"] = [
         [float(value) for value in point] for point in points
     ]
+    points = settings.get("material_mesh_points", validated["material_mesh_points"])
+    if (type(points) is not list or len(points) != 4
+            or any(type(point) is not list or len(point) != 2 for point in points)
+            or any(type(value) not in (int, float) or not 0 <= value <= 1
+                   or not _finite_number(value) for point in points for value in point)):
+        raise ValueError("Invalid material preset setting: material_mesh_points")
+    validated["material_mesh_points"] = [[float(v) for v in point] for point in points]
     return validated
 
 

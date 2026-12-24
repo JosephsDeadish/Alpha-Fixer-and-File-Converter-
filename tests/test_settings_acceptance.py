@@ -551,6 +551,53 @@ def test_settings_search_reveals_matching_category(dialog):
     assert widget._settings_search_status.text() == ""
 
 
+@pytest.mark.parametrize("pixels", [13, 24])
+def test_settings_search_reveals_first_result_after_scrolling(app, dialog, pixels):
+    from PyQt6.QtWidgets import QGroupBox
+
+    widget, manager = dialog
+    before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
+    widget.setStyleSheet(widget.styleSheet() + f"\nQWidget {{ font-size: {pixels}px; }}")
+    widget.resize(480, 520)
+    widget.show()
+    widget.activateWindow()
+    app.processEvents()
+    scroll = widget._settings_tabs.widget(0)
+    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+    assert scroll.verticalScrollBar().value() > 0
+    widget._settings_search.setFocus()
+    widget._settings_search.setText("Theme Presets, Backup, and Recovery")
+    for _ in range(4):
+        app.processEvents()
+
+    group = next(group for group in scroll.findChildren(QGroupBox)
+                 if group.title() == "Theme Presets, Backup, and Recovery")
+    top = group.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+    assert 0 <= top < scroll.viewport().height()
+    assert app.focusWidget() is widget._settings_search
+    assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
+
+
+def test_settings_search_pending_reveal_respects_navigation_and_clear(app, dialog):
+    widget, manager = dialog
+    before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
+    widget.show()
+    app.processEvents()
+    widget._settings_search.setText("UI scale")
+    assert widget._settings_search_reveal_timer.isActive()
+    widget._settings_tabs.setCurrentIndex(2)
+    app.processEvents()
+    assert widget._settings_tabs.currentIndex() == 2
+
+    widget._settings_search.setText("history")
+    widget._settings_search.clear()
+    assert not widget._settings_search_reveal_timer.isActive()
+    app.processEvents()
+    assert widget._settings_search_status.text() == ""
+    assert not widget._grp_misc.isHidden()
+    assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
+
+
 def test_settings_search_restores_explicitly_hidden_groups(app, dialog):
     widget, manager = dialog
     before = {key: manager.get(key) for key in manager.EXPORT_KEYS}

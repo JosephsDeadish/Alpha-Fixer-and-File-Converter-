@@ -564,6 +564,34 @@ def _material_perspective_transform(
         raise ValueError("Perspective points must form a non-degenerate quadrilateral") from error
 
 
+def validate_material_mesh(points) -> tuple:
+    """Validate four normalized interior vertices of a fixed-boundary 4x4 grid."""
+    if (type(points) not in (tuple, list) or len(points) != 4
+            or any(type(point) not in (tuple, list) or len(point) != 2
+                   or any(type(v) not in (int, float) or not 0 <= v <= 1
+                          or not math.isfinite(v) for v in point)
+                   for point in points)):
+        raise ValueError("Mesh requires four finite normalized interior points")
+    points = tuple(tuple(float(v) for v in point) for point in points)
+    grid = [[(x / 3, y / 3) for x in range(4)] for y in range(4)]
+    for (x, y), point in zip(((1, 1), (2, 1), (1, 2), (2, 2)), points):
+        grid[y][x] = point
+    triangles = []
+    for y in range(3):
+        for x in range(3):
+            for vertices in (((x, y), (x + 1, y), (x + 1, y + 1)),
+                             ((x, y), (x + 1, y + 1), (x, y + 1))):
+                dst = tuple(grid[vy][vx] for vx, vy in vertices)
+                a, b, c = dst
+                determinant = ((b[0] - a[0]) * (c[1] - a[1])
+                               - (b[1] - a[1]) * (c[0] - a[0]))
+                if determinant < 1 / 9000:
+                    raise ValueError("Mesh triangles must not fold or become singular")
+                src = tuple((vx / 3, vy / 3) for vx, vy in vertices)
+                triangles.append((dst, src, determinant))
+    return tuple(triangles)
+
+
 def _material_map(
     size: tuple[int, int],
     tile: Image.Image,
@@ -575,6 +603,7 @@ def _material_map(
     mirror: tuple[bool, bool],
     variation: float,
     perspective_points: tuple[tuple[float, float], ...] | None,
+    mesh_triangles: tuple | None,
     bend: tuple[float, float],
     coordinate_origin: tuple[int, int] = (0, 0),
     coordinate_size: tuple[int, int] | None = None,
@@ -636,8 +665,23 @@ def _material_map(
             else:
                 sample_x, sample_y = u * (tile.width - 1), v * (tile.height - 1)
         else:
-            atlas_dx = x + coordinate_origin[0] - center_x
-            atlas_dy = y + coordinate_origin[1] - center_y
+            mapped_x, mapped_y = x, y
+            if mesh_triangles is not None:
+                px, py = x / (width - 1), y / (height - 1)
+                mapped_x = np.zeros_like(px)
+                mapped_y = np.zeros_like(py)
+                for (a, b, c), (sa, sb, sc), determinant in mesh_triangles:
+                    wb = ((px - a[0]) * (c[1] - a[1])
+                          - (py - a[1]) * (c[0] - a[0])) / determinant
+                    wc = ((b[0] - a[0]) * (py - a[1])
+                          - (b[1] - a[1]) * (px - a[0])) / determinant
+                    inside = (wb >= -1e-10) & (wc >= -1e-10) & (wb + wc <= 1 + 1e-10)
+                    mapped_x[inside] = (sa[0] + wb[inside] * (sb[0] - sa[0])
+                                        + wc[inside] * (sc[0] - sa[0])) * (width - 1)
+                    mapped_y[inside] = (sa[1] + wb[inside] * (sb[1] - sa[1])
+                                        + wc[inside] * (sc[1] - sa[1])) * (height - 1)
+            atlas_dx = mapped_x + coordinate_origin[0] - center_x
+            atlas_dy = mapped_y + coordinate_origin[1] - center_y
             normalized_x = atlas_dx / (center_x or 1.0)
             normalized_y = atlas_dy / (center_y or 1.0)
             atlas_dx = atlas_dx + bend[0] * coordinate_width * normalized_y ** 2
@@ -722,6 +766,7 @@ def apply_material(
     direction: float = 0.0,
     mirror: bool | tuple[bool, bool] = False,
     perspective_points: tuple[tuple[float, float], ...] | None = None,
+    mesh_points: tuple[tuple[float, float], ...] | None = None,
     coordinate_space: str = "region",
     bend: tuple[float, float] = (0.0, 0.0),
     _tile_cache: dict | None = None,
@@ -729,7 +774,10 @@ def apply_material(
     """Apply a repeating or fitted 2D material within an atlas region.
 
     ``mapping`` supports planar coordinates, radial polar coordinates, or a
-    four-corner perspective quad. ``direction`` and ``rotation`` are degrees
+    four-corner perspective quad, or a fixed-boundary 4x4 mesh. Mesh points
+    are four normalized interior vertices in row-major order; None is the
+    exact planar identity. The mesh linearly warps texture coordinates, not
+    the region silhouette. ``direction`` and ``rotation`` are degrees
     and combine as the mapped pattern orientation.     ``scale`` sizes repeated tiles; ``variation`` deterministically varies
     repeated tile-cell brightness by up to 25% when set to 1 (it must be zero
     when ``repeat=False``). With ``repeat=False``, planar mapping fits one material to the
@@ -764,7 +812,7 @@ def apply_material(
             or not 0 <= variation <= 1
             or type(offset) not in (tuple, list) or len(offset) != 2
             or any(type(value) is not int for value in offset)
-            or mapping not in ("planar", "radial", "perspective")
+            or mapping not in ("planar", "radial", "perspective", "mesh")
             or coordinate_space not in ("region", "atlas")
             or (coordinate_space == "atlas" and mapping != "planar")
             or type(bend) not in (tuple, list) or len(bend) != 2
@@ -795,6 +843,19 @@ def apply_material(
                                  for point in perspective_points)
     elif perspective_points is not None:
         raise ValueError("perspective_points are only valid for perspective mapping")
+
+    mesh_triangles = None
+    if mapping == "mesh":
+        if width < 2 or height < 2:
+            raise ValueError("Mesh mapping requires a region at least 2 by 2")
+        if mesh_points is not None:
+            mesh_triangles = validate_material_mesh(mesh_points)
+            identity = ((1/3, 1/3), (2/3, 1/3), (1/3, 2/3), (2/3, 2/3))
+            if tuple(tuple(p) for p in mesh_points) in (
+                    identity, tuple(tuple(round(v, 4) for v in p) for p in identity)):
+                mesh_triangles = None
+    elif mesh_points is not None:
+        raise ValueError("mesh_points are only valid for mesh mapping")
 
     if perspective_quad is not None:
         _material_perspective_transform(perspective_quad)
@@ -846,7 +907,7 @@ def apply_material(
                     if tile_width * tile_height > MAX_ATLAS_PIXELS:
                         raise ValueError("Scaled material tile exceeds the pixel working limit")
                     tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
-                elif mapping == "planar":
+                elif mapping in ("planar", "mesh"):
                     tile = ImageOps.fit(
                         material_rgba, original.size if coordinate_space == "atlas" else (width, height),
                         method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
@@ -865,6 +926,7 @@ def apply_material(
             (width, height), tile, mapping=mapping, angle=rotation + direction,
             offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
             perspective_points=perspective_quad,
+            mesh_triangles=mesh_triangles,
             bend=tuple(bend),
             coordinate_origin=box[:2] if coordinate_space == "atlas" else (0, 0),
             coordinate_size=original.size if coordinate_space == "atlas" else None,

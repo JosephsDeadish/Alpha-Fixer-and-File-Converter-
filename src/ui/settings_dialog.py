@@ -5,7 +5,7 @@ import json
 import os
 
 from PyQt6 import sip
-from PyQt6.QtCore import pyqtSignal, Qt, QRect, QSize, QTimer, QSignalBlocker, QEvent
+from PyQt6.QtCore import pyqtSignal, Qt, QPoint, QRect, QSize, QTimer, QSignalBlocker, QEvent
 from PyQt6.QtGui import QColor, QImage, QImageReader, QMovie, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -3092,6 +3092,9 @@ class SettingsDialog(QDialog):
         self._footer_update_timer = QTimer(self)
         self._footer_update_timer.setSingleShot(True)
         self._footer_update_timer.timeout.connect(self._refresh_footer_layout)
+        self._settings_search_reveal_timer = QTimer(self)
+        self._settings_search_reveal_timer.setSingleShot(True)
+        self._settings_search_reveal_timer.timeout.connect(self._reveal_settings_search_match)
         QApplication.instance().focusChanged.connect(self._on_settings_focus_changed)
 
         # Connections
@@ -3265,7 +3268,9 @@ class SettingsDialog(QDialog):
         """Filter categorized settings and reveal the first matching page."""
         needle = text.casefold().strip()
         first_match = -1
+        first_wrapper = None
         match_count = 0
+        self._settings_search_reveal_timer.stop()
         for tab_index in range(self._settings_tabs.count()):
             tab = self._settings_tabs.widget(tab_index)
             tab_match = False
@@ -3286,6 +3291,8 @@ class SettingsDialog(QDialog):
                 if matched:
                     tab_match = True
                     match_count += 1
+                    if first_match < 0 and first_wrapper is None and not group.isHidden():
+                        first_wrapper = wrapper
             if tab_match and first_match < 0:
                 first_match = tab_index
         if needle and first_match >= 0:
@@ -3293,10 +3300,21 @@ class SettingsDialog(QDialog):
             self._settings_search_status.setText(
                 f"{match_count} match{'es' if match_count != 1 else ''}"
             )
+            if first_wrapper is not None:
+                self._settings_search_reveal_target = (first_match, first_wrapper)
+                self._settings_search_reveal_timer.start(0)
         elif needle:
             self._settings_search_status.setText("No matches")
         else:
             self._settings_search_status.setText("")
+
+    def _reveal_settings_search_match(self) -> None:
+        index, wrapper = self._settings_search_reveal_target
+        if self._settings_tabs.currentIndex() != index or not wrapper.isVisible():
+            return
+        scroll = self._settings_tabs.widget(index)
+        point = wrapper.mapTo(scroll.widget(), QPoint(0, 0))
+        scroll.ensureVisible(point.x(), point.y(), 0, 0)
 
     def _apply_master_effects_state(self, disabled: bool) -> None:
         """Suppress visual effect controls without clearing their saved values."""

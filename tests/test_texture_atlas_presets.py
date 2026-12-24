@@ -43,10 +43,48 @@ def test_material_preset_defaults_and_invalid_records_are_safe():
     ("material_bend_x", 101),
     ("material_scale", 10 ** 1000),
     ("material_points", [[0, 0]]),
+    ("material_mesh_points", [[0, 0]]),
+    ("material_mesh_custom", 1),
 ])
 def test_material_preset_settings_reject_invalid_values(key, value):
     with pytest.raises(ValueError):
         validate_material_settings({key: value})
+
+
+def test_mesh_preset_roundtrip_and_legacy_default():
+    points = [[.4, .3], [.7, .3], [.3, .7], [.7, .7]]
+    records = normalize_material_presets(json.dumps([
+        {"name": "Mesh", "settings": {"material_mapping": "mesh",
+         "material_mesh_custom": True, "material_mesh_points": points}},
+        {"name": "Legacy", "settings": {}},
+    ]))
+    assert records[0]["settings"]["material_mesh_points"] == points
+    assert records[0]["settings"]["material_mesh_custom"]
+    assert not records[1]["settings"]["material_mesh_custom"]
+
+
+def test_mesh_preset_applies_controls(app):
+    settings = _MemorySettings()
+    builder = TextureAtlasBuilder(settings)
+    try:
+        builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+        builder._material_mesh_custom.setChecked(True)
+        builder._material_mesh_points[0][0].setValue(.4)
+        with patch("src.ui.texture_atlas_builder.QInputDialog.getText",
+                   return_value=("Mesh", True)):
+            builder._save_material_preset()
+        builder._material_mesh_custom.setChecked(False)
+        builder._material_mesh_points[0][0].setValue(.2)
+        builder._material_mapping.setCurrentIndex(0)
+        builder._apply_material_preset()
+        assert builder._material_mapping.currentData() == "mesh"
+        assert builder._material_mesh_custom.isChecked()
+        assert builder._material_mesh_points[0][0].value() == .4
+    finally:
+        builder._autosave_timer.stop()
+        builder.close()
+        sip.delete(builder)
+        app.processEvents()
 
 
 class _MemorySettings:

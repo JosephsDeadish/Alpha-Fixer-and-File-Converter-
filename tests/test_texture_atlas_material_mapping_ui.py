@@ -221,6 +221,77 @@ def test_drag_perspective_corner_updates_only_preview_until_apply(builder):
     assert builder._working_image.tobytes() == expected
 
 
+def test_mesh_drag_preview_apply_undo_and_recovery(builder, tmp_path):
+    builder.resize(900, 600)
+    builder.show()
+    builder._material.close()
+    builder._material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            builder._material.putpixel((x, y), (x * 60, y * 60, 10))
+    builder._material_shading.setChecked(False)
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    QTest.qWait(150)
+    original = builder._working_image.tobytes()
+    before = builder._preview_image.tobytes()
+    history = builder._history_index
+    canvas = builder._canvas
+    start = canvas.mapFromScene(QPointF(4, 4))
+    end = canvas.mapFromScene(QPointF(4.7, 4.5))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), end, delay=10)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    QTest.qWait(150)
+    assert builder._material_mesh_custom.isChecked()
+    assert builder._preview_image.tobytes() != before
+    assert builder._working_image.tobytes() == original
+    assert builder._history_index == history
+    assert builder._autosave_timer.isActive()
+    builder._autosave()
+    settings = load_project(builder._recovery_path)["settings"]
+    points = builder._mesh_control_values()
+    builder._restore_project_settings({})
+    assert not builder._material_mesh_custom.isChecked()
+    builder._restore_project_settings(settings)
+    assert builder._material_mapping.currentData() == "mesh"
+    assert builder._mesh_control_values() == points
+    QTest.qWait(150)
+    expected = builder._preview_image.tobytes()
+    builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+    builder.redo()
+    assert builder._working_image.tobytes() == expected
+
+
+def test_mesh_invalid_controls_clear_preview_and_reset_safely(builder):
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    builder._material_mesh_custom.setChecked(True)
+    for point in builder._material_mesh_points:
+        for control in point:
+            control.setValue(0)
+    QTest.qWait(150)
+    assert builder._preview_image is None
+    assert "preview unavailable" in builder._status.text().lower()
+    builder._material_mesh_custom.setChecked(False)
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+
+
+def test_mesh_drag_rejects_fold_and_legacy_settings_reset_mode(builder):
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    QTest.qWait(150)
+    handle = builder._canvas._material_handles[0]
+    original = handle.pos()
+    builder._move_material_point(0, 9, 9)
+    assert not builder._material_mesh_custom.isChecked()
+    assert handle.pos() == original
+    assert "fold" in builder._status.text().lower()
+    builder._restore_project_settings({})
+    assert builder._material_mapping.currentData() == "planar"
+
+
 def test_all_region_scope_preview_apply_undo_and_locked_overlap(builder):
     builder._regions = [
         {"name": "first", "x": 0, "y": 0, "width": 4, "height": 5},

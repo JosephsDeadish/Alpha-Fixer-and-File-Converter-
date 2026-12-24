@@ -5,6 +5,72 @@ from PIL import Image, ImageDraw
 from src.core import texture_atlas
 
 
+@pytest.mark.parametrize("repeat", [True, False])
+def test_mesh_identity_and_warp_preserve_placement_and_alpha(repeat):
+    original = Image.fromarray(np.dstack((
+        np.full((13, 16, 3), 80, dtype=np.uint8),
+        np.arange(208, dtype=np.uint8).reshape(13, 16),
+    )), "RGBA")
+    material = Image.fromarray(np.random.default_rng(42).integers(
+        0, 256, (5, 6, 3), dtype=np.uint8), "RGB")
+    region = {"x": 2, "y": 2, "width": 13, "height": 10}
+    options = dict(repeat=repeat, rotation=17, offset=(1, 2), preserve_shading=False)
+    planar = texture_atlas.apply_material(original, region, material, **options)
+    identity = texture_atlas.apply_material(original, region, material, mapping="mesh", **options)
+    ui_identity = texture_atlas.apply_material(
+        original, region, material, mapping="mesh",
+        mesh_points=[[.3333, .3333], [.6667, .3333], [.3333, .6667], [.6667, .6667]],
+        **options)
+    warp = texture_atlas.apply_material(
+        original, region, material, mapping="mesh",
+        mesh_points=[(.42, .38), (2/3, 1/3), (1/3, 2/3), (2/3, 2/3)],
+        **options)
+    assert identity.tobytes() == planar.tobytes()
+    assert ui_identity.tobytes() == planar.tobytes()
+    assert warp.tobytes() != planar.tobytes()
+    assert warp.getchannel("A").tobytes() == original.crop((2, 2, 15, 12)).getchannel("A").tobytes()
+
+
+@pytest.mark.parametrize("points", [
+    [], [[float("nan"), .3]] * 4, [[True, .3]] * 4, [[10**1000, 0]] * 4,
+    [[0, 0]] * 4, [[.8, .8], [.2, .2], [.3, .7], [.7, .7]],
+    [[1/3, 1/3], [1/3 + 1e-8, 1/3], [1/3, 2/3], [2/3, 2/3]],
+])
+def test_mesh_rejects_bad_or_folded_geometry(points):
+    image = Image.new("RGBA", (12, 12))
+    with pytest.raises(ValueError):
+        texture_atlas.apply_material(image, {"x": 0, "y": 0, "width": 12, "height": 12},
+                                     image, mapping="mesh", mesh_points=points)
+
+
+def test_mesh_rejects_incompatible_space_points_and_tiny_region():
+    image = Image.new("RGBA", (4, 4))
+    region = {"x": 0, "y": 0, "width": 4, "height": 4}
+    with pytest.raises(ValueError):
+        texture_atlas.apply_material(image, region, image, mapping="mesh", coordinate_space="atlas")
+    with pytest.raises(ValueError):
+        texture_atlas.apply_material(image, region, image, mesh_points=[[.3, .3]] * 4)
+    with pytest.raises(ValueError):
+        texture_atlas.apply_material(image, {"x": 0, "y": 0, "width": 1, "height": 4},
+                                     image, mapping="mesh")
+
+
+def test_mesh_respects_mask_and_rejects_oversized_region():
+    image = Image.new("RGBA", (13, 13), (12, 15, 20, 99))
+    material = Image.new("RGB", (2, 2), "red")
+    region = {"x": 0, "y": 0, "width": 13, "height": 13,
+              "points": [[0, 0], [12, 0], [0, 12]]}
+    result = texture_atlas.apply_material(
+        image, region, material, mapping="mesh", preserve_shading=False,
+        mesh_points=[[.4, .4], [.67, .33], [.33, .67], [.67, .67]])
+    assert result.getpixel((1, 1)) == (255, 0, 0, 99)
+    assert result.getpixel((12, 12)) == (12, 15, 20, 99)
+    large = Image.new("RGBA", (2001, 2000))
+    with pytest.raises(ValueError, match="pixel working limit"):
+        texture_atlas.apply_material(large, {"x": 0, "y": 0, "width": 2001, "height": 2000},
+                                     material, mapping="mesh")
+
+
 def _color_grid():
     colors = np.array(
         [

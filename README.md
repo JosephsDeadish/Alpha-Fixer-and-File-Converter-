@@ -59,6 +59,15 @@ does not require a 3D model, internet access, or an external application.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.
+- **Mesh (4 points)** is an optional 2D texture-coordinate warp on the selected
+  region: drag four interior points of a fixed-boundary 4×4 vertex grid in the
+  live preview, or enter normalized X/Y values. Triangles are linearly mapped;
+  folded or nearly collapsed triangles are rejected. Uncheck custom points to
+  restore exact planar placement. Controls are saved with projects, recovery
+  and material presets; applying is undoable. Regions must be at least 2×2.
+  The region bounding box is limited to 4 million pixels.
+  The boundary and silhouette do not deform, and this is not a general mesh
+  editor or an all-region mapping mode.
 - Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
   mirroring, blending, and repeat variation. Source alpha and region placement
   are preserved; source shading can be retained.
