@@ -573,7 +573,7 @@ class HistoryTab(QWidget):
         )
         self._btn_clear.setAccessibleName("Clear all history")
         self._btn_clear.setAccessibleDescription(
-            "Remove the stored converter, alpha, Alpha Painter, GIF Builder, and Video Builder history entries after you confirm the prompt."
+            "Remove the stored Converter, Alpha Fixer, Alpha Painter, GIF Builder, and Video Builder history entries after you confirm the prompt."
         )
         btn_row.addWidget(self._btn_export)
         btn_row.addStretch(1)
@@ -649,7 +649,7 @@ class HistoryTab(QWidget):
         self._alpha_tree = _make_tree(
             ["Time", "Preset / Mode", "Files", "✔ OK", "✘ Err", "File names"],
             col_tips=[
-                "When the alpha-fix batch was started.",
+                "When the Alpha Fixer batch was started.",
                 "Preset / mode used for this batch.",
                 "Total number of files processed.",
                 "Files processed successfully.",

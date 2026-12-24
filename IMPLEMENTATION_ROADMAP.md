@@ -300,6 +300,11 @@ release until every required gate at the end passes.
 
 ### 5. Tooltip coverage and mode resolution
 
+- [x] Apply Settings tooltip-mode changes immediately, including Off, while
+  retaining the debounced general refresh. Changing or resetting the mode
+  dismisses the old tooltip. Settings acceptance and tooltip live-style tests
+  passed (96 tests); selected tooltip and preference-flush regressions passed
+  (59 tests). Full control coverage remains unaudited.
 - [x] Preserve a useful accessible description for registered controls without
   explicit descriptions when tooltip popups are disabled. Re-registering a
   widget updates generated descriptions without overwriting explicit ones.
@@ -343,6 +348,9 @@ release until every required gate at the end passes.
 
 ### 6. Application-wide UI consistency
 
+- [x] Make History's clear-action accessible description and Alpha Fixer
+  timestamp tooltip use consistent tool names. History UI regressions passed
+  (26 tests); the broader naming and accessibility audit remains open.
 - [x] Add explicit accessible names to Converter file/folder/clear/browse
   actions and GIF Builder add/remove/clear/export actions. Converter layout
   passed (46 tests); GIF layout and Video accessibility checks passed

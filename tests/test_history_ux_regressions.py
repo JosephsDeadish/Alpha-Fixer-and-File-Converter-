@@ -131,6 +131,7 @@ def test_alpha_history_search_copy_uses_consistent_wording(history):
     assert "Alpha Fixer" in history._capability_lbl.toolTip()
     assert history._alpha_tree.accessibleName() == "Alpha Fixer history table"
     assert "run Alpha Fixer" in history._alpha_summary.text()
+    assert "When the Alpha Fixer batch was started." in history._alpha_tree.headerItem().toolTip(0)
 
 
 def test_history_overview_labels_have_screen_reader_copy(history):
@@ -161,6 +162,8 @@ def test_history_overview_labels_have_screen_reader_copy(history):
 
 def test_history_clear_button_copy_and_status_label_are_more_actionable(history):
     assert "confirm the prompt" in history._btn_clear.accessibleDescription().lower()
+    for tool_name in ("Converter", "Alpha Fixer", "Alpha Painter", "GIF Builder", "Video Builder"):
+        assert tool_name in history._btn_clear.accessibleDescription()
     history._vid_tree.clear()
     history._settings.add_video_builder_history({
         "timestamp": "2026-10-09T12:00:00",

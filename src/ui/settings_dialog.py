@@ -366,6 +366,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings_manager, parent=None, tooltip_mgr=None):
         super().__init__(parent)
         self._settings = settings_manager
+        self._tooltip_mgr = None
         self._theme = settings_manager.get_theme()
         name = self._theme.get("name", "")
         saved = settings_manager.get_saved_themes()
@@ -3369,6 +3370,8 @@ class SettingsDialog(QDialog):
         }
         for key, value in category_defaults.get(setting_id, {}).items():
             self._settings.set(key, value)
+        if setting_id == "tooltip":
+            self._notify_tooltip_mode_change()
         if setting_id == "click_effects":
             self._theme = dict(self._theme)
             self._theme["_effect"] = "default"
@@ -3926,6 +3929,8 @@ class SettingsDialog(QDialog):
 
     def register_tooltips(self, mgr) -> None:
         """Register dialog widgets with the TooltipManager for cycling tips."""
+        self._tooltip_mgr = mgr
+        mgr.mode()
         mgr.register(self._theme_search, "theme_search")
         mgr.register(self._theme_preset_combo, "theme_combo")
         mgr.register(self._effect_combo, "effect_combo")
@@ -4594,6 +4599,7 @@ class SettingsDialog(QDialog):
         self._misc_combo_debounce.stop()
         self._misc_combo_pending.clear()
         self._settings.reset_all()
+        self._notify_tooltip_mode_change()
         self._theme = self._settings.get_theme()
         self.theme_changed.emit(self._theme)
         self.settings_changed.emit()
@@ -5031,11 +5037,19 @@ class SettingsDialog(QDialog):
         should_unlock = not self._settings.get("tooltip_mode_changed_once", False)
         if should_unlock:
             self._settings.set("tooltip_mode_changed_once", True)
-        # Debounce the actual settings write to avoid per-step I/O lag (item 79)
-        self._misc_combo_pending["tooltip_mode"] = self._tooltip_mode_combo.currentText()
+        mode = self._tooltip_mode_combo.currentText()
+        # QSettings writes are buffered; update the value now so all windows
+        # resolve the new mode before the debounced general settings refresh.
+        self._settings.set("tooltip_mode", mode)
+        self._notify_tooltip_mode_change()
+        self._misc_combo_pending["tooltip_mode"] = mode
         self._misc_combo_debounce.start()
         if should_unlock:
             self.first_tooltip_mode_change.emit()
+
+    def _notify_tooltip_mode_change(self) -> None:
+        if self._tooltip_mgr is not None:
+            self._tooltip_mgr.mode()
 
     def _on_tooltip_style_changed(self) -> None:
         # Debounce the settings write to avoid per-step I/O lag (item 79)

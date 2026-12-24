@@ -6,9 +6,10 @@ from unittest.mock import Mock, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QRect, QSettings, QTimer
+from PyQt6.QtCore import QEvent, QPoint, QRect, QSettings, QTimer
+from PyQt6.QtGui import QHelpEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton, QToolTip
 
 from src.core.settings_manager import SettingsManager, get_ui_scale_factor
 from src.ui.settings_dialog import SettingsDialog, _background_file_filter
@@ -59,6 +60,73 @@ def settings_session(tmp_path):
         sip.delete(manager._qs)
     app.setFont(font)
     app.setStyleSheet(stylesheet)
+
+
+def test_tooltip_mode_applies_immediately_and_reset_dismisses_stale_tip(dialog):
+    from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+
+    widget, settings = dialog
+    settings.set("tooltip_mode", "Normal")
+    manager = TooltipManager(settings)
+    widget.register_tooltips(manager)
+    existing = QPushButton()
+    manager.register(existing, "add_files")
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    unlock_modes = []
+    widget.first_tooltip_mode_change.connect(
+        lambda: unlock_modes.append(settings.get("tooltip_mode"))
+    )
+    try:
+        with patch.object(QToolTip, "showText") as show, \
+                patch.object(QToolTip, "hideText") as hide:
+            assert manager.eventFilter(existing, event)
+            for mode in ("Beginner", "No Filter 🤬", "Off"):
+                hide.reset_mock()
+                widget._tooltip_mode_combo.setCurrentText(mode)
+                assert settings.get("tooltip_mode") == mode
+                assert widget._misc_combo_debounce.isActive()
+                hide.assert_called_once_with()
+                show.reset_mock()
+                assert manager.eventFilter(existing, event)
+                if mode == "Off":
+                    show.assert_not_called()
+                else:
+                    assert show.call_args.args[1] == _MODE_TIPS[mode][0]["add_files"][0]
+            assert unlock_modes == ["Beginner"]
+
+            new_widget = QPushButton()
+            try:
+                manager.register(new_widget, "add_files")
+                show.reset_mock()
+                assert manager.eventFilter(new_widget, event)
+                show.assert_not_called()
+            finally:
+                new_widget.deleteLater()
+
+            hide.reset_mock()
+            widget._reset_setting("tooltip")
+            assert settings.get("tooltip_mode") == "No Filter 🤬"
+            hide.assert_called_once_with()
+            assert manager.eventFilter(existing, event)
+            assert show.call_args.args[1] == _MODE_TIPS["No Filter 🤬"][0]["add_files"][0]
+    finally:
+        existing.deleteLater()
+
+
+def test_reset_all_dismisses_tooltip_with_old_mode(dialog):
+    from src.ui.tooltip_manager import TooltipManager
+
+    widget, settings = dialog
+    settings.set("tooltip_mode", "Off")
+    manager = TooltipManager(settings)
+    widget.register_tooltips(manager)
+    with patch.object(QToolTip, "hideText") as hide, \
+            patch("src.ui.settings_dialog.QMessageBox.question",
+                  return_value=QMessageBox.StandardButton.Yes), \
+            patch("src.ui.settings_dialog.QMessageBox.information"):
+        widget._reset_all_settings()
+    assert settings.get("tooltip_mode") == settings._DEFAULTS["tooltip_mode"]
+    hide.assert_called_once_with()
 
 
 def test_optional_button_animation_defaults_off_and_keeps_saved_opt_in(settings_session):
