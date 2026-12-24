@@ -60,13 +60,15 @@ does not require a 3D model, internet access, or an external application.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.
-- **Mesh (4 points)** is an optional 2D texture-coordinate warp on the selected
-  region: drag four interior points of a fixed-boundary 4×4 vertex grid in the
-  live preview, or enter normalized X/Y values. Triangles are linearly mapped;
+- **Mesh** is an optional 2D texture-coordinate warp on the selected region:
+  choose 2–16 grid rows and columns, then drag interior points in the live
+  preview or enter normalized X/Y values. Changing the grid size resets its
+  points. The outer boundary stays fixed. Triangles are linearly mapped;
   folded or nearly collapsed triangles are rejected. Uncheck custom points to
   restore exact planar placement. Controls are saved with projects, recovery
   and material presets; applying is undoable. Regions must be at least 2×2.
-  The region bounding box is limited to 4 million pixels.
+  The region bounding box is limited to 4 million pixels; larger or denser
+  meshes may also exceed the raster work budget.
   The boundary and silhouette do not deform, and this is not a general mesh
   editor or an all-region mapping mode.
 - Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
@@ -84,7 +86,7 @@ does not require a 3D model, internet access, or an external application.
   Without repetition, the material is fitted to the atlas once per preview or
   application. Each unlocked region is limited to 4 million pixels and the sum
   of all region bounding-box areas to 16 million pixels.
-- General opaque texture segmentation, editable vector contours, arbitrary mesh
+- General opaque texture segmentation, editable vector contours, silhouette
   deformation, cross-file continuity and self-wrap relationships are not
   provided. Opaque background-colored details and flat, border-touching,
   large or highly fragmented regions can be missed.

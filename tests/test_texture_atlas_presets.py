@@ -63,6 +63,70 @@ def test_mesh_preset_roundtrip_and_legacy_default():
     assert not records[1]["settings"]["material_mesh_custom"]
 
 
+def test_2x2_mesh_preset_and_malformed_nested_points():
+    nested = [[[0, 0], [1, 0]], [[0, 1], [1, 1]]]
+    record = normalize_material_presets([{
+        "name": "2x2",
+        "settings": {
+            "material_mapping": "mesh",
+            "material_mesh_custom": True,
+            "material_mesh_rows": 2,
+            "material_mesh_columns": 2,
+            "material_mesh_points": nested,
+        },
+    }])
+    assert record[0]["settings"]["material_mesh_points"] == nested
+    empty = validate_material_settings({
+        "material_mesh_rows": 2, "material_mesh_columns": 2,
+        "material_mesh_points": [], "material_mesh_custom": True,
+    })
+    assert empty["material_mesh_points"] == []
+
+    legacy = [[.3, .3], [.7, .3], [.3, .7], [.7, .7]]
+    assert normalize_material_presets([{
+        "name": "Legacy",
+        "settings": {"material_mesh_points": legacy},
+    }])[0]["settings"]["material_mesh_points"] == legacy
+
+    for malformed in (
+        [[[0, 0], [1, 0]], [[0, 1]]],
+        [[[0, 0], [1, 0]], [[0, 1], [1, 1, 3]]],
+        [[[True, 0], [1, 0]], [[0, 1], [1, 1]]],
+        [[[None, 0], [1, 0]], [[0, 1], [1, 1]]],
+        [[[{}, 0], [1, 0]], [[0, 1], [1, 1]]],
+    ):
+        assert normalize_material_presets([{
+            "name": "Bad",
+            "settings": {"material_mesh_points": malformed},
+        }]) == []
+
+
+@pytest.mark.parametrize("value", [None, {}, [], "0.5", True, float("nan"), 10 ** 1000])
+def test_nested_mesh_bad_numeric_values_raise_value_error(value):
+    settings = {
+        "material_mesh_rows": 2, "material_mesh_columns": 2,
+        "material_mesh_points": [[[value, 0], [1, 0]], [[0, 1], [1, 1]]],
+    }
+    with pytest.raises(ValueError):
+        validate_material_settings(settings)
+    assert normalize_material_presets([{"name": "Bad", "settings": settings}]) == []
+
+
+@pytest.mark.parametrize(("rows", "columns"), [(17, 4), (4, 17), (64, 64)])
+def test_oversized_mesh_presets_are_rejected(rows, columns):
+    settings = {
+        "material_mesh_rows": rows,
+        "material_mesh_columns": columns,
+        "material_mesh_points": [
+            [x / (columns - 1), y / (rows - 1)]
+            for y in range(rows) for x in range(columns)
+        ],
+    }
+    with pytest.raises(ValueError):
+        validate_material_settings(settings)
+    assert normalize_material_presets([{"name": "Oversized", "settings": settings}]) == []
+
+
 def test_mesh_preset_applies_controls(app):
     settings = _MemorySettings()
     builder = TextureAtlasBuilder(settings)
@@ -80,6 +144,29 @@ def test_mesh_preset_applies_controls(app):
         assert builder._material_mapping.currentData() == "mesh"
         assert builder._material_mesh_custom.isChecked()
         assert builder._material_mesh_points[0][0].value() == .4
+    finally:
+        builder._autosave_timer.stop()
+        builder.close()
+        sip.delete(builder)
+        app.processEvents()
+
+
+def test_mesh_2x2_preset_save_and_apply(app):
+    settings = _MemorySettings()
+    builder = TextureAtlasBuilder(settings)
+    try:
+        builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+        builder._material_mesh_rows.setValue(2)
+        builder._material_mesh_columns.setValue(2)
+        with patch("src.ui.texture_atlas_builder.QInputDialog.getText",
+                   return_value=("2x2", True)):
+            builder._save_material_preset()
+        builder._material_mesh_rows.setValue(5)
+        builder._material_mesh_columns.setValue(5)
+        builder._apply_material_preset()
+        assert builder._material_mesh_rows.value() == 2
+        assert builder._material_mesh_columns.value() == 2
+        assert builder._mesh_control_values() == []
     finally:
         builder._autosave_timer.stop()
         builder.close()

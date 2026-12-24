@@ -31,6 +31,73 @@ def test_mesh_identity_and_warp_preserve_placement_and_alpha(repeat):
     assert warp.getchannel("A").tobytes() == original.crop((2, 2, 15, 12)).getchannel("A").tobytes()
 
 
+def test_arbitrary_mesh_resolution_identity_and_2x2_roundtrip():
+    image = Image.new("RGBA", (12, 12), (40, 50, 60, 180))
+    material = Image.new("RGB", (3, 3), (220, 30, 10))
+    region = {"x": 0, "y": 0, "width": 12, "height": 12}
+
+    for rows, columns in ((2, 2), (5, 7), (16, 16)):
+        grid = [[
+            (float(x / (columns - 1)), float(y / (rows - 1)))
+            for x in range(columns)
+        ] for y in range(rows)]
+        flat = [point for row in grid for point in row]
+        result = texture_atlas.apply_material(
+            image, region, material, mapping="mesh",
+            mesh_points=(grid if rows != 5 else flat),
+            mesh_rows=rows, mesh_columns=columns,
+            repeat=False, preserve_shading=False,
+        )
+        assert result.size == (12, 12)
+        assert result.getpixel((11, 11))[3] == 180
+        result.close()
+
+
+def test_maximum_mesh_grid_stays_within_bounded_triangle_budget():
+    rows = columns = 64
+    grid = [[
+        (float(x / (columns - 1)), float(y / (rows - 1)))
+        for x in range(columns)
+    ] for y in range(rows)]
+    triangles = texture_atlas.validate_material_mesh(
+        grid, mesh_rows=rows, mesh_columns=columns,
+    )
+    assert len(triangles) == 7938
+    assert len(triangles) <= texture_atlas.MESH_MAX_TRIANGLES
+    with pytest.raises(ValueError):
+        texture_atlas.validate_material_mesh(
+            grid, mesh_rows=65, mesh_columns=64,
+        )
+
+
+def test_arbitrary_mesh_rejects_malformed_resolution_and_work_bounds():
+    image = Image.new("RGBA", (12, 12))
+    region = {"x": 0, "y": 0, "width": 12, "height": 12}
+    for bad in (
+        ([[0, 0]], 2, 2),
+        ([[0, 0], [1, 0], [0, 1], [1, 1], [True, 1]], 2, 3),
+    ):
+        points, rows, columns = bad
+        with pytest.raises(ValueError):
+            texture_atlas.apply_material(
+                image, region, image, mapping="mesh",
+                mesh_points=points, mesh_rows=rows, mesh_columns=columns,
+            )
+
+
+def test_mesh_work_budget_rejects_before_sampling(monkeypatch):
+    image = Image.new("RGBA", (30, 30))
+    grid = [[x / 4, y / 4] for y in range(1, 4) for x in range(1, 4)]
+    grid[0] = [.27, .27]
+    monkeypatch.setattr(texture_atlas, "MESH_MAX_PIXEL_TESTS", 100)
+    monkeypatch.setattr(texture_atlas, "_material_map", lambda *a, **k: pytest.fail("sampled"))
+    with pytest.raises(ValueError, match="work budget"):
+        texture_atlas.apply_material(
+            image, {"x": 0, "y": 0, "width": 30, "height": 30}, image,
+            mapping="mesh", mesh_points=grid, mesh_rows=5, mesh_columns=5,
+        )
+
+
 @pytest.mark.parametrize("points", [
     [], [[float("nan"), .3]] * 4, [[True, .3]] * 4, [[10**1000, 0]] * 4,
     [[0, 0]] * 4, [[.8, .8], [.2, .2], [.3, .7], [.7, .7]],

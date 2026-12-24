@@ -265,6 +265,128 @@ def test_mesh_drag_preview_apply_undo_and_recovery(builder, tmp_path):
     assert builder._working_image.tobytes() == expected
 
 
+def test_arbitrary_mesh_grid_bounded_resize_roundtrip(builder):
+    assert builder._material_mesh_rows.maximum() == 16
+    assert builder._material_mesh_columns.maximum() == 16
+    assert builder._material_mesh_resolution.maximum() == 16
+
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    builder._material_mesh_rows.setValue(2)
+    builder._material_mesh_columns.setValue(2)
+    assert len(builder._material_mesh_points) == 0
+    assert builder._mesh_control_values() == []
+
+    builder._material_mesh_rows.setValue(5)
+    builder._material_mesh_columns.setValue(7)
+    assert len(builder._material_mesh_points) == (5 - 2) * (7 - 2)
+    builder._material_mesh_points[0][0].setValue(.3)
+    builder._material_mesh_points[0][1].setValue(.3)
+    settings = builder._project_settings()
+    builder._material_mesh_rows.setValue(3)
+    builder._material_mesh_columns.setValue(3)
+    assert len(builder._material_mesh_points) == 1
+    builder._restore_project_settings(settings)
+    assert builder._material_mesh_rows.value() == 5
+    assert builder._material_mesh_columns.value() == 7
+    assert len(builder._material_mesh_points) == 15
+    assert builder._mesh_control_values()[0] == pytest.approx([.3, .3])
+
+
+def test_mesh_2x2_and_invalid_settings_restore(builder):
+    builder._material_mesh_rows.setValue(2)
+    builder._material_mesh_columns.setValue(2)
+    saved = builder._project_settings()
+    assert saved["material_mesh_points"] == []
+    builder._material_mesh_rows.setValue(5)
+    builder._restore_project_settings(saved)
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value()) == (2, 2)
+    assert builder._mesh_control_values() == []
+    builder._restore_project_settings({
+        "material_mesh_rows": 2, "material_mesh_columns": 2,
+        "material_mesh_points": [[[None, 0], [1, 0]], [[0, 1], [1, 1]]],
+    })
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value()) == (4, 4)
+    assert len(builder._mesh_control_values()) == 4
+
+
+@pytest.mark.parametrize(("rows", "columns"), [(17, 4), (4, 17), (64, 64)])
+def test_oversized_project_mesh_restores_defaults_without_clamping(builder, rows, columns):
+    builder._material_mesh_rows.setValue(5)
+    builder._material_mesh_columns.setValue(5)
+    builder._restore_project_settings({
+        "material_mesh_rows": rows,
+        "material_mesh_columns": columns,
+        "material_mesh_custom": True,
+        "material_mesh_points": [
+            [x / (columns - 1), y / (rows - 1)]
+            for y in range(rows) for x in range(columns)
+        ],
+    })
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value()) == (4, 4)
+    assert not builder._material_mesh_custom.isChecked()
+    assert builder._mesh_control_values() == [
+        [.3333, .3333], [.6667, .3333], [.3333, .6667], [.6667, .6667]
+    ]
+
+
+def test_maximum_mesh_project_restores_full_grid_interior(builder):
+    rows = columns = 16
+    points = [[[x / 15, y / 15] for x in range(columns)] for y in range(rows)]
+    points[1][1] = [.08, .08]
+    builder._restore_project_settings({
+        "material_mesh_rows": rows,
+        "material_mesh_columns": columns,
+        "material_mesh_custom": True,
+        "material_mesh_points": points,
+    })
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value()) == (16, 16)
+    assert builder._material_mesh_custom.isChecked()
+    assert len(builder._mesh_control_values()) == 196
+    assert builder._mesh_control_values()[0] == [.08, .08]
+    assert builder._mesh_control_values()[-1] == [.9333, .9333]
+
+
+def test_resize_mesh_resets_to_valid_identity(builder):
+    from src.core.texture_atlas import validate_material_mesh
+    builder._material_mesh_points[0][0].setValue(.45)
+    builder._material_mesh_rows.setValue(8)
+    builder._material_mesh_columns.setValue(7)
+    validate_material_mesh(builder._mesh_control_values(), mesh_rows=8, mesh_columns=7)
+
+
+def test_nondefault_mesh_drag_preview_apply_undo_and_autosave(builder):
+    builder.resize(900, 600)
+    builder.show()
+    builder._material.close()
+    builder._material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            builder._material.putpixel((x, y), (x * 60, y * 60, 10))
+    builder._material_shading.setChecked(False)
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    builder._material_mesh_rows.setValue(5)
+    builder._material_mesh_columns.setValue(5)
+    QTest.qWait(150)
+    original = builder._working_image.tobytes()
+    before = builder._preview_image.tobytes()
+    builder._autosave_timer.stop()
+    canvas = builder._canvas
+    start = canvas.mapFromScene(QPointF(3.25, 3.25))
+    end = canvas.mapFromScene(QPointF(3.7, 3.6))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), end, delay=10)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    QTest.qWait(150)
+    assert builder._autosave_timer.isActive()
+    assert builder._preview_image.tobytes() != before
+    assert builder._working_image.tobytes() == original
+    expected = builder._preview_image.tobytes()
+    builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+
+
 def test_mesh_invalid_controls_clear_preview_and_reset_safely(builder):
     builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
     builder._material_mesh_custom.setChecked(True)

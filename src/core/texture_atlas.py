@@ -24,6 +24,11 @@ MAX_ISLAND_PIXELS = 262_144
 MAX_ISLAND_RUNS = 8192
 MAX_MATERIAL_PIXELS = 4_000_000
 MATERIAL_MAP_CHUNK_PIXELS = 65_536
+MESH_MAX_TRIANGLES = 8192
+MESH_MAX_BOUNDING_AREA_FRAMES = 16.0
+# Rasterization tests every pixel against each triangle; bound that work
+# independently of the size of each triangle's bounding box.
+MESH_MAX_PIXEL_TESTS = 72_000_000
 
 
 def _validate_atlas(image: Image.Image) -> None:
@@ -746,31 +751,139 @@ def _material_perspective_transform(
         raise ValueError("Perspective points must form a non-degenerate quadrilateral") from error
 
 
-def validate_material_mesh(points) -> tuple:
-    """Validate four normalized interior vertices of a fixed-boundary 4x4 grid."""
-    if (type(points) not in (tuple, list) or len(points) != 4
-            or any(type(point) not in (tuple, list) or len(point) != 2
-                   or any(type(v) not in (int, float) or not 0 <= v <= 1
-                          or not math.isfinite(v) for v in point)
-                   for point in points)):
-        raise ValueError("Mesh requires four finite normalized interior points")
-    points = tuple(tuple(float(v) for v in point) for point in points)
-    grid = [[(x / 3, y / 3) for x in range(4)] for y in range(4)]
-    for (x, y), point in zip(((1, 1), (2, 1), (1, 2), (2, 2)), points):
-        grid[y][x] = point
+def validate_material_mesh(points, mesh_rows=None, mesh_columns=None, **resolution) -> tuple:
+    """Validate and triangulate an arbitrary normalized fixed-boundary grid.
+
+    Legacy callers pass four interior points for the 4x4 vertex grid.  New
+    callers may pass a rows-by-columns nested grid, or use ``mesh_rows`` /
+    ``mesh_columns`` with flat row-major interior or full-grid points.
+    ``resolution`` and ``grid_size`` are accepted aliases for project adapters.
+    """
+    if "resolution" in resolution:
+        resolution_value = resolution["resolution"]
+        if type(resolution_value) is int:
+            if mesh_rows is None:
+                mesh_rows = resolution_value
+            if mesh_columns is None:
+                mesh_columns = resolution_value
+        elif type(resolution_value) in (tuple, list) and len(resolution_value) == 2:
+            if mesh_rows is None:
+                mesh_rows = resolution_value[0]
+            if mesh_columns is None:
+                mesh_columns = resolution_value[1]
+    if "grid_size" in resolution:
+        grid_size = resolution["grid_size"]
+        if type(grid_size) in (tuple, list) and len(grid_size) == 2:
+            if mesh_rows is None:
+                mesh_rows = grid_size[0]
+            if mesh_columns is None:
+                mesh_columns = grid_size[1]
+
+    if (type(points) not in (tuple, list) or len(points) > 4096
+            or any(type(row) in (tuple, list) and len(row) > 64 for row in points)):
+        raise ValueError("Invalid or oversized mesh points")
+    nested = (
+        type(points) in (tuple, list)
+        and bool(points)
+        and all(type(row) in (tuple, list) for row in points)
+        and all(
+            type(point) in (tuple, list)
+            and len(point) == 2
+            for row in points
+            for point in row
+        )
+    )
+    if nested:
+        rows = len(points)
+        if rows < 2 or rows > 64 or any(len(row) != len(points[0]) for row in points):
+            raise ValueError("Mesh grid rows must contain the same number of points")
+        columns = len(points[0])
+        if columns < 2 or columns > 64:
+            raise ValueError("Mesh grid requires at least 2 rows and 2 columns")
+        flat = ()
+        if mesh_rows is not None or mesh_columns is not None:
+            if (type(mesh_rows) is not int or type(mesh_columns) is not int
+                    or (rows, columns) != (mesh_rows, mesh_columns)):
+                raise ValueError("Mesh grid resolution does not match the mesh points")
+        grid = tuple(tuple(row) for row in points)
+    else:
+        if mesh_rows is None and mesh_columns is None:
+            if type(points) not in (tuple, list) or len(points) != 4:
+                raise ValueError("Mesh requires legacy four-point or explicit-grid points")
+            rows = columns = 4
+        else:
+            if (type(mesh_rows) is not int or type(mesh_columns) is not int
+                    or mesh_rows < 2 or mesh_columns < 2
+                    or mesh_rows > 64 or mesh_columns > 64):
+                raise ValueError("Mesh resolution must contain 2 to 64 rows and columns")
+            rows, columns = mesh_rows, mesh_columns
+        flat = tuple(points) if type(points) in (tuple, list) else ()
+
+    if nested:
+        candidates = [point for row in grid for point in row]
+    elif len(flat) == (rows - 2) * (columns - 2):
+        candidates = list(flat)
+        grid = [[(x / (columns - 1), y / (rows - 1))
+                 for x in range(columns)] for y in range(rows)]
+        index = 0
+        for y in range(1, rows - 1):
+            for x in range(1, columns - 1):
+                grid[y][x] = flat[index]
+                index += 1
+    elif len(flat) == rows * columns:
+        candidates = list(flat)
+        grid = [[flat[y * columns + x] for x in range(columns)] for y in range(rows)]
+    elif rows == columns == 4 and len(flat) == 4:
+        candidates = list(flat)
+        grid = [[(x / 3, y / 3) for x in range(4)] for y in range(4)]
+        for (x, y), point in zip(((1, 1), (2, 1), (1, 2), (2, 2)), flat):
+            grid[y][x] = point
+    else:
+        raise ValueError("Mesh points do not match the configured grid resolution")
+
+    if any(type(point) not in (tuple, list) or len(point) != 2
+           or any(type(v) not in (int, float) or isinstance(v, bool)
+                  or not 0 <= v <= 1 or not math.isfinite(v)
+                  for v in point)
+           for point in candidates):
+        raise ValueError("Mesh requires finite normalized points")
+    grid = [[(float(point[0]), float(point[1])) for point in row] for row in grid]
+
+    if nested or len(flat) == rows * columns:
+        for y in range(rows):
+            for x in range(columns):
+                if x == 0 and grid[y][x][0] != 0:
+                    raise ValueError("Mesh grid left boundary must remain fixed")
+                if x == columns - 1 and grid[y][x][0] != 1:
+                    raise ValueError("Mesh grid right boundary must remain fixed")
+                if y == 0 and grid[y][x][1] != 0:
+                    raise ValueError("Mesh grid top boundary must remain fixed")
+                if y == rows - 1 and grid[y][x][1] != 1:
+                    raise ValueError("Mesh grid bottom boundary must remain fixed")
+
     triangles = []
-    for y in range(3):
-        for x in range(3):
+    bounded_area = 0.0
+    for y in range(rows - 1):
+        for x in range(columns - 1):
             for vertices in (((x, y), (x + 1, y), (x + 1, y + 1)),
                              ((x, y), (x + 1, y + 1), (x, y + 1))):
                 dst = tuple(grid[vy][vx] for vx, vy in vertices)
                 a, b, c = dst
                 determinant = ((b[0] - a[0]) * (c[1] - a[1])
                                - (b[1] - a[1]) * (c[0] - a[0]))
-                if determinant < 1 / 9000:
+                determinant_scale = 1000 * (columns - 1) * (rows - 1)
+                if not math.isfinite(determinant) or determinant <= 1 / determinant_scale:
                     raise ValueError("Mesh triangles must not fold or become singular")
-                src = tuple((vx / 3, vy / 3) for vx, vy in vertices)
+                src = tuple((vx / (columns - 1), vy / (rows - 1)) for vx, vy in vertices)
                 triangles.append((dst, src, determinant))
+                bounded_area += (
+                    (max(p[0] for p in dst) - min(p[0] for p in dst))
+                    * (max(p[1] for p in dst) - min(p[1] for p in dst))
+                )
+    if len(triangles) > MESH_MAX_TRIANGLES:
+        raise ValueError("Mesh resolution exceeds the configured triangle budget")
+    if bounded_area > MESH_MAX_BOUNDING_AREA_FRAMES:
+        raise ValueError("Mesh geometry exceeds the configured raster work budget")
     return tuple(triangles)
 
 
@@ -853,15 +966,33 @@ def _material_map(
                 mapped_x = np.zeros_like(px)
                 mapped_y = np.zeros_like(py)
                 for (a, b, c), (sa, sb, sc), determinant in mesh_triangles:
-                    wb = ((px - a[0]) * (c[1] - a[1])
-                          - (py - a[1]) * (c[0] - a[0])) / determinant
-                    wc = ((b[0] - a[0]) * (py - a[1])
-                          - (b[1] - a[1]) * (px - a[0])) / determinant
+                    bbox_min_x = max(0, math.floor(min(a[0], b[0], c[0]) * (width - 1)))
+                    bbox_max_x = min(width - 1, math.ceil(max(a[0], b[0], c[0]) * (width - 1)))
+                    bbox_min_y = max(0, math.floor(min(a[1], b[1], c[1]) * (height - 1)))
+                    bbox_max_y = min(height - 1, math.ceil(max(a[1], b[1], c[1]) * (height - 1)))
+                    local = (
+                        (x >= bbox_min_x) & (x <= bbox_max_x)
+                        & (y >= bbox_min_y) & (y <= bbox_max_y)
+                    )
+                    if not np.any(local):
+                        continue
+                    lx = px[local]
+                    ly = py[local]
+                    wb = ((lx - a[0]) * (c[1] - a[1])
+                          - (ly - a[1]) * (c[0] - a[0])) / determinant
+                    wc = ((b[0] - a[0]) * (ly - a[1])
+                          - (b[1] - a[1]) * (lx - a[0])) / determinant
                     inside = (wb >= -1e-10) & (wc >= -1e-10) & (wb + wc <= 1 + 1e-10)
-                    mapped_x[inside] = (sa[0] + wb[inside] * (sb[0] - sa[0])
-                                        + wc[inside] * (sc[0] - sa[0])) * (width - 1)
-                    mapped_y[inside] = (sa[1] + wb[inside] * (sb[1] - sa[1])
-                                        + wc[inside] * (sc[1] - sa[1])) * (height - 1)
+                    local_indices = np.flatnonzero(local)
+                    matched = local_indices[inside]
+                    mapped_x[matched] = (
+                        sa[0] + wb[inside] * (sb[0] - sa[0])
+                        + wc[inside] * (sc[0] - sa[0])
+                    ) * (width - 1)
+                    mapped_y[matched] = (
+                        sa[1] + wb[inside] * (sb[1] - sa[1])
+                        + wc[inside] * (sc[1] - sa[1])
+                    ) * (height - 1)
             atlas_dx = mapped_x + coordinate_origin[0] - center_x
             atlas_dy = mapped_y + coordinate_origin[1] - center_y
             normalized_x = atlas_dx / (center_x or 1.0)
@@ -949,6 +1080,9 @@ def apply_material(
     mirror: bool | tuple[bool, bool] = False,
     perspective_points: tuple[tuple[float, float], ...] | None = None,
     mesh_points: tuple[tuple[float, float], ...] | None = None,
+    mesh_rows: int | None = None,
+    mesh_columns: int | None = None,
+    mesh_resolution: int | None = None,
     coordinate_space: str = "region",
     bend: tuple[float, float] = (0.0, 0.0),
     _tile_cache: dict | None = None,
@@ -956,9 +1090,10 @@ def apply_material(
     """Apply a repeating or fitted 2D material within an atlas region.
 
     ``mapping`` supports planar coordinates, radial polar coordinates, or a
-    four-corner perspective quad, or a fixed-boundary 4x4 mesh. Mesh points
-    are four normalized interior vertices in row-major order; None is the
-    exact planar identity. The mesh linearly warps texture coordinates, not
+    four-corner perspective quad, or a fixed-boundary mesh. Mesh points may be
+    normalized interior vertices in row-major order or a complete grid. Legacy
+    four-point inputs imply a 4x4 grid; None is exact planar identity. The mesh
+    linearly warps texture coordinates, not
     the region silhouette. ``direction`` and ``rotation`` are degrees
     and combine as the mapped pattern orientation.     ``scale`` sizes repeated tiles; ``variation`` deterministically varies
     repeated tile-cell brightness by up to 25% when set to 1 (it must be zero
@@ -977,7 +1112,8 @@ def apply_material(
     The result retains source alpha and, by default, modulates material color
     with source luminance. The returned image is the region crop, not a full
     atlas. Sampling uses bounded chunks and rejects regions larger than
-    ``MAX_MATERIAL_PIXELS``. Atlas coordinates are available for planar mapping;
+    ``MAX_MATERIAL_PIXELS`` or meshes exceeding ``MESH_MAX_PIXEL_TESTS``.
+    Atlas coordinates are available for planar mapping;
     a non-repeating material is fitted to the atlas instead of the region.
     """
     _validate_atlas(original)
@@ -1031,11 +1167,19 @@ def apply_material(
         if width < 2 or height < 2:
             raise ValueError("Mesh mapping requires a region at least 2 by 2")
         if mesh_points is not None:
-            mesh_triangles = validate_material_mesh(mesh_points)
+            mesh_triangles = validate_material_mesh(
+                mesh_points,
+                mesh_rows=mesh_rows,
+                mesh_columns=mesh_columns,
+                resolution=mesh_resolution,
+            )
             identity = ((1/3, 1/3), (2/3, 1/3), (1/3, 2/3), (2/3, 2/3))
             if tuple(tuple(p) for p in mesh_points) in (
                     identity, tuple(tuple(round(v, 4) for v in p) for p in identity)):
                 mesh_triangles = None
+            if (mesh_triangles is not None
+                    and width * height * len(mesh_triangles) > MESH_MAX_PIXEL_TESTS):
+                raise ValueError("Mesh exceeds the raster work budget; reduce region size or grid resolution")
     elif mesh_points is not None:
         raise ValueError("mesh_points are only valid for mesh mapping")
 

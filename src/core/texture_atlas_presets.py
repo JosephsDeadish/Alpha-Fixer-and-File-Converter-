@@ -28,6 +28,9 @@ MATERIAL_PRESET_DEFAULTS = {
     "material_points": [[0.0, 0.0] for _ in range(4)],
     "material_mesh_custom": False,
     "material_mesh_points": [[1/3, 1/3], [2/3, 1/3], [1/3, 2/3], [2/3, 2/3]],
+    "material_mesh_rows": 4,
+    "material_mesh_columns": 4,
+    "material_mesh_resolution": 4,
 }
 
 _INTEGER_RANGES = {
@@ -50,6 +53,11 @@ _BOOLEAN_KEYS = {
     "material_mirror_y",
     "material_custom_points",
     "material_mesh_custom",
+}
+_MESH_RESOLUTION_RANGES = {
+    "material_mesh_rows": (2, 16),
+    "material_mesh_columns": (2, 16),
+    "material_mesh_resolution": (2, 16),
 }
 
 
@@ -95,6 +103,19 @@ def validate_material_settings(settings: object) -> dict:
             raise ValueError(f"Invalid material preset setting: {key}")
         validated[key] = settings[key]
 
+    for key, (minimum, maximum) in _MESH_RESOLUTION_RANGES.items():
+        if key not in settings:
+            continue
+        value = settings[key]
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise ValueError(f"Invalid material preset setting: {key}")
+        validated[key] = value
+    if ("material_mesh_resolution" in settings
+            and "material_mesh_rows" not in settings
+            and "material_mesh_columns" not in settings):
+        validated["material_mesh_rows"] = validated["material_mesh_resolution"]
+        validated["material_mesh_columns"] = validated["material_mesh_resolution"]
+
     points = settings.get("material_points", validated["material_points"])
     if (type(points) is not list or len(points) != 4
             or any(type(point) is not list or len(point) != 2 for point in points)
@@ -106,12 +127,46 @@ def validate_material_settings(settings: object) -> dict:
         [float(value) for value in point] for point in points
     ]
     points = settings.get("material_mesh_points", validated["material_mesh_points"])
-    if (type(points) is not list or len(points) != 4
-            or any(type(point) is not list or len(point) != 2 for point in points)
-            or any(type(value) not in (int, float) or not 0 <= value <= 1
-                   or not _finite_number(value) for point in points for value in point)):
+    if type(points) is not list or len(points) > 256:
         raise ValueError("Invalid material preset setting: material_mesh_points")
-    validated["material_mesh_points"] = [[float(v) for v in point] for point in points]
+    nested = (
+        all(type(row) in (list, tuple) for row in points)
+        and bool(points)
+        and all(
+            type(value) in (list, tuple)
+            for row in points
+            for value in row
+        )
+    )
+    if nested:
+        if (not 2 <= len(points) <= 16
+                or any(type(row) not in (list, tuple)
+                                   or len(row) != len(points[0]) or not 2 <= len(row) <= 16
+                                   for row in points)):
+            raise ValueError("Invalid material preset setting: material_mesh_points")
+        rows = validated["material_mesh_rows"]
+        columns = validated["material_mesh_columns"]
+        if len(points) != rows or len(points[0]) != columns:
+            raise ValueError("Invalid material preset setting: material_mesh_points")
+        candidates = [point for row in points for point in row]
+    else:
+        if (any(type(point) not in (list, tuple) or len(point) != 2
+                for point in points)):
+            raise ValueError("Invalid material preset setting: material_mesh_points")
+        rows = validated["material_mesh_rows"]
+        columns = validated["material_mesh_columns"]
+        if len(points) not in ((rows - 2) * (columns - 2), rows * columns):
+            raise ValueError("Invalid material preset setting: material_mesh_points")
+        candidates = points
+    if (any(type(point) not in (list, tuple) or len(point) != 2 for point in candidates)
+            or any(type(value) not in (int, float) or not 0 <= value <= 1
+           or not _finite_number(value)
+           for point in candidates for value in point)):
+        raise ValueError("Invalid material preset setting: material_mesh_points")
+    validated["material_mesh_points"] = (
+        [[[float(v) for v in point] for point in row] for row in points]
+        if nested else [[float(v) for v in point] for point in points]
+    )
     return validated
 
 

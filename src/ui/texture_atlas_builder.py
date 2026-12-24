@@ -13,7 +13,7 @@ from PyQt6.QtGui import (
     QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
@@ -503,9 +503,8 @@ class TextureAtlasBuilder(QWidget):
         self._detect_opaque_gutters.toggled.connect(self._schedule_autosave)
         self._material_mapping.currentIndexChanged.connect(self._schedule_autosave)
         self._material_mesh_custom.toggled.connect(self._schedule_autosave)
-        for point in self._material_mesh_points:
-            for control in point:
-                control.valueChanged.connect(self._schedule_autosave)
+        self._material_mesh_rows.valueChanged.connect(self._schedule_autosave)
+        self._material_mesh_columns.valueChanged.connect(self._schedule_autosave)
         self._btn_recover.setVisible(self._recovery_path.is_file())
 
     def register_tooltips(self, mgr) -> None:
@@ -850,7 +849,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_shading.setChecked(True)
         self._material_mapping = QComboBox()
         for label, value in (("Planar", "planar"), ("Radial / curved", "radial"),
-                             ("Perspective", "perspective"), ("Mesh (4 points)", "mesh")):
+                             ("Perspective", "perspective"), ("Mesh", "mesh")):
             self._material_mapping.addItem(label, value)
         self._material_scope = QComboBox()
         self._material_scope.addItem("Selected region", "selected")
@@ -890,23 +889,22 @@ class TextureAtlasBuilder(QWidget):
         self._material_custom_points.toggled.connect(self._material_custom_points_changed)
         self._material_mesh_custom = QCheckBox("Use custom mesh points")
         self._material_mesh_points = []
-        mesh_rows = []
-        for name, defaults in zip(
-                ("Upper left", "Upper right", "Lower left", "Lower right"),
-                MATERIAL_PRESET_DEFAULTS["material_mesh_points"]):
-            row = QHBoxLayout()
-            coordinates = []
-            for axis, value in zip(("X", "Y"), defaults):
-                spin = QDoubleSpinBox()
-                spin.setRange(0, 1)
-                spin.setDecimals(4)
-                spin.setSingleStep(0.01)
-                spin.setValue(value)
-                spin.setAccessibleName(f"Mesh {name} {axis}")
-                row.addWidget(spin)
-                coordinates.append(spin)
-            self._material_mesh_points.append(tuple(coordinates))
-            mesh_rows.append((f"Mesh {name} X / Y", row))
+        self._material_mesh_rows = QSpinBox()
+        self._material_mesh_rows.setRange(2, 16)
+        self._material_mesh_rows.setValue(MATERIAL_PRESET_DEFAULTS["material_mesh_rows"])
+        self._material_mesh_rows.setAccessibleName("Mesh rows")
+        self._material_mesh_columns = QSpinBox()
+        self._material_mesh_columns.setRange(2, 16)
+        self._material_mesh_columns.setValue(MATERIAL_PRESET_DEFAULTS["material_mesh_columns"])
+        self._material_mesh_columns.setAccessibleName("Mesh columns")
+        self._material_mesh_resolution = QSpinBox()
+        self._material_mesh_resolution.setRange(2, 16)
+        self._material_mesh_resolution.setValue(MATERIAL_PRESET_DEFAULTS["material_mesh_resolution"])
+        self._material_mesh_resolution.setAccessibleName("Mesh resolution")
+        self._material_mesh_grid = QWidget()
+        self._material_mesh_layout = QGridLayout(self._material_mesh_grid)
+        self._material_mesh_layout.setContentsMargins(0, 0, 0, 0)
+        self._build_mesh_controls()
         self._material_mesh_custom.toggled.connect(self._material_mapping_changed)
         self._material_live_preview = QCheckBox("Live preview")
         self._material_live_preview.setChecked(True)
@@ -928,8 +926,10 @@ class TextureAtlasBuilder(QWidget):
         for label, row in point_rows:
             form.addRow(label, row)
         form.addRow("", self._material_mesh_custom)
-        for label, row in mesh_rows:
-            form.addRow(label, row)
+        form.addRow("Mesh resolution", self._material_mesh_resolution)
+        form.addRow("Mesh rows", self._material_mesh_rows)
+        form.addRow("Mesh columns", self._material_mesh_columns)
+        form.addRow("Mesh control points", self._material_mesh_grid)
         form.addRow("", self._material_shading)
         form.addRow("", self._material_live_preview)
         layout.addLayout(form)
@@ -948,6 +948,9 @@ class TextureAtlasBuilder(QWidget):
                         self._material_mirror_y, self._material_custom_points,
                         self._material_live_preview, self._material_mesh_custom):
             control.toggled.connect(self._schedule_material_preview)
+        self._material_mesh_rows.valueChanged.connect(self._resize_mesh_grid)
+        self._material_mesh_columns.valueChanged.connect(self._resize_mesh_grid)
+        self._material_mesh_resolution.valueChanged.connect(self._set_mesh_resolution)
         self._material_mapping.currentIndexChanged.connect(self._material_mapping_changed)
         self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
@@ -1050,10 +1053,7 @@ class TextureAtlasBuilder(QWidget):
         for controls, point in zip(self._material_points, values["material_points"]):
             for control, value in zip(controls, point):
                 control.setValue(value)
-        self._material_mesh_custom.setChecked(values["material_mesh_custom"])
-        for controls, point in zip(self._material_mesh_points, values["material_mesh_points"]):
-            for control, value in zip(controls, point):
-                control.setValue(value)
+        self._restore_mesh_settings(values)
         name = preset.get("name", self._material_preset_combo.currentText())
         self._set_status(f"Applied material preset “{name}”; atlas regions were unchanged.")
 
@@ -1706,6 +1706,80 @@ class TextureAtlasBuilder(QWidget):
                     control.setValue(value)
         self._material_mapping_changed()
 
+    def _build_mesh_controls(self) -> None:
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        while self._material_mesh_layout.count():
+            item = self._material_mesh_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._material_mesh_points = []
+        for grid_y in range(1, rows - 1):
+            for grid_x in range(1, columns - 1):
+                default = [grid_x / (columns - 1), grid_y / (rows - 1)]
+                pair = []
+                for axis, value in enumerate(default):
+                    spin = QDoubleSpinBox()
+                    spin.setRange(0, 1)
+                    spin.setDecimals(4)
+                    spin.setSingleStep(0.01)
+                    spin.setValue(value)
+                    spin.setAccessibleName(
+                        f"Mesh row {grid_y} column {grid_x} {'X' if axis == 0 else 'Y'}"
+                    )
+                    spin.valueChanged.connect(self._schedule_material_preview)
+                    spin.valueChanged.connect(self._schedule_autosave)
+                    pair.append(spin)
+                    self._material_mesh_layout.addWidget(
+                        spin, grid_y - 1, (grid_x - 1) * 2 + axis
+                    )
+                self._material_mesh_points.append(tuple(pair))
+
+    def _resize_mesh_grid(self, *_args) -> None:
+        self._build_mesh_controls()
+        if self._material_mesh_rows.value() == self._material_mesh_columns.value():
+            previous = self._material_mesh_resolution.blockSignals(True)
+            try:
+                self._material_mesh_resolution.setValue(self._material_mesh_rows.value())
+            finally:
+                self._material_mesh_resolution.blockSignals(previous)
+        if hasattr(self, "_material_mesh_custom"):
+            self._material_mesh_custom.setChecked(True)
+        self._material_mapping_changed()
+        self._schedule_material_preview()
+
+    def _restore_mesh_settings(self, settings: dict) -> None:
+        rows = settings["material_mesh_rows"]
+        columns = settings["material_mesh_columns"]
+        self._material_mesh_rows.setValue(rows)
+        self._material_mesh_columns.setValue(columns)
+        previous = self._material_mesh_resolution.blockSignals(True)
+        try:
+            self._material_mesh_resolution.setValue(rows)
+        finally:
+            self._material_mesh_resolution.blockSignals(previous)
+        points = settings["material_mesh_points"]
+        if points and isinstance(points[0][0], (list, tuple)):
+            points = [point for row in points[1:-1] for point in row[1:-1]]
+        elif len(points) == rows * columns:
+            points = [points[y * columns + x]
+                      for y in range(1, rows - 1) for x in range(1, columns - 1)]
+        for controls, point in zip(self._material_mesh_points, points):
+            for control, value in zip(controls, point):
+                control.setValue(value)
+        self._material_mesh_custom.setChecked(settings["material_mesh_custom"])
+
+    def _set_mesh_resolution(self, value: int) -> None:
+        if hasattr(self, "_resizing_mesh_resolution"):
+            return
+        self._resizing_mesh_resolution = True
+        try:
+            self._material_mesh_rows.setValue(value)
+            self._material_mesh_columns.setValue(value)
+        finally:
+            del self._resizing_mesh_resolution
+
     def _material_mapping_changed(self, *_args) -> None:
         perspective = self._material_mapping.currentData() == "perspective"
         mesh = self._material_mapping.currentData() == "mesh"
@@ -1717,6 +1791,9 @@ class TextureAtlasBuilder(QWidget):
             for spin in point:
                 spin.setEnabled(perspective and self._material_custom_points.isChecked())
         self._material_mesh_custom.setEnabled(mesh)
+        self._material_mesh_rows.setEnabled(mesh)
+        self._material_mesh_columns.setEnabled(mesh)
+        self._material_mesh_resolution.setEnabled(mesh)
         for point in self._material_mesh_points:
             for spin in point:
                 spin.setEnabled(mesh and self._material_mesh_custom.isChecked())
@@ -1729,13 +1806,17 @@ class TextureAtlasBuilder(QWidget):
             if width <= 0 or height <= 0:
                 return
             points = (self._mesh_control_values() if self._material_mesh_custom.isChecked()
-                      else [list(p) for p in MATERIAL_PRESET_DEFAULTS["material_mesh_points"]])
+                      else [list(p) for p in self._default_mesh_control_values()])
             points[index] = [round(x / width, 4), round(y / height, 4)]
             try:
-                validate_material_mesh(points)
+                validate_material_mesh(
+                    points,
+                    mesh_rows=self._material_mesh_rows.value(),
+                    mesh_columns=self._material_mesh_columns.value(),
+                )
             except ValueError:
                 previous = (self._mesh_control_values() if self._material_mesh_custom.isChecked()
-                            else MATERIAL_PRESET_DEFAULTS["material_mesh_points"])
+                            else self._default_mesh_control_values())
                 self._canvas._material_handles[index].setPos(
                     region["x"] + previous[index][0] * width,
                     region["y"] + previous[index][1] * height)
@@ -1765,6 +1846,13 @@ class TextureAtlasBuilder(QWidget):
 
     def _mesh_control_values(self) -> list:
         return [[spin.value() for spin in point] for point in self._material_mesh_points]
+
+    def _default_mesh_control_values(self) -> list:
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        return [[x / (columns - 1), y / (rows - 1)]
+                for y in range(1, rows - 1)
+                for x in range(1, columns - 1)]
 
     def _material_tab_changed(self, *_args) -> None:
         if self._inspector.currentIndex() == 1:
@@ -1853,6 +1941,8 @@ class TextureAtlasBuilder(QWidget):
                 mesh_points=(self._mesh_control_values()
                              if mapping == "mesh" and self._material_mesh_custom.isChecked()
                              else None),
+                mesh_rows=self._material_mesh_rows.value(),
+                mesh_columns=self._material_mesh_columns.value(),
             )
             return reconstruct_atlas(self._working_image, [region], {0: material_region})
         finally:
@@ -1886,7 +1976,7 @@ class TextureAtlasBuilder(QWidget):
             elif self._material_mapping.currentData() == "mesh":
                 region = self._regions[self._selected]
                 points = (self._mesh_control_values() if self._material_mesh_custom.isChecked()
-                          else MATERIAL_PRESET_DEFAULTS["material_mesh_points"])
+                          else self._default_mesh_control_values())
                 self._canvas.set_material_points(
                     [(x * (region["width"] - 1), y * (region["height"] - 1))
                      for x, y in points], (region["x"], region["y"]))
@@ -2284,6 +2374,9 @@ class TextureAtlasBuilder(QWidget):
             "material_points": [[spin.value() for spin in point] for point in self._material_points],
             "material_mesh_custom": self._material_mesh_custom.isChecked(),
             "material_mesh_points": self._mesh_control_values(),
+            "material_mesh_rows": self._material_mesh_rows.value(),
+            "material_mesh_columns": self._material_mesh_columns.value(),
+            "material_mesh_resolution": self._material_mesh_resolution.value(),
             "tile_columns": self._tile_columns.value(),
             "tile_rows": self._tile_rows.value(),
             "tile_mirror_x": self._tile_mirror_x.isChecked(),
@@ -2372,16 +2465,17 @@ class TextureAtlasBuilder(QWidget):
         if type(settings.get("material_custom_points")) is bool:
             self._material_custom_points.setChecked(settings["material_custom_points"])
         try:
+            mesh_keys = (
+                "material_mesh_custom", "material_mesh_points",
+                "material_mesh_rows", "material_mesh_columns",
+                "material_mesh_resolution",
+            )
             mesh_settings = validate_material_settings({
-                key: settings[key] for key in ("material_mesh_custom", "material_mesh_points")
-                if key in settings
+                key: settings[key] for key in mesh_keys if key in settings
             })
         except (TypeError, ValueError, OverflowError):
             mesh_settings = validate_material_settings({})
-        for controls, point in zip(self._material_mesh_points, mesh_settings["material_mesh_points"]):
-            for control, value in zip(controls, point):
-                control.setValue(value)
-        self._material_mesh_custom.setChecked(mesh_settings["material_mesh_custom"])
+        self._restore_mesh_settings(mesh_settings)
         self._wrap_horizontal.setChecked(settings.get("wrap_horizontal") is True)
         self._wrap_vertical.setChecked(settings.get("wrap_vertical") is True)
         for key, control, default in (

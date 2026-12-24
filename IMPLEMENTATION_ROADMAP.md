@@ -256,9 +256,15 @@ working feature or focused test result does not complete a stage.
   preview, validated rejection of folded/nearly singular triangles, and
   undoable application. Mesh controls persist in projects/recovery and
   reusable material presets. Focused Atlas suites passed (135 tests). The
-  region boundary and silhouette do not deform; arbitrary vertex grids,
-  editable vector curvature, and mesh deformation across multiple regions
-  remain open.
+  region boundary and silhouette do not deform.
+- [x] Extend fixed-boundary material mapping to adjustable rectangular grids
+  with draggable interior points, preview, project/preset persistence, legacy
+  four-point compatibility, and bounded mesh processing. The focused Atlas
+  regression suite passed (136 tests), followed by 90 focused tests after
+  additional malformed/oversized preset cases. The UI supports 2–16 rows and
+  columns, resets points on resizing, and applies mesh to one region. This is
+  not arbitrary silhouette deformation: the grid boundary remains fixed, and
+  the complete 2D stage remains open.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
