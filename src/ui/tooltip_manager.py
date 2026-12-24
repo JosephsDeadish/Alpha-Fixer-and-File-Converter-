@@ -5108,7 +5108,7 @@ _VULGAR: dict[str, list[str]] = {
         "It's a visualization only. NOT changing your files. The files are safe. Calm the fuck down.",
         "Turn this on to find those sneaky near-zero alpha pixels hiding in plain sight like little transparent cowards.",
         "The heat-map uses a 58% color blend and keeps the original image visible underneath, you demanding genius.",
-        "See the current alpha values before processing; this overlay does not predict which pixels your settings will change. Smart fucking move.",
+        "This shows current preview alpha values; it won't predict which pixels your processing settings will change. Flashlight, not fortune-teller, damn it.",
         "Alpha heat-map: because sometimes you need to see what you're actually doing instead of guessing like an idiot.",
         "Your image has secret invisible pixels and this checkbox is the fucking flashlight. Turn it on and see what's been hiding from you this whole time.",
     ],
@@ -7416,7 +7416,7 @@ _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
     ),
     "alpha_atlas_detect_check": (
         "Detect atlas regions in the preview using transparent gutters and opaque RGB boundaries, then draw colored boxes. Detection is independent of the alpha heat-map and does not change processed files.",
-        "Find atlas regions from transparent gaps or opaque color boundaries and draw boxes in the preview. This changes only the preview, not saved images.",
+        "Find atlas regions from transparent gaps or opaque RGB color boundaries and draw boxes in the preview. This changes only the preview, not saved images.",
         "Find atlas regions from transparent gutters or opaque RGB boundaries, then draw boxes in the preview. It's display-only; your output file stays untouched.",
     ),
     "notif_overlay_check": (

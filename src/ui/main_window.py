@@ -1624,6 +1624,10 @@ class MainWindow(QMainWindow):
                 "selective_alpha_tab", "texture_atlas_tab",
             ],
         )
+        self._tabs.setTabToolTip(
+            4,
+            "Texture Atlas Builder: edit atlas regions without rearranging their source UV positions.",
+        )
         self._alpha_tab.register_tooltips(mgr)
         self._converter_tab.register_tooltips(mgr)
         self._history_tab.register_tooltips(mgr)
