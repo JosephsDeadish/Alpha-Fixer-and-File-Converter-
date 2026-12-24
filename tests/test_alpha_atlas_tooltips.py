@@ -98,6 +98,131 @@ def test_atlas_contextual_help_is_registered_and_uses_runtime_mode(app, mode):
 
 
 @pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
+def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        mode if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    builder = TextureAtlasBuilder()
+    inventory = {
+        "atlas_open": ("_btn_open_atlas",), "atlas_detect": ("_btn_detect",),
+        "atlas_select": ("_btn_rectangle",), "atlas_undo": ("_btn_undo",),
+        "atlas_redo": ("_btn_redo",), "atlas_open_project": ("_btn_open_project",),
+        "atlas_save_project": ("_btn_save_project",), "atlas_recover": ("_btn_recover",),
+        "atlas_canvas": ("_canvas",), "atlas_selection_mode": ("_selection_mode",),
+        "atlas_region_list": ("_region_list",), "atlas_region_name": ("_region_name",),
+        "atlas_region_group": ("_region_group",), "atlas_region_locked": ("_region_locked",),
+        "atlas_duplicate": ("_btn_duplicate",), "atlas_delete": ("_btn_delete",),
+        "atlas_extract_selected": ("_btn_extract_selected",),
+        "atlas_extract_all": ("_btn_extract_all",),
+        "atlas_replace_selected": ("_btn_replace_selected",),
+        "atlas_replace_batch": ("_btn_replace_batch",),
+        "atlas_contour_editing": ("_contour_editing",),
+        "atlas_detect_min_size": ("_detect_min",),
+        "atlas_detect_alpha_threshold": ("_detect_alpha",),
+        "atlas_detect_gutter_tolerance": ("_detect_tolerance",),
+        "atlas_detect_opaque_gutters": ("_detect_opaque_gutters",),
+        "atlas_detect_color_tolerance": ("_detect_color_tolerance",),
+        "atlas_load_material": ("_btn_load_material",),
+        "atlas_material_preset": ("_material_preset_combo",),
+        "atlas_apply_preset": ("_btn_apply_material_preset",),
+        "atlas_save_preset": ("_btn_save_material_preset",),
+        "atlas_delete_preset": ("_btn_delete_material_preset",),
+        "atlas_material_opacity": ("_material_opacity",),
+        "atlas_material_scale": ("_material_scale",),
+        "atlas_material_rotation": ("_material_rotation",),
+        "atlas_material_offset": ("_material_offset_x", "_material_offset_y"),
+        "atlas_material_repeat": ("_material_repeat",),
+        "atlas_material_variation": ("_material_variation",),
+        "atlas_material_shading": ("_material_shading",),
+        "atlas_material_mapping": ("_material_mapping",),
+        "atlas_material_scope": ("_material_scope",),
+        "atlas_material_direction": ("_material_direction",),
+        "atlas_material_bend": ("_material_bend_x", "_material_bend_y"),
+        "atlas_material_mirror": ("_material_mirror_x", "_material_mirror_y"),
+        "atlas_material_custom_points": ("_material_custom_points",),
+        "atlas_material_mesh_custom": ("_material_mesh_custom",),
+        "atlas_material_preview": ("_material_live_preview",),
+        "atlas_apply_material": ("_btn_apply_material",),
+        "atlas_link_region": ("_linked_first_region", "_linked_second_region"),
+        "atlas_link_edge": ("_linked_first_edge", "_linked_second_edge"),
+        "atlas_link_reverse": ("_linked_reverse",),
+        "atlas_blend_pair": ("_btn_blend_pair",), "atlas_queue_link": ("_btn_queue_link",),
+        "atlas_seam_links": ("_seam_link_list",), "atlas_remove_link": ("_btn_remove_link",),
+        "atlas_clear_links": ("_btn_clear_links",), "atlas_blend_links": ("_btn_blend_links",),
+        "atlas_wrap": ("_wrap_horizontal", "_wrap_vertical"),
+        "atlas_seam_width": ("_seam_width",), "atlas_seam_strength": ("_seam_strength",),
+        "atlas_correct_wrap": ("_btn_correct_wrap",),
+        "atlas_tile_count": ("_tile_columns", "_tile_rows"),
+        "atlas_tile_mirror": ("_tile_mirror_x", "_tile_mirror_y"),
+        "atlas_tile_preview": ("_btn_tile_preview",),
+        "atlas_restore_atlas": ("_btn_restore_atlas",), "atlas_upscale": ("_upscale",),
+        "atlas_save_reconstruction": ("_btn_save_reconstruction",),
+        "atlas_save_template": ("_btn_save_template",),
+    }
+    try:
+        builder.register_tooltips(manager)
+        expected = [(key, getattr(builder, attr))
+                    for key, attrs in inventory.items() for attr in attrs]
+        expected.extend((key, getattr(builder, attr).viewport()) for key, attr in (
+            ("atlas_canvas", "_canvas"), ("atlas_region_list", "_region_list"),
+            ("atlas_seam_links", "_seam_link_list"),
+        ))
+        expected.extend(("atlas_region_geometry", widget)
+                        for widget in builder._region_spins.values())
+        expected.extend(("atlas_material_perspective_point", widget)
+                        for point in builder._material_points for widget in point)
+        expected.extend(("atlas_material_mesh_point", widget)
+                        for point in builder._material_mesh_points for widget in point)
+        assert manager._widget_keys == {id(widget): key for key, widget in expected}
+        for key, widget in expected:
+            variants = _MODE_TIPS[mode][0][key]
+            assert variants and all(text.strip() for text in variants)
+            event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+            with patch.object(QToolTip, "showText") as show:
+                assert manager.eventFilter(widget, event)
+            assert show.call_args.args[1] in variants
+    finally:
+        builder.close()
+        builder.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
+def test_atlas_help_explains_critical_limits(mode):
+    tips = _MODE_TIPS[mode][0]
+    for key, concepts in {
+        "atlas_material_scope": ("unlocked", "planar"),
+        "atlas_material_mesh_point": ("0", "1", "fold"),
+        "atlas_material_preview": ("preview", "atlas"),
+        "atlas_queue_link": ("queue", "recovery"),
+        "atlas_seam_links": ("project", "template", "recovery"),
+        "atlas_save_template": ("template", "image"),
+        "atlas_save_reconstruction": ("png",),
+    }.items():
+        text = tips[key][0].lower()
+        assert all(concept in text for concept in concepts), key
+
+
+def test_atlas_registered_help_respects_off_mode(app):
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: "Off" if key == "tooltip_mode" else default
+    manager = TooltipManager(settings)
+    builder = TextureAtlasBuilder()
+    try:
+        builder.register_tooltips(manager)
+        event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+        with patch.object(QToolTip, "showText") as show:
+            assert manager.eventFilter(builder._material_mesh_custom, event)
+        show.assert_not_called()
+    finally:
+        builder.close()
+        builder.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
 def test_alpha_preview_tooltips_describe_current_preview_not_processing_results(mode):
     tips = "\n".join(_MODE_TIPS[mode][0]["alpha_vis_check"]).lower()
     assert "preview" in tips

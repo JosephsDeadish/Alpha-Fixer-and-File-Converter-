@@ -461,6 +461,28 @@ class TextureAtlasBuilder(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register Atlas controls that provide contextual help."""
         for widget, key in (
+            (self._btn_open_atlas, "atlas_open"),
+            (self._btn_detect, "atlas_detect"),
+            (self._btn_rectangle, "atlas_select"),
+            (self._btn_undo, "atlas_undo"),
+            (self._btn_redo, "atlas_redo"),
+            (self._btn_open_project, "atlas_open_project"),
+            (self._btn_save_project, "atlas_save_project"),
+            (self._btn_recover, "atlas_recover"),
+            (self._canvas, "atlas_canvas"),
+            (self._canvas.viewport(), "atlas_canvas"),
+            (self._selection_mode, "atlas_selection_mode"),
+            (self._region_list, "atlas_region_list"),
+            (self._region_list.viewport(), "atlas_region_list"),
+            (self._region_name, "atlas_region_name"),
+            (self._region_group, "atlas_region_group"),
+            (self._region_locked, "atlas_region_locked"),
+            (self._btn_duplicate, "atlas_duplicate"),
+            (self._btn_delete, "atlas_delete"),
+            (self._btn_extract_selected, "atlas_extract_selected"),
+            (self._btn_extract_all, "atlas_extract_all"),
+            (self._btn_replace_selected, "atlas_replace_selected"),
+            (self._btn_replace_batch, "atlas_replace_batch"),
             (self._contour_editing, "atlas_contour_editing"),
             (self._detect_min, "atlas_detect_min_size"),
             (self._detect_alpha, "atlas_detect_alpha_threshold"),
@@ -468,11 +490,65 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_opaque_gutters, "atlas_detect_opaque_gutters"),
             (self._detect_color_tolerance, "atlas_detect_color_tolerance"),
             (self._material_preset_combo, "atlas_material_preset"),
+            (self._btn_load_material, "atlas_load_material"),
+            (self._btn_apply_material_preset, "atlas_apply_preset"),
+            (self._btn_save_material_preset, "atlas_save_preset"),
+            (self._btn_delete_material_preset, "atlas_delete_preset"),
+            (self._material_opacity, "atlas_material_opacity"),
+            (self._material_scale, "atlas_material_scale"),
+            (self._material_rotation, "atlas_material_rotation"),
+            (self._material_offset_x, "atlas_material_offset"),
+            (self._material_offset_y, "atlas_material_offset"),
+            (self._material_repeat, "atlas_material_repeat"),
+            (self._material_variation, "atlas_material_variation"),
+            (self._material_shading, "atlas_material_shading"),
+            (self._material_mapping, "atlas_material_mapping"),
+            (self._material_scope, "atlas_material_scope"),
+            (self._material_direction, "atlas_material_direction"),
+            (self._material_mirror_x, "atlas_material_mirror"),
+            (self._material_mirror_y, "atlas_material_mirror"),
             (self._material_bend_x, "atlas_material_bend"),
             (self._material_bend_y, "atlas_material_bend"),
             (self._material_custom_points, "atlas_material_custom_points"),
+            (self._material_mesh_custom, "atlas_material_mesh_custom"),
+            (self._material_live_preview, "atlas_material_preview"),
+            (self._btn_apply_material, "atlas_apply_material"),
+            (self._linked_first_region, "atlas_link_region"),
+            (self._linked_second_region, "atlas_link_region"),
+            (self._linked_first_edge, "atlas_link_edge"),
+            (self._linked_second_edge, "atlas_link_edge"),
+            (self._linked_reverse, "atlas_link_reverse"),
+            (self._btn_blend_pair, "atlas_blend_pair"),
+            (self._btn_queue_link, "atlas_queue_link"),
+            (self._seam_link_list, "atlas_seam_links"),
+            (self._seam_link_list.viewport(), "atlas_seam_links"),
+            (self._btn_remove_link, "atlas_remove_link"),
+            (self._btn_clear_links, "atlas_clear_links"),
+            (self._btn_blend_links, "atlas_blend_links"),
+            (self._wrap_horizontal, "atlas_wrap"),
+            (self._wrap_vertical, "atlas_wrap"),
+            (self._seam_width, "atlas_seam_width"),
+            (self._seam_strength, "atlas_seam_strength"),
+            (self._btn_correct_wrap, "atlas_correct_wrap"),
+            (self._tile_columns, "atlas_tile_count"),
+            (self._tile_rows, "atlas_tile_count"),
+            (self._tile_mirror_x, "atlas_tile_mirror"),
+            (self._tile_mirror_y, "atlas_tile_mirror"),
+            (self._btn_tile_preview, "atlas_tile_preview"),
+            (self._btn_restore_atlas, "atlas_restore_atlas"),
+            (self._upscale, "atlas_upscale"),
+            (self._btn_save_reconstruction, "atlas_save_reconstruction"),
+            (self._btn_save_template, "atlas_save_template"),
         ):
             mgr.register(widget, key)
+        for widget in self._region_spins.values():
+            mgr.register(widget, "atlas_region_geometry")
+        for point in self._material_points:
+            for widget in point:
+                mgr.register(widget, "atlas_material_perspective_point")
+        for point in self._material_mesh_points:
+            for widget in point:
+                mgr.register(widget, "atlas_material_mesh_point")
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -599,13 +675,13 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("", self._region_locked)
         layout.addLayout(form)
         row = QHBoxLayout()
-        self._button("Duplicate", self._duplicate_region, row)
-        self._button("Delete", self._delete_region, row)
+        self._btn_duplicate = self._button("Duplicate", self._duplicate_region, row)
+        self._btn_delete = self._button("Delete", self._delete_region, row)
         layout.addLayout(row)
-        self._button("Extract selected…", self._extract_selected, layout)
-        self._button("Replace selected…", self._replace_selected, layout)
-        self._button("Batch replace by region name…", self._replace_batch, layout)
-        self._button("Extract all…", self._extract_all, layout)
+        self._btn_extract_selected = self._button("Extract selected…", self._extract_selected, layout)
+        self._btn_replace_selected = self._button("Replace selected…", self._replace_selected, layout)
+        self._btn_replace_batch = self._button("Batch replace by region name…", self._replace_batch, layout)
+        self._btn_extract_all = self._button("Extract all…", self._extract_all, layout)
         self._detect_min = QSpinBox()
         self._detect_min.setRange(1, 8192)
         self._detect_min.setValue(4)
@@ -655,7 +731,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _build_material_panel(self) -> QWidget:
         page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
-        self._button("Load material…", self._load_material, layout)
+        self._btn_load_material = self._button("Load material…", self._load_material, layout)
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
         layout.addWidget(self._material_name)
@@ -794,7 +870,7 @@ class TextureAtlasBuilder(QWidget):
                       "Mesh coordinates are normalized; its outer boundary is fixed.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self._button("Apply material to scope", self._apply_material, layout)
+        self._btn_apply_material = self._button("Apply material to scope", self._apply_material, layout)
         for control in (self._material_opacity, self._material_scale, self._material_rotation,
                         self._material_offset_x, self._material_offset_y, self._material_direction,
                         self._material_variation, self._material_bend_x, self._material_bend_y,
@@ -949,16 +1025,16 @@ class TextureAtlasBuilder(QWidget):
         layout.addLayout(link_form)
         self._linked_reverse = QCheckBox("Reverse edge alignment")
         layout.addWidget(self._linked_reverse)
-        self._button("Blend paired region edges", self._correct_linked_region_edges, layout)
-        self._button("Queue edge link", self._queue_linked_region_edge, layout)
+        self._btn_blend_pair = self._button("Blend paired region edges", self._correct_linked_region_edges, layout)
+        self._btn_queue_link = self._button("Queue edge link", self._queue_linked_region_edge, layout)
         self._seam_link_list = QListWidget()
         self._seam_link_list.setMaximumHeight(110)
         layout.addWidget(self._seam_link_list)
         link_actions = QHBoxLayout()
-        self._button("Remove queued link", self._remove_queued_seam_link, link_actions)
-        self._button("Clear queued links", self._clear_queued_seam_links, link_actions)
+        self._btn_remove_link = self._button("Remove queued link", self._remove_queued_seam_link, link_actions)
+        self._btn_clear_links = self._button("Clear queued links", self._clear_queued_seam_links, link_actions)
         layout.addLayout(link_actions)
-        self._button("Blend queued links together", self._blend_queued_seam_links, layout)
+        self._btn_blend_links = self._button("Blend queued links together", self._blend_queued_seam_links, layout)
         self._wrap_horizontal = QCheckBox("Wrap left ↔ right")
         self._wrap_vertical = QCheckBox("Wrap top ↔ bottom")
         self._wrap_horizontal.setChecked(True)
@@ -975,7 +1051,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Blend distance (px)", self._seam_width)
         form.addRow("Strength %", self._seam_strength)
         layout.addLayout(form)
-        self._button("Correct wrapping edges", self._correct_seams, layout)
+        self._btn_correct_wrap = self._button("Correct wrapping edges", self._correct_seams, layout)
         info = QLabel(
             "Queued links blend together from one source snapshot; shared corners "
             "are averaged symmetrically and locked-region pixels stay unchanged. "
@@ -1128,8 +1204,8 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("", self._tile_mirror_x)
         form.addRow("", self._tile_mirror_y)
         layout.addLayout(form)
-        self._button("Show repeated preview", self._show_tiling_preview, layout)
-        self._button("Return to atlas", self._restore_atlas_view, layout)
+        self._btn_tile_preview = self._button("Show repeated preview", self._show_tiling_preview, layout)
+        self._btn_restore_atlas = self._button("Return to atlas", self._restore_atlas_view, layout)
         self._tile_columns.valueChanged.connect(self._refresh_tiling_preview_if_active)
         self._tile_rows.valueChanged.connect(self._refresh_tiling_preview_if_active)
         self._tile_mirror_x.toggled.connect(self._refresh_tiling_preview_if_active)
@@ -1144,8 +1220,8 @@ class TextureAtlasBuilder(QWidget):
         form = QFormLayout()
         form.addRow("Proportional upscale", self._upscale)
         layout.addLayout(form)
-        self._button("Save reconstructed PNG…", self._save_reconstruction, layout)
-        self._button("Save region template…", self._save_template_dialog, layout)
+        self._btn_save_reconstruction = self._button("Save reconstructed PNG…", self._save_reconstruction, layout)
+        self._btn_save_template = self._button("Save region template…", self._save_template_dialog, layout)
         return page
 
     @staticmethod
