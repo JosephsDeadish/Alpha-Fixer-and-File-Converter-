@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 from io import BytesIO
+import json
+import shutil
 from unittest.mock import patch
 
 import pytest
@@ -337,3 +339,175 @@ def test_close_paths_release_all_images_idempotently(dialog, app, method):
     for image in images:
         with pytest.raises(ValueError, match="closed image"):
             image.getpixel((0, 0))
+
+
+def project_assets(directory):
+    directory.mkdir()
+    for name, size, color in (("first.png", (4, 3), (10, 20, 30, 255)),
+                              ("second.png", (3, 2), (100, 120, 140, 180))):
+        image = Image.new("RGBA", size, color)
+        image.save(directory / name)
+        image.close()
+    mask = Image.new("L", (4, 3), 127)
+    mask.putpixel((0, 0), 0)
+    mask.save(directory / "mask.png")
+    mask.close()
+
+
+def test_project_roundtrip_portable_queue_draft_masks_and_controls(dialog, tmp_path):
+    assets = tmp_path / "source"
+    project_assets(assets)
+    dialog.load_image("first", str(assets / "first.png"))
+    dialog.load_image("second", str(assets / "second.png"))
+    dialog.load_mask("first", "shape", str(assets / "mask.png"))
+    dialog.load_mask("first", "protected", str(assets / "mask.png"))
+    dialog.region_boxes["first"]["x"].setValue(2)
+    dialog.add_link()
+    dialog.link_image_boxes["second"].setCurrentIndex(0)
+    dialog.alignment_box.setCurrentIndex(dialog.alignment_box.findData("center"))
+    dialog.offset_box.setValue(-2)
+    dialog.wrap_alignment.setChecked(True)
+    dialog.reverse_alignment.setChecked(True)
+    dialog.add_link()
+    dialog.link_list.setCurrentRow(0)
+    dialog.edge_boxes["first"].setCurrentText("top")
+    draft = dialog._draft_link()
+    links = json.loads(json.dumps(dialog._link_queue))
+    dialog.blend_width.setValue(3)
+    dialog.strength.setValue(0.35)
+    dialog.color_tolerance_box.setValue(43.2)
+    dialog.color_tolerance_enabled.setChecked(True)
+    dialog.refresh_preview()
+    expected = {slot: image.tobytes() for slot, image in dialog._results.items()}
+    project = assets / "seams.json"
+    dialog.save_project(str(project))
+    data = json.loads(project.read_text())
+    assert data["images"]["first"] == "first.png"
+    assert data["masks"]["shape"]["first"] == "mask.png"
+    relocated = tmp_path / "moved"
+    shutil.move(str(assets), str(relocated))
+    dialog.load_project(str(relocated / "seams.json"))
+    assert dialog._link_queue == links
+    assert dialog._draft_link() == draft
+    assert dialog.link_list.currentRow() == 0
+    assert dialog._masks["shape"]["first"].tobytes() == dialog._masks["protected"]["first"].tobytes()
+    assert dialog.blend_width.value() == 3
+    assert dialog.strength.value() == 0.35
+    assert dialog.color_tolerance_enabled.isChecked()
+    assert dialog.color_tolerance_box.value() == 43.2
+    assert not dialog._results
+    dialog.refresh_preview()
+    assert {slot: image.tobytes() for slot, image in dialog._results.items()} == expected
+
+
+@pytest.mark.parametrize("damage", ["missing", "mask_size", "region", "version",
+                                    "bool_number", "duplicate", "oversize", "nan"])
+def test_project_rejection_preserves_entire_workspace(dialog, tmp_path, damage):
+    assets = tmp_path / "source"
+    project_assets(assets)
+    dialog.load_image("first", str(assets / "first.png"))
+    dialog.load_image("second", str(assets / "second.png"))
+    dialog.add_link()
+    dialog.refresh_preview()
+    project = assets / "seams.json"
+    dialog.save_project(str(project))
+    data = json.loads(project.read_text())
+    if damage == "missing":
+        data["images"]["second"] = "missing.png"
+    elif damage == "mask_size":
+        data["masks"]["shape"]["first"] = "second.png"
+    elif damage == "region":
+        data["links"][0]["first_region"]["width"] = 100
+    elif damage == "version":
+        data["version"] = 2
+    elif damage == "bool_number":
+        data["controls"]["blend_width"] = True
+    elif damage == "duplicate":
+        project.write_text('{"format":"a","format":"b"}')
+    elif damage == "oversize":
+        project.write_bytes(b" " * 2_000_001)
+    elif damage == "nan":
+        data["controls"]["strength"] = float("nan")
+    if damage not in ("duplicate", "oversize"):
+        project.write_text(json.dumps(data))
+    original_images = dict(dialog._images)
+    original_results = dict(dialog._results)
+    original_links = list(dialog._link_queue)
+    with pytest.raises((ValueError, OSError)):
+        dialog.load_project(str(project))
+    assert dialog._images == original_images
+    assert dialog._results == original_results
+    assert dialog._link_queue == original_links
+    assert dialog.save_buttons["first"].isEnabled()
+    assert dialog._results["first"].getpixel((0, 0))
+
+
+def test_project_save_never_replaces_assets_or_existing_project(dialog, tmp_path):
+    assets = tmp_path / "source"
+    project_assets(assets)
+    dialog.load_image("first", str(assets / "first.png"))
+    dialog.load_image("second", str(assets / "second.png"))
+    image_path = assets / "first.png"
+    before = image_path.read_bytes()
+    with pytest.raises(FileExistsError):
+        dialog.save_project(str(image_path))
+    assert image_path.read_bytes() == before
+    project = assets / "project.json"
+    dialog.save_project(str(project))
+    before = project.read_bytes()
+    with pytest.raises(FileExistsError):
+        dialog.save_project(str(project))
+    assert project.read_bytes() == before
+
+
+def test_project_roundtrip_empty_queue_and_mask_clearing(dialog, tmp_path):
+    assets = tmp_path / "source"
+    project_assets(assets)
+    dialog.load_image("first", str(assets / "first.png"))
+    dialog.load_image("second", str(assets / "second.png"))
+    dialog.load_mask("first", "shape", str(assets / "mask.png"))
+    dialog.clear_mask("first", "shape")
+    dialog.region_boxes["first"]["x"].setValue(3)
+    dialog.edge_boxes["first"].setCurrentText("bottom")
+    draft = dialog._draft_link()
+    project = assets / "project.json"
+    dialog.save_project(str(project))
+    dialog.region_boxes["first"]["x"].setValue(0)
+    dialog.load_project(str(project))
+    assert dialog._draft_link() == draft
+    assert not dialog._link_queue
+    assert not dialog._masks["shape"]
+    assert json.loads(project.read_text())["masks"]["shape"] == {}
+    dialog.refresh_preview()
+
+
+def test_project_restore_displays_both_original_images(dialog, tmp_path):
+    assets = tmp_path / "source"
+    project_assets(assets)
+    dialog.load_image("first", str(assets / "first.png"))
+    dialog.load_image("second", str(assets / "second.png"))
+    project = assets / "project.json"
+    dialog.save_project(str(project))
+    dialog._release_images()
+
+    with patch.object(dialog, "_show_image", wraps=dialog._show_image) as show:
+        dialog.load_project(str(project))
+
+    assert {call.args[0] for call in show.call_args_list} == {"first", "second"}
+    for slot in ("first", "second"):
+        pixmap = dialog.preview_labels[slot].pixmap()
+        assert pixmap is not None and not pixmap.isNull()
+    assert not dialog._results
+
+
+def test_project_buttons_report_errors(dialog):
+    with patch("src.ui.linked_edge_dialog.QFileDialog.getSaveFileName",
+               return_value=("project.json", "")):
+        with patch("src.ui.linked_edge_dialog.QMessageBox.warning") as warning:
+            dialog.save_project_button.click()
+            assert "Load both" in warning.call_args.args[2]
+    with patch("src.ui.linked_edge_dialog.QFileDialog.getOpenFileName",
+               return_value=("missing.json", "")):
+        with patch("src.ui.linked_edge_dialog.QMessageBox.warning") as warning:
+            dialog.load_project_button.click()
+            assert warning.called

@@ -317,9 +317,14 @@ working feature or focused test result does not complete a stage.
   regressions passed (19 tests). Later silhouette/material regressions passed
   (22 tests), linked-edge core regressions passed (14 tests), and the queued
   dialog regressions passed (15 tests). Mask-scan work is bounded for both
-  edge lengths. Reloading either source clears the
-  queue; the two-image dialogs do not provide persistent graphs or per-link
-  masks. Full cross-file workflows remain incomplete.
+  edge lengths. Both dialogs now save and restore their own versioned JSON
+  projects with external image/mask references and no-overwrite saves;
+  material projects preserve transforms and regions, while seam projects
+  preserve the queue and per-link alignment. Their project regressions passed
+  (53 material tests and 28 seam-dialog tests). Reloading either source clears
+  the seam queue; these separate two-image projects do not integrate with the
+  Builder workspace or undo history and do not provide a general multi-file
+  graph or per-link masks. Full cross-file workflows remain incomplete.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid

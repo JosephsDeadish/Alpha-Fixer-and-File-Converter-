@@ -1,10 +1,11 @@
-"""Standalone continuous planar material preview and PNG-copy export dialog."""
+"""Standalone continuous planar material preview, JSON project, and PNG export."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from PIL import Image
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, QSignalBlocker
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
@@ -14,6 +15,10 @@ from PyQt6.QtWidgets import (
 
 from src.core.atomic_output import staged_output_path
 from src.core.continuous_material import MAX_TOTAL_SOURCE_PIXELS, apply_continuous_material
+from src.core.continuous_material_project import (
+    MAX_PROJECT_BYTES, SCHEMA, VERSION, asset_path, portable_reference,
+    read_project, validate_project,
+)
 from src.core.texture_atlas import mask_runs_from_image
 
 
@@ -38,6 +43,7 @@ class ContinuousMaterialDialog(QDialog):
         self._results = {}
         self._region_masks = {}
         self._protected_masks = {}
+        self._mask_paths = {"region": {}, "protected": {}}
         self.mask_labels = {"region": {}, "protected": {}}
         self.clear_mask_buttons = {"region": {}, "protected": {}}
         self.preview_labels = {}
@@ -55,6 +61,14 @@ class ContinuousMaterialDialog(QDialog):
         self._preview_timer.timeout.connect(self._update_live_preview)
 
         dialog_layout = QVBoxLayout(self)
+        project_row = QHBoxLayout()
+        self.load_project_button = QPushButton("Load project…")
+        self.load_project_button.clicked.connect(self._choose_load_project)
+        self.save_project_button = QPushButton("Save project as…")
+        self.save_project_button.clicked.connect(self._choose_save_project)
+        project_row.addWidget(self.load_project_button)
+        project_row.addWidget(self.save_project_button)
+        dialog_layout.addLayout(project_row)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = QWidget()
@@ -198,7 +212,10 @@ class ContinuousMaterialDialog(QDialog):
             "origins for a continuous repeat. Masks must match the source dimensions: "
             "nonzero grayscale selects the silhouette or protects pixels; black excludes "
             "them. The silhouette is clipped to the selected region. Mask alpha is ignored. "
-            "Exports never replace existing files."
+            "Exports and project saves never replace existing files. JSON projects "
+            "reference the original sources, material and masks; keep those files "
+            "with the project when moving it. Loading a project replaces this dialog's "
+            "settings only after all assets and the mapping have been validated."
         ))
 
         for controls in (
@@ -335,6 +352,7 @@ class ContinuousMaterialDialog(QDialog):
             mask = source.convert("L")
         previous = store.get(slot)
         store[slot] = mask
+        self._mask_paths[kind][slot] = str(path)
         if previous is not None:
             previous.close()
         self.mask_labels[kind][slot].setText(str(path))
@@ -345,6 +363,7 @@ class ContinuousMaterialDialog(QDialog):
         """Remove a mask and return to the default rectangular/unprotected behavior."""
         store = self._mask_store(slot, kind)
         previous = store.pop(slot, None)
+        self._mask_paths[kind].pop(slot, None)
         if previous is None:
             return
         previous.close()
@@ -425,6 +444,241 @@ class ContinuousMaterialDialog(QDialog):
         with staged_output_path(destination, overwrite=False) as staged:
             self._results[slot].save(staged, format="PNG")
 
+    def _project_controls(self):
+        return {
+            "scale": self.scale_box, "rotation": self.rotation_box,
+            "offset_x": self.offset_x, "offset_y": self.offset_y,
+            "opacity": self.opacity_box, "variation": self.variation_box,
+            "direction": self.direction_box, "bend_x": self.bend_x,
+            "bend_y": self.bend_y, "preserve_shading": self.shading_box,
+            "mirror_x": self.mirror_x, "mirror_y": self.mirror_y,
+        }
+
+    def _check_project_regions(self):
+        for slot in self._SLOTS:
+            image = self._images[slot]
+            if (self.region_x[slot].value() + self.region_width[slot].value() > image.width
+                    or self.region_y[slot].value() + self.region_height[slot].value() > image.height):
+                raise ValueError(f"{slot} region lies outside the source image")
+
+    def save_project(self, path: str) -> None:
+        """Atomically save a new v1 reference-only JSON project, never overwrite."""
+        destination = Path(path)
+        if destination.suffix.lower() != ".json":
+            raise ValueError("Projects must use a .json filename")
+        if any(slot not in self._images for slot in self._SLOTS) or self._material is None:
+            raise ValueError("Load both source images and a material before saving a project")
+        self._check_project_regions()
+        sources = {}
+        for slot in self._SLOTS:
+            sources[slot] = {
+                "path": portable_reference(self._paths[slot], destination),
+                "origin": [self.origin_x[slot].value(), self.origin_y[slot].value()],
+                "region": [self.region_x[slot].value(), self.region_y[slot].value(),
+                           self.region_width[slot].value(), self.region_height[slot].value()],
+                "masks": {
+                    kind: portable_reference(paths[slot], destination) if slot in paths else None
+                    for kind, paths in self._mask_paths.items()
+                },
+            }
+        controls = {
+            name: control.isChecked() if isinstance(control, QCheckBox) else control.value()
+            for name, control in self._project_controls().items()
+        }
+        controls["mapping"] = "repeat" if self.mapping_box.currentIndex() == 0 else "fit"
+        data = validate_project({
+            "schema": SCHEMA, "version": VERSION, "sources": sources,
+            "material": portable_reference(self._material_path, destination),
+            "controls": controls, "live_preview": self.live_preview_box.isChecked(),
+        })
+        payload = (json.dumps(data, indent=2, allow_nan=False) + "\n").encode("utf-8")
+        if len(payload) > MAX_PROJECT_BYTES:
+            raise ValueError("Project exceeds the JSON size limit")
+        with staged_output_path(destination, overwrite=False) as staged:
+            with open(staged, "wb") as stream:
+                stream.write(payload)
+
+    def load_project(self, path: str) -> None:
+        """Stage all assets, controls and preview before replacing any current state."""
+        data = read_project(path)
+        candidate = ContinuousMaterialDialog()
+        candidate.live_preview_box.setChecked(False)
+        try:
+            total_pixels = 0
+            for slot, source in data["sources"].items():
+                reference = str(asset_path(source["path"], path))
+                try:
+                    candidate.load_source(slot, reference)
+                except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                    raise ValueError(f"Cannot load {slot} source '{reference}': {exc}") from exc
+                image = candidate._images[slot]
+                total_pixels += image.width * image.height
+                if total_pixels > MAX_TOTAL_SOURCE_PIXELS:
+                    raise ValueError("Project sources exceed the total pixel working limit")
+                x, y, width, height = source["region"]
+                if x + width > image.width or y + height > image.height:
+                    raise ValueError(f"{slot} region lies outside the source image")
+                for control, value in zip(
+                    (candidate.origin_x[slot], candidate.origin_y[slot],
+                     candidate.region_x[slot], candidate.region_y[slot],
+                     candidate.region_width[slot], candidate.region_height[slot]),
+                    (*source["origin"], *source["region"]),
+                ):
+                    control.setValue(value)
+                for kind, mask in source["masks"].items():
+                    if mask is not None:
+                        reference = str(asset_path(mask, path))
+                        try:
+                            candidate.load_mask(slot, kind, reference)
+                        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                            raise ValueError(
+                                f"Cannot load {slot} {kind} mask '{reference}': {exc}"
+                            ) from exc
+            reference = str(asset_path(data["material"], path))
+            try:
+                candidate.load_material(reference)
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                raise ValueError(f"Cannot load material '{reference}': {exc}") from exc
+            for name, control in candidate._project_controls().items():
+                value = data["controls"][name]
+                if isinstance(control, QCheckBox):
+                    control.setChecked(value)
+                else:
+                    control.setValue(value)
+            candidate.mapping_box.setCurrentIndex(
+                0 if data["controls"]["mapping"] == "repeat" else 1
+            )
+            # This also checks mapping/sample/mask complexity budgets and stages
+            # Qt previews. A bad asset or mapping must not destroy a usable project.
+            candidate.refresh_preview()
+            with QSignalBlocker(candidate.live_preview_box):
+                candidate.live_preview_box.setChecked(data["live_preview"])
+            self._adopt_project(candidate)
+        finally:
+            candidate.done(0)
+            candidate.deleteLater()
+
+    def _adopt_project(self, candidate):
+        """Commit prevalidated, prerendered state with control signals suppressed."""
+        controls = [(self.mapping_box, candidate.mapping_box),
+                    (self.live_preview_box, candidate.live_preview_box)]
+        controls.extend((control, candidate._project_controls()[name])
+                        for name, control in self._project_controls().items())
+        for name in ("origin_x", "origin_y", "region_x", "region_y",
+                     "region_width", "region_height"):
+            controls.extend((getattr(self, name)[slot], getattr(candidate, name)[slot])
+                            for slot in self._SLOTS)
+        state_names = ("_images", "_paths", "_results", "_region_masks",
+                       "_protected_masks", "_mask_paths", "_material", "_material_path")
+        old_state = {name: getattr(self, name) for name in state_names}
+        control_state = []
+        for control, _ in controls:
+            if isinstance(control, QCheckBox):
+                value = control.isChecked()
+            elif isinstance(control, QComboBox):
+                value = control.currentIndex()
+            else:
+                value = (control.minimum(), control.maximum(), control.value())
+            control_state.append((control, value))
+        labels = [self.material_path_label, self.material_preview, self.preview_status]
+        labels.extend(self.path_labels.values())
+        labels.extend(self.preview_labels.values())
+        for kind in ("region", "protected"):
+            labels.extend(self.mask_labels[kind].values())
+        label_state = [
+            (label, label.text(), label.pixmap()) for label in labels
+        ]
+        buttons = [*self.save_buttons.values(),
+                   *self.clear_mask_buttons["region"].values(),
+                   *self.clear_mask_buttons["protected"].values()]
+        button_state = [(button, button.isEnabled()) for button in buttons]
+        variation_state = (self.variation_box.isEnabled(), self.variation_box.toolTip())
+        timer_active = self._preview_timer.isActive()
+        blockers = [QSignalBlocker(control) for control, _ in controls]
+        old_images = [
+            *self._images.values(), *self._results.values(),
+            *self._region_masks.values(), *self._protected_masks.values(),
+            *((self._material,) if self._material is not None else ()),
+        ]
+        self._preview_timer.stop()
+        try:
+            for control, staged in controls:
+                if isinstance(control, QCheckBox):
+                    control.setChecked(staged.isChecked())
+                elif isinstance(control, QComboBox):
+                    control.setCurrentIndex(staged.currentIndex())
+                else:
+                    control.setRange(staged.minimum(), staged.maximum())
+                    control.setValue(staged.value())
+            for name in state_names:
+                setattr(self, name, getattr(candidate, name))
+            for slot in self._SLOTS:
+                self.path_labels[slot].setText(candidate.path_labels[slot].text())
+                self.preview_labels[slot].setPixmap(candidate.preview_labels[slot].pixmap())
+                self.save_buttons[slot].setEnabled(True)
+                for kind in ("region", "protected"):
+                    self.mask_labels[kind][slot].setText(candidate.mask_labels[kind][slot].text())
+                    self.clear_mask_buttons[kind][slot].setEnabled(
+                        candidate.clear_mask_buttons[kind][slot].isEnabled()
+                    )
+            self.material_path_label.setText(candidate.material_path_label.text())
+            self.material_preview.setPixmap(candidate.material_preview.pixmap())
+            self.preview_status.setText(candidate.preview_status.text())
+            self._update_mapping_controls()
+        except BaseException:
+            for name, value in old_state.items():
+                setattr(self, name, value)
+            for control, value in control_state:
+                if isinstance(control, QCheckBox):
+                    control.setChecked(value)
+                elif isinstance(control, QComboBox):
+                    control.setCurrentIndex(value)
+                else:
+                    control.setRange(value[0], value[1])
+                    control.setValue(value[2])
+            for label, text, pixmap in label_state:
+                if pixmap is not None and not pixmap.isNull():
+                    label.setPixmap(pixmap)
+                else:
+                    label.setText(text)
+            for button, enabled in button_state:
+                button.setEnabled(enabled)
+            self.variation_box.setEnabled(variation_state[0])
+            self.variation_box.setToolTip(variation_state[1])
+            if timer_active:
+                self._preview_timer.start()
+            raise
+        finally:
+            for blocker in blockers:
+                blocker.unblock()
+        for name in ("_images", "_paths", "_results", "_region_masks", "_protected_masks"):
+            setattr(candidate, name, {})
+        candidate._mask_paths = {"region": {}, "protected": {}}
+        candidate._material = None
+        for image in old_images:
+            image.close()
+
+    def _choose_load_project(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load continuous-material project", "", "JSON project (*.json)"
+        )
+        if path:
+            try:
+                self.load_project(path)
+            except (OSError, ValueError, MemoryError, Image.DecompressionBombError) as exc:
+                QMessageBox.warning(self, "Cannot load project", str(exc))
+
+    def _choose_save_project(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save new continuous-material project", "material_project.json",
+            "JSON project (*.json)",
+        )
+        if path:
+            try:
+                self.save_project(path)
+            except (OSError, ValueError, MemoryError) as exc:
+                QMessageBox.warning(self, "Cannot save project", str(exc))
+
     def _choose_source(self, slot):
         path, _ = QFileDialog.getOpenFileName(self, "Load source texture image")
         if path:
@@ -471,7 +725,9 @@ class ContinuousMaterialDialog(QDialog):
 
     def _release_resources(self):
         self._preview_timer.stop()
-        self._invalidate()
+        for image in self._results.values():
+            image.close()
+        self._results.clear()
         for image in (*self._images.values(), *((self._material,) if self._material else ())):
             image.close()
         for mask in (*self._region_masks.values(), *self._protected_masks.values()):
@@ -479,6 +735,8 @@ class ContinuousMaterialDialog(QDialog):
         self._images.clear()
         self._region_masks.clear()
         self._protected_masks.clear()
+        for paths in self._mask_paths.values():
+            paths.clear()
         self._material = None
 
     def closeEvent(self, event):

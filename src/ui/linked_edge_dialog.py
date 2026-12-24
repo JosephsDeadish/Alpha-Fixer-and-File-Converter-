@@ -1,7 +1,9 @@
-"""Standalone two-image linked-edge preview and PNG copy export dialog."""
+"""Standalone two-image linked-edge preview, project, and PNG export dialog."""
 from __future__ import annotations
 
 import math
+import json
+import os
 from pathlib import Path
 
 from PIL import Image
@@ -15,17 +17,70 @@ from PyQt6.QtWidgets import (
 
 from src.core.atomic_output import staged_output_path
 from src.core.linked_edge_correction import (
-    EdgeLink, EdgeRef, MAX_IMAGE_PIXELS, MAX_SAMPLES,
+    EdgeLink, EdgeRef, MAX_IMAGE_PIXELS, MAX_LINKS, MAX_SAMPLES,
     correct_linked_edges_batch,
 )
+
+_SLOTS = ("first", "second")
+_KINDS = ("shape", "protected")
+_PROJECT_MAX_BYTES = 2_000_000
+_PROJECT_FORMAT = "linked-edge-project"
+
+
+def _object(value, keys, name):
+    if not isinstance(value, dict) or set(value) != set(keys):
+        raise ValueError(f"Invalid {name}")
+    return value
+
+
+def _number(value, minimum, maximum, name, *, integer=False):
+    if (type(value) not in ((int,) if integer else (int, float))
+            or not minimum <= value <= maximum
+            or (not integer and not math.isfinite(value))):
+        raise ValueError(f"Invalid {name}")
+    return value
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate project field: {key}")
+        result[key] = value
+    return result
+
+
+def _validate_link(link, images):
+    keys = [f"{endpoint}_{part}" for endpoint in _SLOTS
+            for part in ("image", "edge", "region")]
+    _object(link, keys + ["reverse", "alignment", "offset", "wrap"], "link")
+    for endpoint in _SLOTS:
+        slot = link[endpoint + "_image"]
+        edge = link[endpoint + "_edge"]
+        if type(slot) is not str or slot not in _SLOTS:
+            raise ValueError("Invalid link image")
+        if type(edge) is not str or edge not in ("left", "right", "top", "bottom"):
+            raise ValueError("Invalid link edge")
+        region = _object(link[endpoint + "_region"],
+                         ("x", "y", "width", "height"), "region")
+        width, height = images[slot].size
+        x = _number(region["x"], 0, width - 1, "region x", integer=True)
+        y = _number(region["y"], 0, height - 1, "region y", integer=True)
+        _number(region["width"], 1, width - x, "region width", integer=True)
+        _number(region["height"], 1, height - y, "region height", integer=True)
+    if (type(link["reverse"]) is not bool or type(link["wrap"]) is not bool
+            or type(link["alignment"]) is not str
+            or link["alignment"] not in ("normalized", "start", "center")):
+        raise ValueError("Invalid link options")
+    _number(link["offset"], -MAX_SAMPLES, MAX_SAMPLES, "link offset", integer=True)
 
 
 class LinkedEdgeDialog(QDialog):
     """Preview one explicitly linked pair of image regions, then save copies.
 
     The dialog is standalone; a future caller may construct and execute it.
-    No changes are made to input files. Export is PNG-only and refuses to
-    overwrite any existing file.
+    No changes are made to input files. PNG exports and JSON projects refuse
+    to overwrite existing files. Project asset paths are relative where possible.
     """
 
     def __init__(self, parent=None):
@@ -36,7 +91,16 @@ class LinkedEdgeDialog(QDialog):
         self._results = {}
         self._link_queue = []
         self._masks = {"shape": {}, "protected": {}}
+        self._mask_paths = {"shape": {}, "protected": {}}
         layout = QVBoxLayout(self)
+        project_buttons = QHBoxLayout()
+        self.load_project_button = QPushButton("Load project…")
+        self.load_project_button.clicked.connect(self._choose_load_project)
+        self.save_project_button = QPushButton("Save project…")
+        self.save_project_button.clicked.connect(self._choose_save_project)
+        project_buttons.addWidget(self.load_project_button)
+        project_buttons.addWidget(self.save_project_button)
+        layout.addLayout(project_buttons)
         previews = QHBoxLayout()
         self.preview_labels = {}
         self.path_labels = {}
@@ -170,7 +234,9 @@ class LinkedEdgeDialog(QDialog):
             "Select regions and edges. Optional grayscale masks use nonzero pixels "
             "for the shape or protection. Add links to queue a batch; with an empty "
             "queue, Preview uses the current single-link controls. Alignment, "
-            "offset, and wrap are stored per link; color tolerance applies globally."
+            "offset, and wrap are stored per link; color tolerance applies globally. "
+            "Projects reference image and mask files; keep them together when moving "
+            "a project. Saving creates a new JSON file and never overwrites a file."
         ))
         self._update_queue_controls()
 
@@ -219,6 +285,9 @@ class LinkedEdgeDialog(QDialog):
         if row < 0 or row >= len(self._link_queue):
             return
         link = self._link_queue[row]
+        self._apply_link(link)
+
+    def _apply_link(self, link):
         for endpoint in ("first", "second"):
             image_box = self.link_image_boxes[endpoint]
             image_box.setCurrentIndex(image_box.findData(link[endpoint + "_image"]))
@@ -322,7 +391,7 @@ class LinkedEdgeDialog(QDialog):
         self._invalidate()
         old_image = self._images.get(slot)
         self._images[slot] = image
-        self._paths[slot] = str(path)
+        self._paths[slot] = os.path.abspath(path)
         if old_image is not None:
             old_image.close()
         for kind in self._masks:
@@ -388,6 +457,7 @@ class LinkedEdgeDialog(QDialog):
         self._invalidate()
         old = self._masks[kind].get(slot)
         self._masks[kind][slot] = mask
+        self._mask_paths[kind][slot] = os.path.abspath(path)
         if old is not None:
             old.close()
         self.mask_labels[slot, kind].setText(f"{kind.title()} mask: {path}")
@@ -396,6 +466,7 @@ class LinkedEdgeDialog(QDialog):
         if slot not in self.preview_labels or kind not in self._masks:
             raise ValueError("Invalid image slot or mask kind")
         mask = self._masks[kind].pop(slot, None)
+        self._mask_paths[kind].pop(slot, None)
         if mask is not None:
             mask.close()
             self._invalidate()
@@ -459,6 +530,148 @@ class LinkedEdgeDialog(QDialog):
         with staged_output_path(destination, overwrite=False) as staged:
             self._results[slot].save(staged, format="PNG")
 
+    def save_project(self, path: str) -> None:
+        """Save a new project with asset paths relative to its directory."""
+        if set(self._images) != set(_SLOTS):
+            raise ValueError("Load both images before saving a project")
+        destination = Path(path).absolute()
+
+        def reference(asset):
+            if not Path(asset).is_file():
+                raise ValueError(f"Missing project asset: {asset}")
+            try:
+                return os.path.relpath(asset, destination.parent)
+            except ValueError:  # Different Windows drives.
+                return str(asset)
+
+        project = {
+            "format": _PROJECT_FORMAT, "version": 1,
+            "images": {slot: reference(self._paths[slot]) for slot in _SLOTS},
+            "masks": {kind: {slot: reference(path) for slot, path in paths.items()}
+                      for kind, paths in self._mask_paths.items()},
+            "links": self._link_queue,
+            "draft": self._draft_link(),
+            "selected": self.link_list.currentRow(),
+            "controls": {
+                "blend_width": self.blend_width.value(),
+                "strength": self.strength.value(),
+                "color_tolerance_enabled": self.color_tolerance_enabled.isChecked(),
+                "color_tolerance": self.color_tolerance_box.value(),
+            },
+        }
+        data = json.dumps(project, ensure_ascii=True, allow_nan=False, indent=2).encode("utf-8")
+        if len(data) > _PROJECT_MAX_BYTES or len(self._link_queue) > MAX_LINKS:
+            raise ValueError("Project exceeds the size or link limit")
+        with staged_output_path(destination, overwrite=False) as staged:
+            with open(staged, "wb") as output:
+                output.write(data)
+
+    def load_project(self, path: str) -> None:
+        """Validate and load all referenced assets before replacing the workspace."""
+        project_path = Path(path).absolute()
+        with open(project_path, "rb") as source:
+            data = source.read(_PROJECT_MAX_BYTES + 1)
+        if len(data) > _PROJECT_MAX_BYTES:
+            raise ValueError("Project exceeds the size limit")
+        try:
+            project = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_pairs,
+                                 parse_constant=lambda value: (_ for _ in ()).throw(
+                                     ValueError(f"Invalid number: {value}")))
+        except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError("Invalid project JSON") from exc
+        _object(project, ("format", "version", "images", "masks", "links",
+                          "draft", "selected", "controls"), "project")
+        if project["format"] != _PROJECT_FORMAT or type(project["version"]) is not int or project["version"] != 1:
+            raise ValueError("Unsupported project format or version")
+        images_spec = _object(project["images"], _SLOTS, "images")
+        masks_spec = _object(project["masks"], _KINDS, "masks")
+        for kind in _KINDS:
+            if not isinstance(masks_spec[kind], dict) or not set(masks_spec[kind]) <= set(_SLOTS):
+                raise ValueError("Invalid masks")
+
+        def asset_path(value):
+            if type(value) is not str or not value or len(value) > 4096 or "\0" in value:
+                raise ValueError("Invalid asset path")
+            return os.path.abspath(project_path.parent / value)
+
+        paths = {slot: asset_path(images_spec[slot]) for slot in _SLOTS}
+        mask_paths = {kind: {slot: asset_path(value) for slot, value in masks_spec[kind].items()}
+                      for kind in _KINDS}
+        images = {}
+        masks = {kind: {} for kind in _KINDS}
+        try:
+            for slot, asset in paths.items():
+                with Image.open(asset) as source:
+                    if source.width < 1 or source.height < 1 or source.width * source.height > MAX_IMAGE_PIXELS:
+                        raise ValueError("Project image exceeds the pixel limit")
+                    images[slot] = source.convert("RGBA")
+            for kind in _KINDS:
+                for slot, asset in mask_paths[kind].items():
+                    with Image.open(asset) as source:
+                        if source.size != images[slot].size:
+                            raise ValueError("Mask dimensions must match the image")
+                        masks[kind][slot] = source.convert("L")
+            links = project["links"]
+            if type(links) is not list or len(links) > MAX_LINKS:
+                raise ValueError("Invalid project links")
+            for link in links:
+                _validate_link(link, images)
+            _validate_link(project["draft"], images)
+            selected = _number(project["selected"], -1, len(links) - 1,
+                               "selected link", integer=True)
+            controls = _object(project["controls"], ("blend_width", "strength",
+                               "color_tolerance_enabled", "color_tolerance"), "controls")
+            _number(controls["blend_width"], 1, 1024, "blend width", integer=True)
+            _number(controls["strength"], 0, 1, "strength")
+            if type(controls["color_tolerance_enabled"]) is not bool:
+                raise ValueError("Invalid color tolerance enabled")
+            _number(controls["color_tolerance"], 0, self.color_tolerance_box.maximum(),
+                    "color tolerance")
+        except BaseException:
+            for image in list(images.values()) + [mask for group in masks.values()
+                                                   for mask in group.values()]:
+                image.close()
+            raise
+
+        self._release_images()
+        self._images, self._paths = images, paths
+        self._masks, self._mask_paths = masks, mask_paths
+        for endpoint in _SLOTS:
+            self._fit_endpoint_region(
+                endpoint, images[self.link_image_boxes[endpoint].currentData()])
+        for slot in _SLOTS:
+            self.path_labels[slot].setText(paths[slot])
+            for kind in _KINDS:
+                self.mask_labels[slot, kind].setText(
+                    f"{kind.title()} mask: {mask_paths[kind].get(slot, 'none')}")
+        self._link_queue = links
+        self._render_link_queue(selected)
+        self._apply_link(project["draft"])
+        self.blend_width.setValue(controls["blend_width"])
+        self.strength.setValue(controls["strength"])
+        self.color_tolerance_box.setValue(controls["color_tolerance"])
+        self.color_tolerance_enabled.setChecked(controls["color_tolerance_enabled"])
+        self._invalidate()
+        self._update_queue_controls()
+
+    def _choose_load_project(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Load linked-edge project", "",
+                                              "Linked-edge project (*.json)")
+        if path:
+            try:
+                self.load_project(path)
+            except (OSError, ValueError, Image.DecompressionBombError, MemoryError) as exc:
+                QMessageBox.warning(self, "Cannot load project", str(exc))
+
+    def _choose_save_project(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save linked-edge project", "",
+                                              "Linked-edge project (*.json)")
+        if path:
+            try:
+                self.save_project(path)
+            except (OSError, ValueError, MemoryError) as exc:
+                QMessageBox.warning(self, "Cannot save project", str(exc))
+
     def _choose_image(self, slot):
         path, _ = QFileDialog.getOpenFileName(self, "Load texture image")
         if path:
@@ -503,6 +716,8 @@ class LinkedEdgeDialog(QDialog):
         self._render_link_queue()
         for masks in self._masks.values():
             masks.clear()
+        for paths in self._mask_paths.values():
+            paths.clear()
         for image in images:
             image.close()
         for slot in self.preview_labels:
