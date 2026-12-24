@@ -43,7 +43,9 @@ release until every required gate at the end passes.
   passed (636 tests, 24 subtests). This does not resolve the native abort.
 - [ ] CodeQL has not been run on the latest changes.
 - [ ] Current Windows validation, packaged executable verification, and
-  whole-application acceptance remain outstanding.
+  whole-application acceptance remain outstanding. Latest PR-triggered Windows
+  build (51474479542) and fresh-machine validation (51474479544) both require
+  action; the build has no jobs and neither run has failed-job logs.
 - [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
   internal, and legacy storage identifiers; primary UI/package surfaces use
   the new brand. Remaining surfaces, Windows metadata, and data migration are
@@ -406,6 +408,8 @@ release until every required gate at the end passes.
 - [x] Update README feature terminology for Alpha Fixer and Texture Atlas
   Builder and document the relocated controls; focused branding/documentation
   tests passed (3).
+- [x] Update the Linux dependency installer's visible banner to FORMATOMANCER
+  3.0. Shell syntax and the banner were checked without installing packages.
 - [x] Update visible Alpha Fixer naming in theme banners/tab labels, History,
   Settings, tutorial, tooltip variants, and Alpha Painter cross-tool guidance.
   Focused branding/UI checks passed (20 tests, 1,038 deselected); persisted
