@@ -89,3 +89,52 @@ def test_emoji_trail_renders_with_configured_custom_color():
         sip.delete(overlay)
         sip.delete(parent)
         app.processEvents()
+
+
+@pytest.mark.parametrize("overlay_path", ["main", "child"])
+def test_disabled_noodle_trail_stays_stopped_when_settings_are_applied(overlay_path):
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.show()
+    overlay = MouseTrailOverlay(parent)
+    values = {"trail_enabled": False, "trail_style": "noodle"}
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    window = SimpleNamespace(_settings=settings, _trail_overlay=overlay,
+                             _sync_dialog_trail_overlays=Mock())
+    try:
+        if overlay_path == "main":
+            MainWindow._apply_trail(window)
+        else:
+            MainWindow._apply_trail_to(window, overlay)
+
+        assert overlay._style == "noodle"
+        assert not overlay._enabled
+        assert overlay.isHidden()
+        assert not overlay._timer.isActive()
+        assert not overlay._noodle_active
+        assert not overlay._noodle_links
+
+        overlay.set_enabled(True)
+        assert not overlay.isHidden()
+        assert overlay._timer.isActive()
+        assert overlay._noodle_active
+        assert overlay._noodle_links
+
+        overlay.set_style("dots")
+        assert not overlay._noodle_active
+        overlay.set_style("noodle")
+        assert overlay._noodle_active
+        assert overlay._noodle_links
+
+        overlay.set_enabled(False)
+        assert overlay.isHidden()
+        assert not overlay._timer.isActive()
+        assert not overlay._noodle_active
+        assert not overlay._noodle_links
+    finally:
+        overlay.set_enabled(False)
+        overlay.close()
+        sip.delete(overlay)
+        sip.delete(parent)
+        app.processEvents()

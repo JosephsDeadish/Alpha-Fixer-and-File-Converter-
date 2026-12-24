@@ -223,7 +223,7 @@ class MouseTrailOverlay(QWidget):
         """Set trail style to one of the names in ``_ALL_STYLES``."""
         self._style = style if style in _ALL_STYLES else "dots"
         self._trail.clear()
-        if style == "noodle":
+        if self._style == "noodle" and self._enabled:
             self._init_noodle()
         else:
             self._noodle_active = False

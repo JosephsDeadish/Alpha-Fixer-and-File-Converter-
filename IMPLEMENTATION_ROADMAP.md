@@ -219,7 +219,10 @@ release until every required gate at the end passes.
   relationships, batch work, project persistence/recovery, and undo/redo.
 - [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
   seam correction without making core use depend on 3D packages, external
-  applications, or online services.
+  applications, or online services. The current Atlas workflow is 2D only and
+  has no model/UV import dependency. Isolated optional format adapters and a
+  UV-triangle overlay are a possible direction; implementation, format
+  coverage, and 2D-only compatibility tests remain outstanding.
 - [ ] Define an extensible offline extraction-adapter interface and add
   verified adapters for explicitly supported formats. Document exact format
   and version coverage; never claim universal game extraction support.
@@ -230,6 +233,9 @@ release until every required gate at the end passes.
 
 ### 3. Theme and effects behavior
 
+- [x] Keep a disabled noodle cursor trail stopped when settings are applied,
+  retaining the chosen style for the next enable. Main and child overlay
+  regressions passed in the trail settings suite (14 tests).
 - [x] Centralize main/dialog/child mouse-trail color and style resolution.
   Manual mode uses the saved custom color; theme mode uses explicit theme
   values or the same legacy fallback/style mapping in every window. Both
