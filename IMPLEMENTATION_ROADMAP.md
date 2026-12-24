@@ -84,11 +84,13 @@ release until every required gate at the end passes.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `730944a` and later remain unverified. Respect the no-retry restriction.
+  code: `09827c2` and later remain unverified. A further scan timed out after
+  focused tests at prior HEAD `d0b2db9`, with Painter changes staged but not
+  included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51492465848](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51492465848)
-  and [fresh-machine validation 51492465859](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51492465859);
+  [Windows build 51493371936](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493371936)
+  and [fresh-machine validation 51493371925](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493371925);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -473,6 +475,11 @@ release until every required gate at the end passes.
   assertions were fixed but the broader run was not repeated, and
   `test_custom_background_preview_animates_video_files` remains blocked by
   missing `imageio`. Legacy tooltip variants are not all individually audited.
+- [x] Audit Selective Alpha Painter's 43 registered tooltip keys. Correct
+  Normal, Beginner, and No Filter wording for Save, zone alpha, erasing, edge
+  snapping, and the Line brush-size control; registry completeness and runtime
+  resolution passed (9 focused tests). Existing processing behavior is
+  unchanged. Other tool and dynamic-control tooltip coverage remains open.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -603,7 +610,7 @@ release until every required gate at the end passes.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `730944a` and latest code remain unverified. Respect the no-retry
+  changes; `09827c2` and latest code remain unverified. Respect the no-retry
   restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
   incomplete.
 - [ ] Build and verify both packaged Windows variants, including
@@ -754,3 +761,11 @@ relevant code and validation scope are unchanged.
   Windows runs `51492465848` and `51492465859` are `action_required` with zero
   jobs. Legacy tooltips, full Settings acceptance, CodeQL, Windows/package, and
   release-gate validation remain incomplete.
+- Commit `09827c2`: corrected Painter Save, zone-alpha, erase, edge-snap, and
+  Line brush-size guidance across Normal, Beginner, and No Filter. Registry
+  completeness/runtime tests passed (9); changed modules/tests compiled and
+  `git diff --check` passed. Secret scanning found no secrets. A CodeQL attempt
+  timed out at prior HEAD `d0b2db9` before the Painter changes were committed;
+  no retry was made. Latest Windows runs `51493371936` and `51493371925` are
+  `action_required` with zero jobs. Complete tooltips, full regression,
+  current CodeQL, Windows/package, and release-gate validation remain incomplete.
