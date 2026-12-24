@@ -28,6 +28,7 @@ class EdgeRef:
     image_id: Hashable
     region: Mapping
     edge: str
+    mask: Image.Image | None = None
 
 
 @dataclass(frozen=True)
@@ -58,8 +59,11 @@ def correct_linked_edges_batch(
 
     ``links`` contains :class:`EdgeLink` values. Along-edge coordinates are
     matched by normalized position, optionally reversed. Regions are bounded
-    rectangles in image coordinates. ``protected`` maps image identifiers to
-    same-sized masks (any nonzero mask value protects that pixel).
+    rectangles in image coordinates. An optional image-sized L mask on an
+    EdgeRef restricts correction to its shape: each scan starts at the first
+    nonzero mask pixel from the selected side. Transparent pixels do not
+    contribute or receive RGB corrections. ``protected`` maps image
+    identifiers to same-sized masks (any nonzero mask value protects that pixel).
     Input count, total input pixels and edge samples have fixed working limits.
     """
     if not isinstance(images, Mapping) or not 1 <= len(images) <= MAX_IMAGES:
@@ -135,6 +139,11 @@ def correct_linked_edges_batch(
             raise ValueError("An edge link refers to an unknown image") from exc
         first_box = region_box(link.first.region, sizes[first_index])
         second_box = region_box(link.second.region, sizes[second_index])
+        for ref, index in ((link.first, first_index), (link.second, second_index)):
+            if ref.mask is not None and (
+                not isinstance(ref.mask, Image.Image) or ref.mask.size != sizes[index]
+            ):
+                raise ValueError("Edge masks must match their image dimensions")
 
         def edge_shape(edge: str, box: tuple[int, int, int, int]) -> tuple[int, int]:
             box_width, box_height = box[2] - box[0], box[3] - box[1]
@@ -158,12 +167,17 @@ def correct_linked_edges_batch(
                       else first_box[3] - first_box[1])
             band_width = min(band_width, extent // 2)
         sample_count += first_length * band_width
+        # Shape boundary discovery scans the region, not just its blend band.
+        if link.first.mask is not None:
+            sample_count += first_length * first_depth
+        if link.second.mask is not None:
+            sample_count += first_length * second_depth
         if sample_count > MAX_SAMPLES:
             raise ValueError(f"Correction exceeds the {MAX_SAMPLES:,}-sample limit")
         prepared.append((
             first_index, second_index, first_box, second_box,
             link.first.edge, link.second.edge, first_length, second_length,
-            band_width, link.reverse,
+            band_width, link.reverse, link.first.mask, link.second.mask,
         ))
 
     # Snapshot all source pixels and masks before calculating any proposals.
@@ -190,39 +204,81 @@ def correct_linked_edges_batch(
     proposal_weights = [[] for _ in image_ids]
 
     def positions(edge: str, box: tuple[int, int, int, int],
-                  along: np.ndarray, depth: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                  along: np.ndarray, depth: np.ndarray,
+                  mask: Image.Image | None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         x0, y0, x1, y1 = box
+        valid = np.ones((along.size, depth.size), dtype=bool)
+        if mask is not None:
+            cropped = mask.crop(box)
+            try:
+                mask_l = cropped.convert("L")
+                try:
+                    region = np.array(mask_l, dtype=np.uint8, copy=True) > 0
+                finally:
+                    mask_l.close()
+            finally:
+                cropped.close()
+            if edge == "left":
+                scan = region
+            elif edge == "right":
+                scan = region[:, ::-1]
+            elif edge == "top":
+                scan = region.T
+            else:
+                scan = region[::-1, :].T
+            selected = scan[along.ravel()]
+            offsets = selected.argmax(axis=1)
+            valid &= selected.any(axis=1)[:, None]
+            indices = offsets[:, None] + depth
+            valid &= indices < scan.shape[1]
+            in_shape = np.take_along_axis(
+                selected, np.minimum(indices, scan.shape[1] - 1), axis=1
+            )
+            valid &= np.logical_and.accumulate(in_shape, axis=1)
+            depth = indices
         if edge == "left":
-            return x0 + depth, y0 + along
-        if edge == "right":
-            return x1 - 1 - depth, y0 + along
-        if edge == "top":
-            return x0 + along, y0 + depth
-        return x0 + along, y1 - 1 - depth
+            x, y = x0 + depth, y0 + along
+        elif edge == "right":
+            x, y = x1 - 1 - depth, y0 + along
+        elif edge == "top":
+            x, y = x0 + along, y0 + depth
+        else:
+            x, y = x0 + along, y1 - 1 - depth
+        # Invalid samples still need safe indices for vectorized reads.
+        return np.clip(x, x0, x1 - 1), np.clip(y, y0, y1 - 1), valid
 
     for (first_index, second_index, first_box, second_box, first_edge,
-         second_edge, first_length, second_length, band_width, reverse) in prepared:
+         second_edge, first_length, second_length, band_width, reverse,
+         first_mask, second_mask) in prepared:
         if band_width == 0:
             continue
         along_first = np.arange(first_length, dtype=np.int64)
-        if first_length == 1 or second_length == 1:
+        if second_length == 1:
             along_second = np.zeros(first_length, dtype=np.int64)
+        elif first_length == 1:
+            along_second = np.full(first_length, second_length - 1 if reverse else 0,
+                                   dtype=np.int64)
         else:
             fractions = along_first / (first_length - 1)
             if reverse:
                 fractions = 1 - fractions
             along_second = np.rint(fractions * (second_length - 1)).astype(np.int64)
         depths = np.arange(band_width, dtype=np.int64)[None, :]
-        first_x, first_y = positions(first_edge, first_box, along_first[:, None], depths)
-        second_x, second_y = positions(second_edge, second_box, along_second[:, None], depths)
+        first_x, first_y, first_valid = positions(
+            first_edge, first_box, along_first[:, None], depths, first_mask)
+        second_x, second_y, second_valid = positions(
+            second_edge, second_box, along_second[:, None], depths, second_mask)
         first_x, first_y = np.broadcast_arrays(first_x, first_y)
         second_x, second_y = np.broadcast_arrays(second_x, second_y)
         if first_index == second_index:
             valid = (first_x != second_x) | (first_y != second_y)
         else:
             valid = np.ones(first_x.shape, dtype=bool)
+        valid &= first_valid & second_valid
         first_pixels = originals[first_index]
         second_pixels = originals[second_index]
+        valid &= (first_pixels[first_y, first_x, 3] > 0)
+        valid &= (second_pixels[second_y, second_x, 3] > 0)
         weights = np.broadcast_to(
             strength * (blend_width - depths) / blend_width, valid.shape
         )

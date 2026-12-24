@@ -297,11 +297,13 @@ working feature or focused test result does not complete a stage.
   regions, separate texture files, and self-wrapping textures. Builder now
   opens separate two-image planar material and linked-edge preview dialogs,
   which export new PNG copies without overwriting existing files. The material
-  dialog uses rectangular selections and shared coordinates; the edge dialog
-  links whole-image edges. These dialogs do not change the current workspace,
+  dialog uses rectangular selections and shared coordinates with live preview,
+  shading, bend, mirroring, and variation controls. The edge dialog links
+  selected regions and supports grayscale shape and protection masks. These
+  dialogs do not change the current workspace,
   participate in its undo/project history, or provide a cross-file graph.
-  Mapping/dialog regressions passed (50 tests), and linked-edge/dialog
-  regressions passed (12 tests). Full cross-file workflows remain incomplete.
+  Mapping/dialog regressions passed (18 tests), and linked-edge/dialog
+  regressions passed (19 tests). Full cross-file workflows remain incomplete.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid

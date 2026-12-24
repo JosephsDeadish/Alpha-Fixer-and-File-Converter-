@@ -20,6 +20,99 @@ def solid_image(size, color, alpha=255):
 
 
 class LinkedEdgeCorrectionTests(unittest.TestCase):
+    def test_irregular_shapes_transparency_and_protection(self):
+        first = solid_image((5, 3), (20, 0, 0))
+        second = solid_image((5, 3), (220, 0, 0))
+        first.putpixel((3, 1), (20, 0, 0, 0))
+        shape_a = Image.new("L", (5, 3))
+        shape_b = Image.new("L", (5, 3))
+        protection = Image.new("L", (5, 3))
+        # The rightmost boundary varies by row; row 2 is absent.
+        for point in [(2, 0), (3, 0), (3, 1)]:
+            shape_a.putpixel(point, 255)
+        for point in [(1, 0), (2, 0), (1, 1), (1, 2)]:
+            shape_b.putpixel(point, 255)
+        protection.putpixel((2, 0), 255)
+        region = {"x": 1, "y": 0, "width": 3, "height": 3}
+        results = {}
+        try:
+            results = correct_linked_edges_batch(
+                {"a": first, "b": second},
+                [EdgeLink(EdgeRef("a", region, "right", shape_a),
+                          EdgeRef("b", region, "left", shape_b))],
+                blend_width=2, protected={"a": protection},
+            )
+            a, b = results["a"], results["b"]
+            self.assertEqual(a.getpixel((3, 0)), (120, 0, 0, 255))
+            self.assertEqual(a.getpixel((2, 0)), (20, 0, 0, 255))
+            self.assertEqual(b.getpixel((2, 0)), (170, 0, 0, 255))
+            self.assertEqual(b.getpixel((1, 1)), (220, 0, 0, 255))
+            self.assertEqual(b.getpixel((1, 2)), (220, 0, 0, 255))
+            self.assertEqual(a.getpixel((3, 1)), (20, 0, 0, 0))
+            self.assertEqual(first.getpixel((3, 0)), (20, 0, 0, 255))
+            self.assertEqual(shape_a.getpixel((3, 0)), 255)
+        finally:
+            for image in [first, second, shape_a, shape_b, protection, *results.values()]:
+                image.close()
+
+    def test_shape_mask_size_is_validated(self):
+        image = solid_image((2, 2), (0, 0, 0))
+        mask = Image.new("L", (1, 1))
+        region = {"x": 0, "y": 0, "width": 2, "height": 2}
+        try:
+            with self.assertRaisesRegex(ValueError, "Edge masks"):
+                correct_linked_edges_batch(
+                    {"a": image},
+                    [EdgeLink(EdgeRef("a", region, "left", mask),
+                              EdgeRef("a", region, "right"))],
+                )
+        finally:
+            image.close()
+            mask.close()
+
+    def test_reverse_single_pixel_matches_far_endpoint(self):
+        first = solid_image((1, 1), (20, 0, 0))
+        second = solid_image((1, 3), (0, 0, 0))
+        second.putpixel((0, 2), (220, 0, 0, 255))
+        small = {"x": 0, "y": 0, "width": 1, "height": 1}
+        tall = {"x": 0, "y": 0, "width": 1, "height": 3}
+        results = {}
+        try:
+            results = correct_linked_edges_batch(
+                {"a": first, "b": second},
+                [EdgeLink(EdgeRef("a", small, "left"),
+                          EdgeRef("b", tall, "left"), reverse=True)],
+            )
+            self.assertEqual(results["a"].getpixel((0, 0)), (120, 0, 0, 255))
+            self.assertEqual(results["b"].getpixel((0, 2)), (120, 0, 0, 255))
+            self.assertEqual(results["b"].getpixel((0, 0)), (0, 0, 0, 255))
+        finally:
+            for image in [first, second, *results.values()]:
+                image.close()
+
+    def test_horizontal_shape_band_stops_at_holes(self):
+        first = solid_image((1, 4), (0, 0, 0))
+        second = solid_image((1, 4), (200, 0, 0))
+        first_mask = Image.new("L", (1, 4))
+        second_mask = Image.new("L", (1, 4), 255)
+        first_mask.putpixel((0, 0), 255)
+        first_mask.putpixel((0, 2), 255)
+        region = {"x": 0, "y": 0, "width": 1, "height": 4}
+        results = {}
+        try:
+            results = correct_linked_edges_batch(
+                {"a": first, "b": second},
+                [EdgeLink(EdgeRef("a", region, "top", first_mask),
+                          EdgeRef("b", region, "bottom", second_mask))],
+                blend_width=3,
+            )
+            self.assertEqual(results["a"].getpixel((0, 0)), (100, 0, 0, 255))
+            self.assertEqual(results["a"].getpixel((0, 2)), (0, 0, 0, 255))
+            self.assertEqual(results["b"].getpixel((0, 1)), (200, 0, 0, 255))
+        finally:
+            for image in [first, second, first_mask, second_mask, *results.values()]:
+                image.close()
+
     def test_same_coordinates_in_different_images_are_matched(self):
         first = solid_image((2, 2), (20, 40, 60), alpha=10)
         second = solid_image((2, 2), (220, 140, 80), alpha=200)
