@@ -7609,6 +7609,165 @@ _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+# Settings controls and recovery actions: keep all cycling variants accurate.
+_REGISTERED_CONTROL_TIPS.update({
+    "settings_search": (
+        "Search settings categories and controls; matching results are revealed across tabs.",
+        "Type here to find a setting across the tabs.",
+        "Find settings across the tabs without hunting through the damn dialog.",
+    ),
+    "settings_master_effects": (
+        "Suppress decorative visual effects immediately; uncheck to restore the saved individual effect choices.",
+        "Turn off visual effects together without losing their saved settings.",
+        "Stop all decorative visual effects without nuking their saved choices. Uncheck to bring them back.",
+    ),
+    "settings_custom_bg": (
+        "Enable a custom image, GIF, or video background; choose a file or follow the active theme.",
+        "Turn on a custom background and choose a picture, GIF, video, or theme background.",
+        "Enable a custom image, GIF, or video background, or follow the theme. Your window, your damn rules.",
+    ),
+    "settings_use_theme_bg": (
+        "Use the active theme's background instead of the selected custom file; uncheck to use the file again.",
+        "Follow the theme background instead of your chosen file. Uncheck to return to the file.",
+        "Let the theme override your background file; uncheck to use your own damn file again.",
+    ),
+    "settings_bg_path": (
+        "Enter or drop a local image, GIF, or video path for the custom background; clear it to remove the path.",
+        "Type or drag in a background file path, or clear it to remove the selection.",
+        "Enter or drop a background file path here; clear it if you change your damn mind.",
+    ),
+    "settings_bg_browse": (
+        "Browse for an image, GIF, or video file to use as the custom background.",
+        "Choose a background file from your computer.",
+        "Browse for a background image, GIF, or video instead of typing the damn path.",
+    ),
+    "settings_bg_recent": (
+        "Choose a recently used background file to fill the path field.",
+        "Pick a recent background to put its path in the file field.",
+        "Pick a recent background and its path goes in the file field. No typing the damn thing again.",
+    ),
+    "settings_hold_effects": (
+        "Enable hold-click effects: Bubble grows and pops, Blood drips, and Shake intensifies while held.",
+        "Turn on an effect for holding the mouse button: bubble, blood drip, or screen shake.",
+        "Enable hold-click effects: grow a bubble, drip blood, or shake the damn window.",
+    ),
+    "settings_use_theme_hold": (
+        "Choose the hold-click effect from the active theme; uncheck to select one manually.",
+        "Let the theme pick the hold effect, or uncheck to choose your own.",
+        "Let the theme pick the hold effect, or uncheck and pick your own damn effect.",
+    ),
+    "settings_hold_style": (
+        "Choose Bubble, Blood Drip, or Screen Shake for a held mouse button when theme selection is off.",
+        "Pick the effect for holding the mouse button; turn off theme selection first.",
+        "Pick Bubble, Blood Drip, or Screen Shake for a held click. Turn off theme selection first, damn it.",
+    ),
+    "settings_use_theme_flock": (
+        "Choose the flock from the active theme; themes without a flock show none. Uncheck to select a style manually.",
+        "Let the theme choose flying emoji; some themes have none. Uncheck to choose your own.",
+        "Let the theme choose the flock; some themes have no damn flock. Uncheck for manual choice.",
+    ),
+    "settings_sound_path": (
+        "Enter an optional custom click sound path instead of the profile sound; leave it blank for the built-in sound. Playback support depends on the system.",
+        "Enter a custom click sound file path, or leave it blank to use the built-in sound.",
+        "Enter a custom click sound path or leave it blank for the built-in sound. Format support depends on your damn system.",
+    ),
+    "settings_sound_browse": (
+        "Browse for a custom click sound file; playback format support depends on the system.",
+        "Choose a sound file for mouse clicks.",
+        "Browse for a custom click sound instead of typing the damn path; format support depends on your system.",
+    ),
+    "settings_sound_clear": (
+        "Clear the custom click sound path and return to the selected profile's built-in sound.",
+        "Remove the custom click sound and use the built-in sound again.",
+        "Clear the custom click sound path and bring back the profile's built-in sound. Done, damn it.",
+    ),
+    "settings_cursor_enable": (
+        "Enable the custom cursor; turn it off to use the normal cursor while retaining your choice.",
+        "Turn your custom cursor on or off without losing its selected style.",
+        "Enable your custom cursor, or turn it off without losing your damn choice.",
+    ),
+    "settings_button_height": (
+        "Set the minimum height of buttons and combo boxes; Compact fits more, Comfortable is easier to click.",
+        "Choose shorter or taller buttons and dropdowns.",
+        "Set minimum button and dropdown height: compact or easier to hit. Your damn call.",
+    ),
+    "settings_widget_spacing": (
+        "Set spacing between widgets in tool panels; Tight fits more, Relaxed adds breathing room.",
+        "Choose how much space appears between controls in tool panels.",
+        "Give tool panel controls more room or pack them in tighter. No damn redesign required.",
+    ),
+    "settings_border_radius": (
+        "Set corner rounding for buttons, panels, and input fields, from square to pill-shaped.",
+        "Choose how rounded buttons, panels, and input corners look.",
+        "Choose square or rounded corners for buttons, panels, and inputs. Round the damn things if you like.",
+    ),
+    "settings_panel_padding": (
+        "Set padding inside group boxes and panels; Minimal fits more, Spacious adds room.",
+        "Choose how much space surrounds content inside panels.",
+        "Set the space inside panels: cram it in or give it some damn room.",
+    ),
+    "settings_reset_category": (
+        "Choose which setting category to reset; selecting a category alone does not reset it.",
+        "Choose a category, then use Reset Selected Setting to reset it.",
+        "Pick the category to reset; this dropdown alone doesn't reset a damn thing.",
+    ),
+    "settings_reset_selected": (
+        "After confirmation, reset the selected setting category to its defaults while keeping other preferences.",
+        "Reset only the chosen setting category after confirming.",
+        "Reset the chosen category after confirmation; leave the other preferences the hell alone.",
+    ),
+    "settings_close": (
+        "Close Settings. Changes are saved automatically and remain in effect.",
+        "Close this window; your changes are already saved.",
+        "Close Settings. Your changes are already saved, so no damn Save button needed.",
+    ),
+    "settings_theme_tab": (
+        "Theme presets, palette colors, custom backgrounds, and preferences backup and recovery.",
+        "Choose themes and colors, set a background, or back up preferences here.",
+        "Themes, colors, backgrounds, and preference backups live in this damn tab.",
+    ),
+    "settings_general_tab": (
+        "Tooltip wording and style, UI scaling and layout, history controls, and individual setting resets.",
+        "Adjust tooltips, layout, history, and individual setting resets here.",
+        "Tooltips, layout, history, and individual resets: all in this damn tab.",
+    ),
+    "settings_sound_tab": (
+        "Control application sounds, the sound profile, custom click sound, volume, and event sounds.",
+        "Choose sounds, volume, and which events make sounds here.",
+        "Control profiles, click sounds, volume, and event sounds in this damn tab.",
+    ),
+    "settings_effects_tab": (
+        "Control optional click, hold, background, trail, cursor, and button effects, including the master disable.",
+        "Turn visual effects on or off and choose their styles here.",
+        "Click, hold, background, trail, cursor, and button effects live here. Master disable shuts the damn visuals off.",
+    ),
+    "export_custom_theme": (
+        "Export preferences to a JSON recovery backup. History and unlock progress stay in the app.",
+        "Save your preferences to a JSON backup; history and unlock progress stay here.",
+        "Back up preferences to JSON. History and unlock progress stay in the app, damn it.",
+    ),
+    "import_custom_theme": (
+        "Import a JSON preferences backup and apply it; restart to fully apply all changes. History and unlock progress stay in the app.",
+        "Restore a JSON preferences backup. Restart to apply everything; history and unlock progress stay here.",
+        "Restore preferences from JSON, then restart to apply everything. History and unlock progress stay in the damn app.",
+    ),
+    "delete_custom_theme": (
+        "Delete the selected saved theme after confirmation. Built-in themes cannot be deleted; export a preferences backup first if needed.",
+        "Delete a saved theme after confirming. Built-in themes are protected; back up preferences first if needed.",
+        "Delete the selected saved theme after confirmation. Built-ins are safe; back up preferences first if you want the damn theme back.",
+    ),
+    "reset_all_settings": (
+        "After confirmation, reset preferences, unlocks, history, and custom themes. Back up preferences first if needed; restart to fully apply.",
+        "Reset preferences, unlocks, history, and custom themes after confirming. Back up preferences first and restart afterward.",
+        "Reset preferences, unlocks, history, and custom themes after confirmation. Back up preferences first and restart afterward, damn it.",
+    ),
+    "reset_unlocks_btn": (
+        "After confirmation, reset unlock flags and click/file counters; other preferences and history remain.",
+        "Reset unlocks and click/file counters after confirming, keeping your other preferences and history.",
+        "Reset unlock flags and click/file counters after confirmation; leave your other preferences and history the hell alone.",
+    ),
+})
+
 for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTROL_TIPS.items():
     _NORMAL[_tip_key] = [
         _normal_tip,
