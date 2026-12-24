@@ -53,6 +53,85 @@ def test_arbitrary_mesh_resolution_identity_and_2x2_roundtrip():
         result.close()
 
 
+def test_silhouette_sampling_mesh_deforms_material_without_deforming_region():
+    image = Image.new("RGBA", (18, 14), (80, 90, 100, 0))
+    for y in range(2, 12):
+        for x in range(3, 15):
+            image.putpixel((x, y), (80, 90, 100, 40 + (x * 11 + y * 7) % 216))
+    region = {
+        "name": "Disconnected", "x": 3, "y": 2, "width": 12, "height": 10,
+        "contours": [
+            [[0, 0], [5, 0], [5, 10], [0, 10]],
+            [[2, 3], [3, 3], [3, 4], [2, 4]],
+            [[8, 1], [12, 1], [12, 9], [8, 9]],
+        ],
+    }
+    material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            material.putpixel((x, y), (x * 70, y * 70, 30))
+    points = [
+        [(0, 0), (.6, 0), (1, 0)],
+        [(0, .5), (.43, .56), (1, .5)],
+        [(0, 1), (.5, 1), (1, 1)],
+    ]
+    try:
+        expected_alpha = image.crop((3, 2, 15, 12)).getchannel("A")
+        planar = texture_atlas.apply_material(
+            image, region, material, mapping="silhouette_mesh",
+            mesh_rows=3, mesh_columns=3, preserve_shading=False,
+        )
+        warped = texture_atlas.apply_material(
+            image, region, material, mapping="silhouette_mesh",
+            mesh_sample_points=points, mesh_rows=3, mesh_columns=3,
+            preserve_shading=False,
+        )
+        rebuilt = texture_atlas.reconstruct_atlas(image, [region], {0: warped})
+        try:
+            assert warped.tobytes() != planar.tobytes()
+            assert warped.getchannel("A").tobytes() == expected_alpha.tobytes()
+            assert rebuilt.getpixel((5, 5)) == image.getpixel((5, 5))
+            assert rebuilt.getpixel((9, 3)) == image.getpixel((9, 3))
+            assert rebuilt.getpixel((0, 0)) == image.getpixel((0, 0))
+            assert rebuilt.getpixel((13, 3)) != image.getpixel((13, 3))
+        finally:
+            expected_alpha.close()
+            planar.close()
+            warped.close()
+            rebuilt.close()
+    finally:
+        image.close()
+        material.close()
+
+
+@pytest.mark.parametrize("points", [
+    [[(0, 0), (.5, 0), (1, 0)],
+     [(0, .5), (.9, .1), (1, .5)],
+     [(0, 1), (.5, 1), (1, 1)]],
+    [[(0, 0), (.5, .1), (1, 0)],
+     [(0, .5), (.5, .2), (1, .5)],
+     [(0, 1), (.5, 1), (1, 1)]],
+    [[(0, 0), (0, 0), (1, 0)],
+     [(0, .5), (.5, .5), (1, .5)],
+     [(0, 1), (.5, 1), (1, 1)]],
+])
+def test_silhouette_sampling_mesh_rejects_folded_or_invalid_boundary(points):
+    with pytest.raises(ValueError):
+        texture_atlas.validate_material_sampling_mesh(points, 3, 3)
+
+
+def test_silhouette_sampling_mesh_rejects_nonfinite_and_oversized_input():
+    points = [[(x / 2, y / 2) for x in range(3)] for y in range(3)]
+    points[1][1] = (10**1000, .5)
+    with pytest.raises(ValueError, match="finite normalized"):
+        texture_atlas.validate_material_sampling_mesh(points, 3, 3)
+    with pytest.raises(ValueError, match="triangle budget"):
+        texture_atlas.validate_material_sampling_mesh(
+            [[(x / 63, y / 64) for x in range(64)] for y in range(65)],
+            65, 64,
+        )
+
+
 def test_maximum_mesh_grid_stays_within_bounded_triangle_budget():
     rows = columns = 64
     grid = [[

@@ -27,7 +27,7 @@ from ..core.texture_atlas import (
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
-    tiled_preview, validate_material_mesh,
+    tiled_preview, validate_material_mesh, validate_material_sampling_mesh,
 )
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_presets import (
@@ -62,6 +62,7 @@ class AtlasCanvas(QGraphicsView):
     selection_finished = pyqtSignal(int, int, int, int)
     polygon_finished = pyqtSignal(object)
     material_point_moved = pyqtSignal(int, float, float)
+    material_point_selected = pyqtSignal(int)
     region_vertex_moved = pyqtSignal(int, int, int, int)
     region_contour_vertex_moved = pyqtSignal(int, int, int, int, int)
     region_vertex_drag_finished = pyqtSignal(bool)
@@ -86,6 +87,7 @@ class AtlasCanvas(QGraphicsView):
         self._material_handles = []
         self._material_origin = (0, 0)
         self._dragged_material_point = None
+        self._selected_material_point = -1
         self._vertex_path_item = None
         self._vertex_handles = []
         self._vertex_points = []
@@ -220,14 +222,15 @@ class AtlasCanvas(QGraphicsView):
         self._vertex_path_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self._vertex_path_item.setZValue(5)
 
-    def set_material_points(self, points, origin) -> None:
+    def set_material_points(self, points, origin, selected_index: int = -1) -> None:
         for handle in self._material_handles:
             self._scene.removeItem(handle)
         self._material_handles.clear()
         self._material_origin = origin
-        for x, y in points:
+        self._selected_material_point = selected_index
+        for index, (x, y) in enumerate(points):
             handle = self._scene.addEllipse(-5, -5, 10, 10, QPen(QColor("#20242b")),
-                                            QColor("#ffe066"))
+                                            QColor("#ff8c42" if index == selected_index else "#ffe066"))
             handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
             handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
             handle.setPos(origin[0] + x, origin[1] + y)
@@ -245,6 +248,8 @@ class AtlasCanvas(QGraphicsView):
                 position = self.mapFromScene(handle.pos())
                 if (position - event.position().toPoint()).manhattanLength() <= 12:
                     self._dragged_material_point = index
+                    self._selected_material_point = index
+                    self.material_point_selected.emit(index)
                     event.accept()
                     return
             if not self._selection_enabled:
@@ -562,6 +567,9 @@ class TextureAtlasBuilder(QWidget):
             (self._material_bend_y, "atlas_material_bend"),
             (self._material_custom_points, "atlas_material_custom_points"),
             (self._material_mesh_custom, "atlas_material_mesh_custom"),
+            (self._material_sampling_selection, "atlas_material_mesh_point"),
+            (self._material_sampling_pin, "atlas_material_mesh_point"),
+            (self._btn_reset_sampling_mesh, "atlas_material_mesh_point"),
             (self._material_live_preview, "atlas_material_preview"),
             (self._btn_apply_material, "atlas_apply_material"),
             (self._linked_first_region, "atlas_link_region"),
@@ -599,6 +607,9 @@ class TextureAtlasBuilder(QWidget):
             for widget in point:
                 mgr.register(widget, "atlas_material_perspective_point")
         for point in self._material_mesh_points:
+            for widget in point:
+                mgr.register(widget, "atlas_material_mesh_point")
+        for point in self._material_sampling_points:
             for widget in point:
                 mgr.register(widget, "atlas_material_mesh_point")
 
@@ -849,7 +860,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_shading.setChecked(True)
         self._material_mapping = QComboBox()
         for label, value in (("Planar", "planar"), ("Radial / curved", "radial"),
-                             ("Perspective", "perspective"), ("Mesh", "mesh")):
+                             ("Perspective", "perspective"), ("Mesh", "mesh"),
+                             ("Silhouette-aware sampling mesh", "silhouette_mesh")):
             self._material_mapping.addItem(label, value)
         self._material_scope = QComboBox()
         self._material_scope.addItem("Selected region", "selected")
@@ -905,6 +917,22 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_layout = QGridLayout(self._material_mesh_grid)
         self._material_mesh_layout.setContentsMargins(0, 0, 0, 0)
         self._build_mesh_controls()
+        self._material_sampling_points = []
+        self._material_sampling_pins = []
+        self._material_sampling_values = self._default_sampling_mesh_values()
+        self._last_valid_sampling_values = [list(point) for point in self._material_sampling_values]
+        self._material_sampling_grid = QWidget()
+        self._material_sampling_layout = QGridLayout(self._material_sampling_grid)
+        self._material_sampling_layout.setContentsMargins(0, 0, 0, 0)
+        self._material_sampling_selection = QComboBox()
+        self._material_sampling_selection.currentIndexChanged.connect(
+            self._sync_sampling_mesh_selection
+        )
+        self._material_sampling_pin = QCheckBox("Pin selected mapping handle")
+        self._material_sampling_pin.toggled.connect(self._set_sampling_mesh_pin)
+        self._btn_reset_sampling_mesh = QPushButton("Reset mapping mesh")
+        self._btn_reset_sampling_mesh.clicked.connect(self._reset_sampling_mesh)
+        self._build_sampling_mesh_controls()
         self._material_mesh_custom.toggled.connect(self._material_mapping_changed)
         self._material_live_preview = QCheckBox("Live preview")
         self._material_live_preview.setChecked(True)
@@ -930,11 +958,18 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mesh rows", self._material_mesh_rows)
         form.addRow("Mesh columns", self._material_mesh_columns)
         form.addRow("Mesh control points", self._material_mesh_grid)
+        form.addRow("Sampling mesh handle", self._material_sampling_selection)
+        form.addRow("", self._material_sampling_pin)
+        form.addRow("Sampling mesh controls", self._material_sampling_grid)
+        form.addRow("", self._btn_reset_sampling_mesh)
         form.addRow("", self._material_shading)
         form.addRow("", self._material_live_preview)
         layout.addLayout(form)
-        hint = QLabel("Drag yellow perspective corners or mesh points in the live preview. "
-                      "Mesh coordinates are normalized; its outer boundary is fixed.")
+        hint = QLabel(
+            "Drag yellow handles in the live preview. The fixed-boundary mesh moves "
+            "interior points; the silhouette-aware sampling mesh also lets boundary "
+            "handles slide along their edges. Atlas contours and alpha remain fixed."
+        )
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self._btn_apply_material = self._button("Apply material to scope", self._apply_material, layout)
@@ -950,11 +985,16 @@ class TextureAtlasBuilder(QWidget):
             control.toggled.connect(self._schedule_material_preview)
         self._material_mesh_rows.valueChanged.connect(self._resize_mesh_grid)
         self._material_mesh_columns.valueChanged.connect(self._resize_mesh_grid)
+        self._material_mesh_rows.valueChanged.connect(self._resize_sampling_mesh_controls)
+        self._material_mesh_columns.valueChanged.connect(self._resize_sampling_mesh_controls)
         self._material_mesh_resolution.valueChanged.connect(self._set_mesh_resolution)
         self._material_mapping.currentIndexChanged.connect(self._material_mapping_changed)
+        self._material_mapping.currentIndexChanged.connect(self._refresh_sampling_mesh_visibility)
         self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
+        self._canvas.material_point_selected.connect(self._select_sampling_mesh_point)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
         self._material_mapping_changed()
+        self._refresh_sampling_mesh_visibility()
         self._refresh_material_preset_list()
         return page
 
@@ -1736,6 +1776,231 @@ class TextureAtlasBuilder(QWidget):
                     )
                 self._material_mesh_points.append(tuple(pair))
 
+    def _default_sampling_mesh_values(self) -> list[list[float]]:
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        return [
+            [x / (columns - 1), y / (rows - 1)]
+            for y in range(rows) for x in range(columns)
+        ]
+
+    def _default_sampling_mesh_pins(self) -> list[bool]:
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        return [
+            y in (0, rows - 1) and x in (0, columns - 1)
+            for y in range(rows) for x in range(columns)
+        ]
+
+    def _build_sampling_mesh_controls(self, values=None, pins=None) -> None:
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        values = values or self._default_sampling_mesh_values()
+        pins = pins or self._default_sampling_mesh_pins()
+        if len(values) != rows * columns:
+            values = self._default_sampling_mesh_values()
+        if len(pins) != rows * columns:
+            pins = self._default_sampling_mesh_pins()
+        while self._material_sampling_layout.count():
+            item = self._material_sampling_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._material_sampling_points = []
+        self._material_sampling_values = [list(point) for point in values]
+        self._last_valid_sampling_values = [list(point) for point in values]
+        self._material_sampling_pins = list(pins)
+        self._material_sampling_rows = rows
+        self._material_sampling_columns = columns
+        previous = self._material_sampling_selection.blockSignals(True)
+        try:
+            self._material_sampling_selection.clear()
+            for y in range(rows):
+                for x in range(columns):
+                    self._material_sampling_selection.addItem(
+                        f"Row {y + 1}, column {x + 1}", y * columns + x
+                    )
+        finally:
+            self._material_sampling_selection.blockSignals(previous)
+        for index, (y, x) in enumerate(
+            (y, x) for y in range(rows) for x in range(columns)
+        ):
+            pair = []
+            for axis, value in enumerate(values[index]):
+                spin = QDoubleSpinBox()
+                spin.setRange(0, 1)
+                spin.setDecimals(4)
+                spin.setSingleStep(0.01)
+                spin.setValue(value)
+                spin.setAccessibleName(
+                    f"Sampling mesh row {y + 1} column {x + 1} "
+                    f"{'U' if axis == 0 else 'V'}"
+                )
+                spin.valueChanged.connect(
+                    lambda _value, point_index=index:
+                    self._sampling_mesh_point_changed(point_index)
+                )
+                spin.valueChanged.connect(self._schedule_autosave)
+                pair.append(spin)
+                self._material_sampling_layout.addWidget(spin, y, x * 2 + axis)
+            self._material_sampling_points.append(tuple(pair))
+        default_selection = (rows // 2) * columns + columns // 2
+        self._material_sampling_selection.setCurrentIndex(
+            min(default_selection, rows * columns - 1)
+        )
+        self._sync_sampling_mesh_selection(
+            self._material_sampling_selection.currentIndex()
+        )
+
+    def _sampling_mesh_point_changed(self, index: int) -> None:
+        if getattr(self, "_updating_sampling_mesh", False):
+            return
+        if (not 0 <= index < len(self._material_sampling_points)
+                or self._material_sampling_pins[index]):
+            return
+        values = [list(point) for point in self._material_sampling_values]
+        values[index] = [
+            spin.value() for spin in self._material_sampling_points[index]
+        ]
+        try:
+            validate_material_sampling_mesh(
+                values, self._material_mesh_rows.value(),
+                self._material_mesh_columns.value(),
+            )
+        except ValueError:
+            self._updating_sampling_mesh = True
+            try:
+                for control, value in zip(
+                    self._material_sampling_points[index],
+                    self._last_valid_sampling_values[index],
+                ):
+                    previous = control.blockSignals(True)
+                    control.setValue(value)
+                    control.blockSignals(previous)
+            finally:
+                self._updating_sampling_mesh = False
+            self._set_status("Sampling handle would fold or collapse the mesh.")
+            return
+        self._material_sampling_values = values
+        self._last_valid_sampling_values = [list(point) for point in values]
+        if not self._material_mesh_custom.isChecked():
+            self._material_mesh_custom.setChecked(True)
+        self._schedule_material_preview()
+
+    def _sync_sampling_mesh_selection(self, index: int) -> None:
+        valid = 0 <= index < len(self._material_sampling_points)
+        pinned = valid and self._material_sampling_pins[index]
+        previous = self._material_sampling_pin.blockSignals(True)
+        try:
+            self._material_sampling_pin.setChecked(bool(pinned))
+        finally:
+            self._material_sampling_pin.blockSignals(previous)
+        enabled = (
+            self._material_mapping.currentData() == "silhouette_mesh"
+            and self._material_mesh_custom.isChecked()
+        )
+        self._material_sampling_pin.setEnabled(
+            enabled and valid and not (
+                index in (
+                    0,
+                    self._material_mesh_columns.value() - 1,
+                    (self._material_mesh_rows.value() - 1)
+                    * self._material_mesh_columns.value(),
+                    self._material_mesh_rows.value()
+                    * self._material_mesh_columns.value() - 1,
+                )
+            )
+        )
+        for point_index, pair in enumerate(self._material_sampling_points):
+            for control in pair:
+                control.setEnabled(
+                    enabled and not self._material_sampling_pins[point_index]
+                )
+
+    def _set_sampling_mesh_pin(self, pinned: bool) -> None:
+        index = self._material_sampling_selection.currentIndex()
+        if (not 0 <= index < len(self._material_sampling_pins)
+                or index >= len(self._material_sampling_points)):
+            return
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        corners = {
+            0, columns - 1, (rows - 1) * columns, rows * columns - 1,
+        }
+        if index in corners and not pinned:
+            self._material_sampling_pin.setChecked(True)
+            return
+        self._material_sampling_pins[index] = bool(pinned)
+        self._sync_sampling_mesh_selection(index)
+        self._schedule_autosave()
+
+    def _select_sampling_mesh_point(self, index: int) -> None:
+        if self._material_mapping.currentData() == "silhouette_mesh":
+            self._material_sampling_selection.setCurrentIndex(index)
+
+    def _reset_sampling_mesh(self) -> None:
+        values = self._default_sampling_mesh_values()
+        pins = self._default_sampling_mesh_pins()
+        self._build_sampling_mesh_controls(values, pins)
+        self._material_mesh_custom.setChecked(False)
+        self._schedule_material_preview()
+        self._schedule_autosave()
+
+    def _resize_sampling_mesh_controls(self, *_args) -> None:
+        old_rows = getattr(self, "_material_sampling_rows", 0)
+        old_columns = getattr(self, "_material_sampling_columns", 0)
+        old_values = getattr(self, "_material_sampling_values", [])
+        old_pins = getattr(self, "_material_sampling_pins", [])
+        rows = self._material_mesh_rows.value()
+        columns = self._material_mesh_columns.value()
+        values = self._default_sampling_mesh_values()
+        pins = self._default_sampling_mesh_pins()
+        if (old_rows >= 2 and old_columns >= 2
+                and len(old_values) == old_rows * old_columns):
+            old_grid = [
+                old_values[y * old_columns:(y + 1) * old_columns]
+                for y in range(old_rows)
+            ]
+            for y in range(rows):
+                source_y = y * (old_rows - 1) / max(1, rows - 1)
+                y0 = int(source_y)
+                y1 = min(old_rows - 1, y0 + 1)
+                fy = source_y - y0
+                for x in range(columns):
+                    source_x = x * (old_columns - 1) / max(1, columns - 1)
+                    x0 = int(source_x)
+                    x1 = min(old_columns - 1, x0 + 1)
+                    fx = source_x - x0
+                    index = y * columns + x
+                    for axis in (0, 1):
+                        top = old_grid[y0][x0][axis] * (1 - fx) + old_grid[y0][x1][axis] * fx
+                        bottom = old_grid[y1][x0][axis] * (1 - fx) + old_grid[y1][x1][axis] * fx
+                        values[index][axis] = top * (1 - fy) + bottom * fy
+                    if len(old_pins) == old_rows * old_columns:
+                        nearest_y = round(source_y)
+                        nearest_x = round(source_x)
+                        pins[index] = old_pins[nearest_y * old_columns + nearest_x]
+            for y in range(rows):
+                values[y * columns][0] = 0
+                values[y * columns + columns - 1][0] = 1
+            for x in range(columns):
+                values[x][1] = 0
+                values[(rows - 1) * columns + x][1] = 1
+            values[0] = [0, 0]
+            values[columns - 1] = [1, 0]
+            values[(rows - 1) * columns] = [0, 1]
+            values[-1] = [1, 1]
+        self._build_sampling_mesh_controls(values, pins)
+        self._material_sampling_rows = rows
+        self._material_sampling_columns = columns
+
+    def _refresh_sampling_mesh_visibility(self, *_args) -> None:
+        visible = self._material_mapping.currentData() == "silhouette_mesh"
+        self._material_sampling_grid.setVisible(visible)
+        self._material_sampling_selection.setVisible(visible)
+        self._material_sampling_pin.setVisible(visible)
+        self._btn_reset_sampling_mesh.setVisible(visible)
+
     def _resize_mesh_grid(self, *_args) -> None:
         self._build_mesh_controls()
         if self._material_mesh_rows.value() == self._material_mesh_columns.value():
@@ -1768,6 +2033,10 @@ class TextureAtlasBuilder(QWidget):
         for controls, point in zip(self._material_mesh_points, points):
             for control, value in zip(controls, point):
                 control.setValue(value)
+        self._build_sampling_mesh_controls(
+            settings["material_sampling_mesh_points"],
+            settings["material_sampling_mesh_pins"],
+        )
         self._material_mesh_custom.setChecked(settings["material_mesh_custom"])
 
     def _set_mesh_resolution(self, value: int) -> None:
@@ -1783,6 +2052,7 @@ class TextureAtlasBuilder(QWidget):
     def _material_mapping_changed(self, *_args) -> None:
         perspective = self._material_mapping.currentData() == "perspective"
         mesh = self._material_mapping.currentData() == "mesh"
+        sampling_mesh = self._material_mapping.currentData() == "silhouette_mesh"
         planar = self._material_mapping.currentData() == "planar"
         self._material_bend_x.setEnabled(planar)
         self._material_bend_y.setEnabled(planar)
@@ -1790,16 +2060,76 @@ class TextureAtlasBuilder(QWidget):
         for point in self._material_points:
             for spin in point:
                 spin.setEnabled(perspective and self._material_custom_points.isChecked())
-        self._material_mesh_custom.setEnabled(mesh)
-        self._material_mesh_rows.setEnabled(mesh)
-        self._material_mesh_columns.setEnabled(mesh)
-        self._material_mesh_resolution.setEnabled(mesh)
+        self._material_mesh_custom.setEnabled(mesh or sampling_mesh)
+        self._material_mesh_rows.setEnabled(mesh or sampling_mesh)
+        self._material_mesh_columns.setEnabled(mesh or sampling_mesh)
+        self._material_mesh_resolution.setEnabled(mesh or sampling_mesh)
+        self._material_mesh_grid.setVisible(mesh)
         for point in self._material_mesh_points:
             for spin in point:
                 spin.setEnabled(mesh and self._material_mesh_custom.isChecked())
+        self._refresh_sampling_mesh_visibility()
+        self._sync_sampling_mesh_selection(
+            self._material_sampling_selection.currentIndex()
+        )
         self._schedule_material_preview()
 
     def _move_material_point(self, index: int, x: float, y: float) -> None:
+        if self._material_mapping.currentData() == "silhouette_mesh":
+            region = self._regions[self._selected]
+            width, height = region["width"] - 1, region["height"] - 1
+            if (width <= 0 or height <= 0
+                    or not 0 <= index < len(self._material_sampling_points)):
+                return
+            if self._material_sampling_pins[index]:
+                previous = self._material_sampling_values[index]
+                self._canvas._material_handles[index].setPos(
+                    region["x"] + previous[0] * width,
+                    region["y"] + previous[1] * height,
+                )
+                return
+            rows = self._material_mesh_rows.value()
+            columns = self._material_mesh_columns.value()
+            row, column = divmod(index, columns)
+            sample_x = min(max(x / width, 0), 1)
+            sample_y = min(max(y / height, 0), 1)
+            if row == 0:
+                sample_y = 0
+            elif row == rows - 1:
+                sample_y = 1
+            if column == 0:
+                sample_x = 0
+            elif column == columns - 1:
+                sample_x = 1
+            candidate = [list(point) for point in self._material_sampling_values]
+            candidate[index] = [round(sample_x, 4), round(sample_y, 4)]
+            try:
+                validate_material_sampling_mesh(candidate, rows, columns)
+            except ValueError:
+                previous = self._last_valid_sampling_values[index]
+                self._canvas._material_handles[index].setPos(
+                    region["x"] + previous[0] * width,
+                    region["y"] + previous[1] * height,
+                )
+                self._set_status("Sampling handle would fold or collapse the mesh.")
+                return
+            self._material_sampling_values = candidate
+            self._last_valid_sampling_values = [list(point) for point in candidate]
+            self._updating_sampling_mesh = True
+            try:
+                for control, value in zip(
+                    self._material_sampling_points[index], candidate[index]
+                ):
+                    previous = control.blockSignals(True)
+                    control.setValue(value)
+                    control.blockSignals(previous)
+            finally:
+                self._updating_sampling_mesh = False
+            if not self._material_mesh_custom.isChecked():
+                self._material_mesh_custom.setChecked(True)
+            self._schedule_material_preview()
+            self._schedule_autosave()
+            return
         if self._material_mapping.currentData() == "mesh":
             region = self._regions[self._selected]
             width, height = region["width"] - 1, region["height"] - 1
@@ -1943,6 +2273,12 @@ class TextureAtlasBuilder(QWidget):
                              else None),
                 mesh_rows=self._material_mesh_rows.value(),
                 mesh_columns=self._material_mesh_columns.value(),
+                mesh_sample_points=(
+                    self._material_sampling_values
+                    if mapping == "silhouette_mesh"
+                    and self._material_mesh_custom.isChecked()
+                    else None
+                ),
             )
             return reconstruct_atlas(self._working_image, [region], {0: material_region})
         finally:
@@ -1980,6 +2316,20 @@ class TextureAtlasBuilder(QWidget):
                 self._canvas.set_material_points(
                     [(x * (region["width"] - 1), y * (region["height"] - 1))
                      for x, y in points], (region["x"], region["y"]))
+            elif self._material_mapping.currentData() == "silhouette_mesh":
+                region = self._regions[self._selected]
+                points = (
+                    self._material_sampling_values
+                    if self._material_mesh_custom.isChecked()
+                    else self._default_sampling_mesh_values()
+                )
+                selected = self._material_sampling_selection.currentIndex()
+                self._canvas.set_material_points(
+                    [(x * (region["width"] - 1), y * (region["height"] - 1))
+                     for x, y in points],
+                    (region["x"], region["y"]),
+                    selected_index=selected,
+                )
             self._set_status("Material preview only; choose Apply to change the atlas.")
         except Exception as error:
             if self._preview_kind == "material":
@@ -2377,6 +2727,10 @@ class TextureAtlasBuilder(QWidget):
             "material_mesh_rows": self._material_mesh_rows.value(),
             "material_mesh_columns": self._material_mesh_columns.value(),
             "material_mesh_resolution": self._material_mesh_resolution.value(),
+            "material_sampling_mesh_points": [
+                list(point) for point in self._material_sampling_values
+            ],
+            "material_sampling_mesh_pins": list(self._material_sampling_pins),
             "tile_columns": self._tile_columns.value(),
             "tile_rows": self._tile_rows.value(),
             "tile_mirror_x": self._tile_mirror_x.isChecked(),
@@ -2469,6 +2823,7 @@ class TextureAtlasBuilder(QWidget):
                 "material_mesh_custom", "material_mesh_points",
                 "material_mesh_rows", "material_mesh_columns",
                 "material_mesh_resolution",
+                "material_sampling_mesh_points", "material_sampling_mesh_pins",
             )
             mesh_settings = validate_material_settings({
                 key: settings[key] for key in mesh_keys if key in settings

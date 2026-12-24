@@ -887,6 +887,93 @@ def validate_material_mesh(points, mesh_rows=None, mesh_columns=None, **resoluti
     return tuple(triangles)
 
 
+def validate_material_sampling_mesh(points, mesh_rows: int, mesh_columns: int) -> tuple:
+    """Triangulate a bounded regular sampling grid without moving atlas geometry.
+
+    The returned triangles map fixed region coordinates to material coordinates.
+    Perimeter handles may slide along the material-domain boundary, but corners
+    and edge order stay fixed so the sampling map cannot fold at the boundary.
+    """
+    if (type(mesh_rows) is not int or type(mesh_columns) is not int
+            or not 2 <= mesh_rows <= 64 or not 2 <= mesh_columns <= 64
+            or (mesh_rows - 1) * (mesh_columns - 1) * 2 > MESH_MAX_TRIANGLES):
+        raise ValueError("Sampling mesh resolution exceeds the triangle budget")
+
+    def finite_normalized(value) -> bool:
+        if type(value) not in (int, float) or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(value) and 0 <= value <= 1
+        except OverflowError:
+            return False
+
+    nested = (
+        type(points) in (tuple, list) and len(points) == mesh_rows
+        and all(type(row) in (tuple, list) and len(row) == mesh_columns for row in points)
+    )
+    if nested:
+        grid = [list(row) for row in points]
+    elif (type(points) in (tuple, list)
+          and len(points) == mesh_rows * mesh_columns):
+        grid = [
+            list(points[row * mesh_columns:(row + 1) * mesh_columns])
+            for row in range(mesh_rows)
+        ]
+    else:
+        raise ValueError("Sampling mesh points do not match the configured grid")
+    if any(
+        type(point) not in (tuple, list) or len(point) != 2
+        or any(not finite_normalized(value) for value in point)
+        for row in grid for point in row
+    ):
+        raise ValueError("Sampling mesh requires finite normalized points")
+    grid = [[(float(point[0]), float(point[1])) for point in row] for row in grid]
+
+    corners = {
+        (0, 0): (0.0, 0.0),
+        (0, mesh_columns - 1): (1.0, 0.0),
+        (mesh_rows - 1, 0): (0.0, 1.0),
+        (mesh_rows - 1, mesh_columns - 1): (1.0, 1.0),
+    }
+    if any(grid[row][column] != point
+           for (row, column), point in corners.items()):
+        raise ValueError("Sampling mesh corners must remain pinned")
+    edge_epsilon = 1e-10
+    if (any(abs(point[1]) > edge_epsilon for point in grid[0])
+            or any(abs(point[1] - 1) > edge_epsilon for point in grid[-1])
+            or any(abs(row[0][0]) > edge_epsilon for row in grid)
+            or any(abs(row[-1][0] - 1) > edge_epsilon for row in grid)
+            or any(grid[0][x][0] >= grid[0][x + 1][0]
+                   or grid[-1][x][0] >= grid[-1][x + 1][0]
+                   for x in range(mesh_columns - 1))
+            or any(grid[y][0][1] >= grid[y + 1][0][1]
+                   or grid[y][-1][1] >= grid[y + 1][-1][1]
+                   for y in range(mesh_rows - 1))):
+        raise ValueError("Sampling mesh boundary handles must stay ordered on their edges")
+
+    triangles = []
+    determinant_floor = 1 / (1000 * (mesh_rows - 1) * (mesh_columns - 1))
+    for y in range(mesh_rows - 1):
+        for x in range(mesh_columns - 1):
+            for vertices in (((x, y), (x + 1, y), (x + 1, y + 1)),
+                             ((x, y), (x + 1, y + 1), (x, y + 1))):
+                source = tuple(grid[vy][vx] for vx, vy in vertices)
+                a, b, c = source
+                source_determinant = (
+                    (b[0] - a[0]) * (c[1] - a[1])
+                    - (b[1] - a[1]) * (c[0] - a[0])
+                )
+                if not math.isfinite(source_determinant) or source_determinant <= determinant_floor:
+                    raise ValueError("Sampling mesh triangles must not fold or collapse")
+                destination = tuple(
+                    (vx / (mesh_columns - 1), vy / (mesh_rows - 1))
+                    for vx, vy in vertices
+                )
+                determinant = 1 / ((mesh_rows - 1) * (mesh_columns - 1))
+                triangles.append((destination, source, determinant))
+    return tuple(triangles)
+
+
 def _material_map(
     size: tuple[int, int],
     tile: Image.Image,
@@ -1080,6 +1167,7 @@ def apply_material(
     mirror: bool | tuple[bool, bool] = False,
     perspective_points: tuple[tuple[float, float], ...] | None = None,
     mesh_points: tuple[tuple[float, float], ...] | None = None,
+    mesh_sample_points: tuple[tuple[float, float], ...] | None = None,
     mesh_rows: int | None = None,
     mesh_columns: int | None = None,
     mesh_resolution: int | None = None,
@@ -1130,7 +1218,7 @@ def apply_material(
             or not 0 <= variation <= 1
             or type(offset) not in (tuple, list) or len(offset) != 2
             or any(type(value) is not int for value in offset)
-            or mapping not in ("planar", "radial", "perspective", "mesh")
+            or mapping not in ("planar", "radial", "perspective", "mesh", "silhouette_mesh")
             or coordinate_space not in ("region", "atlas")
             or (coordinate_space == "atlas" and mapping != "planar")
             or type(bend) not in (tuple, list) or len(bend) != 2
@@ -1164,6 +1252,8 @@ def apply_material(
 
     mesh_triangles = None
     if mapping == "mesh":
+        if mesh_sample_points is not None:
+            raise ValueError("mesh_sample_points are only valid for silhouette mesh mapping")
         if width < 2 or height < 2:
             raise ValueError("Mesh mapping requires a region at least 2 by 2")
         if mesh_points is not None:
@@ -1180,8 +1270,31 @@ def apply_material(
             if (mesh_triangles is not None
                     and width * height * len(mesh_triangles) > MESH_MAX_PIXEL_TESTS):
                 raise ValueError("Mesh exceeds the raster work budget; reduce region size or grid resolution")
+    elif mapping == "silhouette_mesh":
+        if mesh_points is not None:
+            raise ValueError("mesh_points are only valid for fixed-boundary mesh mapping")
+        if width < 2 or height < 2 or mesh_rows is None or mesh_columns is None:
+            raise ValueError("Silhouette mesh mapping requires a region and explicit grid resolution")
+        if mesh_sample_points is None:
+            mesh_sample_points = [
+                (x / (mesh_columns - 1), y / (mesh_rows - 1))
+                for y in range(mesh_rows) for x in range(mesh_columns)
+            ]
+        mesh_triangles = validate_material_sampling_mesh(
+            mesh_sample_points, mesh_rows, mesh_columns,
+        )
+        identity = tuple(
+            (x / (mesh_columns - 1), y / (mesh_rows - 1))
+            for y in range(mesh_rows) for x in range(mesh_columns)
+        )
+        if tuple(tuple(point) for point in mesh_sample_points) == identity:
+            mesh_triangles = None
+        if width * height * len(mesh_triangles or ()) > MESH_MAX_PIXEL_TESTS:
+            raise ValueError("Silhouette mesh exceeds the raster work budget; reduce region size or grid resolution")
     elif mesh_points is not None:
         raise ValueError("mesh_points are only valid for mesh mapping")
+    elif mesh_sample_points is not None:
+        raise ValueError("mesh_sample_points are only valid for silhouette mesh mapping")
 
     if perspective_quad is not None:
         _material_perspective_transform(perspective_quad)

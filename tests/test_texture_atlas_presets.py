@@ -101,6 +101,45 @@ def test_2x2_mesh_preset_and_malformed_nested_points():
         }]) == []
 
 
+def test_silhouette_sampling_mesh_preset_persists_handles_and_pins():
+    points = [
+        [[0, 0], [.6, 0], [1, 0]],
+        [[0, .5], [.45, .55], [1, .5]],
+        [[0, 1], [.5, 1], [1, 1]],
+    ]
+    pins = [True, True, True, False, False, False, True, False, True]
+    record = normalize_material_presets([{
+        "name": "Curved silhouette",
+        "settings": {
+            "material_mapping": "silhouette_mesh",
+            "material_mesh_rows": 3,
+            "material_mesh_columns": 3,
+            "material_mesh_points": [[.5, .5]],
+            "material_sampling_mesh_points": points,
+            "material_sampling_mesh_pins": pins,
+        },
+    }])
+    assert len(record) == 1
+    settings = record[0]["settings"]
+    assert settings["material_mapping"] == "silhouette_mesh"
+    assert settings["material_sampling_mesh_points"] == [
+        [value for value in point] for row in points for point in row
+    ]
+    assert settings["material_sampling_mesh_pins"] == pins
+
+    folded = [list(map(list, row)) for row in points]
+    folded[1][1] = [.9, .1]
+    assert normalize_material_presets([{
+        "name": "Folded", "settings": {
+            "material_mapping": "silhouette_mesh",
+            "material_mesh_rows": 3,
+            "material_mesh_columns": 3,
+            "material_mesh_points": [[.5, .5]],
+            "material_sampling_mesh_points": folded,
+        },
+    }]) == []
+
+
 @pytest.mark.parametrize("value", [None, {}, [], "0.5", True, float("nan"), 10 ** 1000])
 def test_nested_mesh_bad_numeric_values_raise_value_error(value):
     settings = {

@@ -268,6 +268,23 @@ working feature or focused test result does not complete a stage.
   columns, resets points on resizing, and applies mesh to one region. This is
   not arbitrary silhouette deformation: the grid boundary remains fixed, and
   the complete 2D stage remains open.
+- [x] Add an independent inverse-sampling mesh mapping mode. It keeps atlas
+  pixels, region masks, alpha, placement, and unrelated pixels as the final
+  coverage constraints while barycentrically mapping material coordinates
+  through a validated regular grid. Selectable/draggable handles, pins,
+  reset, adjustable 2–16 grid density, live preview, apply/undo, and
+  project/recovery/preset persistence are covered. Validation rejects
+  out-of-range, folded, inverted, degenerate, oversized, and malformed meshes.
+  The complete focused Atlas core/UI/material/contour/preset/workflow suite
+  passed (192 tests). This is still a rectangular sampling grid clipped by
+  existing masks: it does not place handles along editable contours, support
+  arbitrary triangulation/topology or localized influence, or provide
+  automatic mapping assistance.
+- [ ] Complete true contour-aware arbitrary mesh mapping with boundary handles
+  on concave/disconnected contours and holes, configurable localized influence,
+  curvature/directional alignment, and automatic editable starting mappings.
+  The current regular-grid inverse sampler is an intermediate mode, not a
+  substitute for constrained triangulation or contour-derived UV topology.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.

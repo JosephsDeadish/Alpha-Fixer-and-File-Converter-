@@ -31,6 +31,13 @@ MATERIAL_PRESET_DEFAULTS = {
     "material_mesh_rows": 4,
     "material_mesh_columns": 4,
     "material_mesh_resolution": 4,
+    "material_sampling_mesh_points": [
+        [x / 3, y / 3] for y in range(4) for x in range(4)
+    ],
+    "material_sampling_mesh_pins": [
+        y in (0, 3) and x in (0, 3)
+        for y in range(4) for x in range(4)
+    ],
 }
 
 _INTEGER_RANGES = {
@@ -92,7 +99,7 @@ def validate_material_settings(settings: object) -> dict:
         validated[key] = float(value)
 
     mapping = settings.get("material_mapping", validated["material_mapping"])
-    if mapping not in ("planar", "radial", "perspective", "mesh"):
+    if mapping not in ("planar", "radial", "perspective", "mesh", "silhouette_mesh"):
         raise ValueError("Invalid material preset setting: material_mapping")
     validated["material_mapping"] = mapping
 
@@ -167,6 +174,60 @@ def validate_material_settings(settings: object) -> dict:
         [[[float(v) for v in point] for point in row] for row in points]
         if nested else [[float(v) for v in point] for point in points]
     )
+
+    rows = validated["material_mesh_rows"]
+    columns = validated["material_mesh_columns"]
+    default_sampling = [
+        [x / (columns - 1), y / (rows - 1)]
+        for y in range(rows) for x in range(columns)
+    ]
+    sampling_points = settings.get(
+        "material_sampling_mesh_points", default_sampling
+    )
+    if (type(sampling_points) not in (list, tuple)
+            or len(sampling_points) not in (rows * columns, rows)):
+        raise ValueError("Invalid material preset setting: material_sampling_mesh_points")
+    if len(sampling_points) == rows and sampling_points and all(
+        type(row) in (list, tuple) and len(row) == columns
+        and all(type(point) in (list, tuple) and len(point) == 2 for point in row)
+        for row in sampling_points
+    ):
+        sampling_points = [
+            point for row in sampling_points for point in row
+        ]
+    if (len(sampling_points) != rows * columns
+            or any(type(point) not in (list, tuple) or len(point) != 2
+                   or any(type(value) not in (int, float)
+                          or isinstance(value, bool) or not _finite_number(value)
+                          or not 0 <= value <= 1 for value in point)
+                   for point in sampling_points)):
+        raise ValueError("Invalid material preset setting: material_sampling_mesh_points")
+    normalized_sampling = [
+        [float(value) for value in point] for point in sampling_points
+    ]
+    try:
+        from .texture_atlas import validate_material_sampling_mesh
+
+        validate_material_sampling_mesh(normalized_sampling, rows, columns)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(
+            "Invalid material preset setting: material_sampling_mesh_points"
+        ) from error
+    validated["material_sampling_mesh_points"] = normalized_sampling
+
+    default_pins = [
+        y in (0, rows - 1) and x in (0, columns - 1)
+        for y in range(rows) for x in range(columns)
+    ]
+    pins = settings.get("material_sampling_mesh_pins", default_pins)
+    if (type(pins) not in (list, tuple) or len(pins) != rows * columns
+            or any(type(value) is not bool for value in pins)):
+        raise ValueError("Invalid material preset setting: material_sampling_mesh_pins")
+    if any(not pins[index] for index in (
+        0, columns - 1, (rows - 1) * columns, rows * columns - 1,
+    )):
+        raise ValueError("Sampling mesh corners must remain pinned")
+    validated["material_sampling_mesh_pins"] = list(pins)
     return validated
 
 

@@ -126,6 +126,8 @@ def test_planar_bend_preview_apply_undo_and_project_roundtrip(builder, tmp_path)
     assert builder._working_image.tobytes() == original
     builder.redo()
     assert builder._working_image.tobytes() == expected
+    builder.redo()
+    assert builder._working_image.tobytes() == expected
 
     path = tmp_path / "bend.json"
     save_project(path, "atlas.png", builder._working_image.size, builder._regions,
@@ -200,6 +202,11 @@ def test_invalid_perspective_clears_preview_without_changing_atlas(builder):
 def test_drag_perspective_corner_updates_only_preview_until_apply(builder):
     builder.resize(900, 600)
     builder.show()
+    builder._material.close()
+    builder._material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            builder._material.putpixel((x, y), (x * 60, y * 60, 10))
     builder._material_shading.setChecked(False)
     builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("perspective"))
     QTest.qWait(150)
@@ -261,8 +268,109 @@ def test_mesh_drag_preview_apply_undo_and_recovery(builder, tmp_path):
     assert builder._working_image.tobytes() == expected
     builder.undo()
     assert builder._working_image.tobytes() == original
-    builder.redo()
+
+
+def test_silhouette_sampling_mesh_boundary_handle_preview_pin_and_persistence(
+        builder, tmp_path):
+    builder.resize(900, 600)
+    builder.show()
+    builder._material.close()
+    builder._material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            builder._material.putpixel((x, y), (x * 60, y * 60, 10))
+    builder._material_shading.setChecked(False)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_custom.setChecked(True)
+    QTest.qWait(150)
+    original = builder._working_image.copy()
+    initial_preview = builder._preview_image.tobytes()
+    alpha = original.crop((1, 1, 11, 11)).getchannel("A")
+    canvas = builder._canvas
+    assert len(canvas._material_handles) == 16
+    index = builder._material_sampling_selection.findData(1)
+    builder._material_sampling_selection.setCurrentIndex(index)
+    start = canvas.mapFromScene(canvas._material_handles[1].pos())
+    destination = canvas.mapFromScene(
+        QPointF(canvas._material_handles[1].pos().x() + 1,
+                canvas._material_handles[1].pos().y())
+    )
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), destination, delay=10)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=destination)
+    QTest.qWait(150)
+
+    assert builder._material_sampling_selection.currentIndex() == 1
+    assert builder._material_sampling_values[1][1] == 0
+    assert builder._material_sampling_values[1][0] != pytest.approx(1 / 3)
+    assert builder._preview_image.tobytes() != initial_preview
+    assert builder._working_image.tobytes() == original.tobytes()
+    assert builder._preview_image.crop((1, 1, 11, 11)).getchannel("A").tobytes() == alpha.tobytes()
+    assert builder._preview_image.getpixel((9, 9)) == original.getpixel((9, 9))
+
+    builder._material_sampling_pin.setChecked(True)
+    assert builder._material_sampling_pins[1] is True
+    assert not any(control.isEnabled()
+                   for control in builder._material_sampling_points[1])
+    saved = builder._project_settings()
+    path = tmp_path / "sampling-mesh.atlas.json"
+    save_project(
+        path, "atlas.png", original.size, builder._regions, saved, original,
+    )
+    builder._material_sampling_pin.setChecked(False)
+    builder._restore_project_settings(load_project(path)["settings"])
+    assert builder._material_mapping.currentData() == "silhouette_mesh"
+    assert builder._material_sampling_values[1][0] == pytest.approx(
+        saved["material_sampling_mesh_points"][1][0]
+    )
+    assert builder._material_sampling_pins[1] is True
+
+    expected = builder._preview_image.tobytes()
+    builder._apply_material()
     assert builder._working_image.tobytes() == expected
+    builder.undo()
+    assert builder._working_image.tobytes() == original.tobytes()
+    alpha.close()
+    original.close()
+
+
+def test_silhouette_sampling_mesh_resolution_preserves_mapping_and_reset(builder):
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_custom.setChecked(True)
+    builder._material_sampling_selection.setCurrentIndex(5)
+    builder._material_sampling_points[5][0].setValue(.38)
+    builder._material_sampling_points[5][1].setValue(.39)
+    builder._material_sampling_selection.setCurrentIndex(1)
+    builder._material_sampling_points[1][0].setValue(.41)
+    builder._material_sampling_pin.setChecked(True)
+    before = [list(point) for point in builder._material_sampling_values]
+
+    builder._material_mesh_rows.setValue(5)
+    builder._material_mesh_columns.setValue(5)
+    resized = builder._material_sampling_values
+    assert len(resized) == 25
+    assert resized[12] == pytest.approx([
+        sum(before[index][0] for index in (5, 6, 9, 10)) / 4,
+        sum(before[index][1] for index in (5, 6, 9, 10)) / 4,
+    ])
+    assert resized[2][0] == pytest.approx(
+        (before[1][0] + before[2][0]) / 2
+    )
+    assert builder._material_sampling_pins[1] is True
+    from src.core.texture_atlas import validate_material_sampling_mesh
+    validate_material_sampling_mesh(resized, 5, 5)
+
+    builder._reset_sampling_mesh()
+    assert builder._material_mesh_custom.isChecked() is False
+    assert builder._material_sampling_values == [
+        [x / 4, y / 4] for y in range(5) for x in range(5)
+    ]
+    assert builder._material_sampling_pins[0] is True
+    assert builder._material_sampling_pins[1] is False
 
 
 def test_arbitrary_mesh_grid_bounded_resize_roundtrip(builder):
