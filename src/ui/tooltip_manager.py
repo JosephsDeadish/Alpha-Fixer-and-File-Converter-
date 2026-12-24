@@ -242,10 +242,10 @@ _NORMAL: dict[str, list[str]] = {
         "Red = fully transparent (α 0), Yellow = semi-transparent (α 128), Green = fully opaque (α 255).",
         "This is a visual aid only — it has no effect on the files that get processed.",
         "Useful for spotting small patches of nearly-transparent pixels that are easy to miss.",
-        "Turn this on to see exactly which areas will be affected by your alpha settings.",
+        "The overlay shows alpha values in the displayed previews; it does not predict which pixels your processing settings will change.",
         "The heat-map blends with the original colours so detail remains visible.",
         "Alpha visualisation is per-preview only — it is never written to the output file.",
-        "Green regions confirm your settings are working; red regions show pixels that will be fully transparent.",
+        "Overlay colors describe the current preview alpha, not the result of the selected alpha settings.",
         "Colour-coded = easier to see. Red = invisible, green = solid. Simple visualization.",
         "Toggle it. See the colour map. Toggle off. Normal again. That's how checkboxes work.",
         "Congratulations, you discovered the alpha visualizer. It does not change your files.",
@@ -2885,7 +2885,7 @@ _DUMBED: dict[str, list[str]] = {
         "It's just a preview helper. Your actual files are not changed. Promise.",
         "Red bits = transparent. Yellow bits = kind of transparent. Green bits = solid.",
         "Useful when your alpha values look the same but are actually different. Science.",
-        "Colour-coded = easier to see. Red = invisible, green = solid. Simple visualization.",
+        "The colors show alpha values in the displayed previews; they do not predict which pixels your processing settings will change.",
         "Toggle it. See the colour map. Toggle off. Normal again. That's how checkboxes work.",
         "Congratulations, you discovered the alpha visualizer. It does not change your files.",
     ],
@@ -5107,8 +5107,8 @@ _VULGAR: dict[str, list[str]] = {
         "Red = your pixel is invisible. Green = solid as a rock. Yellow = somewhere in between, you wishy-washy bastard.",
         "It's a visualization only. NOT changing your files. The files are safe. Calm the fuck down.",
         "Turn this on to find those sneaky near-zero alpha pixels hiding in plain sight like little transparent cowards.",
-        "The heat-map blends at 70% so you can still see the actual image underneath. Best of both worlds, you demanding genius.",
-        "See exactly which parts of your image are transparent before you obliterate them with the alpha settings. Smart fucking move.",
+        "The heat-map uses a 58% color blend and keeps the original image visible underneath, you demanding genius.",
+        "See the current alpha values before processing; this overlay does not predict which pixels your settings will change. Smart fucking move.",
         "Alpha heat-map: because sometimes you need to see what you're actually doing instead of guessing like an idiot.",
         "Your image has secret invisible pixels and this checkbox is the fucking flashlight. Turn it on and see what's been hiding from you this whole time.",
     ],
@@ -7299,6 +7299,56 @@ for _tips in (_NORMAL, _DUMBED, _VULGAR):
 # Explicit wording for registered controls that previously relied on the
 # generic fallback.  Keep the Normal copy aligned with the useful native help.
 _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
+    "texture_atlas_tab": (
+        "Edit regions in the current texture atlas without rearranging their source UV positions.",
+        "Open the atlas workspace to select, edit, and rebuild regions in place.",
+        "Edit atlas regions in place; this workspace won't repack your damn UV layout.",
+    ),
+    "atlas_contour_editing": (
+        "Enable dragging the yellow vertices of selected polygon and freehand regions. Detected mask-run regions keep their original masks, including holes.",
+        "Turn this on to drag contour points for polygon or freehand regions. Detected mask shapes stay intact.",
+        "Drag yellow points to reshape polygon/freehand regions. Detected mask-run shapes—including holes—stay the hell intact.",
+    ),
+    "atlas_detect_min_size": (
+        "Set the minimum width and height, in pixels, for detected regions; smaller candidates are ignored.",
+        "Choose the smallest width and height a detected region can have.",
+        "Set the minimum region width and height in pixels; anything smaller gets tossed from detection.",
+    ),
+    "atlas_detect_alpha_threshold": (
+        "Pixels with alpha greater than this value count as foreground; values at or below it can form transparent gutters.",
+        "Set the alpha cutoff: higher-alpha pixels are foreground, while lower or equal values can form gaps.",
+        "Set the alpha cutoff: above it counts as foreground; at or below it can form transparent gutters. Clear enough?",
+    ),
+    "atlas_detect_gutter_tolerance": (
+        "Set how consistently a candidate line must match a gutter to count as a region boundary. Higher percentages are stricter.",
+        "Choose how much of a candidate line must look like a gutter before detection accepts it; higher is stricter.",
+        "Set the percentage of a candidate line that must look like a gutter. Higher means pickier detection, damn it.",
+    ),
+    "atlas_detect_opaque_gutters": (
+        "Also use RGB color boundaries to detect gutters in opaque atlases; this is separate from alpha-based transparent-gutter detection.",
+        "Let detection look for color boundaries too, so it can find gaps in opaque atlases without relying only on transparency.",
+        "Also scan RGB color boundaries for gutters in opaque atlases. Transparent gutters aren't the only game in town.",
+    ),
+    "atlas_detect_color_tolerance": (
+        "Set the maximum per-channel RGB variation allowed along an opaque border; 0 requires an exact color match.",
+        "Choose how much RGB color can vary along an opaque gutter before it stops counting as a match.",
+        "Set the allowed per-channel RGB variation for opaque gutters; 0 means exact match, no wiggle room.",
+    ),
+    "atlas_material_preset": (
+        "Choose saved material-mapping settings. Presets are stored independently of the current atlas, regions, and material image.",
+        "Pick reusable material settings saved separately from this atlas and its image.",
+        "Pick saved material-mapping settings; they're independent of this atlas and material image, thank goodness.",
+    ),
+    "atlas_material_bend": (
+        "Bend planar texture coordinates along this axis. The value is a percentage; it changes mapping, not the region's shape.",
+        "Add a planar texture-mapping bend along this axis. It changes how the material fits, not the selected region outline.",
+        "Bend planar texture coordinates along this axis. It warps the mapping, not the actual region shape—no mesh surgery.",
+    ),
+    "atlas_material_custom_points": (
+        "Enable custom perspective corners. Drag the yellow canvas handles or enter coordinates relative to the selected region.",
+        "Turn this on to set perspective corners by dragging yellow points or entering region-local coordinates.",
+        "Use custom perspective corners: drag the yellow handles or enter region-local coordinates. Your call.",
+    ),
     "conv_advanced_toggle": (
         "Show or hide advanced encoding, metadata, and resize controls. Collapsing them does not disable their settings.",
         "Open or close the advanced settings. Closing them only hides the controls; enabled settings still apply.",
@@ -7365,9 +7415,9 @@ _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
         "Speed up or slow down the GIF preview. 100% is normal; this doesn't change the damn output.",
     ),
     "alpha_atlas_detect_check": (
-        "Detect sprite-atlas cells in the preview by finding mostly transparent seams. Draws colored boxes around detected regions; works independently of the alpha heat-map.",
-        "Find sprite sections in the preview and draw boxes around them. This only changes what you see, not the saved image.",
-        "Find sprite cells by their transparent seams and draw boxes in the preview. It does not change the output file, so don't panic.",
+        "Detect atlas regions in the preview using transparent gutters and opaque RGB boundaries, then draw colored boxes. Detection is independent of the alpha heat-map and does not change processed files.",
+        "Find atlas regions from transparent gaps or opaque color boundaries and draw boxes in the preview. This changes only the preview, not saved images.",
+        "Find atlas regions from transparent gutters or opaque RGB boundaries, then draw boxes in the preview. It's display-only; your output file stays untouched.",
     ),
     "notif_overlay_check": (
         "When enabled, achievement and unlock notifications appear as a floating overlay above the main window. A short status-bar summary remains separate.",
@@ -7460,9 +7510,9 @@ _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
         "Counts the saved video exports and their status mix. Numbers: still useful.",
     ),
     "rgba_mode_toggle": (
-        "Switch between individual RGBA delta inputs and a color-wheel picker. In wheel mode, 128 is neutral; lower or higher values decrease or increase that channel, including alpha.",
-        "Choose separate RGBA number fields or the color wheel. In wheel mode, 128 means no change; lower and higher values adjust that channel.",
-        "Switch between RGBA sliders-as-numbers and the color wheel. 128 is neutral; lower or higher values change the channel, including alpha. That's the whole deal.",
+        "Switch between separate RGBA delta spinboxes and the color picker. In picker mode, 128 is neutral; lower or higher channel values decrease or increase that channel, including alpha.",
+        "Choose separate RGBA spinboxes or the color picker. In picker mode, 128 means no change; lower and higher values adjust that channel.",
+        "Switch between RGBA number fields and the color picker. 128 is neutral; lower or higher values change that channel, including alpha. That's the whole deal.",
     ),
     "rgba_wheel_button": (
         "Open the color-wheel picker for RGBA adjustments. In wheel mode, 128 is neutral; lower or higher channel values decrease or increase that channel, including alpha.",
