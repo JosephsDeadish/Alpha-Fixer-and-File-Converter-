@@ -145,8 +145,15 @@ def test_thousand_input_queue_repeated_completion_and_cleanup(queue_root, kind):
         loader_name = "load_image" if kind == "alpha" else "_open_image"
         loader = getattr(module, loader_name)
 
-        def track(path):
-            image = loader(path)
+        def track(path, **kwargs):
+            if kind == "converter":
+                assert kwargs == {
+                    "dds_array_layer": None,
+                    "tim_palette_index": None,
+                }
+            else:
+                assert kwargs == {}
+            image = loader(path, **kwargs)
             opened.append(image)
             return image
 

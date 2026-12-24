@@ -4382,6 +4382,11 @@ class MainWindow(QMainWindow):
                         cap_dlg.keyPressEvent = _key_press
                         cap_dlg.setFocusPolicy(_Qt.FocusPolicy.StrongFocus)
                         cap_dlg.setFocus()
+                        cap_dlg.adjustSize()
+                        cap_dlg.resize(
+                            max(420, cap_dlg.width()),
+                            max(200, cap_dlg.height()),
+                        )
                         fit_dialog_to_screen(cap_dlg)
                         _QTimer.singleShot(0, lambda: fit_dialog_to_screen(cap_dlg))
                         result = cap_dlg.exec()

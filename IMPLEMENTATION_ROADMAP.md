@@ -36,6 +36,16 @@ release until every required gate at the end passes.
   were reproduced with the application's inherited stylesheet and addressed as
   described below; the full suite must still be rerun to validate the fix in
   context and investigate the abort.
+- [ ] Resolve the order-dependent native abort without skipping tests. The
+  saved core resolves through `pthread_kill -> raise -> abort -> Qt
+  qt_assert`; its retained pytest evaluation context includes the active
+  shortcut-layout case's `minimumSizeHint().height()` assertion, which failed
+  at 44px versus a 46px hint in the captured run. The key-capture dialog now
+  sizes from its natural content hint before screen fitting; the shortcut UX
+  suite passes (19 tests). The exact case and the Settings module followed by
+  it also pass in isolation, so this fixes the recorded clipping but does not
+  prove it caused the native abort. The Qt assertion condition and
+  order-dependent trigger remain unidentified.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -47,14 +57,16 @@ release until every required gate at the end passes.
   timing, cancellation, and writer cleanup. The focused export cases passed
   (9 tests), the updated source contracts passed (2), and `test_core.py`
   passed (636 tests, 24 subtests). This does not resolve the native abort.
-- [ ] CodeQL has not been run on the latest changes.
+- [x] CodeQL ran on committed code at `8f4e12c` and reported zero alerts for
+  Actions and Python. A new shortcut-dialog production change now requires a
+  fresh scan after commit.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. Latest PR-triggered Windows
   build (51474479542) and fresh-machine validation (51474479544) both require
   action; the build has no jobs and neither run has failed-job logs. After
   subsequent commits, the latest runs are
-  [Windows build 51477728649](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477728649)
-  and [fresh-machine validation 51477728592](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477728592),
+  [Windows build 51480913401](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51480913401)
+  and [fresh-machine validation 51480913263](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51480913263),
   both `action_required` with zero jobs. The repository owner must open each
   workflow link and choose GitHub's **Approve and run** action (if presented)
   so the Windows/package and runtime matrix can execute. Do not treat approval
@@ -156,10 +168,11 @@ release until every required gate at the end passes.
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail. Selected
   polygon/freehand regions now expose draggable contour vertices and preserve
-  bounds/source pixels with existing project geometry, but this new control
-  lacks focused interaction/undo regression coverage. Alpha-island detection
-  returns bounded pixel masks rather than editable contours; transparent-mask
-  contours remain intentionally unchanged. Grid detection remains synchronous.
+  bounds/source pixels with existing project geometry; a drag/persistence/
+  undo/redo regression is present, but full interaction coverage has not been
+  rerun against the committed implementation. Alpha-island detection returns
+  bounded pixel masks rather than editable contours; transparent-mask contours
+  remain intentionally unchanged. Grid detection remains synchronous.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
@@ -170,7 +183,11 @@ release until every required gate at the end passes.
   and vertical mirroring, blend opacity, source-shading preservation, and
   deterministic repeat variation. Source alpha and atlas placement are
   preserved by default. Core and UI suites passed (10 and 19 tests,
-  respectively).
+  respectively). Reusable material presets now save validated mapping controls
+  independently of a source image, atlas regions, and material-file contents.
+  Preset tests were added; the reported focused run passed 20 tests before a
+  final validation-edge adjustment, which received syntax and smoke checks
+  only. Re-run the focused preset suite before treating it as fully verified.
 - [x] Add independent horizontal/vertical quadratic bends for planar material
   mapping, with live controls, zero defaults, project persistence, and
   atlas-coordinate continuity for all-region application. The Atlas
@@ -196,11 +213,15 @@ release until every required gate at the end passes.
   round-trip through projects, templates and recovery, restore safe defaults
   for legacy/invalid data, and retain regions on failed scans. Builder UI
   regressions passed (33 tests).
-- [x] Detect bounded, textured opaque islands against an exact uniform border
-  when grid detection is inconclusive, preserving pixel masks and prioritizing
-  existing grid/alpha paths. Core regressions passed (45 tests). Flat or
-  border-touching objects, background-colored details, noisy backgrounds,
-  large images and highly fragmented inputs remain ambiguous or unsupported.
+- [x] Detect bounded opaque islands against a uniform image border when grid
+  detection is inconclusive, preserving pixel masks and prioritizing existing
+  grid/alpha paths. Flat irregular objects are supported, and an adjustable
+  per-channel border-color tolerance handles bounded border noise; zero
+  tolerance preserves exact-match behavior. Detection settings persist through
+  projects, templates, and recovery. Core tests passed (39); focused Builder
+  detection/persistence tests passed (9, 16 deselected). Border-touching
+  objects, internal background-colored details, varied/noisy backgrounds,
+  large images, and highly fragmented inputs remain ambiguous or unsupported.
 - [x] Extend the uniform-opaque-border fallback to textured regions with
   partially transparent edges while respecting the alpha threshold and
   preserving transparent holes. Transparent-border images retain the alpha
@@ -214,10 +235,11 @@ release until every required gate at the end passes.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid
-  detection falls back to alpha; opaque segmentation is limited to the uniform
-  border case above and does not provide general color/pattern matching or all
-  partially transparent boundaries. The alpha detection threshold is
-  configurable, but explicit per-region alpha overrides are still absent.
+  detection falls back to alpha; opaque segmentation is limited to the
+  uniform/tolerance-bounded border case above and does not provide general
+  color/pattern matching or all partially transparent boundaries. The alpha
+  threshold and opaque border color tolerance are configurable, but explicit
+  per-region alpha overrides are still absent.
 - [ ] Add explicit placement/orientation/dimension overrides and material
   continuity across regions and files. Current operations preserve the source
   extent and alpha by default and offer opacity/shading/variation controls, but
@@ -480,14 +502,9 @@ release until every required gate at the end passes.
 - [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
   recovery, batch operation, and operation without optional 3D dependencies.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
-- [ ] CodeQL is unverified for the current committed changes. One invocation
-  failed while temporary full-suite artifacts were staged; the diagnostic
-  artifacts were removed and the equivalent Git diff completed in 0.06 seconds.
-  A subsequent invocation timed out and instructed not to retry. An earlier
-  in-progress Atlas scan reported no alerts, but it does not validate this
-  final committed state; do not treat either timeout as a pass. A later
-  invocation after the GIF, tooltip, and detector commits reported an exhausted
-  CodeQL budget, started no validation, and instructed not to retry.
+- [x] CodeQL at `8f4e12c` reported zero Actions/Python alerts; its earlier
+  failed, timed-out, and budget-exhausted attempts remain incomplete. Rerun
+  after the pending shortcut-dialog production change is committed.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
@@ -527,5 +544,21 @@ relevant code and validation scope are unchanged.
   'layout or footer or guidance or custom_background'` passed 140 tests after
   the search fix. All of these tests used offscreen Qt. These results do not
   replace full-suite or Windows validation.
-- The current-stage CodeQL invocation timed out and instructed not to retry.
-  Secret scans of the changed files found no secrets. No release was published.
+- Commits `e182936`, `76a67e3`, and `8f4e12c`: reusable atlas material presets,
+  draggable polygon/freehand contour vertices, three-mode Converter metadata
+  tooltip coverage, flat opaque-island detection, and adjustable opaque-border
+  color tolerance. Atlas core detection tests passed (39); the focused Builder
+  detection/persistence selection passed (9, 16 deselected). The isolated native
+  abort case passed. CodeQL at `8f4e12c` found zero Actions/Python alerts, and
+  the changed source/test/roadmap files passed secret scanning. Preset and
+  contour focused tests have prior agent-reported evidence but still need
+  re-running; whole-suite, Windows/package, and release validation remain open.
+  No release was published.
+- Pending validation for the shortcut-dialog sizing and obsolete converter
+  mocks: `tests/test_shortcut_dialog_ux_regressions.py` (19 passed),
+  `tests/test_release_readiness.py -k
+  wrong_dimensions_and_lost_alpha_are_rejected` (1 passed, 2 subtests), and
+  `tests/test_processing_queue_readiness.py -k
+  thousand_input_queue_repeated_completion_and_cleanup` (2 passed). The
+  captured `44 >= 46` UI assertion is addressed, but the native abort itself
+  remains unresolved pending an ordered/full-suite rerun.

@@ -274,10 +274,15 @@ class TestOfflineVerification(unittest.TestCase):
     def test_wrong_dimensions_and_lost_alpha_are_rejected(self):
         original = converter._open_image
         for broken in ("dimensions", "alpha"):
-            def decode(path):
+            def decode(path, **kwargs):
                 if Path(path).name == "codec_output.png":
+                    self.assertEqual(kwargs, {})
                     return Image.new("RGB", (16, 16) if broken == "dimensions" else (32, 32))
-                return original(path)
+                self.assertEqual(
+                    kwargs,
+                    {"dds_array_layer": None, "tim_palette_index": None},
+                )
+                return original(path, **kwargs)
 
             with self.subTest(broken=broken), tempfile.TemporaryDirectory() as directory:
                 with patch.dict(converter.SUPPORTED_OUTPUT_FORMATS, {"PNG": ".png"}, clear=True):
