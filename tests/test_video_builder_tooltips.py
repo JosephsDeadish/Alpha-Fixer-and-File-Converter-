@@ -1,0 +1,136 @@
+"""Video Builder's registered tooltip inventory and runtime variants."""
+
+from unittest.mock import Mock, patch
+
+import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QPoint
+from PyQt6.QtGui import QHelpEvent
+from PyQt6.QtWidgets import QApplication, QToolTip
+
+from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+from src.ui.video_tool import VideoToolDialog
+
+
+MODES = ("Normal", "Beginner", "No Filter 🤬")
+
+CONTROLS = {
+    "_btn_add_video": "video_media_add",
+    "_btn_add_img": "video_media_add",
+    "_btn_remove": "video_timeline",
+    "_btn_split": "video_timeline",
+    "_btn_undo": "video_undo",
+    "_btn_redo": "video_redo",
+    "_btn_clear": "video_timeline_clear",
+    "_insert_mode_combo": "video_timeline",
+    "_clip_list": "video_timeline",
+    "_import_detail_toggle_btn": "video_import_diagnostics",
+    "_import_copy_btn": "video_import_diagnostics",
+    "_btn_move_clip_up": "timeline_move_earlier",
+    "_btn_move_clip_down": "timeline_move_later",
+    "_stream_picker_combo": "video_stream_selection",
+    "_audio_stream_picker_combo": "video_stream_selection",
+    "_btn_apply_stream": "video_stream_selection",
+    "_trim_start_slider": "video_trim",
+    "_trim_end_slider": "video_trim",
+    "_trim_start_spin": "video_trim",
+    "_trim_end_spin": "video_trim",
+    "_trim_start_seconds": "video_trim",
+    "_trim_end_seconds": "video_trim",
+    "_trim_start_timecode": "video_trim",
+    "_trim_end_timecode": "video_trim",
+    "_clip_info_lbl": "video_trim",
+    "_clip_speed_slider": "video_trim",
+    "_still_duration_spin": "video_trim",
+    "_timing_hint_lbl": "video_trim",
+    "_preview_lbl": "video_preview",
+    "_scrubber": "video_preview",
+    "_playhead_spin": "video_preview",
+    "_playhead_seconds": "video_preview",
+    "_playhead_timecode": "video_preview",
+    "_btn_rewind": "video_preview",
+    "_btn_play": "video_preview",
+    "_fps_slider": "video_preview",
+    "_preview_audio_check": "video_preview_audio",
+    "_preview_mute_check": "video_preview_audio",
+    "_preview_volume_slider": "video_preview_audio",
+    "_filter_combo": "video_filter",
+    "_brightness_slider": "video_adjustment",
+    "_contrast_slider": "video_adjustment",
+    "_saturation_slider": "video_adjustment",
+    "_sharpness_slider": "video_adjustment",
+    "_black_slider": "video_adjustment",
+    "_white_slider": "video_adjustment",
+    "_btn_reset_adjustments": "video_adjustment",
+    "_export_preset_combo": "video_export_presets",
+    "_btn_apply_export_preset": "video_export_presets",
+    "_btn_delete_export_preset": "video_export_presets",
+    "_export_preset_name": "video_export_presets",
+    "_btn_save_export_preset": "video_export_presets",
+    "_export_fmt_combo": "video_export",
+    "_audio_enable_check": "video_export",
+    "_audio_mute_check": "video_export",
+    "_audio_volume_slider": "video_export",
+    "_audio_hint_lbl": "video_export",
+    "_btn_export": "video_export",
+}
+PROJECT_CONTROLS = {
+    "save_button": "project_save",
+    "open_button": "project_open",
+    "recover_button": "project_recover",
+}
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def test_registered_controls_have_complete_variants_and_resolve_in_each_mode(app):
+    active_mode = "Normal"
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    builder = VideoToolDialog(tooltip_mgr=manager)
+    builder._project.timer.stop()
+    widgets = {
+        **{getattr(builder, name): key for name, key in CONTROLS.items()},
+        **{getattr(builder._project, name): key for name, key in PROJECT_CONTROLS.items()},
+    }
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    try:
+        assert manager._widget_keys == {id(widget): key for widget, key in widgets.items()}
+        with patch.object(QToolTip, "showText") as show:
+            for active_mode in MODES:
+                for widget, key in widgets.items():
+                    variants = _MODE_TIPS[active_mode][0][key]
+                    assert len(variants) >= 2
+                    assert all(isinstance(tip, str) and tip.strip() for tip in variants)
+                    assert widget.accessibleDescription()
+                    assert not widget.toolTip()
+                    manager._last_shown_key = None
+                    manager._cycle[key] = 0
+                    assert manager.eventFilter(widget, event)
+                    assert show.call_args.args[1] == variants[0]
+    finally:
+        with patch.object(builder._project, "allow_close", return_value=True):
+            builder.close()
+        sip.delete(builder)
+        app.processEvents()
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_video_tooltips_match_diagnostic_preview_audio_and_preset_behavior(mode):
+    tips = _MODE_TIPS[mode][0]
+    diagnostics = " ".join(tips["video_import_diagnostics"]).lower()
+    assert all(term in diagnostics for term in ("show", "copy", "clipboard"))
+    clear = " ".join(tips["video_timeline_clear"]).lower()
+    assert "undo" in clear and "source" in clear
+    preview_audio = " ".join(tips["video_preview_audio"]).lower()
+    assert all(term in preview_audio for term in ("preview", "export", "mute", "volume"))
+    presets = " ".join(tips["video_export_presets"]).lower()
+    assert all(term in presets for term in ("apply", "format", "fps", "save", "delete"))
+    export = " ".join(tips["video_export"]).lower()
+    assert "preview audio" in export and "mp4" in export and "gif" in export

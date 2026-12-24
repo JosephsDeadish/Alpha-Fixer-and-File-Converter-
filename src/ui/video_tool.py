@@ -4922,8 +4922,11 @@ class VideoToolDialog(QDialog):
         mgr.register(self._btn_split, "video_timeline")
         mgr.register(self._btn_undo, "video_undo")
         mgr.register(self._btn_redo, "video_redo")
+        mgr.register(self._btn_clear, "video_timeline_clear")
         mgr.register(self._insert_mode_combo, "video_timeline")
         mgr.register(self._clip_list, "video_timeline")
+        mgr.register(self._import_detail_toggle_btn, "video_import_diagnostics")
+        mgr.register(self._import_copy_btn, "video_import_diagnostics")
         mgr.register(self._btn_move_clip_up, "timeline_move_earlier")
         mgr.register(self._btn_move_clip_down, "timeline_move_later")
         mgr.register(self._stream_picker_combo, "video_stream_selection")
@@ -4949,6 +4952,9 @@ class VideoToolDialog(QDialog):
         mgr.register(self._btn_rewind, "video_preview")
         mgr.register(self._btn_play, "video_preview")
         mgr.register(self._fps_slider, "video_preview")
+        mgr.register(self._preview_audio_check, "video_preview_audio")
+        mgr.register(self._preview_mute_check, "video_preview_audio")
+        mgr.register(self._preview_volume_slider, "video_preview_audio")
         mgr.register(self._filter_combo, "video_filter")
         for slider in (
             self._brightness_slider, self._contrast_slider, self._saturation_slider,
@@ -4956,6 +4962,12 @@ class VideoToolDialog(QDialog):
             self._btn_reset_adjustments,
         ):
             mgr.register(slider, "video_adjustment")
+        for control in (
+            self._export_preset_combo, self._btn_apply_export_preset,
+            self._btn_delete_export_preset, self._export_preset_name,
+            self._btn_save_export_preset,
+        ):
+            mgr.register(control, "video_export_presets")
         mgr.register(self._export_fmt_combo, "video_export")
         mgr.register(self._audio_enable_check, "video_export")
         mgr.register(self._audio_mute_check, "video_export")
@@ -5110,7 +5122,8 @@ class VideoToolDialog(QDialog):
                                     (self._btn_redo, self._redo_stack, "Redo")):
             button.setEnabled(bool(stack) and not busy)
             detail = f"{verb}: {stack[-1].label}" if stack else f"Nothing to {verb.lower()}"
-            button.setToolTip(detail)
+            if self._tooltip_mgr is None:
+                button.setToolTip(detail)
             button.setAccessibleDescription(detail)
         self._btn_clear.setEnabled(bool(self._clips) and not busy)
 

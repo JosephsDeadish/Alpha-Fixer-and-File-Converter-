@@ -2579,6 +2579,16 @@ _NORMAL: dict[str, list[str]] = {
         "Clip rows now show more useful timing details, including still-image duration and speed changes.",
         "Select a clip to adjust its trim and timing controls below.",
     ],
+    "video_timeline_clear": [
+        "Clear Timeline removes clips from this edit; it does not delete source media or exported files.",
+        "Clearing is an undoable timeline edit, so Undo can restore the cleared clips.",
+        "Use this when you want to start a new edit without reopening Video Builder.",
+    ],
+    "video_import_diagnostics": [
+        "Show or hide the current import diagnostics; Copy details puts the summary and diagnostics on the clipboard.",
+        "These controls appear only when import details are available.",
+        "Copy details includes the import summary and its diagnostic text; it does not copy media files.",
+    ],
     "video_trim": [
         "Trim the selected clip's in and out points without touching the source file.",
         "In marks the first frame used; Out marks the last frame used.",
@@ -2594,6 +2604,11 @@ _NORMAL: dict[str, list[str]] = {
         "Split a clip at the current playhead frame if you need to insert media in the middle of a video.",
         "Current visual adjustments and filters are reflected in the live preview.",
         "Rewind jumps back to the first frame of the assembled timeline.",
+    ],
+    "video_preview_audio": [
+        "Preview audio is optional and separate from export audio; these controls affect playback only.",
+        "Enable Preview audio to hear source audio during video preview. GIF and still-image clips remain silent.",
+        "Mute and volume here change preview playback only, not the MP4 export audio settings.",
     ],
     "video_stream_selection": [
         "Choose the detected video and audio streams for the selected clip.",
@@ -2627,6 +2642,12 @@ _NORMAL: dict[str, list[str]] = {
         "Audio is time-matched per video clip, while still-image and GIF sections contribute silence.",
         "Mixed-size clips are resized to a shared canvas automatically before export.",
         "Use Ctrl+S as a shortcut for the export button.",
+        "Preview audio controls are separate; these settings affect the exported MP4, not preview playback.",
+    ],
+    "video_export_presets": [
+        "Choose a saved export preset and Apply it to set the output format, FPS, and MP4 audio options.",
+        "Save new stores the current export settings under the name you enter; Delete removes the selected preset.",
+        "Presets save export choices, not clips or the editable project.",
     ],
     "timeline_move_earlier": [
         "Move the selected frame or clip one position earlier in the timeline.",
@@ -4778,6 +4799,16 @@ _DUMBED: dict[str, list[str]] = {
         "The timeline keeps videos and image clips together in one place like a tiny editor should.",
         "Yes, reordering matters. That's why drag-and-drop exists here.",
     ],
+    "video_timeline_clear": [
+        "Clear Timeline empties this edit, not your source files or old exports.",
+        "You can Undo a clear to bring those clips back. Use it if you want a clean start.",
+        "This clears the clip lineup; it does not erase the media from your computer.",
+    ],
+    "video_import_diagnostics": [
+        "Show or hide the import details; Copy details copies the summary and diagnostics to your clipboard.",
+        "These buttons only appear when the import has details worth showing.",
+        "Copying details copies text, not the imported media.",
+    ],
     "video_trim": [
         "Trim the selected clip so you don't export the boring bits.",
         "In = where it starts. Out = where it stops. You can handle this.",
@@ -4793,6 +4824,11 @@ _DUMBED: dict[str, list[str]] = {
         "What you see here includes your current filter and slider adjustments.",
         "Split a clip right where the playhead sits if you need a hole in the middle for an image insert.",
         "Rewind goes back to frame one because that's what rewind has done for decades.",
+    ],
+    "video_preview_audio": [
+        "Preview audio is separate from export audio. These controls change what you hear while previewing.",
+        "Turn Preview audio on for source sound during video playback; GIFs and still images stay silent.",
+        "Mute and volume change preview playback only, not exported MP4 audio.",
     ],
     "video_stream_selection": [
         "Choose the video and audio streams for the selected clip.",
@@ -4826,6 +4862,12 @@ _DUMBED: dict[str, list[str]] = {
         "Mixed-size clips are resized to a shared canvas before export so MP4 can survive the experience.",
         "Ctrl+S still saves you from moving the mouse all the way over here.",
         "If the preview looks wrong, exporting it wrong will not magically fix it.",
+        "Preview audio is separate; these choices affect the exported MP4, not what you hear in preview.",
+    ],
+    "video_export_presets": [
+        "Pick a saved preset and Apply it for its format, FPS, and MP4 audio choices.",
+        "Save new stores the export settings you have now; Delete removes the selected preset.",
+        "Presets keep export choices, not clips or the editable project.",
     ],
     "timeline_move_earlier": [
         "Move the selected frame or clip one place earlier. No dragging required.",
@@ -7087,6 +7129,16 @@ _VULGAR: dict[str, list[str]] = {
         "If the final export order is wrong, it's because this list is wrong. Start there.",
         "Every item here feeds the same preview and export pipeline, so fix the lineup before blaming the output.",
     ],
+    "video_timeline_clear": [
+        "Clear Timeline wipes the edit list, not your source media or existing exports. Easy does it.",
+        "Clearing is undoable, so Undo can put the clips back before you panic.",
+        "This clears the timeline. It does not delete the files from your drive, for fuck's sake.",
+    ],
+    "video_import_diagnostics": [
+        "Show or hide import details; Copy details puts the summary and diagnostic text on your clipboard.",
+        "These buttons only show up when there are import details to expose. No mystery.",
+        "Copy details copies text, not your media files. Your clipboard can relax.",
+    ],
     "video_trim": [
         "Use these sliders to chop off the boring shit at the start or end of the selected clip.",
         "In = first frame kept. Out = last frame kept. Not complicated, just important.",
@@ -7104,6 +7156,11 @@ _VULGAR: dict[str, list[str]] = {
         "If it looks fucked here, the export will look fucked too. Preview is not decorative.",
         "Split a clip exactly where the playhead sits if you need space in the middle for another clip.",
         "Use the preview to catch bad trims, weird timing, and ugly filters before you waste minutes exporting garbage.",
+    ],
+    "video_preview_audio": [
+        "Preview audio is its own thing; these controls change playback, not exported MP4 sound.",
+        "Enable it to hear source audio in video previews. GIF and still-image sections stay silent.",
+        "Mute and volume here only affect preview playback. Export has separate audio settings.",
     ],
     "video_stream_selection": [
         "Pick the video and audio streams for this clip, then use Reload Streams to apply them.",
@@ -7139,6 +7196,12 @@ _VULGAR: dict[str, list[str]] = {
         "Ctrl+S works because moving the mouse every time is bullshit.",
         "Preview it first unless you enjoy wasting time rendering something obviously wrong.",
         "If you picked GIF, expect big files fast when you dump in a full video and refuse to resize it.",
+        "These audio choices affect exported MP4s; preview audio has separate controls. Different knobs, same damn project.",
+    ],
+    "video_export_presets": [
+        "Apply a saved preset for its format, FPS, and MP4 audio options. It does not edit your clip lineup.",
+        "Save new stores the current export settings; Delete removes the selected preset. No project gets deleted.",
+        "Presets save export choices, not the clips or editable project. Keep the distinction straight.",
     ],
     "timeline_move_earlier": [
         "Move the selected frame or clip one damn position earlier.",
