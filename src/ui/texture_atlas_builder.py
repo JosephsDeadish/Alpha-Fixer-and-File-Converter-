@@ -443,7 +443,10 @@ class TextureAtlasBuilder(QWidget):
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(1500)
         self._autosave_timer.timeout.connect(self._autosave)
-        for control in (self._detect_min, self._detect_alpha, self._detect_tolerance):
+        for control in (
+            self._detect_min, self._detect_alpha, self._detect_tolerance,
+            self._detect_color_tolerance,
+        ):
             control.valueChanged.connect(self._schedule_autosave)
         self._detect_opaque_gutters.toggled.connect(self._schedule_autosave)
         self._btn_recover.setVisible(self._recovery_path.is_file())
@@ -598,11 +601,18 @@ class TextureAtlasBuilder(QWidget):
         self._detect_opaque_gutters = QCheckBox("Detect opaque gutters")
         self._detect_opaque_gutters.setChecked(True)
         self._detect_opaque_gutters.setToolTip("Use RGB color as well as alpha to identify gutters.")
+        self._detect_color_tolerance = QSpinBox()
+        self._detect_color_tolerance.setRange(0, 255)
+        self._detect_color_tolerance.setValue(0)
+        self._detect_color_tolerance.setToolTip(
+            "Maximum per-channel RGB variation allowed along an opaque atlas border."
+        )
         form = QFormLayout()
         form.addRow("Minimum region size (px)", self._detect_min)
         form.addRow("Alpha threshold", self._detect_alpha)
         form.addRow("Gutter tolerance", self._detect_tolerance)
         form.addRow("", self._detect_opaque_gutters)
+        form.addRow("Opaque color tolerance", self._detect_color_tolerance)
         layout.addLayout(form)
         hint = QLabel("Settings apply when Detect Regions is clicked.")
         hint.setWordWrap(True)
@@ -1040,6 +1050,7 @@ class TextureAtlasBuilder(QWidget):
                 alpha_threshold=self._detect_alpha.value(),
                 seam_tolerance=self._detect_tolerance.value() / 100,
                 opaque_gutters=self._detect_opaque_gutters.isChecked(),
+                opaque_color_tolerance=self._detect_color_tolerance.value(),
             )
             for region in regions:
                 region.update(group="", locked=False)
@@ -1764,6 +1775,7 @@ class TextureAtlasBuilder(QWidget):
             "alpha_threshold": self._detect_alpha.value(),
             "seam_tolerance": int(tolerance) if tolerance.is_integer() else tolerance,
             "opaque_gutters": self._detect_opaque_gutters.isChecked(),
+            "opaque_color_tolerance": self._detect_color_tolerance.value(),
             "wrap_horizontal": self._wrap_horizontal.isChecked(),
             "wrap_vertical": self._wrap_vertical.isChecked(),
             "blend_width": self._seam_width.value(),
@@ -1809,6 +1821,12 @@ class TextureAtlasBuilder(QWidget):
         opaque_gutters = settings.get("opaque_gutters")
         self._detect_opaque_gutters.setChecked(
             opaque_gutters if type(opaque_gutters) is bool else True
+        )
+        color_tolerance = settings.get("opaque_color_tolerance")
+        self._detect_color_tolerance.setValue(
+            color_tolerance
+            if type(color_tolerance) is int and 0 <= color_tolerance <= 255
+            else 0
         )
         for key, control in (
             ("blend_width", self._seam_width),

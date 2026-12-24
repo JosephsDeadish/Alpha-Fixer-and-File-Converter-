@@ -172,15 +172,18 @@ def test_detection_controls_forward_defaults_and_adjusted_values(atlas_builder):
         detect.assert_called_once_with(
             builder._working_image, min_size=4, alpha_threshold=8,
             seam_tolerance=0.98, opaque_gutters=True,
+            opaque_color_tolerance=0,
         )
         builder._detect_min.setValue(7)
         builder._detect_alpha.setValue(180)
         builder._detect_tolerance.setValue(98.5)
         builder._detect_opaque_gutters.setChecked(False)
+        builder._detect_color_tolerance.setValue(4)
         builder._detect()
         detect.assert_called_with(
             builder._working_image, min_size=7, alpha_threshold=180,
             seam_tolerance=0.985, opaque_gutters=False,
+            opaque_color_tolerance=4,
         )
 
 
@@ -214,6 +217,25 @@ def test_opaque_gutter_control_changes_real_scan_results(atlas_builder, tmp_path
     assert builder._regions == []
 
 
+def test_opaque_color_tolerance_control_changes_real_scan_results(
+        atlas_builder, tmp_path, monkeypatch):
+    builder = atlas_builder
+    pixels = np.full((14, 14, 4), (7, 11, 13, 255), dtype=np.uint8)
+    pixels[2:5, 2:5] = (200, 40, 30, 255)
+    pixels[4:8, 2:9] = (200, 40, 30, 255)
+    pixels[0, 0, :3] = (11, 15, 17)
+    builder._load_atlas(str(tmp_path / "noisy-border.png"), Image.fromarray(pixels, "RGBA"))
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    builder._detect()
+    assert builder._regions == []
+    builder._detect_color_tolerance.setValue(4)
+    builder._detect()
+    assert [(region["x"], region["y"], region["width"], region["height"])
+            for region in builder._regions] == [(2, 2, 7, 6)]
+
+
 @pytest.mark.parametrize("template", [False, True])
 def test_detection_settings_round_trip_project_and_template(atlas_builder, tmp_path, template):
     builder = atlas_builder
@@ -221,6 +243,7 @@ def test_detection_settings_round_trip_project_and_template(atlas_builder, tmp_p
     builder._detect_alpha.setValue(31)
     builder._detect_tolerance.setValue(98.5)
     builder._detect_opaque_gutters.setChecked(False)
+    builder._detect_color_tolerance.setValue(12)
     assert builder._autosave_timer.isActive()
     path = tmp_path / "saved.atlas.json"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
@@ -231,10 +254,11 @@ def test_detection_settings_round_trip_project_and_template(atlas_builder, tmp_p
     builder._detect_alpha.setValue(0)
     builder._detect_tolerance.setValue(0)
     builder._detect_opaque_gutters.setChecked(True)
+    builder._detect_color_tolerance.setValue(0)
     builder._load_project(str(path))
     assert (builder._detect_min.value(), builder._detect_alpha.value(),
-            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked()) == (
-                12, 31, 98.5, False)
+            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked(),
+            builder._detect_color_tolerance.value()) == (12, 31, 98.5, False, 12)
 
 
 def test_legacy_and_invalid_detection_settings_restore_safely(atlas_builder):
@@ -248,10 +272,11 @@ def test_legacy_and_invalid_detection_settings_restore_safely(atlas_builder):
     builder._restore_project_settings({
         "detection_min": True, "alpha_threshold": 10**100,
         "seam_tolerance": float("nan"), "opaque_gutters": "false",
+        "opaque_color_tolerance": True,
     })
     assert (builder._detect_min.value(), builder._detect_alpha.value(),
-            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked()) == (
-                4, 8, 98, True)
+            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked(),
+            builder._detect_color_tolerance.value()) == (4, 8, 98, True, 0)
     builder._detect_opaque_gutters.setChecked(False)
     builder._restore_project_settings({})
     assert builder._detect_opaque_gutters.isChecked()
@@ -261,12 +286,15 @@ def test_detection_settings_round_trip_recovery(atlas_builder):
     builder = atlas_builder
     builder._detect_tolerance.setValue(95.25)
     builder._detect_opaque_gutters.setChecked(False)
+    builder._detect_color_tolerance.setValue(27)
     builder._autosave()
     builder._detect_tolerance.setValue(0)
     builder._detect_opaque_gutters.setChecked(True)
+    builder._detect_color_tolerance.setValue(0)
     builder._load_project(str(builder._recovery_path))
     assert builder._detect_tolerance.value() == 95.25
     assert not builder._detect_opaque_gutters.isChecked()
+    assert builder._detect_color_tolerance.value() == 27
 
 
 def test_detection_failure_keeps_selection_regions_and_history(atlas_builder):
