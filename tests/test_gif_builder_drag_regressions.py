@@ -10,6 +10,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
 from src.ui.gif_builder import GifBuilderDialog, _ENTRY_ROLE, _FrameEntry, _FrameListWidget
+from src.ui.theme_engine import DEFAULT_THEME, build_stylesheet
 from tests.gif_export_helpers import wait_for_gif_export
 
 
@@ -68,33 +69,63 @@ def test_model_mime_data_serializes_single_and_multiple_frame_selections(
 
 def test_frame_grid_uses_uniform_cells_for_long_labels_and_font_changes(frame_list, app):
     widget, entries = frame_list
-    widget.item(0).setText(
-        "a-very-long-frame-name-without-spaces-that-could-expand-grid-cells.png"
-    )
-    widget.item(0).setToolTip("/full/path/to/the/original/long-frame-name.png")
-    widget.resize(360, 420)
-    widget.show()
-    app.processEvents()
+    previous_style = app.styleSheet()
+    app.setStyleSheet("")
+    try:
+        widget.item(0).setText(
+            "a-very-long-frame-name-without-spaces-that-could-expand-grid-cells.png"
+        )
+        widget.item(0).setToolTip("/full/path/to/the/original/long-frame-name.png")
+        widget.resize(360, 420)
+        widget.show()
+        app.processEvents()
 
-    original_cell_size = widget.gridSize()
-    rects = [widget.visualItemRect(widget.item(row)) for row in range(widget.count())]
-    assert all(rect.size() == rects[0].size() for rect in rects)
+        original_cell_size = widget.gridSize()
+        rects = [widget.visualItemRect(widget.item(row)) for row in range(widget.count())]
+        assert all(rect.size() == rects[0].size() for rect in rects)
 
-    font = QFont(widget.font())
-    font.setPointSize(font.pointSize() + 8)
-    widget.setFont(font)
-    app.processEvents()
+        font = QFont(widget.font())
+        font.setPointSize(font.pointSize() + 8)
+        widget.setFont(font)
+        app.processEvents()
 
-    updated_cell_size = widget.gridSize()
-    rects = [widget.visualItemRect(widget.item(row)) for row in range(widget.count())]
-    assert updated_cell_size.width() == original_cell_size.width()
-    assert updated_cell_size.height() > original_cell_size.height()
-    assert all(rect.size() == rects[0].size() for rect in rects)
-    assert widget.model().moveRows(QModelIndex(), 0, 1, QModelIndex(), widget.count())
-    assert [
-        widget.entry_for_item(widget.item(row))
-        for row in range(widget.count())
-    ] == [*entries[1:], entries[0]]
+        updated_cell_size = widget.gridSize()
+        rects = [widget.visualItemRect(widget.item(row)) for row in range(widget.count())]
+        assert updated_cell_size.width() == original_cell_size.width()
+        assert updated_cell_size.height() > original_cell_size.height()
+        assert all(rect.size() == rects[0].size() for rect in rects)
+        assert widget.model().moveRows(QModelIndex(), 0, 1, QModelIndex(), widget.count())
+        assert [
+            widget.entry_for_item(widget.item(row))
+            for row in range(widget.count())
+        ] == [*entries[1:], entries[0]]
+    finally:
+        app.setStyleSheet(previous_style)
+        app.processEvents()
+
+
+def test_frame_grid_reflows_when_application_font_stylesheet_changes(frame_list, app):
+    widget, _entries = frame_list
+    previous_style = app.styleSheet()
+    try:
+        widget.resize(360, 420)
+        widget.show()
+        app.setStyleSheet(
+            build_stylesheet(DEFAULT_THEME) + "\nQWidget { font-size: 13px; }"
+        )
+        app.processEvents()
+        original_cell_size = widget.gridSize()
+
+        app.setStyleSheet(
+            build_stylesheet(DEFAULT_THEME) + "\nQWidget { font-size: 32px; }"
+        )
+        app.processEvents()
+        updated_cell_size = widget.gridSize()
+        assert updated_cell_size.width() == original_cell_size.width()
+        assert updated_cell_size.height() > original_cell_size.height()
+    finally:
+        app.setStyleSheet(previous_style)
+        app.processEvents()
 
 
 @pytest.fixture

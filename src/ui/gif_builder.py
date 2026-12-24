@@ -646,7 +646,7 @@ class _FrameListWidget(QListWidget):
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
-        if event.type() == QEvent.Type.FontChange:
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
             self._update_frame_grid_size()
 
     def set_entry(self, item: QListWidgetItem, entry: _FrameEntry) -> None:

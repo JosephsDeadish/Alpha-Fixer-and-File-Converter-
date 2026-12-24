@@ -94,13 +94,12 @@ def test_narrow_large_font_layout_and_resize(app, picker, pixels, size):
 
 
 def test_live_font_change_reflows_toolbar_and_grid(app, picker):
+    picker.setStyleSheet("QWidget { font-size: 13px; }")
     picker.resize(320, 420)
     picker.show()
     settle(app)
     columns = picker._columns
-    font = picker.font()
-    font.setPixelSize(32)
-    picker.setFont(font)
+    picker.setStyleSheet("QWidget { font-size: 32px; }")
     settle(app)
     assert picker._columns < columns
     assert picker._tool_row.direction() == QBoxLayout.Direction.TopToBottom

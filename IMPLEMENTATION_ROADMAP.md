@@ -32,9 +32,15 @@ release until every required gate at the end passes.
   diagnostic collected 4,795 tests but was interrupted after 300 seconds
   without identifying the abort; its temporary files were removed. The
   300-second snapshot had 2,066 passed, two failed, and five skipped (43%),
-  with the lifecycle plateau test active. The two failures were GIF
-  font-layout tests; they passed when run alone (2 tests), so the observed
-  full-suite failures remain order/environment dependent and unresolved.
+  with the lifecycle plateau test active. The two GIF font-layout failures
+  were reproduced with the application's inherited stylesheet and addressed as
+  described below; the full suite must still be rerun to validate the fix in
+  context and investigate the abort.
+- [x] Repair GIF grid reflow on stylesheet changes and preserve separate
+  font-change coverage. The frame-picker regression now exercises stylesheet
+  changes that the application actually applies. GIF layout suites passed
+  under both default and inherited application fonts/styles (39 passed, one
+  skipped per run). This does not establish a full-suite pass.
 - [x] Update obsolete GIF export source assertions for incremental encoding
   and preserve behavioral coverage: an export-worker test with a mock MP4
   encoder verifies closure before publication, and existing tests verify streamed GIF frames,
