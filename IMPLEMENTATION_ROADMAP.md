@@ -84,11 +84,11 @@ release until every required gate at the end passes.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `40ecbce` and later remain unverified. Respect the no-retry restriction.
+  code: `16f9c19` and later remain unverified. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51491291993](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491291993)
-  and [fresh-machine validation 51491291959](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491291959);
+  [Windows build 51491836861](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491836861)
+  and [fresh-machine validation 51491836849](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491836849);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -458,6 +458,13 @@ release until every required gate at the end passes.
   tests/test_gif_tiff_import.py -k 'tooltip or stream'` passed (62 tests,
   22 deselected). Some controls share broad tooltip keys; Undo/Redo and
   diagnostics still lack dedicated registrations.
+- [x] Add mode-aware registrations for Video Builder's timeline clearing,
+  import diagnostics, preview-audio controls, and export presets. Dynamic
+  Undo/Redo descriptions now remain accessible without replacing registered
+  tooltip-mode content. Registered Video and project controls were tested at
+  runtime in all three modes (5 focused tests); an additional tooltip-manager
+  registry check passed (1 test, 636 deselected). Other tools and unregistered
+  video controls still require a complete inventory.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -588,7 +595,7 @@ release until every required gate at the end passes.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `40ecbce` and latest code remain unverified. Respect the no-retry
+  changes; `16f9c19` and latest code remain unverified. Respect the no-retry
   restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
   incomplete.
 - [ ] Build and verify both packaged Windows variants, including
@@ -720,3 +727,11 @@ relevant code and validation scope are unchanged.
   `51491291993` and `51491291959` are `action_required` with zero jobs. Current
   CodeQL, complete all-tool tooltip inventory, full regression, Windows/package,
   and release-gate validation remain incomplete.
+- Commit `16f9c19`: registered Video Builder timeline clearing, import
+  diagnostics, preview audio, and export presets with complete Normal,
+  Beginner, and No Filter variants. Focused Video/runtime checks passed (5);
+  the video/GIF tooltip registry contract passed (1, 636 deselected). Secret
+  scanning found no secrets. Latest Windows runs `51491836861` and
+  `51491836849` are `action_required` with zero jobs. Broader tooltip inventory,
+  full regression, current CodeQL, Windows/package, and release-gate validation
+  remain incomplete.
