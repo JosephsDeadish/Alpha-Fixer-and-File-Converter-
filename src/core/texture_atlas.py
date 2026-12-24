@@ -75,7 +75,11 @@ def detect_regions(
     seam_tolerance: float = 0.985,
     opaque_gutters: bool = True,
 ) -> list[dict]:
-    """Run FORMATOMANCER's existing atlas detector and return editable regions."""
+    """Detect grid cells first, then bounded alpha or opaque-background islands.
+
+    Opaque islands require an exact dominant border color and non-flat components;
+    background-colored pixels inside them cannot be distinguished from holes.
+    """
     _validate_atlas(image)
     if (type(min_size) is not int or min_size < 1
             or type(alpha_threshold) is not int or not 0 <= alpha_threshold <= 255
@@ -91,6 +95,11 @@ def detect_regions(
             seam_tolerance=seam_tolerance,
             rgb=pixels[:, :, :3] if opaque_gutters else None,
         )
+        opaque_regions = []
+        if (not boxes and opaque_gutters and alpha_threshold < 255
+                and image.width * image.height <= MAX_ISLAND_PIXELS
+                and np.all(pixels[:, :, 3] == 255)):
+            opaque_regions = _detect_opaque_background_islands(pixels, min_size)
     finally:
         rgba.close()
     if boxes:
@@ -99,10 +108,49 @@ def detect_regions(
             for index, (x, y, width, height) in enumerate(boxes[:MAX_REGIONS])
         ]
 
-    regions = detect_islands(image, min_size=min_size, alpha_threshold=alpha_threshold)
+    regions = opaque_regions or detect_islands(
+        image, min_size=min_size, alpha_threshold=alpha_threshold
+    )
     for index, region in enumerate(regions):
         region["name"] = f"Region {index + 1}"
     return regions
+
+
+def _detect_opaque_background_islands(pixels: np.ndarray, min_size: int) -> list[dict]:
+    """Find textured components surrounded by an exact, dominant border color."""
+    rgb = pixels[:, :, :3]
+    background = rgb[0, 0]
+    if not (np.all(rgb[0] == background) and np.all(rgb[-1] == background)
+            and np.all(rgb[:, 0] == background)
+            and np.all(rgb[:, -1] == background)):
+        return []
+    foreground = np.any(rgb != background, axis=2)
+    count = int(np.count_nonzero(foreground))
+    if not count or count * 2 > foreground.size:
+        return []
+    run_count = (np.count_nonzero(foreground[:, 0])
+                 + np.count_nonzero(foreground[:, 1:] & ~foreground[:, :-1]))
+    if run_count > MAX_ISLAND_RUNS:
+        return []
+
+    alpha = Image.fromarray(foreground.astype(np.uint8) * 255, "L")
+    mask_image = Image.new("RGBA", alpha.size)
+    try:
+        mask_image.putalpha(alpha)
+        regions = detect_islands(mask_image, min_size=min_size, alpha_threshold=0)
+    finally:
+        mask_image.close()
+        alpha.close()
+
+    textured = []
+    for region in regions:
+        x, y = region["x"], region["y"]
+        first_y, first_left, _ = region["mask_runs"][0]
+        first = rgb[y + first_y, x + first_left]
+        if any(np.any(rgb[y + row, x + left:x + right] != first)
+               for row, left, right in region["mask_runs"]):
+            textured.append(region)
+    return textured
 
 
 def detect_islands(

@@ -342,6 +342,9 @@ class TextureAtlasBuilder(QWidget):
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(1500)
         self._autosave_timer.timeout.connect(self._autosave)
+        for control in (self._detect_min, self._detect_alpha, self._detect_tolerance):
+            control.valueChanged.connect(self._schedule_autosave)
+        self._detect_opaque_gutters.toggled.connect(self._schedule_autosave)
         self._btn_recover.setVisible(self._recovery_path.is_file())
 
     def _build_ui(self) -> None:
@@ -470,17 +473,30 @@ class TextureAtlasBuilder(QWidget):
         self._detect_min = QSpinBox()
         self._detect_min.setRange(1, 8192)
         self._detect_min.setValue(4)
+        self._detect_min.setToolTip("Minimum width and height of a detected region, in pixels.")
         self._detect_alpha = QSpinBox()
         self._detect_alpha.setRange(0, 255)
         self._detect_alpha.setValue(8)
-        self._detect_tolerance = QSpinBox()
+        self._detect_alpha.setToolTip("Pixels with alpha above this value are foreground.")
+        self._detect_tolerance = QDoubleSpinBox()
         self._detect_tolerance.setRange(0, 100)
+        self._detect_tolerance.setDecimals(2)
+        self._detect_tolerance.setSingleStep(0.5)
         self._detect_tolerance.setValue(98)
+        self._detect_tolerance.setSuffix(" %")
+        self._detect_tolerance.setToolTip("Required consistency for a detected gutter.")
+        self._detect_opaque_gutters = QCheckBox("Detect opaque gutters")
+        self._detect_opaque_gutters.setChecked(True)
+        self._detect_opaque_gutters.setToolTip("Use RGB color as well as alpha to identify gutters.")
         form = QFormLayout()
-        form.addRow("Detection minimum", self._detect_min)
+        form.addRow("Minimum region size (px)", self._detect_min)
         form.addRow("Alpha threshold", self._detect_alpha)
-        form.addRow("Gutter tolerance %", self._detect_tolerance)
+        form.addRow("Gutter tolerance", self._detect_tolerance)
+        form.addRow("", self._detect_opaque_gutters)
         layout.addLayout(form)
+        hint = QLabel("Settings apply when Detect Regions is clicked.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         return page
 
     def _build_material_panel(self) -> QWidget:
@@ -760,14 +776,15 @@ class TextureAtlasBuilder(QWidget):
         if not self._require_image():
             return
         try:
-            self._regions = detect_regions(
+            regions = detect_regions(
                 self._working_image, min_size=self._detect_min.value(),
                 alpha_threshold=self._detect_alpha.value(),
                 seam_tolerance=self._detect_tolerance.value() / 100,
-                opaque_gutters=True,
+                opaque_gutters=self._detect_opaque_gutters.isChecked(),
             )
-            for region in self._regions:
+            for region in regions:
                 region.update(group="", locked=False)
+            self._regions = regions
             self._selected = 0 if self._regions else -1
             self._after_region_change("Detected" if self._regions else "No candidate regions detected; use Rectangle Select.")
         except Exception as error:
@@ -1453,10 +1470,12 @@ class TextureAtlasBuilder(QWidget):
                 image.close()
 
     def _project_settings(self) -> dict:
+        tolerance = self._detect_tolerance.value()
         return {
             "detection_min": self._detect_min.value(),
             "alpha_threshold": self._detect_alpha.value(),
-            "seam_tolerance": self._detect_tolerance.value(),
+            "seam_tolerance": int(tolerance) if tolerance.is_integer() else tolerance,
+            "opaque_gutters": self._detect_opaque_gutters.isChecked(),
             "wrap_horizontal": self._wrap_horizontal.isChecked(),
             "wrap_vertical": self._wrap_vertical.isChecked(),
             "blend_width": self._seam_width.value(),
@@ -1484,9 +1503,25 @@ class TextureAtlasBuilder(QWidget):
         }
 
     def _restore_project_settings(self, settings: dict) -> None:
+        for key, control, default in (
+            ("detection_min", self._detect_min, 4),
+            ("alpha_threshold", self._detect_alpha, 8),
+            ("seam_tolerance", self._detect_tolerance, 98),
+        ):
+            value = settings.get(key)
+            valid_type = type(value) is int or (
+                key == "seam_tolerance" and type(value) is float
+            )
+            control.setValue(
+                value if valid_type and control.minimum() <= value <= control.maximum()
+                else default
+            )
+        opaque_gutters = settings.get("opaque_gutters")
+        self._detect_opaque_gutters.setChecked(
+            opaque_gutters if type(opaque_gutters) is bool else True
+        )
         for key, control in (
-            ("detection_min", self._detect_min), ("alpha_threshold", self._detect_alpha),
-            ("seam_tolerance", self._detect_tolerance), ("blend_width", self._seam_width),
+            ("blend_width", self._seam_width),
             ("blend_strength", self._seam_strength), ("upscale", self._upscale),
         ):
             if type(settings.get(key)) is int:

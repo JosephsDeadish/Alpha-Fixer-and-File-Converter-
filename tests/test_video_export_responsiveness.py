@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 from threading import Event, get_ident
@@ -340,6 +341,35 @@ def test_mp4_writer_closes_before_windows_restricted_stage_unlink(dialog, tmp_pa
         assert worker.stage == ("frame rendering" if outcome == "render_error"
                                 else "MP4 finalization")
         dialog._test_error.assert_called_once()
+
+
+def test_mp4_writer_is_closed_before_successful_publication(dialog, tmp_path):
+    output = tmp_path / "out.mp4"
+    output.write_bytes(b"original")
+    dialog._export_fmt_combo.setCurrentIndex(dialog._export_fmt_combo.findData("mp4"))
+    events = []
+    original_replace = os.replace
+
+    class ObservedWriter(Writer):
+        def close(self):
+            events.append("close")
+            super().close()
+
+    def replace(source, destination):
+        events.append("publish")
+        assert events == ["close", "publish"]
+        return original_replace(source, destination)
+
+    with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(output), "")), \
+            patch.object(dialog, "_should_mux_audio", return_value=False), \
+            patch("imageio.get_writer", side_effect=lambda path, **kw: ObservedWriter(path)), \
+            patch("os.replace", side_effect=replace):
+        dialog._export()
+        worker = dialog._export_worker
+        wait_for_video_export(dialog)
+    assert worker.outcome == "success"
+    assert events == ["close", "publish"]
+    assert output.read_bytes() == b"encoded MP4"
 
 
 def test_real_gif_success_reopens_and_snapshots_history_preferences(dialog, tmp_path):

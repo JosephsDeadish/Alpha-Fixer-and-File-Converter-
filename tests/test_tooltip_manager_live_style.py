@@ -354,3 +354,64 @@ def test_off_mode_keeps_accessible_name_and_description(app):
         assert manager.eventFilter(widget, event)
         show.assert_not_called()
     widget.deleteLater()
+
+
+def test_off_mode_preserves_registered_help_for_accessibility(app):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    settings = Mock()
+    settings.get.return_value = "Off"
+    manager = TooltipManager(settings)
+    widget = QPushButton()
+    manager.register(widget, "project_save")
+
+    assert widget.accessibleDescription() == _MODE_TIPS["Normal"][0]["project_save"][0]
+    assert widget.accessibleName() == ""
+
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show:
+        assert manager.eventFilter(widget, event)
+        show.assert_not_called()
+    widget.deleteLater()
+
+
+def test_reregister_updates_generated_accessible_description(app):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    manager = TooltipManager(Mock())
+    widget = QPushButton()
+    manager.register(widget, "project_save")
+    manager.register(widget, "project_open")
+
+    assert widget.accessibleDescription() == _MODE_TIPS["Normal"][0]["project_open"][0]
+    assert widget.accessibleDescription() != _MODE_TIPS["Normal"][0]["project_save"][0]
+    widget.deleteLater()
+
+
+@pytest.mark.parametrize("set_before_first_registration", [True, False])
+def test_reregister_preserves_explicit_accessible_description(app, set_before_first_registration):
+    manager = TooltipManager(Mock())
+    widget = QPushButton()
+    if set_before_first_registration:
+        widget.setAccessibleDescription("Custom help")
+    manager.register(widget, "project_save")
+    if not set_before_first_registration:
+        widget.setAccessibleDescription("Custom help")
+    manager.register(widget, "project_open")
+
+    assert widget.accessibleDescription() == "Custom help"
+    widget.deleteLater()
+
+
+def test_invalid_reregistration_preserves_generated_description(app):
+    manager = TooltipManager(Mock())
+    widget = QPushButton()
+    manager.register(widget, "project_save")
+    description = widget.accessibleDescription()
+
+    with pytest.raises(KeyError):
+        manager.register(widget, "not_a_tooltip_key")
+
+    assert widget.accessibleDescription() == description
+    assert manager._widget_keys[id(widget)] == "project_save"
+    widget.deleteLater()

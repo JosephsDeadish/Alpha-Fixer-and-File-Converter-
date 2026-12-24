@@ -48,6 +48,9 @@ does not require a 3D model, internet access, or an external application.
 - Detect grid cells and bounded alpha islands, refine selections manually, and
   edit polygon masks. Alpha-island masks preserve concavities and transparent
   holes during extraction, material application, replacement, and reconstruction.
+- Tune minimum region size, alpha threshold, gutter tolerance and opaque-gutter
+  detection. For small, fully opaque images with a uniform border, textured
+  islands may also be detected when grid detection is inconclusive.
 - Save and recover projects, undo edits, create tiled previews, and correct
   linked region edges.
 - Apply a user-provided material to a selected region with planar, radial, or
@@ -62,9 +65,10 @@ does not require a 3D model, internet access, or an external application.
   Without repetition, the material is fitted to the atlas once per preview or
   application. Each unlocked region is limited to 4 million pixels and the sum
   of all region bounding-box areas to 16 million pixels.
-- Fully opaque texture segmentation, editable vector contours, arbitrary mesh
+- General opaque texture segmentation, editable vector contours, arbitrary mesh
   deformation, cross-file continuity and self-wrap relationships are not
-  provided.
+  provided. Opaque background-colored details and flat, border-touching,
+  large or highly fragmented regions can be missed.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

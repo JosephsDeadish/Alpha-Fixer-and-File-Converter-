@@ -146,6 +146,136 @@ def test_island_fallback_when_grid_has_no_separators():
         image.close()
 
 
+def _opaque_irregular_atlas():
+    pixels = np.full((18, 18, 4), (7, 11, 13, 255), dtype=np.uint8)
+    y, x = np.indices(pixels.shape[:2])
+    first = ((y >= 2) & (y < 5) & (x >= 2) & (x < 11)
+             | (y >= 5) & (y < 10) & (x >= 2) & (x < 5))
+    second = ((y >= 7) & (y < 14) & (x >= 12) & (x < 15)
+              | (y >= 11) & (y < 14) & (x >= 7) & (x < 15))
+    pixels[first | second, 0] = 24 + x[first | second] % 3
+    pixels[first | second, 1] = 27 + y[first | second] % 3
+    pixels[first | second, 2] = 29
+    pixels[3, 3] = (7, 11, 13, 255)
+    return pixels
+
+
+def test_opaque_textured_islands_preserve_shapes_holes_and_reconstruction():
+    pixels = _opaque_irregular_atlas()
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        regions = detect_regions(image)
+        assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+            (2, 2, 9, 8), (7, 7, 8, 7),
+        ]
+        assert [r["name"] for r in regions] == ["Region 1", "Region 2"]
+        assert [(r["x"], r["y"]) for r in detect_regions(image, min_size=8)] == [
+            (2, 2),
+        ]
+        piece = extract_region(image, regions[0])
+        rebuilt = reconstruct_atlas(image, regions, {0: piece})
+        replacement = Image.new("RGBA", piece.size, (200, 30, 50, 255))
+        changed = replace_region(image, regions[0], replacement)
+        try:
+            assert piece.getpixel((1, 1))[3] == 0
+            assert piece.getpixel((7, 7))[3] == 0
+            assert np.array_equal(np.asarray(rebuilt), pixels)
+            assert changed.getpixel((3, 3)) == image.getpixel((3, 3))
+            assert changed.getpixel((9, 9)) == image.getpixel((9, 9))
+            assert changed.getpixel((2, 2)) == (200, 30, 50, 255)
+        finally:
+            piece.close()
+            rebuilt.close()
+            replacement.close()
+            changed.close()
+    finally:
+        image.close()
+
+
+def test_opaque_fallback_requires_opt_in_and_reliable_background():
+    pixels = _opaque_irregular_atlas()
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        assert detect_regions(image, opaque_gutters=False) == []
+        assert detect_regions(image, alpha_threshold=255) == []
+        image.putpixel((0, 9), (8, 11, 13, 255))
+        assert detect_regions(image) == []
+    finally:
+        image.close()
+
+
+def test_opaque_fallback_does_not_identify_flat_components():
+    pixels = _opaque_irregular_atlas()
+    foreground = np.any(pixels[:, :, :3] != (7, 11, 13), axis=2)
+    pixels[foreground] = (24, 27, 29, 255)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        assert detect_regions(image) == []
+    finally:
+        image.close()
+
+
+def test_opaque_fragmentation_is_bounded():
+    y, x = np.indices((256, 256))
+    pixels = np.full((256, 256, 4), (7, 11, 13, 255), dtype=np.uint8)
+    foreground = ((y + x) % 2 == 0) & (y > 0) & (x > 0) & (y < 255) & (x < 255)
+    pixels[foreground, 0] = 24 + (x[foreground] % 3)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        assert detect_regions(image, min_size=1) == []
+    finally:
+        image.close()
+
+
+def test_opaque_fallback_skips_images_above_island_pixel_limit():
+    pixels = np.full((513, 512, 4), (7, 11, 13, 255), dtype=np.uint8)
+    pixels[20:38, 20:38] = _opaque_irregular_atlas()
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        with patch("src.core.texture_atlas._detect_opaque_background_islands",
+                   side_effect=AssertionError):
+            assert detect_regions(image) == []
+    finally:
+        image.close()
+
+
+def test_opaque_grid_detection_keeps_priority_over_background_islands():
+    pixels = np.full((18, 18, 4), (7, 11, 13, 255), dtype=np.uint8)
+    y, x = np.indices(pixels.shape[:2])
+    for top, left in ((2, 2), (2, 11), (11, 2), (11, 11)):
+        pixels[top:top + 5, left:left + 5, 0] = 24 + x[top:top + 5, left:left + 5] % 3
+        pixels[top:top + 5, left:left + 5, 1] = 27 + y[top:top + 5, left:left + 5] % 3
+        pixels[top:top + 5, left:left + 5, 2] = 29
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        with patch("src.core.texture_atlas._detect_opaque_background_islands",
+                   side_effect=AssertionError):
+            regions = detect_regions(image)
+        assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+            (2, 2, 5, 5), (11, 2, 5, 5), (2, 11, 5, 5), (11, 11, 5, 5),
+        ]
+        assert all("mask_runs" not in region for region in regions)
+    finally:
+        image.close()
+
+
+def test_partially_transparent_image_keeps_alpha_fallback():
+    pixels = _opaque_irregular_atlas()
+    pixels[0, 0, 3] = 0
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        expected = detect_islands(image)
+        with patch("src.core.texture_atlas._detect_opaque_background_islands",
+                   side_effect=AssertionError):
+            regions = detect_regions(image)
+        assert len(regions) == 1
+        assert regions[0]["mask_runs"] == expected[0]["mask_runs"]
+        assert (regions[0]["x"], regions[0]["y"],
+                regions[0]["width"], regions[0]["height"]) == (0, 0, 18, 18)
+    finally:
+        image.close()
+
+
 def test_grid_results_are_preserved_and_skip_island_detection():
     pixels = np.zeros((16, 24, 4), dtype=np.uint8)
     pixels[1:7, 2:8, 3] = 200

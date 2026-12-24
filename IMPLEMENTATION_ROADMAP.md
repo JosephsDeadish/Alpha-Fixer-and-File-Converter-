@@ -29,6 +29,12 @@ release until every required gate at the end passes.
   issue; after fixing it, the ordered predecessor sequence passed (339 tests).
   The full suite still needs rerunning to identify remaining failures and the
   native abort; no incomplete run counts as passing.
+- [x] Update obsolete GIF export source assertions for incremental encoding
+  and preserve behavioral coverage: an export-worker test with a mock MP4
+  encoder verifies closure before publication, and existing tests verify streamed GIF frames,
+  timing, cancellation, and writer cleanup. The focused export cases passed
+  (9 tests), the updated source contracts passed (2), and `test_core.py`
+  passed (636 tests, 24 subtests). This does not resolve the native abort.
 - [ ] CodeQL has not been run on the latest changes.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding.
@@ -126,8 +132,8 @@ release until every required gate at the end passes.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail. Alpha-island
-  detection currently returns bounded boxes, not contour masks; grid detection
-  remains synchronous.
+  detection returns bounded pixel masks but not editable vector contours;
+  grid detection remains synchronous.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
@@ -155,6 +161,16 @@ release until every required gate at the end passes.
 - [x] Re-run the expanded Atlas detector, UI, material, seam-evidence, and
   Alpha handoff regressions after the latest Atlas/UI edits: 76 tests passed.
   This remains focused coverage; the acceptance gaps below are still open.
+- [x] Expose precise gutter tolerance and an opaque-gutter toggle alongside
+  the existing minimum-size and alpha-threshold controls. Detection settings
+  round-trip through projects, templates and recovery, restore safe defaults
+  for legacy/invalid data, and retain regions on failed scans. Builder UI
+  regressions passed (33 tests).
+- [x] Detect bounded, textured opaque islands against an exact uniform border
+  when grid detection is inconclusive, preserving pixel masks and prioritizing
+  existing grid/alpha paths. Core regressions passed (45 tests). Flat or
+  border-touching objects, background-colored details, noisy backgrounds,
+  large images and highly fragmented inputs remain ambiguous or unsupported.
 - [ ] Support material continuity and seamless connections across multiple
   regions, separate texture files, and self-wrapping textures. Only the
   current-atlas planar scope above is implemented; there is no cross-file
@@ -162,9 +178,10 @@ release until every required gate at the end passes.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid
-  detection falls back to alpha; this does not provide opaque texture
-  segmentation, color/pattern matching, or all partially transparent
-  boundaries. Configurable alpha overrides are also absent.
+  detection falls back to alpha; opaque segmentation is limited to the uniform
+  border case above and does not provide general color/pattern matching or all
+  partially transparent boundaries. The alpha detection threshold is
+  configurable, but explicit per-region alpha overrides are still absent.
 - [ ] Add explicit placement/orientation/dimension overrides and material
   continuity across regions and files. Current operations preserve the source
   extent and alpha by default and offer opacity/shading/variation controls, but
@@ -275,6 +292,12 @@ release until every required gate at the end passes.
 
 ### 5. Tooltip coverage and mode resolution
 
+- [x] Preserve a useful accessible description for registered controls without
+  explicit descriptions when tooltip popups are disabled. Re-registering a
+  widget updates generated descriptions without overwriting explicit ones.
+  Tooltip manager tests passed (50), UI manager checks passed (22 tests and 68
+  subtests), and tooltip settings regressions passed (4). This does not
+  establish complete control inventory or runtime mode coverage.
 - [x] Expose the simplified wording mode as **Beginner** and map legacy
   `Dumbed Down` preferences to it without changing their saved tooltip content.
   Focused tooltip-manager tests passed (41) and tooltip settings regressions

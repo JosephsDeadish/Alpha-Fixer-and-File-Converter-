@@ -7607,6 +7607,7 @@ class TooltipManager(QObject):
         # dialog closes and a converter widget reuses the same memory address).
         import weakref as _weakref
         self._widget_refs: dict[int, "_weakref.ref"] = {}
+        self._auto_descriptions: dict[int, str] = {}
         # Per-key: next index to show (advances only on widget change)
         self._cycle: dict[str, int] = {}
         # Per-key: index most recently displayed (used to re-show same tip)
@@ -7665,6 +7666,11 @@ class TooltipManager(QObject):
         _validate_tip_key(tip_key)
         import weakref as _weakref
         wid = id(widget)
+        previous_ref = self._widget_refs.get(wid)
+        previous_auto = (
+            self._auto_descriptions.get(wid)
+            if previous_ref is not None and previous_ref() is widget else None
+        )
         self._widget_keys[wid] = tip_key
         manager_ref = _weakref.ref(self)
 
@@ -7673,12 +7679,22 @@ class TooltipManager(QObject):
             if manager is not None and manager._widget_refs.get(wid) is ref:
                 manager._widget_keys.pop(wid, None)
                 manager._widget_refs.pop(wid, None)
+                manager._auto_descriptions.pop(wid, None)
 
         try:
             self._widget_refs[wid] = _weakref.ref(widget, _widget_cleanup)
         except TypeError:
             # Some objects do not support weak references; proceed without.
             self._widget_refs.pop(wid, None)
+        # Keep useful help available to assistive technology even when tooltip
+        # popups are disabled. An explicit accessible description always wins.
+        description = widget.accessibleDescription()
+        if not description.strip() or (previous_auto is not None and description == previous_auto):
+            description = _MODE_TIPS["Normal"][0][tip_key][0]
+            widget.setAccessibleDescription(description)
+            self._auto_descriptions[wid] = description
+        else:
+            self._auto_descriptions.pop(wid, None)
         # Ensure native tooltip is cleared so we control it fully
         widget.setToolTip("")
 
