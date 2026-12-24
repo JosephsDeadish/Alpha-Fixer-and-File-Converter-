@@ -365,6 +365,13 @@ working feature or focused test result does not complete a stage.
   the seam queue; these separate two-image projects do not integrate with the
   Builder workspace or undo history and do not provide a general multi-file
   graph or per-link masks. Full cross-file workflows remain incomplete.
+- [x] Add independent horizontal/vertical repeat-frequency factors to the
+  standalone cross-file material API and preview dialog; factors are bounded
+  to 1–32 and saved in its JSON project. Existing v1 projects without these
+  new optional controls load with frequency 1, preserving prior output.
+  Cross-file mapping/dialog and the complete focused Atlas/tooltip suites
+  passed together (277 tests). This does not integrate the standalone dialog
+  into the Builder workspace or create shared cross-file undo/history.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid

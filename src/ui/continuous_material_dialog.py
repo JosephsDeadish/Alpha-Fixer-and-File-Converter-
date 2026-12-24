@@ -157,6 +157,18 @@ class ContinuousMaterialDialog(QDialog):
         self.scale_box.setValue(1)
         self.scale_box.setSingleStep(0.1)
         options.addRow("Repeat scale", self.scale_box)
+        self.repeat_x_box = self._integer_control(1, 32)
+        self.repeat_y_box = self._integer_control(1, 32)
+        self.repeat_x_box.setAccessibleName("Horizontal material repeat factor")
+        self.repeat_y_box.setAccessibleName("Vertical material repeat factor")
+        self.repeat_x_box.setToolTip(
+            "Change horizontal pattern repeat frequency; 1 preserves current output."
+        )
+        self.repeat_y_box.setToolTip(
+            "Change vertical pattern repeat frequency; 1 preserves current output."
+        )
+        options.addRow("Horizontal repeat factor", self.repeat_x_box)
+        options.addRow("Vertical repeat factor", self.repeat_y_box)
         self.rotation_box = QDoubleSpinBox()
         self.rotation_box.setRange(-3600, 3600)
         self.rotation_box.setSuffix("°")
@@ -226,6 +238,7 @@ class ContinuousMaterialDialog(QDialog):
                 control.valueChanged.connect(self._settings_changed)
         for control in (
             self.mapping_box, self.scale_box, self.rotation_box,
+            self.repeat_x_box, self.repeat_y_box,
             self.offset_x, self.offset_y, self.opacity_box, self.variation_box,
             self.direction_box, self.bend_x, self.bend_y,
         ):
@@ -252,7 +265,10 @@ class ContinuousMaterialDialog(QDialog):
             self._show_image(self.preview_labels[slot], image)
 
     def _update_mapping_controls(self, *_args):
-        self.variation_box.setEnabled(self.mapping_box.currentIndex() == 0)
+        repeating = self.mapping_box.currentIndex() == 0
+        self.variation_box.setEnabled(repeating)
+        self.repeat_x_box.setEnabled(repeating)
+        self.repeat_y_box.setEnabled(repeating)
         self.variation_box.setToolTip(
             "Deterministic variation between repeated tiles."
             if self.variation_box.isEnabled() else
@@ -417,6 +433,8 @@ class ContinuousMaterialDialog(QDialog):
             origins=origins,
             protected=self._protected_masks,
             repeat=self.mapping_box.currentIndex() == 0,
+            repeat_x=self.repeat_x_box.value(),
+            repeat_y=self.repeat_y_box.value(),
             scale=self.scale_box.value(),
             rotation=self.rotation_box.value(),
             offset=(self.offset_x.value(), self.offset_y.value()),
@@ -447,6 +465,7 @@ class ContinuousMaterialDialog(QDialog):
     def _project_controls(self):
         return {
             "scale": self.scale_box, "rotation": self.rotation_box,
+            "repeat_x": self.repeat_x_box, "repeat_y": self.repeat_y_box,
             "offset_x": self.offset_x, "offset_y": self.offset_y,
             "opacity": self.opacity_box, "variation": self.variation_box,
             "direction": self.direction_box, "bend_x": self.bend_x,

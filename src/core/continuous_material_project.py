@@ -4,7 +4,8 @@ Schema v1: ``schema``, ``version``, ``sources`` (first/second, each with path,
 integer [x, y] origin and [x, y, width, height] region), ``material`` path,
 and ``controls``. Source ``masks`` (region/protected paths or null) and
 ``live_preview`` are optional in v1, defaulting to no masks and true.
-All controls are required; unknown fields and versions are rejected.
+All v1 controls are required except optional repeat factors, which default to 1
+for older v1 projects; unknown fields and versions are rejected.
 Relative asset paths are resolved from the project directory, never the cwd.
 Projects contain references, not embedded images or generated output.
 """
@@ -19,13 +20,16 @@ SCHEMA = "formatomancer.continuous-material"
 VERSION = 1
 MAX_PROJECT_BYTES = 64 * 1024
 
-INTEGER_CONTROLS = {"offset_x", "offset_y"}
+REPEAT_CONTROLS = {"repeat_x", "repeat_y"}
+INTEGER_CONTROLS = {"offset_x", "offset_y"} | REPEAT_CONTROLS
 BOOLEAN_CONTROLS = {"preserve_shading", "mirror_x", "mirror_y"}
 NUMBER_RANGES = {
     "scale": (0.05, 16),
     "rotation": (-3600, 3600),
     "offset_x": (-1_000_000, 1_000_000),
     "offset_y": (-1_000_000, 1_000_000),
+    "repeat_x": (1, 32),
+    "repeat_y": (1, 32),
     "opacity": (0, 1),
     "variation": (0, 1),
     "direction": (-3600, 3600),
@@ -75,9 +79,13 @@ def validate_project(data):
             if path is not None:
                 _path(path, f"{slot} {kind} mask")
         sources[slot] = {**source, "masks": dict(masks)}
-    controls = data["controls"]
-    _fields(controls, set(NUMBER_RANGES) | BOOLEAN_CONTROLS | {"mapping"},
-            set(), "mapping controls")
+    controls = dict(data["controls"]) if type(data["controls"]) is dict else data["controls"]
+    required_controls = (
+        set(NUMBER_RANGES) - REPEAT_CONTROLS | BOOLEAN_CONTROLS | {"mapping"}
+    )
+    _fields(controls, required_controls, REPEAT_CONTROLS, "mapping controls")
+    controls.setdefault("repeat_x", 1)
+    controls.setdefault("repeat_y", 1)
     if controls["mapping"] not in ("repeat", "fit"):
         raise ValueError("Invalid mapping mode")
     for name in BOOLEAN_CONTROLS:
@@ -94,7 +102,7 @@ def validate_project(data):
     live = data.get("live_preview", True)
     if type(live) is not bool:
         raise ValueError("Invalid live_preview: expected a boolean")
-    return {**data, "sources": sources, "live_preview": live}
+    return {**data, "sources": sources, "controls": controls, "live_preview": live}
 
 
 def _unique_object(pairs):

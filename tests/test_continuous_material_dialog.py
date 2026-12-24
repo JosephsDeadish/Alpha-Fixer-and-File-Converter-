@@ -189,6 +189,8 @@ def test_shared_mapping_controls_apply_to_both_originals_and_saved_copy(dialog):
     dialog.mirror_y.setChecked(True)
     dialog.variation_box.setValue(0.7)
     dialog.direction_box.setValue(30)
+    dialog.repeat_x_box.setValue(3)
+    dialog.repeat_y_box.setValue(2)
     dialog.bend_x.setValue(0.4)
     dialog.bend_y.setValue(-0.2)
     dialog.origin_x["second"].setValue(3)
@@ -202,6 +204,7 @@ def test_shared_mapping_controls_apply_to_both_originals_and_saved_copy(dialog):
         origins={"first": (0, 0), "second": (3, 0)},
         preserve_shading=False, mirror=(True, True), variation=0.7,
         direction=30, bend=(0.4, -0.2),
+        repeat_x=3, repeat_y=2,
     )
     try:
         for slot in ("first", "second"):
@@ -232,8 +235,12 @@ def test_shared_mapping_controls_apply_to_both_originals_and_saved_copy(dialog):
 def test_fit_temporarily_disables_variation_without_losing_value(dialog):
     load_inputs(dialog)
     dialog.variation_box.setValue(0.6)
+    dialog.repeat_x_box.setValue(3)
+    dialog.repeat_y_box.setValue(2)
     dialog.mapping_box.setCurrentIndex(1)
     assert not dialog.variation_box.isEnabled()
+    assert not dialog.repeat_x_box.isEnabled()
+    assert not dialog.repeat_y_box.isEnabled()
     with patch(
         "src.ui.continuous_material_dialog.apply_continuous_material",
         wraps=apply_continuous_material,
@@ -241,8 +248,11 @@ def test_fit_temporarily_disables_variation_without_losing_value(dialog):
         dialog.refresh_preview()
     assert apply.call_args.kwargs["variation"] == 0
     assert not apply.call_args.kwargs["repeat"]
+    assert (apply.call_args.kwargs["repeat_x"], apply.call_args.kwargs["repeat_y"]) == (3, 2)
     dialog.mapping_box.setCurrentIndex(0)
     assert dialog.variation_box.isEnabled()
+    assert dialog.repeat_x_box.isEnabled()
+    assert dialog.repeat_y_box.isEnabled()
     assert dialog.variation_box.value() == 0.6
 
 
@@ -500,7 +510,8 @@ def real_project(dialog, directory):
     values = {
         "scale": 1.25, "rotation": -23.5, "offset_x": -2, "offset_y": 3,
         "opacity": 0.75, "variation": 0.65, "direction": 12.5,
-        "bend_x": 0.2, "bend_y": -0.3, "preserve_shading": False,
+        "bend_x": 0.2, "bend_y": -0.3, "repeat_x": 3, "repeat_y": 2,
+        "preserve_shading": False,
         "mirror_x": True, "mirror_y": True,
     }
     for name, control in dialog._project_controls().items():
@@ -529,6 +540,8 @@ def test_project_roundtrip_portable_masks_controls_and_alpha(dialog, tmp_path, m
     assert data["sources"]["first"]["path"] == "first.png"
     assert data["sources"]["first"]["masks"]["region"] == "first_region.png"
     assert data["material"] == "material.png"
+    assert data["controls"]["repeat_x"] == 3
+    assert data["controls"]["repeat_y"] == 2
     assert not data["live_preview"]
     for name, content in before_assets.items():
         assert (original_dir / name).read_bytes() == content
@@ -610,6 +623,8 @@ def test_project_bad_assets_do_not_change_usable_dialog(dialog, tmp_path, asset,
     ("controls.direction", float("inf"), "direction"),
     ("controls.rotation", 0.001, "decimal"),
     ("controls.offset_x", True, "offset_x"),
+    ("controls.repeat_x", 0, "repeat_x"),
+    ("controls.repeat_y", 33, "repeat_y"),
     ("controls.mirror_y", 1, "mirror_y"),
     ("controls.mapping", "unknown", "mapping"),
     ("sources.first.region", [1, 1, 4, 3], "outside"),
@@ -638,6 +653,8 @@ def test_project_invalid_schema_and_geometry_are_transactional(dialog, tmp_path,
 
 def test_project_v1_optional_defaults_and_unmasked_backward_compatibility(dialog, tmp_path):
     project = real_project(dialog, tmp_path / "assets")
+    dialog.repeat_x_box.setValue(1)
+    dialog.repeat_y_box.setValue(1)
     for slot in dialog._SLOTS:
         for kind in ("region", "protected"):
             dialog.clear_mask(slot, kind)
@@ -648,11 +665,14 @@ def test_project_v1_optional_defaults_and_unmasked_backward_compatibility(dialog
     del data["live_preview"]
     for source in data["sources"].values():
         del source["masks"]
+    del data["controls"]["repeat_x"]
+    del data["controls"]["repeat_y"]
     project.write_text(json.dumps(data))
     dialog.load_project(str(project))
     assert dialog.live_preview_box.isChecked()
     assert not dialog._region_masks
     assert not dialog._protected_masks
+    assert dialog.repeat_x_box.value() == dialog.repeat_y_box.value() == 1
     assert not dialog.clear_mask_buttons["region"]["first"].isEnabled()
     assert {slot: image.tobytes() for slot, image in dialog._results.items()} == expected
 

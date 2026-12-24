@@ -30,6 +30,8 @@ def apply_continuous_material(
     direction: float = 0.0,
     offset: tuple[int, int] = (0, 0),
     repeat: bool = True,
+    repeat_x: int = 1,
+    repeat_y: int = 1,
     mirror: bool | tuple[bool, bool] = False,
     preserve_shading: bool = True,
     variation: float = 0.0,
@@ -51,6 +53,8 @@ def apply_continuous_material(
     Mapping uses the existing atlas planar sampler/options. The source mapping,
     images, and masks are never mutated. Results are returned only after every
     image succeeds; a failure closes all partial results.
+    ``repeat_x`` and ``repeat_y`` independently scale horizontal and vertical
+    pattern frequency when repeating is enabled; both default to 1.
 
     Work is capped at 16 million aggregate source/plane pixels, 16 million
     aggregate region bounds, and 4 million aggregate sampled pixels. This
@@ -95,6 +99,8 @@ def apply_continuous_material(
             or type(offset) not in (tuple, list) or len(offset) != 2
             or any(type(value) is not int for value in offset)
             or type(repeat) is not bool
+            or type(repeat_x) is not int or not 1 <= repeat_x <= 32
+            or type(repeat_y) is not int or not 1 <= repeat_y <= 32
             or type(preserve_shading) is not bool
             or not finite_number(variation, 0, 1)
             or (variation and not repeat)
@@ -271,6 +277,7 @@ def apply_continuous_material(
                             (bx1 - bx0, by1 - by0), tile, mapping="planar",
                             angle=rotation + direction, offset=tuple(offset),
                             repeat=repeat, mirror=mirror_axes, variation=variation,
+                            repeat_x=repeat_x, repeat_y=repeat_y,
                             perspective_points=None, mesh_triangles=None,
                             bend=tuple(bend), coordinate_origin=coordinate_origin,
                             coordinate_size=plane_size, tile_pixels=tile_pixels,

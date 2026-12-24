@@ -91,6 +91,53 @@ def test_relative_origins_shift_repeating_pattern_phase():
             image.close()
 
 
+def test_continuous_sampler_supports_independent_repeat_frequencies():
+    source = Image.new("RGBA", (4, 4), (255, 255, 255, 151))
+    material = Image.new("RGB", (2, 2))
+    material.putdata([
+        (255, 0, 0), (0, 255, 0),
+        (0, 0, 255), (255, 255, 0),
+    ])
+    region = {"only": [_region(0, 4, 4)]}
+    try:
+        horizontal = continuous_material.apply_continuous_material(
+            {"only": source}, region, material,
+            repeat_x=2, preserve_shading=False,
+        )["only"]
+        vertical = continuous_material.apply_continuous_material(
+            {"only": source}, region, material,
+            repeat_y=2, preserve_shading=False,
+        )["only"]
+        defaults = continuous_material.apply_continuous_material(
+            {"only": source}, region, material, preserve_shading=False,
+        )["only"]
+        assert horizontal.getpixel((1, 0)) == horizontal.getpixel((0, 0))
+        assert defaults.getpixel((1, 0)) != defaults.getpixel((0, 0))
+        assert vertical.getpixel((0, 1)) == vertical.getpixel((0, 0))
+        assert defaults.getpixel((0, 1)) != defaults.getpixel((0, 0))
+        assert horizontal.getpixel((0, 0))[3] == 151
+        horizontal.close()
+        vertical.close()
+        defaults.close()
+    finally:
+        source.close()
+        material.close()
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("repeat_x", 0), ("repeat_x", 33), ("repeat_x", True),
+    ("repeat_y", -1), ("repeat_y", 1.5),
+])
+def test_continuous_sampler_rejects_invalid_repeat_frequencies(key, value):
+    source = Image.new("RGBA", (2, 2))
+    with pytest.raises(ValueError, match="Invalid planar material transform"):
+        continuous_material.apply_continuous_material(
+            {"only": source}, {"only": [_region(0, 2, 2)]}, source,
+            **{key: value},
+        )
+    source.close()
+
+
 def test_locked_regions_and_explicit_protection_override_unlocked_regions():
     source = Image.new("RGBA", (5, 3), (30, 40, 50, 180))
     source_before = source.tobytes()
