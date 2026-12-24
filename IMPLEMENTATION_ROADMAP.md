@@ -57,9 +57,10 @@ release until every required gate at the end passes.
   timing, cancellation, and writer cleanup. The focused export cases passed
   (9 tests), the updated source contracts passed (2), and `test_core.py`
   passed (636 tests, 24 subtests). This does not resolve the native abort.
-- [x] CodeQL ran on committed code at `8f4e12c` and reported zero alerts for
-  Actions and Python. A new shortcut-dialog production change now requires a
-  fresh scan after commit.
+- [x] CodeQL on committed code at `8b776af` reported zero alerts for Actions
+  and Python. A scan after the later Builder change at `7d877e3` timed out;
+  the tool instructed not to retry. The latest production change therefore
+  remains unverified by CodeQL.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. Latest PR-triggered Windows
   build (51474479542) and fresh-machine validation (51474479544) both require
@@ -67,10 +68,13 @@ release until every required gate at the end passes.
   subsequent commits, the latest runs are
   [Windows build 51480913401](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51480913401)
   and [fresh-machine validation 51480913263](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51480913263),
-  both `action_required` with zero jobs. The repository owner must open each
-  workflow link and choose GitHub's **Approve and run** action (if presented)
-  so the Windows/package and runtime matrix can execute. Do not treat approval
-  as a passing validation.
+  both `action_required` with zero jobs. After the latest commit, the current
+  runs are [Windows build 51482733397](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51482733397)
+  and [fresh-machine validation 51482733391](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51482733391),
+  also `action_required` with zero jobs. The repository owner must open both
+  current workflow links and choose GitHub's **Approve and run** action (if
+  presented) so Windows/package and runtime validation can execute. Approval
+  is not a passing result.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
   its unused color variable. `shellcheck` and `bash -n` both pass.
 - [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
@@ -185,9 +189,9 @@ release until every required gate at the end passes.
   preserved by default. Core and UI suites passed (10 and 19 tests,
   respectively). Reusable material presets now save validated mapping controls
   independently of a source image, atlas regions, and material-file contents.
-  Preset tests were added; the reported focused run passed 20 tests before a
-  final validation-edge adjustment, which received syntax and smoke checks
-  only. Re-run the focused preset suite before treating it as fully verified.
+  A reload-selection regression was fixed so persisted presets are selected
+  when a Builder opens. Focused Atlas core/mapping/UI/preset suites passed
+  (87 tests), including the independent preset suite (9 tests).
 - [x] Add independent horizontal/vertical quadratic bends for planar material
   mapping, with live controls, zero defaults, project persistence, and
   atlas-coordinate continuity for all-region application. The Atlas
@@ -502,9 +506,10 @@ release until every required gate at the end passes.
 - [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
   recovery, batch operation, and operation without optional 3D dependencies.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
-- [x] CodeQL at `8f4e12c` reported zero Actions/Python alerts; its earlier
-  failed, timed-out, and budget-exhausted attempts remain incomplete. Rerun
-  after the pending shortcut-dialog production change is committed.
+- [x] CodeQL at `8b776af` reported zero Actions/Python alerts.
+- [ ] The scan after the `7d877e3` Builder change timed out and instructed not
+  to retry; latest code remains unverified by CodeQL. Earlier failed,
+  timed-out, and budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
@@ -550,15 +555,22 @@ relevant code and validation scope are unchanged.
   color tolerance. Atlas core detection tests passed (39); the focused Builder
   detection/persistence selection passed (9, 16 deselected). The isolated native
   abort case passed. CodeQL at `8f4e12c` found zero Actions/Python alerts, and
-  the changed source/test/roadmap files passed secret scanning. Preset and
-  contour focused tests have prior agent-reported evidence but still need
-  re-running; whole-suite, Windows/package, and release validation remain open.
-  No release was published.
-- Pending validation for the shortcut-dialog sizing and obsolete converter
-  mocks: `tests/test_shortcut_dialog_ux_regressions.py` (19 passed),
+  the   changed source/test/roadmap files passed secret scanning. The contour
+  interaction suite still needs a fresh run; whole-suite, Windows/package, and
+  release validation remain open. No release was published.
+- Commit `8b776af`: key-capture dialog sizing and converter decoder mocks.
+  `tests/test_shortcut_dialog_ux_regressions.py` passed 19 tests;
   `tests/test_release_readiness.py -k
-  wrong_dimensions_and_lost_alpha_are_rejected` (1 passed, 2 subtests), and
+  wrong_dimensions_and_lost_alpha_are_rejected` passed 1 test and 2 subtests;
   `tests/test_processing_queue_readiness.py -k
-  thousand_input_queue_repeated_completion_and_cleanup` (2 passed). The
+  thousand_input_queue_repeated_completion_and_cleanup` passed 2 tests. The
   captured `44 >= 46` UI assertion is addressed, but the native abort itself
-  remains unresolved pending an ordered/full-suite rerun.
+  remains unresolved pending an ordered/full-suite rerun. CodeQL reported zero
+  alerts on this commit; Windows workflows still require approval.
+- Commit `7d877e3`: Builder now selects the first persisted material preset
+  when reopened. Focused Atlas core/mapping/UI/preset suites passed (87 tests),
+  with 9 preset tests also passing independently. Secret scanning found no
+  secrets. A fresh CodeQL scan timed out and instructed not to retry. Current
+  Windows build and fresh-machine runs 51482733397 and 51482733391 both need
+  owner approval and have zero jobs. Whole-suite, native Windows/package, and
+  release validation remain incomplete; no release was published.
