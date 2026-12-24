@@ -30,7 +30,11 @@ release until every required gate at the end passes.
   The full suite still needs rerunning to identify remaining failures and the
   native abort; no incomplete run counts as passing. A later faulthandler
   diagnostic collected 4,795 tests but was interrupted after 300 seconds
-  without identifying the abort; its temporary files were removed.
+  without identifying the abort; its temporary files were removed. The
+  300-second snapshot had 2,066 passed, two failed, and five skipped (43%),
+  with the lifecycle plateau test active. The two failures were GIF
+  font-layout tests; they passed when run alone (2 tests), so the observed
+  full-suite failures remain order/environment dependent and unresolved.
 - [x] Update obsolete GIF export source assertions for incremental encoding
   and preserve behavioral coverage: an export-worker test with a mock MP4
   encoder verifies closure before publication, and existing tests verify streamed GIF frames,
