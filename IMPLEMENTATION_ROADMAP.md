@@ -178,9 +178,8 @@ working feature or focused test result does not complete a stage.
   replacement, reconstruction, project persistence, and Builder resizing.
   Alpha's Show Atlas reuses this detector and transfers masks without
   rescanning. The focused Atlas suite passed (80 tests); 300 earlier randomized
-  comparisons passed. Fully opaque signal-based segmentation, editable vector
-  contours, large/highly fragmented fallback inputs, and synchronous grid
-  detection remain open.
+  comparisons passed. General opaque signal-based segmentation, large/highly
+  fragmented fallback inputs, and synchronous grid detection remain open.
 - [x] Add a core-only linked-edge blending primitive with forward/reversed
   alignment, irregular-mask protection, alpha preservation, and unchanged
   non-target pixels. The Atlas core suite passed (9 tests) and the existing
@@ -228,7 +227,11 @@ working feature or focused test result does not complete a stage.
   Selected bounds and masks use the existing region history. Selection is
   four-connected, capped at 1,048,576 pixels and 8,192 runs, and cannot infer
   soft edges outside the chosen tolerances. Detector and dialog tests passed
-  (29 tests).
+  (29 tests). An optional neighbor-gradient limit now permits gradual texture
+  variation while stopping at local color edges; the seed-relative color and
+  alpha bounds still apply. Detector and dialog regressions passed (37 tests).
+  Four-connected growth can split sharp texture or merge similar neighbors;
+  it is not general pattern segmentation.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
@@ -297,19 +300,26 @@ working feature or focused test result does not complete a stage.
   partially transparent edges while respecting the alpha threshold and
   preserving transparent holes. Transparent-border images retain the alpha
   island fallback, including flat islands. Atlas core/UI/material regressions
-  passed (91 tests). General opaque segmentation and editable contours remain
-  open.
+  passed (91 tests). General opaque segmentation remains open.
 - [ ] Support material continuity and seamless connections across multiple
   regions, separate texture files, and self-wrapping textures. Builder now
   opens separate two-image planar material and linked-edge preview dialogs,
   which export new PNG copies without overwriting existing files. The material
-  dialog uses rectangular selections and shared coordinates with live preview,
-  shading, bend, mirroring, and variation controls. The edge dialog links
-  selected regions and supports grayscale shape and protection masks. These
+  dialog uses shared coordinates with live preview, shading, bend, mirroring,
+  variation, and source-sized grayscale silhouette/protection masks. The edge
+  dialog queues multiple cross-file or self-links and corrects them together,
+  including overlapping corners; each link supports alignment, reversal,
+  offset, and wrapping. A global RGB-distance filter skips dissimilar pairs.
+  Both dialogs support grayscale shape and protection masks. These
   dialogs do not change the current workspace,
   participate in its undo/project history, or provide a cross-file graph.
   Mapping/dialog regressions passed (18 tests), and linked-edge/dialog
-  regressions passed (19 tests). Full cross-file workflows remain incomplete.
+  regressions passed (19 tests). Later silhouette/material regressions passed
+  (22 tests), linked-edge core regressions passed (14 tests), and the queued
+  dialog regressions passed (15 tests). Mask-scan work is bounded for both
+  edge lengths. Reloading either source clears the
+  queue; the two-image dialogs do not provide persistent graphs or per-link
+  masks. Full cross-file workflows remain incomplete.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid

@@ -1,4 +1,4 @@
-"""Bounded, seed-relative connected color selection for atlas regions."""
+"""Bounded connected color selection for atlas regions."""
 from __future__ import annotations
 
 from PIL import Image
@@ -15,14 +15,17 @@ def detect_seed_color_region(
     *,
     color_tolerance: int = 0,
     alpha_tolerance: int = 255,
+    gradient_tolerance: int | None = None,
 ) -> dict | None:
-    """Return the seed's four-connected color region, or None for a transparent seed.
+    """Return the seed's bounded four-connected color region, or None for a transparent seed.
 
-    The seed is an (x, y) image coordinate. RGB channels and alpha are compared
-    independently to the *seed*, with inclusive 0..255 tolerances. Fully
-    transparent pixels are always excluded, regardless of their hidden RGB.
-    Partially transparent pixels are selected normally; their original alpha is
-    not changed. This does not infer a feather beyond the chosen tolerances.
+    The seed is an (x, y) image coordinate. By default, RGB channels and alpha
+    are compared independently to the *seed*, with inclusive 0..255 tolerances.
+    If ``gradient_tolerance`` is set, RGB must also stay within that inclusive
+    per-channel difference between each pair of neighboring pixels; color and
+    alpha tolerances still bound drift from the seed. Fully transparent pixels
+    are always excluded, regardless of their hidden RGB. Partially transparent
+    pixels are selected normally; their original alpha is not changed.
 
     The result has atlas-compatible x, y, width, height, and mask_runs fields.
     Runs are sorted [relative_y, inclusive_left, exclusive_right] spans; their
@@ -43,10 +46,14 @@ def detect_seed_color_region(
     if (type(color_tolerance) is not int or not 0 <= color_tolerance <= 255
             or type(alpha_tolerance) is not int or not 0 <= alpha_tolerance <= 255):
         raise ValueError("tolerances must be integers between 0 and 255")
+    if (gradient_tolerance is not None
+            and (type(gradient_tolerance) is not int
+                 or not 0 <= gradient_tolerance <= 255)):
+        raise ValueError("gradient tolerance must be an integer between 0 and 255")
 
     rgba = image.convert("RGBA")
     try:
-        pixels = np.asarray(rgba)
+        pixels = np.asarray(rgba).copy()
         x, y = seed
         reference = pixels[y, x]
         if reference[3] == 0:
@@ -63,16 +70,28 @@ def detect_seed_color_region(
     finally:
         rgba.close()
 
+    horizontal_links = vertical_links = None
+    if gradient_tolerance is not None:
+        rgb = pixels[:, :, :3].astype(np.int16)
+        horizontal_links = np.all(
+            np.abs(rgb[:, 1:] - rgb[:, :-1]) <= gradient_tolerance, axis=2
+        )
+        vertical_links = np.all(
+            np.abs(rgb[1:, :, :] - rgb[:-1, :, :]) <= gradient_tolerance, axis=2
+        )
+
     # Each maximal horizontal span is removed on discovery, so even a complex
     # component is traversed only once and the queue is bounded by the run cap.
     runs = []
 
     def discover(row: int, column: int) -> int:
         left = column
-        while left > 0 and eligible[row, left - 1]:
+        while (left > 0 and eligible[row, left - 1]
+               and (horizontal_links is None or horizontal_links[row, left - 1])):
             left -= 1
         right = column + 1
-        while right < width and eligible[row, right]:
+        while (right < width and eligible[row, right]
+               and (horizontal_links is None or horizontal_links[row, right - 1])):
             right += 1
         eligible[row, left:right] = False
         if len(runs) >= MAX_SEED_REGION_RUNS:
@@ -90,7 +109,9 @@ def detect_seed_color_region(
                 continue
             column = left
             while column < right:
-                if eligible[adjacent, column]:
+                connected = (vertical_links is None
+                             or vertical_links[min(row, adjacent), column])
+                if eligible[adjacent, column] and connected:
                     column = discover(adjacent, column)
                 else:
                     column += 1

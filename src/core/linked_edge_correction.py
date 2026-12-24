@@ -33,11 +33,25 @@ class EdgeRef:
 
 @dataclass(frozen=True)
 class EdgeLink:
-    """A pair of edges to match; reverse alignment maps opposite endpoints."""
+    """A pair of edges to match.
+
+    ``alignment`` selects how along-edge coordinates correspond. ``normalized``
+    maps both full edge spans (the legacy behavior); ``start`` pairs matching
+    indices from the beginning; and ``center`` offsets the shorter span to the
+    center of the longer span, rounding a half-pixel shift toward the lower
+    coordinate. ``offset`` then shifts the second edge's
+    coordinate in its own along-edge direction; out-of-range pairs are ignored.
+    ``reverse`` reverses that coordinate direction before applying ``offset``.
+    ``wrap=True`` wraps shifted coordinates around the second edge instead of
+    ignoring coordinates that fall beyond its ends.
+    """
 
     first: EdgeRef
     second: EdgeRef
     reverse: bool = False
+    alignment: str = "normalized"
+    offset: int = 0
+    wrap: bool = False
 
 
 def correct_linked_edges_batch(
@@ -47,6 +61,7 @@ def correct_linked_edges_batch(
     blend_width: int = 1,
     strength: float = 1.0,
     protected: Mapping[Hashable, Image.Image] | None = None,
+    color_tolerance: float | None = None,
 ) -> dict[Hashable, Image.Image]:
     """Return corrected RGBA copies for all images, using a shared snapshot.
 
@@ -57,9 +72,16 @@ def correct_linked_edges_batch(
     modified. Validation and computation finish before any result is returned;
     caller-owned images and masks are never mutated.
 
-    ``links`` contains :class:`EdgeLink` values. Along-edge coordinates are
-    matched by normalized position, optionally reversed. Regions are bounded
-    rectangles in image coordinates. An optional image-sized L mask on an
+    ``links`` contains :class:`EdgeLink` values. By default, along-edge
+    coordinates are matched by normalized position, optionally reversed,
+    retaining legacy behavior. Links may instead use start- or center-alignment,
+    an integer offset, and optional wrapping on the second edge. Without
+    wrapping, shifted samples outside the second edge are skipped. When
+    ``color_tolerance`` is set, paired pixels whose Euclidean RGB distance in
+    the original RGB channel values exceeds that threshold (0–441.7) are not
+    corrected; ``None`` disables color filtering. This is not a perceptual
+    color-space comparison. Regions are bounded rectangles in image
+    coordinates. An optional image-sized L mask on an
     EdgeRef restricts correction to its shape: each scan starts at the first
     nonzero mask pixel from the selected side. Transparent pixels do not
     contribute or receive RGB corrections. ``protected`` maps image
@@ -73,6 +95,12 @@ def correct_linked_edges_batch(
     if (type(strength) not in (int, float)
             or not math.isfinite(strength) or not 0 <= strength <= 1):
         raise ValueError("strength must be a finite number from 0 to 1")
+    if color_tolerance is not None and (
+        type(color_tolerance) not in (int, float)
+        or not math.isfinite(color_tolerance)
+        or not 0 <= color_tolerance <= math.sqrt(3 * 255 ** 2)
+    ):
+        raise ValueError("color_tolerance must be None or a finite number from 0 to 441.7")
     if (not isinstance(links, Sequence) or isinstance(links, (str, bytes))
             or not 1 <= len(links) <= MAX_LINKS):
         raise ValueError(f"links must contain 1 to {MAX_LINKS} edge links")
@@ -127,6 +155,11 @@ def correct_linked_edges_batch(
                 or not isinstance(link.first, EdgeRef)
                 or not isinstance(link.second, EdgeRef)
                 or type(link.reverse) is not bool
+                or type(link.alignment) is not str
+                or link.alignment not in ("normalized", "start", "center")
+                or type(link.offset) is not int
+                or abs(link.offset) > MAX_SAMPLES
+                or type(link.wrap) is not bool
                 or type(link.first.edge) is not str
                 or type(link.second.edge) is not str
                 or link.first.edge not in _EDGES
@@ -171,13 +204,14 @@ def correct_linked_edges_batch(
         if link.first.mask is not None:
             sample_count += first_length * first_depth
         if link.second.mask is not None:
-            sample_count += first_length * second_depth
+            sample_count += second_length * second_depth
         if sample_count > MAX_SAMPLES:
             raise ValueError(f"Correction exceeds the {MAX_SAMPLES:,}-sample limit")
         prepared.append((
             first_index, second_index, first_box, second_box,
             link.first.edge, link.second.edge, first_length, second_length,
-            band_width, link.reverse, link.first.mask, link.second.mask,
+            band_width, link.reverse, link.alignment, link.offset, link.wrap,
+            link.first.mask, link.second.mask,
         ))
 
     # Snapshot all source pixels and masks before calculating any proposals.
@@ -249,36 +283,62 @@ def correct_linked_edges_batch(
 
     for (first_index, second_index, first_box, second_box, first_edge,
          second_edge, first_length, second_length, band_width, reverse,
-         first_mask, second_mask) in prepared:
+         alignment, offset, wrap, first_mask, second_mask) in prepared:
         if band_width == 0:
             continue
         along_first = np.arange(first_length, dtype=np.int64)
-        if second_length == 1:
-            along_second = np.zeros(first_length, dtype=np.int64)
-        elif first_length == 1:
-            along_second = np.full(first_length, second_length - 1 if reverse else 0,
-                                   dtype=np.int64)
+        if alignment == "normalized":
+            if second_length == 1:
+                along_second = np.zeros(first_length, dtype=np.int64)
+            elif first_length == 1:
+                along_second = np.full(
+                    first_length, second_length - 1 if reverse else 0,
+                    dtype=np.int64,
+                )
+            else:
+                fractions = along_first / (first_length - 1)
+                if reverse:
+                    fractions = 1 - fractions
+                along_second = np.rint(
+                    fractions * (second_length - 1)
+                ).astype(np.int64)
         else:
-            fractions = along_first / (first_length - 1)
+            start_offset = (
+                0 if alignment == "start"
+                else (second_length - first_length) // 2
+            )
+            along_second = along_first + start_offset
             if reverse:
-                fractions = 1 - fractions
-            along_second = np.rint(fractions * (second_length - 1)).astype(np.int64)
+                along_second = second_length - 1 - along_second
+        along_second = along_second + offset
+        if wrap:
+            along_second %= second_length
+            along_valid = np.ones(first_length, dtype=bool)
+        else:
+            along_valid = (along_second >= 0) & (along_second < second_length)
+        safe_along_second = np.clip(along_second, 0, second_length - 1)
         depths = np.arange(band_width, dtype=np.int64)[None, :]
         first_x, first_y, first_valid = positions(
             first_edge, first_box, along_first[:, None], depths, first_mask)
         second_x, second_y, second_valid = positions(
-            second_edge, second_box, along_second[:, None], depths, second_mask)
+            second_edge, second_box, safe_along_second[:, None], depths, second_mask)
         first_x, first_y = np.broadcast_arrays(first_x, first_y)
         second_x, second_y = np.broadcast_arrays(second_x, second_y)
         if first_index == second_index:
             valid = (first_x != second_x) | (first_y != second_y)
         else:
             valid = np.ones(first_x.shape, dtype=bool)
-        valid &= first_valid & second_valid
+        valid &= first_valid & second_valid & along_valid[:, None]
         first_pixels = originals[first_index]
         second_pixels = originals[second_index]
         valid &= (first_pixels[first_y, first_x, 3] > 0)
         valid &= (second_pixels[second_y, second_x, 3] > 0)
+        if color_tolerance is not None:
+            color_delta = (
+                first_pixels[first_y, first_x, :3].astype(np.int32)
+                - second_pixels[second_y, second_x, :3].astype(np.int32)
+            )
+            valid &= np.sum(color_delta * color_delta, axis=2) <= color_tolerance ** 2
         weights = np.broadcast_to(
             strength * (blend_width - depths) / blend_width, valid.shape
         )

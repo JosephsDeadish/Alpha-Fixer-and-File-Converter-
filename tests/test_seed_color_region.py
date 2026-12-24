@@ -66,6 +66,53 @@ def test_opaque_wood_seed_relative_color_and_alpha_tolerances():
         image.close()
 
 
+def test_local_gradient_grows_texture_but_stops_at_edges_and_seed_bound():
+    pixels = np.zeros((3, 8, 4), dtype=np.uint8)
+    pixels[1, :, 3] = 255
+    pixels[1, :, :3] = np.array(
+        [(10, 20, 30), (20, 30, 40), (30, 40, 50), (40, 50, 60),
+         (60, 70, 80), (70, 80, 90), (80, 90, 100), (90, 100, 110)],
+        dtype=np.uint8,
+    )
+    image = Image.fromarray(pixels)
+    try:
+        # Local steps join the gradual texture; the 20-level edge stops growth.
+        region = detect_seed_color_region(
+            image, (0, 1), color_tolerance=80, gradient_tolerance=10,
+        )
+        assert np.array_equal(selected(region, image.size)[1], [1, 1, 1, 1, 0, 0, 0, 0])
+
+        # Even without an edge, color drift cannot exceed the seed-relative bound.
+        bounded = detect_seed_color_region(
+            image, (0, 1), color_tolerance=20, gradient_tolerance=10,
+        )
+        assert np.array_equal(selected(bounded, image.size)[1], [1, 1, 1, 0, 0, 0, 0, 0])
+        assert detect_seed_color_region(
+            image, (0, 1), color_tolerance=80, gradient_tolerance=9,
+        )["mask_runs"] == [[0, 0, 1]]
+    finally:
+        image.close()
+
+
+def test_local_gradient_keeps_alpha_holes_and_excludes_transparent_seed():
+    pixels = np.zeros((1, 5, 4), dtype=np.uint8)
+    pixels[0, :, :3] = [(10, 10, 10), (15, 15, 15), (20, 20, 20),
+                         (25, 25, 25), (30, 30, 30)]
+    pixels[0, :, 3] = [100, 80, 0, 80, 100]
+    image = Image.fromarray(pixels)
+    try:
+        region = detect_seed_color_region(
+            image, (0, 0), color_tolerance=20, alpha_tolerance=255,
+            gradient_tolerance=5,
+        )
+        assert np.array_equal(selected(region, image.size), [[1, 1, 0, 0, 0]])
+        assert detect_seed_color_region(
+            image, (2, 0), color_tolerance=20, gradient_tolerance=5,
+        ) is None
+    finally:
+        image.close()
+
+
 def test_foliage_soft_edges_and_alpha_tolerance():
     pixels = np.zeros((7, 8, 4), dtype=np.uint8)
     pixels[1:6, 1:7] = (30, 130, 45, 200)
@@ -144,6 +191,46 @@ def test_matches_reference_flood_fill_for_random_images():
             image.close()
 
 
+def test_local_gradient_matches_bounded_reference_flood_fill():
+    rng = np.random.default_rng(7)
+    for _ in range(40):
+        pixels = rng.integers(0, 6, (7, 9, 4), dtype=np.uint8) * 40
+        x, y = int(rng.integers(9)), int(rng.integers(7))
+        color_tolerance, alpha_tolerance, gradient_tolerance = 80, 120, 40
+        image = Image.fromarray(pixels)
+        try:
+            region = detect_seed_color_region(
+                image, (x, y), color_tolerance=color_tolerance,
+                alpha_tolerance=alpha_tolerance,
+                gradient_tolerance=gradient_tolerance,
+            )
+            expected = np.zeros((7, 9), dtype=bool)
+            reference = pixels[y, x].astype(int)
+            queue = deque([(y, x)])
+            while queue:
+                row, col = queue.popleft()
+                if not (0 <= row < 7 and 0 <= col < 9) or expected[row, col]:
+                    continue
+                pixel = pixels[row, col].astype(int)
+                diff = np.abs(pixel - reference)
+                if (not pixel[3] or np.any(diff[:3] > color_tolerance)
+                        or diff[3] > alpha_tolerance):
+                    continue
+                expected[row, col] = True
+                for next_row, next_col in (
+                    (row - 1, col), (row + 1, col),
+                    (row, col - 1), (row, col + 1),
+                ):
+                    if 0 <= next_row < 7 and 0 <= next_col < 9:
+                        neighbor = pixels[next_row, next_col].astype(int)
+                        if np.all(np.abs(pixel[:3] - neighbor[:3])
+                                  <= gradient_tolerance):
+                            queue.append((next_row, next_col))
+            assert np.array_equal(selected(region, image.size), expected)
+        finally:
+            image.close()
+
+
 @pytest.mark.parametrize("seed", [None, [0, 0], (True, 0), (0.0, 0), (-1, 0), (2, 0), (0, 2), (0,)])
 def test_invalid_seeds(seed):
     with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="seed"):
@@ -157,6 +244,12 @@ def test_invalid_seeds(seed):
 def test_invalid_tolerances(settings):
     with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="tolerances"):
         detect_seed_color_region(image, (0, 0), **settings)
+
+
+@pytest.mark.parametrize("value", [-1, 256, True, 1.0])
+def test_invalid_gradient_tolerance(value):
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="gradient tolerance"):
+        detect_seed_color_region(image, (0, 0), gradient_tolerance=value)
 
 
 def test_pixel_and_fragmentation_limits_are_explicit():

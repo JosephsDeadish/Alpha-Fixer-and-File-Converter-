@@ -68,6 +68,35 @@ def test_click_preview_tolerances_and_atlas_result_are_non_destructive(dialog):
         image.close()
 
 
+def test_textured_region_controls_update_preview_without_changing_source(dialog):
+    pixels = np.zeros((1, 6, 4), dtype=np.uint8)
+    pixels[0, :, :3] = [(10, 20, 30), (15, 25, 35), (20, 30, 40),
+                         (45, 55, 65), (50, 60, 70), (55, 65, 75)]
+    pixels[0, :, 3] = [255, 180, 255, 180, 220, 255]
+    original = pixels.copy()
+    image = Image.fromarray(pixels)
+    try:
+        dialog.set_image(image)
+        dialog.color_tolerance.setValue(0)
+        dialog.alpha_tolerance.setValue(255)
+        click_pixel(dialog, 0, 0)
+        assert dialog.canvas._overlay.pixelColor(1, 0).alpha() == 0
+        dialog.color_tolerance.setValue(255)
+        dialog.gradient_tolerance.setValue(5)
+        assert dialog.canvas._overlay.pixelColor(5, 0).alpha() > 0
+        dialog.gradient_mode.setChecked(True)
+        result = dialog.selected_region()
+        mask = np.zeros((1, 6), dtype=bool)
+        for y, left, right in result["mask_runs"]:
+            mask[result["y"] + y, result["x"] + left:result["x"] + right] = True
+        assert np.array_equal(mask, [[1, 1, 1, 0, 0, 0]])
+        assert dialog.canvas._overlay.pixelColor(3, 0).alpha() == 0
+        assert np.array_equal(np.asarray(image), original)
+        assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+    finally:
+        image.close()
+
+
 def test_click_mapping_letterboxing_edges_and_transparent_seed(dialog, app):
     image = Image.new("RGBA", (8, 2), (25, 30, 40, 255))
     image.putpixel((7, 1), (0, 0, 0, 0))

@@ -8,8 +8,8 @@ from PIL import Image, UnidentifiedImageError
 from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from src.core.seed_color_region import MAX_SEED_IMAGE_PIXELS, detect_seed_color_region
@@ -107,13 +107,30 @@ class SeedColorRegionDialog(QDialog):
         form = QFormLayout()
         self.color_tolerance = QSpinBox()
         self.color_tolerance.setRange(0, 255)
-        self.color_tolerance.setToolTip("Maximum difference from the seed in each RGB channel.")
+        self.color_tolerance.setToolTip(
+            "Maximum per-channel RGB drift from the seed. In local-gradient mode "
+            "this bounds accumulated drift; in seed mode it is the selection tolerance."
+        )
         self.alpha_tolerance = QSpinBox()
         self.alpha_tolerance.setRange(0, 255)
         self.alpha_tolerance.setValue(255)
         self.alpha_tolerance.setToolTip("Maximum alpha difference from the seed.")
-        form.addRow("&Color tolerance:", self.color_tolerance)
+        self.gradient_mode = QCheckBox("Grow across local color changes (textured regions)")
+        self.gradient_mode.setToolTip(
+            "Allow gradual color variation while still stopping at local edges. "
+            "The color tolerance remains a hard bound from the seed."
+        )
+        self.gradient_tolerance = QSpinBox()
+        self.gradient_tolerance.setRange(0, 255)
+        self.gradient_tolerance.setValue(12)
+        self.gradient_tolerance.setToolTip(
+            "Largest per-channel RGB difference allowed between neighboring pixels."
+        )
+        self.gradient_tolerance.setEnabled(False)
+        form.addRow("&Color drift / tolerance:", self.color_tolerance)
         form.addRow("&Alpha tolerance:", self.alpha_tolerance)
+        form.addRow(self.gradient_mode)
+        form.addRow("&Neighbor color step:", self.gradient_tolerance)
         layout.addLayout(form)
         self.canvas = _RegionCanvas()
         layout.addWidget(self.canvas, 1)
@@ -131,6 +148,9 @@ class SeedColorRegionDialog(QDialog):
         self.canvas.seed_clicked.connect(self._select_seed)
         self.color_tolerance.valueChanged.connect(self._update_selection)
         self.alpha_tolerance.valueChanged.connect(self._update_selection)
+        self.gradient_mode.toggled.connect(self.gradient_tolerance.setEnabled)
+        self.gradient_mode.toggled.connect(self._update_selection)
+        self.gradient_tolerance.valueChanged.connect(self._update_selection)
 
     def _clear_selection(self) -> None:
         self._seed = None
@@ -192,6 +212,8 @@ class SeedColorRegionDialog(QDialog):
             region = detect_seed_color_region(
                 self._image, self._seed, color_tolerance=self.color_tolerance.value(),
                 alpha_tolerance=self.alpha_tolerance.value(),
+                gradient_tolerance=(self.gradient_tolerance.value()
+                                    if self.gradient_mode.isChecked() else None),
             )
         except ValueError as error:
             self.status.setText(f"Could not select region: {error}")

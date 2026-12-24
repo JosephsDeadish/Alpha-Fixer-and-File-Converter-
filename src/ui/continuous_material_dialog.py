@@ -14,14 +14,15 @@ from PyQt6.QtWidgets import (
 
 from src.core.atomic_output import staged_output_path
 from src.core.continuous_material import MAX_TOTAL_SOURCE_PIXELS, apply_continuous_material
+from src.core.texture_atlas import mask_runs_from_image
 
 
 class ContinuousMaterialDialog(QDialog):
     """Load two source images and one material, preview, then export PNG copies.
 
     The dialog is standalone so a caller can integrate it into a larger
-    workspace later. It exposes rectangular per-image regions and integer
-    planar origins, a shared material transform, and overwrite-safe PNG saves.
+    workspace later. Source-sized masks refine rectangular regions or protect
+    pixels; integer planar origins and a shared transform align the material.
     """
 
     _SLOTS = ("first", "second")
@@ -35,6 +36,10 @@ class ContinuousMaterialDialog(QDialog):
         self._material = None
         self._material_path = None
         self._results = {}
+        self._region_masks = {}
+        self._protected_masks = {}
+        self.mask_labels = {"region": {}, "protected": {}}
+        self.clear_mask_buttons = {"region": {}, "protected": {}}
         self.preview_labels = {}
         self.path_labels = {}
         self.origin_x = {}
@@ -86,6 +91,27 @@ class ContinuousMaterialDialog(QDialog):
             form.addRow("Region width", self.region_width[slot])
             form.addRow("Region height", self.region_height[slot])
             column.addLayout(form)
+            for kind, title in (("region", "Silhouette"), ("protected", "Protected")):
+                row = QHBoxLayout()
+                load_mask = QPushButton(f"Load {title.lower()} mask…")
+                load_mask.clicked.connect(
+                    lambda checked=False, selected=slot, mask_kind=kind:
+                    self._choose_mask(selected, mask_kind)
+                )
+                row.addWidget(load_mask)
+                clear_mask = QPushButton("Clear")
+                clear_mask.setEnabled(False)
+                clear_mask.clicked.connect(
+                    lambda checked=False, selected=slot, mask_kind=kind:
+                    self.clear_mask(selected, mask_kind)
+                )
+                row.addWidget(clear_mask)
+                column.addLayout(row)
+                label = QLabel(f"No {title.lower()} mask")
+                label.setWordWrap(True)
+                column.addWidget(label)
+                self.mask_labels[kind][slot] = label
+                self.clear_mask_buttons[kind][slot] = clear_mask
             save = QPushButton(f"Save {slot} PNG copy…")
             save.setEnabled(False)
             save.clicked.connect(lambda checked=False, selected=slot: self._choose_save(selected))
@@ -169,7 +195,10 @@ class ContinuousMaterialDialog(QDialog):
         root.addWidget(self.preview_status)
         root.addWidget(QLabel(
             "Each source keeps its original size and alpha. Choose adjacent shared "
-            "origins for a continuous repeat; exports never replace existing files."
+            "origins for a continuous repeat. Masks must match the source dimensions: "
+            "nonzero grayscale selects the silhouette or protects pixels; black excludes "
+            "them. The silhouette is clipped to the selected region. Mask alpha is ignored. "
+            "Exports never replace existing files."
         ))
 
         for controls in (
@@ -270,6 +299,8 @@ class ContinuousMaterialDialog(QDialog):
             raise ValueError("Invalid source image slot")
         image = self._load_rgba(path)
         self._invalidate()
+        for kind in ("region", "protected"):
+            self.clear_mask(slot, kind)
         previous = self._images.get(slot)
         self._images[slot] = image
         self._paths[slot] = str(path)
@@ -286,6 +317,40 @@ class ContinuousMaterialDialog(QDialog):
                              maximum)
             control.setValue(value)
         self._show_image(self.preview_labels[slot], image)
+        self._settings_changed()
+
+    def _mask_store(self, slot, kind):
+        if slot not in self._SLOTS or kind not in ("region", "protected"):
+            raise ValueError("Invalid source image slot or mask type")
+        return self._region_masks if kind == "region" else self._protected_masks
+
+    def load_mask(self, slot: str, kind: str, path: str) -> None:
+        """Load a source-sized grayscale silhouette or protection mask."""
+        store = self._mask_store(slot, kind)
+        if slot not in self._images:
+            raise ValueError("Load the source image before its masks")
+        with Image.open(path) as source:
+            if source.size != self._images[slot].size:
+                raise ValueError("Mask dimensions must match the source image")
+            mask = source.convert("L")
+        previous = store.get(slot)
+        store[slot] = mask
+        if previous is not None:
+            previous.close()
+        self.mask_labels[kind][slot].setText(str(path))
+        self.clear_mask_buttons[kind][slot].setEnabled(True)
+        self._settings_changed()
+
+    def clear_mask(self, slot: str, kind: str) -> None:
+        """Remove a mask and return to the default rectangular/unprotected behavior."""
+        store = self._mask_store(slot, kind)
+        previous = store.pop(slot, None)
+        if previous is None:
+            return
+        previous.close()
+        title = "silhouette" if kind == "region" else "protected"
+        self.mask_labels[kind][slot].setText(f"No {title} mask")
+        self.clear_mask_buttons[kind][slot].setEnabled(False)
         self._settings_changed()
 
     def load_material(self, path: str) -> None:
@@ -311,18 +376,27 @@ class ContinuousMaterialDialog(QDialog):
         regions = {}
         origins = {}
         for slot in self._SLOTS:
-            regions[slot] = [{
+            region = {
                 "x": self.region_x[slot].value(),
                 "y": self.region_y[slot].value(),
                 "width": self.region_width[slot].value(),
                 "height": self.region_height[slot].value(),
-            }]
+            }
+            if slot in self._region_masks:
+                x, y = region["x"], region["y"]
+                width, height = region["width"], region["height"]
+                if x + width > self._images[slot].width or y + height > self._images[slot].height:
+                    raise ValueError("Region lies outside the source image")
+                with self._region_masks[slot].crop((x, y, x + width, y + height)) as mask:
+                    region["mask_runs"] = mask_runs_from_image(mask)
+            regions[slot] = [region]
             origins[slot] = (self.origin_x[slot].value(), self.origin_y[slot].value())
         results = apply_continuous_material(
             self._images,
             regions,
             self._material,
             origins=origins,
+            protected=self._protected_masks,
             repeat=self.mapping_box.currentIndex() == 0,
             scale=self.scale_box.value(),
             rotation=self.rotation_box.value(),
@@ -367,6 +441,15 @@ class ContinuousMaterialDialog(QDialog):
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                 QMessageBox.warning(self, "Cannot load material image", str(exc))
 
+    def _choose_mask(self, slot, kind):
+        title = "silhouette" if kind == "region" else "protected"
+        path, _ = QFileDialog.getOpenFileName(self, f"Load {title} grayscale mask")
+        if path:
+            try:
+                self.load_mask(slot, kind, path)
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                QMessageBox.warning(self, "Cannot load mask", str(exc))
+
     def _preview_clicked(self):
         try:
             self.refresh_preview()
@@ -391,7 +474,11 @@ class ContinuousMaterialDialog(QDialog):
         self._invalidate()
         for image in (*self._images.values(), *((self._material,) if self._material else ())):
             image.close()
+        for mask in (*self._region_masks.values(), *self._protected_masks.values()):
+            mask.close()
         self._images.clear()
+        self._region_masks.clear()
+        self._protected_masks.clear()
         self._material = None
 
     def closeEvent(self, event):

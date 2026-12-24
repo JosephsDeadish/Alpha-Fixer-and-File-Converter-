@@ -51,6 +51,155 @@ def test_preview_controls_alpha_and_stale_preview(dialog):
     assert dialog._results["first"].getpixel((0, 0)) == (70, 65, 65, 33)
 
 
+def test_queued_horizontal_vertical_links_preview_together_with_protection(dialog):
+    load_pair(dialog)
+    dialog._images["second"].putpixel((0, 1), (100, 20, 40, 177))
+    dialog._images["second"].putpixel((1, 0), (200, 100, 80, 177))
+
+    protected = Image.new("L", (2, 2))
+    protected.putpixel((0, 1), 255)
+    try:
+        with patch("src.ui.linked_edge_dialog.Image.open",
+                   return_value=protected.copy()):
+            dialog.load_mask("first", "protected", "protect.png")
+
+        dialog.edge_boxes["first"].setCurrentText("right")
+        dialog.edge_boxes["second"].setCurrentText("left")
+        dialog.add_link_button.click()
+        dialog.edge_boxes["first"].setCurrentText("bottom")
+        dialog.edge_boxes["second"].setCurrentText("top")
+        dialog.add_link_button.click()
+        assert dialog.link_list.count() == 2
+
+        # Select/editing a queued entry updates its saved definition, not just
+        # the transient single-link controls.
+        dialog.link_list.setCurrentRow(0)
+        dialog.edge_boxes["first"].setCurrentText("top")
+        dialog.update_link_button.click()
+        assert "[top]" in dialog.link_list.item(0).text()
+        dialog.edge_boxes["first"].setCurrentText("right")
+        dialog.update_link_button.click()
+
+        dialog.refresh_preview()
+        # Both cross-axis links propose different targets at the shared corner;
+        # batch correction averages them from the original snapshots.
+        assert dialog._results["first"].getpixel((1, 1)) == (85, 50, 60, 33)
+        assert dialog._results["first"].getpixel((0, 1)) == (20, 40, 60, 33)
+        assert dialog._images["first"].getpixel((1, 1)) == (20, 40, 60, 33)
+        assert all(dialog._results["first"].getpixel((x, y))[3] == 33
+                   for x in range(2) for y in range(2))
+        assert all(dialog._results["second"].getpixel((x, y))[3] == 177
+                   for x in range(2) for y in range(2))
+    finally:
+        protected.close()
+
+
+def test_queue_supports_same_image_self_link_and_removal(dialog):
+    load_pair(dialog)
+    dialog._images["first"].putpixel((0, 0), (220, 40, 60, 33))
+    dialog.link_image_boxes["second"].setCurrentIndex(
+        dialog.link_image_boxes["second"].findData("first")
+    )
+    dialog.edge_boxes["first"].setCurrentText("right")
+    dialog.edge_boxes["second"].setCurrentText("left")
+    dialog.add_link_button.click()
+    assert "first [right]" in dialog.link_list.item(0).text()
+    assert "first [left]" in dialog.link_list.item(0).text()
+
+    dialog.refresh_preview()
+    assert dialog._results["first"].getpixel((0, 0)) == (120, 40, 60, 33)
+    assert dialog._results["first"].getpixel((1, 0)) == (120, 40, 60, 33)
+
+    dialog.remove_link_button.click()
+    assert dialog.link_list.count() == 0
+    dialog.link_image_boxes["second"].setCurrentIndex(
+        dialog.link_image_boxes["second"].findData("second")
+    )
+    dialog.refresh_preview()
+    assert dialog._results["first"].getpixel((0, 0)) == (220, 40, 60, 33)
+
+
+def test_endpoint_region_limits_follow_selected_image(dialog):
+    first = Image.new("RGBA", (4, 3), (10, 20, 30, 255))
+    second = Image.new("RGBA", (1, 1), (40, 50, 60, 255))
+    try:
+        with patch("src.ui.linked_edge_dialog.Image.open",
+                   side_effect=[first.copy(), second.copy()]):
+            dialog.load_image("first", "wide.png")
+            dialog.load_image("second", "small.png")
+        dialog.link_image_boxes["second"].setCurrentIndex(
+            dialog.link_image_boxes["second"].findData("first")
+        )
+        assert dialog.region_boxes["second"]["x"].maximum() == 3
+        assert dialog.region_boxes["second"]["width"].maximum() == 4
+        dialog.region_boxes["second"]["x"].setValue(3)
+        assert dialog.region_boxes["second"]["width"].maximum() == 1
+    finally:
+        first.close()
+        second.close()
+
+
+def test_queued_alignment_and_color_match_options_reach_batch_api(dialog):
+    load_pair(dialog)
+    dialog.alignment_box.setCurrentIndex(dialog.alignment_box.findData("center"))
+    dialog.offset_box.setValue(-1)
+    dialog.wrap_alignment.setChecked(True)
+    dialog.reverse_alignment.setChecked(True)
+    dialog.color_tolerance_enabled.setChecked(True)
+    dialog.color_tolerance_box.setValue(12.5)
+    dialog.add_link_button.click()
+
+    from src.core.linked_edge_correction import correct_linked_edges_batch
+    with patch("src.ui.linked_edge_dialog.correct_linked_edges_batch",
+               wraps=correct_linked_edges_batch) as batch:
+        dialog.refresh_preview()
+
+    link = batch.call_args.args[1][0]
+    assert link.alignment == "center"
+    assert link.offset == -1
+    assert link.wrap is True
+    assert link.reverse is True
+    assert batch.call_args.kwargs["color_tolerance"] == 12.5
+
+
+def test_queued_start_offset_wrap_and_color_tolerance_change_preview(dialog):
+    first = Image.new("RGBA", (1, 3), (20, 40, 60, 33))
+    second = Image.new("RGBA", (1, 2), (220, 140, 80, 177))
+    second.putpixel((0, 1), (100, 40, 60, 177))
+    try:
+        with patch("src.ui.linked_edge_dialog.Image.open",
+                   side_effect=[first.copy(), second.copy()]):
+            dialog.load_image("first", "first.png")
+            dialog.load_image("second", "second.png")
+
+        dialog.alignment_box.setCurrentIndex(
+            dialog.alignment_box.findData("start")
+        )
+        dialog.offset_box.setValue(1)
+        dialog.color_tolerance_enabled.setChecked(True)
+        dialog.color_tolerance_box.setValue(100)
+        dialog.add_link_button.click()
+
+        # A non-wrapped offset skips the third sample; the wrapped offset
+        # reaches it. The threshold independently filters the high-difference
+        # sample, while the near-color sample is corrected.
+        dialog.refresh_preview()
+        assert [dialog._results["first"].getpixel((0, y))[0]
+                for y in range(3)] == [60, 20, 20]
+        dialog.wrap_alignment.setChecked(True)
+        dialog.update_link_button.click()
+        dialog.refresh_preview()
+        assert [dialog._results["first"].getpixel((0, y))[0]
+                for y in range(3)] == [60, 20, 60]
+        dialog.color_tolerance_box.setValue(50)
+        dialog.refresh_preview()
+        assert [dialog._results["first"].getpixel((0, y))[0]
+                for y in range(3)] == [20, 20, 20]
+    finally:
+        first.close()
+        second.close()
+
+
 def test_region_mask_interactions_and_original_preview(dialog):
     load_pair(dialog)
     dialog.region_boxes["first"]["x"].setValue(1)

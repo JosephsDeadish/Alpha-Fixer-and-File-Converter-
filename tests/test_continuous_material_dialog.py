@@ -310,3 +310,154 @@ def test_live_preview_reloads_from_original_after_settings_change(dialog):
     QTest.qWait(dialog._PREVIEW_DELAY_MS + 100)
     assert dialog._results["first"].tobytes() == first_result
     assert dialog._images["first"].getpixel((0, 0)) == (255, 255, 255, 71)
+
+
+def test_foliage_masks_and_protection_across_real_texture_copies(dialog, tmp_path):
+    source_paths = {}
+    source_pixels = {}
+    for slot, alpha in (("first", 91), ("second", 173)):
+        path = tmp_path / f"{slot}_foliage.png"
+        with Image.new("RGBA", (4, 4), (240, 240, 240, alpha)) as image:
+            image.putpixel((0, 0), (40, 50, 60, 0))
+            image.save(path)
+            source_pixels[slot] = image.tobytes()
+        source_paths[slot] = path
+        dialog.load_source(slot, str(path))
+
+    material_path = tmp_path / "wood.png"
+    with Image.new("RGB", (3, 1)) as material:
+        material.putdata([(200, 30, 20), (20, 190, 40), (30, 60, 210)])
+        material.save(material_path)
+    dialog.load_material(str(material_path))
+    dialog.shading_box.setChecked(False)
+    dialog.origin_x["second"].setValue(4)
+    dialog.region_x["first"].setValue(1)
+    dialog.region_width["first"].setValue(3)
+
+    for slot in ("first", "second"):
+        silhouette_path = tmp_path / f"{slot}_silhouette.png"
+        protected_path = tmp_path / f"{slot}_protected.png"
+        with Image.new("L", (4, 4), 255) as mask:
+            mask.putpixel((2, 1), 0)  # hole inside the silhouette
+            mask.putpixel((3, 3), 0)
+            mask.save(silhouette_path)
+        with Image.new("L", (4, 4), 0) as mask:
+            mask.putpixel((1, 2), 1)  # any nonzero value is protected
+            mask.save(protected_path)
+        with patch(
+            "src.ui.continuous_material_dialog.QFileDialog.getOpenFileName",
+            return_value=(str(silhouette_path), ""),
+        ):
+            dialog._choose_mask(slot, "region")
+        dialog.load_mask(slot, "protected", str(protected_path))
+
+    QTest.qWait(dialog._PREVIEW_DELAY_MS + 100)
+    assert all(dialog.save_buttons[slot].isEnabled() for slot in source_paths)
+    for slot, origin in (("first", 0), ("second", 4)):
+        result = dialog._results[slot]
+        with Image.open(source_paths[slot]) as original:
+            for y in range(4):
+                for x in range(4):
+                    pixel = result.getpixel((x, y))
+                    before = original.getpixel((x, y))
+                    excluded = ((x, y) in ((0, 0), (2, 1), (3, 3), (1, 2))
+                                or (slot == "first" and x == 0))
+                    if excluded:
+                        assert pixel == before
+                    else:
+                        assert pixel[:3] == [(200, 30, 20), (20, 190, 40),
+                                             (30, 60, 210)][(origin + x) % 3]
+                        assert pixel[3] == before[3]
+            assert original.tobytes() == source_pixels[slot]
+        destination = tmp_path / f"{slot}_mapped.png"
+        dialog.save_copy(slot, str(destination))
+        with Image.open(destination) as saved:
+            assert saved.tobytes() == result.tobytes()
+        with pytest.raises(FileExistsError):
+            dialog.save_copy(slot, str(destination))
+
+    dialog.clear_mask_buttons["region"]["first"].click()
+    assert not dialog.save_buttons["first"].isEnabled()
+    QTest.qWait(dialog._PREVIEW_DELAY_MS + 100)
+    assert dialog._results["first"].getpixel((2, 1))[:3] == (30, 60, 210)
+    assert dialog._results["first"].getpixel((1, 2)) == (240, 240, 240, 91)
+    dialog.clear_mask_buttons["protected"]["first"].click()
+    QTest.qWait(dialog._PREVIEW_DELAY_MS + 100)
+    assert dialog._results["first"].getpixel((1, 2))[:3] == (20, 190, 40)
+
+
+def test_mask_load_failure_replacement_and_resource_lifetime(dialog, tmp_path):
+    load_inputs(dialog)
+    mask_path = tmp_path / "mask.png"
+    with Image.new("L", (3, 2), 255) as image:
+        image.save(mask_path)
+    dialog.load_mask("first", "region", str(mask_path))
+    dialog.load_mask("first", "protected", str(mask_path))
+    dialog.refresh_preview()
+    region_mask = dialog._region_masks["first"]
+    protected_mask = dialog._protected_masks["first"]
+    bad_path = tmp_path / "bad.png"
+    with Image.new("L", (1, 1), 255) as image:
+        image.save(bad_path)
+    with pytest.raises(ValueError, match="dimensions"):
+        dialog.load_mask("first", "region", str(bad_path))
+    assert dialog._region_masks["first"] is region_mask
+    assert dialog.save_buttons["first"].isEnabled()
+    with patch("src.ui.continuous_material_dialog.QFileDialog.getOpenFileName",
+               return_value=(str(bad_path), "")):
+        with patch("src.ui.continuous_material_dialog.QMessageBox.warning") as warning:
+            dialog._choose_mask("first", "protected")
+    assert "dimensions" in warning.call_args.args[2]
+    assert dialog._protected_masks["first"] is protected_mask
+
+    with patch("src.ui.continuous_material_dialog.Image.open",
+               return_value=Image.new("RGBA", (3, 2))):
+        dialog.load_source("first", "replacement.png")
+    assert "first" not in dialog._region_masks
+    assert "first" not in dialog._protected_masks
+    assert not dialog.clear_mask_buttons["region"]["first"].isEnabled()
+    for mask in (region_mask, protected_mask):
+        with pytest.raises(ValueError, match="closed"):
+            mask.getpixel((0, 0))
+
+    dialog.load_mask("second", "region", str(mask_path))
+    mask = dialog._region_masks["second"]
+    dialog.close()
+    with pytest.raises(ValueError, match="closed"):
+        mask.getpixel((0, 0))
+
+
+def test_empty_silhouette_and_invalid_region_recover(dialog, tmp_path):
+    load_inputs(dialog)
+    path = tmp_path / "empty.png"
+    with Image.new("L", (3, 2), 0) as image:
+        image.save(path)
+    dialog.load_mask("first", "region", str(path))
+    dialog.refresh_preview()
+    assert dialog._results["first"].tobytes() == dialog._images["first"].tobytes()
+    dialog.region_x["first"].setValue(2)
+    with pytest.raises(ValueError, match="outside"):
+        dialog.refresh_preview()
+    assert not dialog.save_buttons["first"].isEnabled()
+    dialog.region_width["first"].setValue(1)
+    dialog.refresh_preview()
+    assert dialog.save_buttons["first"].isEnabled()
+
+
+def test_mask_is_source_aligned_and_uses_grayscale_not_alpha(dialog, tmp_path):
+    load_inputs(dialog)
+    dialog.shading_box.setChecked(False)
+    path = tmp_path / "silhouette.png"
+    with Image.new("RGBA", (3, 2), (0, 0, 0, 255)) as image:
+        image.putpixel((1, 0), (1, 1, 1, 0))
+        image.putpixel((2, 1), (255, 255, 255, 0))
+        image.save(path)
+    dialog.load_mask("first", "region", str(path))
+    dialog.region_x["first"].setValue(1)
+    dialog.region_width["first"].setValue(2)
+    dialog.refresh_preview()
+    result = dialog._results["first"]
+    assert result.getpixel((1, 0))[:3] == (20, 180, 60)
+    assert result.getpixel((2, 1))[:3] == (220, 30, 20)
+    assert result.getpixel((2, 0)) == dialog._images["first"].getpixel((2, 0))
+    assert result.getpixel((0, 0)) == dialog._images["first"].getpixel((0, 0))

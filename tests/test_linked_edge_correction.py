@@ -1,3 +1,4 @@
+import math
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +21,161 @@ def solid_image(size, color, alpha=255):
 
 
 class LinkedEdgeCorrectionTests(unittest.TestCase):
+    def test_unequal_edge_alignment_modes(self):
+        first = solid_image((1, 2), (0, 0, 0))
+        second = solid_image((1, 4), (0, 0, 0))
+        for y, value in enumerate((100, 110, 120, 130)):
+            second.putpixel((0, y), (value, 0, 0, 255))
+        for y, value in enumerate((10, 30)):
+            first.putpixel((0, y), (value, 0, 0, 255))
+        small = {"x": 0, "y": 0, "width": 1, "height": 2}
+        tall = {"x": 0, "y": 0, "width": 1, "height": 4}
+        results = []
+        try:
+            for alignment in ("normalized", "start", "center"):
+                result = correct_linked_edges_batch(
+                    {"a": first, "b": second},
+                    [EdgeLink(
+                        EdgeRef("a", small, "left"),
+                        EdgeRef("b", tall, "left"),
+                        alignment=alignment,
+                    )],
+                )
+                results.append(result)
+            self.assertEqual(
+                [tuple(np.array(result["a"])[:, 0, 0]) for result in results],
+                [(55, 80), (55, 70), (60, 75)],
+            )
+            long_edge = solid_image((1, 4), (0, 0, 0))
+            short_edge = solid_image((1, 2), (0, 0, 0))
+            for y, value in enumerate((10, 20, 30, 40)):
+                long_edge.putpixel((0, y), (value, 0, 0, 255))
+            short_edge.putpixel((0, 0), (100, 0, 0, 255))
+            short_edge.putpixel((0, 1), (110, 0, 0, 255))
+            centered = correct_linked_edges_batch(
+                {"long": long_edge, "short": short_edge},
+                [EdgeLink(
+                    EdgeRef("long", tall, "left"),
+                    EdgeRef("short", small, "left"),
+                    alignment="center",
+                )],
+            )
+            self.assertEqual(tuple(np.array(centered["long"])[:, 0, 0]),
+                             (10, 60, 70, 40))
+        finally:
+            first.close()
+            second.close()
+            for result in results:
+                for image in result.values():
+                    image.close()
+            for image in locals().get("centered", {}).values():
+                image.close()
+            if "long_edge" in locals():
+                long_edge.close()
+            if "short_edge" in locals():
+                short_edge.close()
+
+    def test_offset_is_applied_after_reversal_and_skips_unmatched_coordinates(self):
+        first = solid_image((1, 3), (0, 0, 0))
+        second = solid_image((1, 3), (0, 0, 0))
+        for y, value in enumerate((10, 20, 30)):
+            first.putpixel((0, y), (value, 0, 0, 255))
+        for y, value in enumerate((100, 110, 120)):
+            second.putpixel((0, y), (value, 0, 0, 255))
+        region = {"x": 0, "y": 0, "width": 1, "height": 3}
+        results = []
+        try:
+            for reverse, wrap in ((False, False), (True, False), (False, True)):
+                result = correct_linked_edges_batch(
+                    {"a": first, "b": second},
+                    [EdgeLink(
+                        EdgeRef("a", region, "left"),
+                        EdgeRef("b", region, "left"),
+                        reverse=reverse,
+                        alignment="start",
+                        offset=1,
+                        wrap=wrap,
+                    )],
+                )
+                results.append(result)
+            self.assertEqual(
+                [tuple(np.array(result["a"])[:, 0, 0]) for result in results],
+                [(60, 70, 30), (10, 70, 70), (60, 70, 65)],
+            )
+        finally:
+            first.close()
+            second.close()
+            for result in results:
+                for image in result.values():
+                    image.close()
+
+    def test_color_tolerance_and_offset_respect_transparency_and_protection(self):
+        first = solid_image((1, 3), (0, 0, 0))
+        second = solid_image((1, 3), (100, 0, 0))
+        first.putpixel((0, 1), (0, 0, 0, 0))
+        protection = Image.new("L", (1, 3))
+        protection.putpixel((0, 2), 255)
+        region = {"x": 0, "y": 0, "width": 1, "height": 3}
+        rejected = accepted = None
+        try:
+            link = EdgeLink(
+                EdgeRef("a", region, "left"),
+                EdgeRef("b", region, "left"),
+                alignment="start",
+            )
+            rejected = correct_linked_edges_batch(
+                {"a": first, "b": second}, [link], color_tolerance=99
+            )
+            accepted = correct_linked_edges_batch(
+                {"a": first, "b": second},
+                [link],
+                color_tolerance=100,
+                protected={"a": protection},
+            )
+            self.assertEqual(rejected["a"].getpixel((0, 0)), (0, 0, 0, 255))
+            self.assertEqual(accepted["a"].getpixel((0, 0)), (50, 0, 0, 255))
+            self.assertEqual(accepted["a"].getpixel((0, 1)), (0, 0, 0, 0))
+            self.assertEqual(accepted["a"].getpixel((0, 2)), (0, 0, 0, 255))
+            self.assertEqual(accepted["b"].getpixel((0, 0)), (50, 0, 0, 255))
+            self.assertEqual(accepted["b"].getpixel((0, 2)), (50, 0, 0, 255))
+        finally:
+            first.close()
+            second.close()
+            protection.close()
+            for result in (rejected, accepted):
+                if result is not None:
+                    for image in result.values():
+                        image.close()
+
+    def test_color_tolerance_uses_full_rgb_distance(self):
+        first = solid_image((1, 1), (0, 0, 0))
+        second = solid_image((1, 1), (255, 255, 255))
+        region = {"x": 0, "y": 0, "width": 1, "height": 1}
+        rejected = accepted = None
+        try:
+            link = EdgeLink(
+                EdgeRef("a", region, "left"),
+                EdgeRef("b", region, "left"),
+                alignment="start",
+            )
+            rejected = correct_linked_edges_batch(
+                {"a": first, "b": second}, [link], color_tolerance=441.6
+            )
+            accepted = correct_linked_edges_batch(
+                {"a": first, "b": second},
+                [link],
+                color_tolerance=math.sqrt(3 * 255 ** 2),
+            )
+            self.assertEqual(rejected["a"].getpixel((0, 0)), (0, 0, 0, 255))
+            self.assertEqual(accepted["a"].getpixel((0, 0)), (128, 128, 128, 255))
+        finally:
+            first.close()
+            second.close()
+            for result in (rejected, accepted):
+                if result is not None:
+                    for image in result.values():
+                        image.close()
+
     def test_irregular_shapes_transparency_and_protection(self):
         first = solid_image((5, 3), (20, 0, 0))
         second = solid_image((5, 3), (220, 0, 0))
@@ -150,6 +306,24 @@ class LinkedEdgeCorrectionTests(unittest.TestCase):
         finally:
             first.close()
             second.close()
+
+    def test_second_edge_mask_scan_counts_its_full_region(self):
+        first = solid_image((1, 1), (0, 0, 0))
+        second = solid_image((5, 5), (255, 0, 0))
+        second_mask = Image.new("L", (5, 5), 255)
+        link = EdgeLink(
+            EdgeRef("a", {"x": 0, "y": 0, "width": 1, "height": 1}, "left"),
+            EdgeRef("b", {"x": 0, "y": 0, "width": 5, "height": 5}, "left",
+                    second_mask),
+        )
+        try:
+            with patch.object(correction, "MAX_SAMPLES", 10):
+                with self.assertRaisesRegex(ValueError, "sample limit"):
+                    correct_linked_edges_batch({"a": first, "b": second}, [link])
+        finally:
+            first.close()
+            second.close()
+            second_mask.close()
 
     def test_multi_file_matching_preserves_protected_pixels_and_alpha(self):
         first = solid_image((2, 2), (20, 40, 60), alpha=73)
