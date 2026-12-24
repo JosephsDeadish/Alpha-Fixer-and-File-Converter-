@@ -97,9 +97,11 @@ working feature or focused test result does not complete a stage.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `b4c6cc5` and later remain unverified. A further scan timed out after
-  focused tests at prior HEAD `d0b2db9`, with Painter changes staged but not
-  included. Respect the no-retry restriction.
+  code: `b4c6cc5` and later remain unverified. A further scan after
+  `ee1ba58` also timed out and explicitly instructed not to rerun; it returned
+  no alert result and therefore does not validate that commit. A scan timed
+  out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
+  but not included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
   [Windows build 51493960912](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493960912)
@@ -696,9 +698,9 @@ working feature or focused test result does not complete a stage.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `b4c6cc5` and latest code remain unverified. Respect the no-retry
-  restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
-  incomplete.
+  changes; the scan after `ee1ba58` also timed out with explicit instruction
+  not to rerun. Latest code remains unverified. Earlier failed, timed-out, and
+  budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
