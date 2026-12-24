@@ -136,6 +136,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_material_rotation": ("_material_rotation",),
         "atlas_material_offset": ("_material_offset_x", "_material_offset_y"),
         "atlas_material_repeat": ("_material_repeat",),
+        "atlas_material_repeat_x": ("_material_repeat_x",),
+        "atlas_material_repeat_y": ("_material_repeat_y",),
         "atlas_material_variation": ("_material_variation",),
         "atlas_material_shading": ("_material_shading",),
         "atlas_material_mapping": ("_material_mapping",),
@@ -145,6 +147,10 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_material_mirror": ("_material_mirror_x", "_material_mirror_y"),
         "atlas_material_custom_points": ("_material_custom_points",),
         "atlas_material_mesh_custom": ("_material_mesh_custom",),
+        "atlas_material_mesh_point": (
+            "_material_sampling_selection", "_material_sampling_pin",
+            "_btn_reset_sampling_mesh",
+        ),
         "atlas_material_preview": ("_material_live_preview",),
         "atlas_apply_material": ("_btn_apply_material",),
         "atlas_link_region": ("_linked_first_region", "_linked_second_region"),
@@ -178,6 +184,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
                         for point in builder._material_points for widget in point)
         expected.extend(("atlas_material_mesh_point", widget)
                         for point in builder._material_mesh_points for widget in point)
+        expected.extend(("atlas_material_mesh_point", widget)
+                        for point in builder._material_sampling_points for widget in point)
         assert manager._widget_keys == {id(widget): key for key, widget in expected}
         for key, widget in expected:
             variants = _MODE_TIPS[mode][0][key]

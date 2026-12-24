@@ -32,7 +32,27 @@ def test_material_preset_defaults_and_invalid_records_are_safe():
     assert settings["material_mapping"] == "radial"
     assert settings["material_opacity"] == 100
     assert settings["material_repeat"] is True
+    assert settings["material_repeat_x"] == settings["material_repeat_y"] == 1
     assert settings["material_custom_points"] is False
+
+
+def test_independent_repeat_factors_roundtrip_and_reject_invalid_values():
+    record = normalize_material_presets([{
+        "name": "Directional repeat",
+        "settings": {"material_repeat_x": 4, "material_repeat_y": 2},
+    }])
+    assert record[0]["settings"]["material_repeat_x"] == 4
+    assert record[0]["settings"]["material_repeat_y"] == 2
+    for key, value in (
+        ("material_repeat_x", 0), ("material_repeat_x", 33),
+        ("material_repeat_x", True), ("material_repeat_y", -1),
+        ("material_repeat_y", 1.5),
+    ):
+        with pytest.raises(ValueError):
+            validate_material_settings({key: value})
+        assert normalize_material_presets([{
+            "name": "Invalid", "settings": {key: value},
+        }]) == []
 
 
 @pytest.mark.parametrize("key,value", [

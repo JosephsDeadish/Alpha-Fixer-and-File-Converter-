@@ -247,6 +247,14 @@ working feature or focused test result does not complete a stage.
   A reload-selection regression was fixed so persisted presets are selected
   when a Builder opens. Focused Atlas core/mapping/UI/preset suites passed
   (87 tests), including the independent preset suite (9 tests).
+- [x] Add independent horizontal and vertical repeat-frequency factors to the
+  main Builder material workflow. Both default to 1, preserving existing
+  output; values are bounded to 1–32 and persist with project/recovery settings
+  and reusable presets. Core output/validation, UI argument/persistence, and
+  preset round-trip tests pass. The focused Atlas core/UI/material/contour/
+  preset/seam/workflow and three-mode tooltip suites passed together (216
+  tests). Existing cross-file material preview remains at default frequency
+  and has no corresponding controls yet.
 - [x] Add independent horizontal/vertical quadratic bends for planar material
   mapping, with live controls, zero defaults, project persistence, and
   atlas-coordinate continuity for all-region application. The Atlas

@@ -16,6 +16,8 @@ MATERIAL_PRESET_DEFAULTS = {
     "material_offset_x": 0,
     "material_offset_y": 0,
     "material_repeat": True,
+    "material_repeat_x": 1,
+    "material_repeat_y": 1,
     "material_shading": True,
     "material_mapping": "planar",
     "material_direction": 0.0,
@@ -44,6 +46,8 @@ _INTEGER_RANGES = {
     "material_opacity": (0, 100),
     "material_offset_x": (-8192, 8192),
     "material_offset_y": (-8192, 8192),
+    "material_repeat_x": (1, 32),
+    "material_repeat_y": (1, 32),
 }
 _FLOAT_RANGES = {
     "material_scale": (0.05, 16),

@@ -69,6 +69,8 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     builder._material_rotation.setValue(-10)
     builder._material_scale.setValue(2)
     builder._material_offset_x.setValue(3)
+    builder._material_repeat_x.setValue(3)
+    builder._material_repeat_y.setValue(2)
     builder._material_variation.setValue(0.6)
     builder._material_repeat.setChecked(False)
     builder._material_mirror_x.setChecked(True)
@@ -79,6 +81,7 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert kwargs["perspective_points"] == ((0, 0), (8, 0), (9, 9), (0, 9))
     assert (kwargs["direction"], kwargs["rotation"], kwargs["scale"], kwargs["offset"]) == (30, -10, 2, (3, 0))
     assert kwargs["repeat"] is False
+    assert (kwargs["repeat_x"], kwargs["repeat_y"]) == (3, 2)
     assert kwargs["variation"] == 0
     assert not builder._material_variation.isEnabled()
     assert kwargs["mirror"] == (True, False)
@@ -90,6 +93,7 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert builder._material_mirror_x.isChecked()
     assert builder._material_points[1][0].value() == 8
     assert builder._material_variation.value() == 0.6
+    assert (builder._material_repeat_x.value(), builder._material_repeat_y.value()) == (3, 2)
     builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("radial"))
     assert not builder._material_points[0][0].isEnabled()
     with patch("src.ui.texture_atlas_builder.apply_material", wraps=apply_material) as render:

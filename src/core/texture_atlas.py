@@ -990,6 +990,8 @@ def _material_map(
     coordinate_origin: tuple[int, int] = (0, 0),
     coordinate_size: tuple[int, int] | None = None,
     tile_pixels: np.ndarray | None = None,
+    repeat_x: int = 1,
+    repeat_y: int = 1,
 ) -> Image.Image:
     """Sample a bounded-size texture map in chunks of target coordinates."""
     width, height = size
@@ -1089,6 +1091,9 @@ def _material_map(
             sample_x = atlas_dx * cosine - atlas_dy * sine + center_x
             sample_y = atlas_dx * sine + atlas_dy * cosine + center_y
 
+        if repeat:
+            sample_x = sample_x * repeat_x
+            sample_y = sample_y * repeat_y
         sample_x = np.clip(
             sample_x - (offset[0] % tile.width),
             -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
@@ -1160,6 +1165,8 @@ def apply_material(
     rotation: float = 0.0,
     offset: tuple[int, int] = (0, 0),
     repeat: bool = True,
+    repeat_x: int = 1,
+    repeat_y: int = 1,
     preserve_shading: bool = True,
     variation: float = 0.0,
     mapping: str = "planar",
@@ -1187,8 +1194,10 @@ def apply_material(
     repeated tile-cell brightness by up to 25% when set to 1 (it must be zero
     when ``repeat=False``). With ``repeat=False``, planar mapping fits one material to the
     region, while radial and perspective modes map one material over their
-    mapped extent. ``mirror`` alternates mirrored tiles horizontally and/or
-    vertically. Perspective points are region-local corners ordered top-left,
+    mapped extent.     ``repeat_x`` and ``repeat_y`` independently multiply horizontal and vertical
+    pattern frequency when repeating is enabled; both default to 1.
+    ``mirror`` alternates mirrored tiles horizontally and/or vertically.
+    Perspective points are region-local corners ordered top-left,
     top-right, bottom-right, bottom-left. Polygon masks may describe any
     organic silhouette. For planar mapping, ``bend`` gives horizontal and
     vertical quadratic sampling displacement as fractions of the coordinate
@@ -1218,6 +1227,8 @@ def apply_material(
             or not 0 <= variation <= 1
             or type(offset) not in (tuple, list) or len(offset) != 2
             or any(type(value) is not int for value in offset)
+            or type(repeat_x) is not int or not 1 <= repeat_x <= 32
+            or type(repeat_y) is not int or not 1 <= repeat_y <= 32
             or mapping not in ("planar", "radial", "perspective", "mesh", "silhouette_mesh")
             or coordinate_space not in ("region", "atlas")
             or (coordinate_space == "atlas" and mapping != "planar")
@@ -1364,6 +1375,7 @@ def apply_material(
         fitted = _material_map(
             (width, height), tile, mapping=mapping, angle=rotation + direction,
             offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
+            repeat_x=repeat_x, repeat_y=repeat_y,
             perspective_points=perspective_quad,
             mesh_triangles=mesh_triangles,
             bend=tuple(bend),

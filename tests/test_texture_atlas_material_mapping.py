@@ -53,6 +53,50 @@ def test_arbitrary_mesh_resolution_identity_and_2x2_roundtrip():
         result.close()
 
 
+def test_material_repeat_factors_adjust_horizontal_and_vertical_frequency():
+    image = Image.new("RGBA", (8, 8), (0, 0, 0, 173))
+    material = Image.new("RGB", (2, 2))
+    material.putdata([
+        (255, 0, 0), (0, 255, 0),
+        (0, 0, 255), (255, 255, 0),
+    ])
+    region = {"x": 0, "y": 0, "width": 8, "height": 8}
+    try:
+        horizontal = texture_atlas.apply_material(
+            image, region, material, repeat_x=2, preserve_shading=False,
+        )
+        vertical = texture_atlas.apply_material(
+            image, region, material, repeat_y=2, preserve_shading=False,
+        )
+        defaults = texture_atlas.apply_material(
+            image, region, material, preserve_shading=False,
+        )
+        assert horizontal.getpixel((1, 0)) == horizontal.getpixel((0, 0))
+        assert defaults.getpixel((1, 0)) != defaults.getpixel((0, 0))
+        assert vertical.getpixel((0, 1)) == vertical.getpixel((0, 0))
+        assert defaults.getpixel((0, 1)) != defaults.getpixel((0, 0))
+        assert horizontal.getchannel("A").getpixel((1, 1)) == 173
+        horizontal.close()
+        vertical.close()
+        defaults.close()
+    finally:
+        image.close()
+        material.close()
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("repeat_x", 0), ("repeat_x", 33), ("repeat_x", True),
+    ("repeat_y", -1), ("repeat_y", 1.5),
+])
+def test_material_repeat_factors_reject_invalid_values(key, value):
+    image = Image.new("RGBA", (4, 4))
+    with pytest.raises(ValueError, match="Invalid material transform"):
+        texture_atlas.apply_material(
+            image, {"x": 0, "y": 0, "width": 4, "height": 4},
+            image, **{key: value},
+        )
+
+
 def test_silhouette_sampling_mesh_deforms_material_without_deforming_region():
     image = Image.new("RGBA", (18, 14), (80, 90, 100, 0))
     for y in range(2, 12):

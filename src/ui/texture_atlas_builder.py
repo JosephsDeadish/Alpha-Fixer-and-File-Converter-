@@ -556,6 +556,8 @@ class TextureAtlasBuilder(QWidget):
             (self._material_offset_x, "atlas_material_offset"),
             (self._material_offset_y, "atlas_material_offset"),
             (self._material_repeat, "atlas_material_repeat"),
+            (self._material_repeat_x, "atlas_material_repeat_x"),
+            (self._material_repeat_y, "atlas_material_repeat_y"),
             (self._material_variation, "atlas_material_variation"),
             (self._material_shading, "atlas_material_shading"),
             (self._material_mapping, "atlas_material_mapping"),
@@ -853,6 +855,14 @@ class TextureAtlasBuilder(QWidget):
         self._material_offset_y.setRange(-8192, 8192)
         self._material_repeat = QCheckBox("Repeat material")
         self._material_repeat.setChecked(True)
+        self._material_repeat_x = QSpinBox()
+        self._material_repeat_x.setRange(1, 32)
+        self._material_repeat_x.setValue(1)
+        self._material_repeat_x.setAccessibleName("Horizontal material repeat factor")
+        self._material_repeat_y = QSpinBox()
+        self._material_repeat_y.setRange(1, 32)
+        self._material_repeat_y.setValue(1)
+        self._material_repeat_y.setAccessibleName("Vertical material repeat factor")
         self._material_variation = QDoubleSpinBox()
         self._material_variation.setRange(0, 1)
         self._material_variation.setSingleStep(0.1)
@@ -947,6 +957,8 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Pattern offset X", self._material_offset_x)
         form.addRow("Pattern offset Y", self._material_offset_y)
         form.addRow("", self._material_repeat)
+        form.addRow("Horizontal repeat factor", self._material_repeat_x)
+        form.addRow("Vertical repeat factor", self._material_repeat_y)
         form.addRow("Repeat variation", self._material_variation)
         form.addRow("", self._material_mirror_x)
         form.addRow("", self._material_mirror_y)
@@ -975,10 +987,13 @@ class TextureAtlasBuilder(QWidget):
         self._btn_apply_material = self._button("Apply material to scope", self._apply_material, layout)
         for control in (self._material_opacity, self._material_scale, self._material_rotation,
                         self._material_offset_x, self._material_offset_y, self._material_direction,
+                        self._material_repeat_x, self._material_repeat_y,
                         self._material_variation, self._material_bend_x, self._material_bend_y,
                         *(spin for point in self._material_points for spin in point),
                         *(spin for point in self._material_mesh_points for spin in point)):
             control.valueChanged.connect(self._schedule_material_preview)
+        self._material_repeat_x.valueChanged.connect(self._schedule_autosave)
+        self._material_repeat_y.valueChanged.connect(self._schedule_autosave)
         for control in (self._material_repeat, self._material_shading, self._material_mirror_x,
                         self._material_mirror_y, self._material_custom_points,
                         self._material_live_preview, self._material_mesh_custom):
@@ -1074,6 +1089,8 @@ class TextureAtlasBuilder(QWidget):
             ("material_rotation", self._material_rotation),
             ("material_offset_x", self._material_offset_x),
             ("material_offset_y", self._material_offset_y),
+            ("material_repeat_x", self._material_repeat_x),
+            ("material_repeat_y", self._material_repeat_y),
             ("material_direction", self._material_direction),
             ("material_bend_x", self._material_bend_x),
             ("material_bend_y", self._material_bend_y),
@@ -2218,6 +2235,8 @@ class TextureAtlasBuilder(QWidget):
                 rotation=self._material_rotation.value(),
                 offset=(self._material_offset_x.value(), self._material_offset_y.value()),
                 repeat=self._material_repeat.isChecked(),
+                repeat_x=self._material_repeat_x.value(),
+                repeat_y=self._material_repeat_y.value(),
                 preserve_shading=self._material_shading.isChecked(),
                 variation=(self._material_variation.value()
                            if self._material_repeat.isChecked() else 0.0),
@@ -2259,6 +2278,8 @@ class TextureAtlasBuilder(QWidget):
                     self._material_offset_y.value(),
                 ),
                 repeat=self._material_repeat.isChecked(),
+                repeat_x=self._material_repeat_x.value(),
+                repeat_y=self._material_repeat_y.value(),
                 preserve_shading=self._material_shading.isChecked(),
                 variation=(self._material_variation.value()
                            if self._material_repeat.isChecked() else 0.0),
@@ -2711,6 +2732,8 @@ class TextureAtlasBuilder(QWidget):
             "material_offset_x": self._material_offset_x.value(),
             "material_offset_y": self._material_offset_y.value(),
             "material_repeat": self._material_repeat.isChecked(),
+            "material_repeat_x": self._material_repeat_x.value(),
+            "material_repeat_y": self._material_repeat_y.value(),
             "material_shading": self._material_shading.isChecked(),
             "material_mapping": self._material_mapping.currentData(),
             "material_scope": self._material_scope.currentData(),
@@ -2796,6 +2819,13 @@ class TextureAtlasBuilder(QWidget):
         )
         if type(settings.get("material_repeat")) is bool:
             self._material_repeat.setChecked(settings["material_repeat"])
+        for key, control in (
+            ("material_repeat_x", self._material_repeat_x),
+            ("material_repeat_y", self._material_repeat_y),
+        ):
+            value = settings.get(key)
+            if type(value) is int and control.minimum() <= value <= control.maximum():
+                control.setValue(value)
         if type(settings.get("material_shading")) is bool:
             self._material_shading.setChecked(settings["material_shading"])
         mapping = settings.get("material_mapping")
