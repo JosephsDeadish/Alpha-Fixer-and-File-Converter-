@@ -28,7 +28,9 @@ release until every required gate at the end passes.
   order-dependent failure was a 32px Video Builder white-point label clipping
   issue; after fixing it, the ordered predecessor sequence passed (339 tests).
   The full suite still needs rerunning to identify remaining failures and the
-  native abort; no incomplete run counts as passing.
+  native abort; no incomplete run counts as passing. A later faulthandler
+  diagnostic collected 4,795 tests but was interrupted after 300 seconds
+  without identifying the abort; its temporary files were removed.
 - [x] Update obsolete GIF export source assertions for incremental encoding
   and preserve behavioral coverage: an export-worker test with a mock MP4
   encoder verifies closure before publication, and existing tests verify streamed GIF frames,
@@ -423,9 +425,12 @@ release until every required gate at the end passes.
 - [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
   recovery, batch operation, and operation without optional 3D dependencies.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
-- [ ] CodeQL is unverified: prior invocations timed out with an instruction
-  not to retry. The current cursor-trail and roadmap follow-up changes therefore
-  have no CodeQL result; do not treat the timeout as a pass.
+- [ ] CodeQL is unverified for the current committed changes. One invocation
+  failed while temporary full-suite artifacts were staged; the diagnostic
+  artifacts were removed and the equivalent Git diff completed in 0.06 seconds.
+  A subsequent invocation timed out and instructed not to retry. An earlier
+  in-progress Atlas scan reported no alerts, but it does not validate this
+  final committed state; do not treat either timeout as a pass.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
