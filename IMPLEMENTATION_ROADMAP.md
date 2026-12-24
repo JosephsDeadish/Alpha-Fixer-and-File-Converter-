@@ -84,11 +84,11 @@ release until every required gate at the end passes.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `e19fd9b` and later remain unverified. Respect the no-retry restriction.
+  code: `08a780a` and later remain unverified. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51490393007](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490393007)
-  and [fresh-machine validation 51490392992](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490392992);
+  [Windows build 51490850060](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490850060)
+  and [fresh-machine validation 51490850014](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490850014);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -440,6 +440,13 @@ release until every required gate at the end passes.
   modes: where masks overlap, lower-numbered zones take priority when saving.
   The focused tooltip, live-mode, and core command passed (11 tests); this
   documents existing processor behavior without changing rendering.
+- [x] Complete three-mode variants for all 35 registered Alpha Adjuster
+  controls and verify runtime mode resolution for ten existing Atlas
+  contextual-help controls. Correct preview-alpha wording so it does not claim
+  to predict processing results, and clarify opaque RGB atlas detection.
+  Focused tooltip checks passed (60 tests); the Alpha/Atlas UI/tooltip selection
+  passed (130 tests). Atlas controls without existing contextual help and the
+  broader app-wide tooltip audit remain open.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -570,7 +577,7 @@ release until every required gate at the end passes.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `e19fd9b` and latest code remain unverified. Respect the no-retry
+  changes; `08a780a` and latest code remain unverified. Respect the no-retry
   restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
   incomplete.
 - [ ] Build and verify both packaged Windows variants, including
@@ -685,3 +692,12 @@ relevant code and validation scope are unchanged.
   no later scan was run. Latest Windows runs `51490393007` and `51490392992`
   are `action_required` with zero jobs. Cross-file seam graphs, whole-suite,
   Windows/package, and release-gate validation remain incomplete.
+- Commit `08a780a`: all 35 registered Alpha Adjuster controls have complete
+  Normal, Beginner, and No Filter variants, and ten Atlas contextual-help
+  controls resolve through the shared registry at runtime. Preview-alpha and
+  opaque-RGB atlas detection wording was corrected. Focused tooltip tests
+  passed (60); focused Alpha/Atlas UI and tooltip suites passed (130). Secret
+  scanning found no secrets. Latest Windows runs `51490850060` and
+  `51490850014` are `action_required` with zero jobs. Atlas controls without
+  existing contextual help, other tools' complete inventory, current CodeQL,
+  Windows/package, and full release validation remain incomplete.
