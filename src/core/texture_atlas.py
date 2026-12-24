@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from bisect import bisect_right
 from contextlib import closing
 import io
 import json
@@ -58,12 +59,37 @@ def _validate_mask_runs(runs: list, size: tuple[int, int]) -> None:
         previous_y, previous_right = y, right
 
 
+def _validate_contours(contours: list, size: tuple[int, int]) -> None:
+    width, height = size
+    if type(contours) is not list or not contours or len(contours) > MAX_ISLAND_RUNS:
+        raise ValueError("Invalid or oversized region contours")
+    total_points = 0
+    for contour in contours:
+        if type(contour) is not list or len(contour) < 3:
+            raise ValueError("Region contours must contain at least three points")
+        total_points += len(contour)
+        if total_points > 16_384:
+            raise ValueError("Region contours exceed the configured point limit")
+        if any(
+            type(point) is not list or len(point) != 2
+            or any(type(value) is not int for value in point)
+            or not 0 <= point[0] <= width or not 0 <= point[1] <= height
+            for point in contour
+        ):
+            raise ValueError("Region contour points must be integer pixel-edge coordinates")
+
+
 def _validate_region_shape(region: dict) -> None:
-    if "points" in region and "mask_runs" in region:
-        raise ValueError("A region cannot have both polygon points and mask runs")
+    shape_fields = ("points", "mask_runs", "contours")
+    if sum(field in region for field in shape_fields) > 1:
+        raise ValueError("A region cannot have multiple shape representations")
     if "mask_runs" in region:
         _validate_mask_runs(
             region["mask_runs"], (region["width"], region["height"])
+        )
+    if "contours" in region:
+        _validate_contours(
+            region["contours"], (region["width"], region["height"])
         )
 
 
@@ -487,11 +513,45 @@ def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.
 def _region_shape_mask(
     size: tuple[int, int], region: dict,
 ) -> Image.Image | None:
-    """Create the exact local shape mask for a polygon or run-length region."""
+    """Create the exact local shape mask for a polygon, contour, or run-length region."""
     _validate_region_shape(region)
     points = region.get("points")
     if points is not None:
         return polygon_mask(size, points)
+    contours = region.get("contours")
+    if contours is not None:
+        _validate_contours(contours, size)
+        pixels = np.zeros((size[1], size[0]), dtype=np.uint8)
+        centers = np.arange(size[0], dtype=np.float64) + 0.5
+        starts: dict[int, list[tuple[int, int, int, int]]] = {}
+        ends: dict[int, list[tuple[int, int, int, int]]] = {}
+        for contour in contours:
+            for first, second in zip(contour, contour[1:] + contour[:1]):
+                x1, y1 = first
+                x2, y2 = second
+                if y1 == y2:
+                    continue
+                top, bottom = min(y1, y2), max(y1, y2)
+                starts.setdefault(top, []).append((x1, y1, x2, y2))
+                ends.setdefault(bottom, []).append((x1, y1, x2, y2))
+        active = []
+        for y in range(size[1]):
+            if y in ends:
+                ending = set(ends[y])
+                active = [edge for edge in active if edge not in ending]
+            active.extend(starts.get(y, ()))
+            scan_y = y + 0.5
+            crossings = []
+            for x1, y1, x2, y2 in active:
+                crossings.append(
+                    x1 + (scan_y - y1) * (x2 - x1) / (y2 - y1)
+                )
+            crossings.sort()
+            for left, right in zip(crossings[::2], crossings[1::2]):
+                start = int(np.searchsorted(centers, left, side="right"))
+                end = int(np.searchsorted(centers, right, side="left"))
+                pixels[y, start:end] = 255
+        return Image.fromarray(pixels, "L")
     runs = region.get("mask_runs")
     if runs is None:
         return None
@@ -501,6 +561,106 @@ def _region_shape_mask(
     for y, left, right in runs:
         draw.rectangle((left, y, right - 1, y), fill=255)
     return mask
+
+
+def mask_runs_to_contours(
+    runs: list, size: tuple[int, int],
+) -> list[list[list[int]]]:
+    """Trace pixel-edge rings from row spans, retaining concavities and holes."""
+    width, height = size
+    _validate_mask_runs(runs, size)
+    rows: dict[int, list[tuple[int, int]]] = {}
+    for y, left, right in runs:
+        rows.setdefault(y, []).append((left, right))
+    row_ends = {
+        y: [right for _left, right in spans] for y, spans in rows.items()
+    }
+
+    def uncovered(left, right, cover, cover_ends):
+        cursor = left
+        index = bisect_right(cover_ends, left)
+        for cover_index in range(index, len(cover)):
+            cover_left, cover_right = cover[cover_index]
+            if cover_left >= right:
+                break
+            if cover_left > cursor:
+                yield cursor, min(cover_left, right)
+            cursor = max(cursor, cover_right)
+            if cursor >= right:
+                break
+        if cursor < right:
+            yield cursor, right
+
+    edges = set()
+    for y, left, right in runs:
+        above = rows.get(y - 1, ())
+        below = rows.get(y + 1, ())
+        edges.update(
+            ((segment_left, y), (segment_right, y))
+            for segment_left, segment_right in uncovered(
+                left, right, above, row_ends.get(y - 1, ())
+            )
+        )
+        edges.update(
+            ((segment_right, y + 1), (segment_left, y + 1))
+            for segment_left, segment_right in uncovered(
+                left, right, below, row_ends.get(y + 1, ())
+            )
+        )
+        edges.add(((left, y + 1), (left, y)))
+        edges.add(((right, y), (right, y + 1)))
+
+    outgoing: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for start, end in edges:
+        outgoing.setdefault(start, []).append(end)
+
+    def direction(start, end):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        return {
+            (1, 0): 0, (0, 1): 1, (-1, 0): 2, (0, -1): 3,
+        }[(int(np.sign(dx)), int(np.sign(dy)))]
+
+    rings = []
+    while edges:
+        first_edge = next(iter(edges))
+        start, current = first_edge
+        ring = [start]
+        edge = first_edge
+        while edge in edges:
+            edges.remove(edge)
+            previous, current = edge
+            if current == start:
+                break
+            ring.append(current)
+            candidates = [candidate for candidate in outgoing.get(current, ())
+                          if (current, candidate) in edges]
+            if not candidates:
+                raise ValueError("Could not trace region mask boundary")
+            incoming = direction(previous, current)
+            # Keep foreground on the right at diagonal boundary junctions.
+            turn_rank = {1: 0, 0: 1, 3: 2, 2: 3}
+            next_point = min(
+                candidates,
+                key=lambda candidate: turn_rank[
+                    (direction(current, candidate) - incoming) % 4
+                ],
+            )
+            edge = (current, next_point)
+
+        if len(ring) < 3:
+            continue
+        simplified = []
+        for index, point in enumerate(ring):
+            previous = ring[index - 1]
+            following = ring[(index + 1) % len(ring)]
+            if ((point[0] - previous[0]) * (following[1] - point[1])
+                    != (point[1] - previous[1]) * (following[0] - point[0])):
+                simplified.append([point[0], point[1]])
+        if len(simplified) >= 3:
+            rings.append(simplified)
+    if sum(map(len, rings)) > 16_384:
+        raise ValueError("Region contours exceed the configured point limit")
+    return rings
 
 
 def mask_runs_from_image(mask: Image.Image) -> list[list[int]]:
@@ -545,6 +705,28 @@ def resize_region_mask_runs(region: dict, size: tuple[int, int]) -> list[list[in
             resized.close()
     finally:
         mask.close()
+
+
+def resize_region_contours(region: dict, size: tuple[int, int]) -> list[list[list[int]]]:
+    """Scale pixel-edge contour coordinates to a new local region size."""
+    width, height = size
+    old_width, old_height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int or width < 1 or height < 1
+            or width * height > MAX_ATLAS_PIXELS
+            or type(old_width) is not int or type(old_height) is not int
+            or old_width < 1 or old_height < 1 or "contours" not in region):
+        raise ValueError("Invalid region contour resize")
+    _validate_contours(region["contours"], (old_width, old_height))
+    return [
+        [
+            [
+                round(x * width / old_width),
+                round(y * height / old_height),
+            ]
+            for x, y in contour
+        ]
+        for contour in region["contours"]
+    ]
 
 
 def _material_perspective_transform(
@@ -1546,7 +1728,7 @@ def _validate_project(document: dict) -> dict:
             raise ValueError("Invalid atlas region name")
         allowed = {
             "name", "x", "y", "width", "height", "group", "locked",
-            "points", "mask_runs",
+            "points", "mask_runs", "contours",
         }
         if not set(region) <= allowed:
             raise ValueError("Unsupported atlas region data")
@@ -1563,11 +1745,15 @@ def _validate_project(document: dict) -> dict:
                            for point in points)):
                 raise ValueError("Invalid saved polygon selection")
         if "mask_runs" in region:
-            if "points" in region:
-                raise ValueError("Saved regions cannot combine polygons and mask runs")
             _validate_mask_runs(
                 region["mask_runs"], (region["width"], region["height"])
             )
+        if "contours" in region:
+            _validate_contours(
+                region["contours"], (region["width"], region["height"])
+            )
+        if sum(field in region for field in ("points", "mask_runs", "contours")) > 1:
+            raise ValueError("Saved regions cannot combine shape representations")
         names.add(name)
     if type(document["settings"]) is not dict:
         raise ValueError("Invalid atlas project settings")

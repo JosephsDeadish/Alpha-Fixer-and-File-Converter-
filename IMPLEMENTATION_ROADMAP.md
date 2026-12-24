@@ -7,6 +7,19 @@ as completion. Work in dependency order, preserve existing preferences and
 features, and update this file as stages are verified. Do not publish the
 release until every required gate at the end passes.
 
+## Implementation priority
+
+The acceptance items below remain authoritative. Complete them in this order:
+1. Texture Atlas Builder's complete 2D workflow and representative end-to-end
+   texture workflows.
+2. Settings and customization, including independent effect overrides.
+3. Application consistency, tooltips, branding, and legacy data migration.
+4. Optional 3D and offline extraction support, independent of core 2D use.
+5. Stability, full regression, native Windows, package, and release validation.
+
+The historical section numbers below do not change this priority. A partially
+working feature or focused test result does not complete a stage.
+
 ## Verified starting point
 
 - [x] Converter compact-layout fix is present; its focused layout suite passed
@@ -204,13 +217,18 @@ release until every required gate at the end passes.
   wrap modes remain open.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
-  placement, proportions, transparency, shading, and detail. Selected
-  polygon/freehand regions now expose draggable contour vertices and preserve
-  bounds/source pixels with existing project geometry; drag/persistence/
-  undo/redo coverage passed in the 114-test focused Atlas run. Alpha-island
-  detection returns bounded pixel masks rather than editable contours;
-  transparent-mask contours remain intentionally unchanged. Grid detection
-  remains synchronous.
+  placement, proportions, transparency, shading, and detail. Detected masks
+  now expose draggable, multi-ring contours, including concavities and holes;
+  source pixels and soft alpha remain unchanged when editing the selection.
+  Contours persist in projects and undo/redo, and legacy masks remain intact
+  until edited. The contour and Atlas regression suite passed (107 tests).
+  Grid detection remains synchronous and general segmentation is incomplete.
+- [x] Add connected color selection on the current atlas with adjustable
+  seed-relative RGB and alpha tolerances and a non-destructive preview.
+  Selected bounds and masks use the existing region history. Selection is
+  four-connected, capped at 1,048,576 pixels and 8,192 runs, and cannot infer
+  soft edges outside the chosen tolerances. Detector and dialog tests passed
+  (29 tests).
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
@@ -276,9 +294,14 @@ release until every required gate at the end passes.
   passed (91 tests). General opaque segmentation and editable contours remain
   open.
 - [ ] Support material continuity and seamless connections across multiple
-  regions, separate texture files, and self-wrapping textures. Only the
-  current-atlas planar scope above is implemented; there is no cross-file
-  mapping graph or self-wrap relationship.
+  regions, separate texture files, and self-wrapping textures. Builder now
+  opens separate two-image planar material and linked-edge preview dialogs,
+  which export new PNG copies without overwriting existing files. The material
+  dialog uses rectangular selections and shared coordinates; the edge dialog
+  links whole-image edges. These dialogs do not change the current workspace,
+  participate in its undo/project history, or provide a cross-file graph.
+  Mapping/dialog regressions passed (50 tests), and linked-edge/dialog
+  regressions passed (12 tests). Full cross-file workflows remain incomplete.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid
@@ -296,6 +319,14 @@ release until every required gate at the end passes.
 - [ ] Add seam suggestions with calibrated confidence, manual edge linking,
   and corrections across regions, separate files, and self-connected textures.
   Do not claim guaranteed detection from flat textures alone.
+- [x] Protect every locked region by its actual rectangle, polygon, run mask,
+  or contour in wrapping, single-pair, and queued seam corrections. The
+  focused Atlas and workflow regression run passed (249 tests); the broader
+  seam-matching requirements remain open.
+- [x] Exercise representative 2D Builder workflows for curved creature
+  material, irregular building wood, soft-alpha foliage, and queued protected
+  seams with project, undo/redo, and reconstruction checks (4 tests). These do
+  not establish arbitrary mesh or the complete cross-file workflow.
 - [ ] Support color, brightness, contrast, pattern, direction, and transparency
   matching; simultaneous multi-edge/corner correction must preserve unaffected
   pixels and intentional boundaries.

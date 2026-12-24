@@ -1,0 +1,285 @@
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image, ImageDraw
+import pytest
+from PyQt6 import sip
+from PyQt6.QtWidgets import QApplication
+
+from src.core.settings_manager import SettingsManager
+from src.core.texture_atlas import load_project
+from src.ui.texture_atlas_builder import TextureAtlasBuilder
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def atlas_builder(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+    builder = TextureAtlasBuilder(settings)
+    builder._recovery_path = tmp_path / "recovery.atlas.json"
+    try:
+        yield builder
+    finally:
+        builder.close()
+        sip.delete(builder)
+        settings.sync()
+        sip.delete(settings._qs)
+        app.processEvents()
+
+
+def load_pixels(builder, pixels, path):
+    with Image.fromarray(pixels, "RGBA") as image:
+        builder._load_atlas(str(path), image)
+
+
+def add_polygon(builder, name, x, y, width, height, points):
+    builder._add_region_from_polygon({
+        "name": name,
+        "group": "",
+        "locked": False,
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
+        "points": points,
+    })
+
+
+def test_soft_alpha_foliage_material_undo_project_and_reconstruction(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((20, 24, 4), dtype=np.uint8)
+    pixels[:] = (14, 20, 29, 255)
+    pixels[3:14, 3:15] = (65, 105, 38, 0)
+    points = [[0, 5], [2, 2], [6, 0], [10, 2], [11, 5],
+              [9, 8], [6, 10], [3, 9], [1, 7]]
+    foliage_mask = Image.new("L", (12, 11), 0)
+    ImageDraw.Draw(foliage_mask).polygon(points, fill=255)
+    inside = np.asarray(foliage_mask) > 0
+    foliage = pixels[3:14, 3:15]
+    foliage[inside] = (65, 105, 38, 210)
+    foliage[2, 2] = (65, 105, 38, 42)
+    foliage[4, 3] = (65, 105, 38, 118)
+    foliage[5, 6] = (65, 105, 38, 0)
+    before = pixels.copy()
+    load_pixels(builder, pixels, tmp_path / "foliage.png")
+    add_polygon(builder, "Soft foliage", 3, 3, 12, 11, points)
+    builder._material = Image.new("RGB", (2, 2), (188, 132, 42))
+    builder._material_shading.setChecked(False)
+
+    builder._apply_material()
+    applied = np.asarray(builder._working_image).copy()
+    assert np.array_equal(applied[:, :, 3], before[:, :, 3])
+    assert tuple(applied[5, 5]) == (188, 132, 42, 42)
+    assert tuple(applied[8, 9]) == tuple(before[8, 9])
+    assert tuple(applied[3, 3]) == tuple(before[3, 3])
+    assert np.array_equal(applied[~np.pad(
+        inside, ((3, 6), (3, 9)), constant_values=False
+    )], before[~np.pad(inside, ((3, 6), (3, 9)), constant_values=False)])
+
+    builder.undo()
+    assert np.array_equal(np.asarray(builder._working_image), before)
+    builder.redo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), applied)
+
+    project = tmp_path / "foliage.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog_impl(template=False)
+    saved = load_project(project)
+    assert saved["regions"] == builder._regions
+    assert saved["settings"]["material_shading"] is False
+
+    builder._working_image.paste((1, 2, 3, 255), (0, 0, 1, 1))
+    builder._load_project(str(project))
+    np.testing.assert_array_equal(np.asarray(builder._working_image), applied)
+    assert builder._regions[0]["name"] == "Soft foliage"
+
+    reconstructed_path = tmp_path / "foliage-reconstructed.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(reconstructed_path), "PNG Image (*.png)")):
+        builder._save_reconstruction()
+    with Image.open(reconstructed_path) as reconstructed:
+        np.testing.assert_array_equal(np.asarray(reconstructed), applied)
+    foliage_mask.close()
+    builder._material.close()
+
+
+def test_curved_creature_material_changes_sampling_without_changing_shape(atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((22, 30, 4), dtype=np.uint8)
+    pixels[:] = (11, 18, 27, 255)
+    points = [[0, 5], [3, 2], [8, 1], [12, 3], [16, 2], [17, 5],
+              [14, 7], [17, 9], [13, 11], [8, 10], [4, 12], [1, 9]]
+    load_pixels(builder, pixels, tmp_path / "creature.png")
+    add_polygon(builder, "Curved creature body", 4, 4, 18, 13, points)
+
+    tile = np.zeros((6, 6, 3), dtype=np.uint8)
+    tile[:, :3] = (220, 75, 35)
+    tile[:, 3:] = (35, 155, 210)
+    tile[::2, :, :] = np.minimum(tile[::2, :, :] + 20, 255)
+    builder._material = Image.fromarray(tile, "RGB")
+    builder._material_shading.setChecked(False)
+    builder._material_bend_x.setValue(0)
+    builder._material_bend_y.setValue(0)
+    straight = builder._render_material()
+    builder._material_bend_x.setValue(45)
+    builder._material_bend_y.setValue(-35)
+    builder._apply_material()
+    curved = np.asarray(builder._working_image).copy()
+    straight_pixels = np.asarray(straight)
+    assert builder._status.text().startswith("Material applied"), builder._status.text()
+    assert not np.array_equal(curved[4:17, 4:22, :3], straight_pixels[4:17, 4:22, :3])
+    assert np.array_equal(curved[:, :, 3], pixels[:, :, 3])
+    outside = np.ones(pixels.shape[:2], dtype=bool)
+    outside[4:17, 4:22] = False
+    np.testing.assert_array_equal(curved[outside], pixels[outside])
+    straight.close()
+    builder._material.close()
+
+
+def test_irregular_building_wood_material_stays_inside_selected_silhouette(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((20, 28, 4), dtype=np.uint8)
+    pixels[:] = (55, 60, 67, 255)
+    pixels[3:13, 3:17, :3] = (92, 63, 38)
+    pixels[4:11, 20:26, :3] = (65, 82, 105)
+    before = pixels.copy()
+    load_pixels(builder, pixels, tmp_path / "building.png")
+    wood_points = [[0, 0], [13, 0], [13, 4], [8, 4],
+                   [8, 9], [3, 9], [3, 6], [0, 6]]
+    add_polygon(builder, "Irregular timber", 3, 3, 14, 10, wood_points)
+    add_polygon(builder, "Stone detail", 20, 4, 6, 7,
+                [[0, 0], [5, 0], [5, 6], [0, 6]])
+    builder._select_region(0)
+
+    wood = np.empty((4, 5, 3), dtype=np.uint8)
+    for y in range(4):
+        wood[y, :, :] = (126 + y * 18, 72 + y * 9, 34 + y * 4)
+    wood[:, 1, :] = (205, 145, 75)
+    wood[:, 4, :] = (83, 47, 24)
+    builder._material = Image.fromarray(wood, "RGB")
+    builder._material_shading.setChecked(False)
+    builder._material_rotation.setValue(13)
+    builder._material_offset_x.setValue(1)
+    builder._material_offset_y.setValue(-2)
+    builder._material_mirror_x.setChecked(True)
+    builder._apply_material()
+
+    result = np.asarray(builder._working_image)
+    assert np.array_equal(result[:, :, 3], before[:, :, 3])
+    assert np.any(result[3:13, 3:17, :3] != before[3:13, 3:17, :3])
+    assert np.array_equal(result[4:11, 20:26], before[4:11, 20:26])
+    shape = Image.new("L", (14, 10), 0)
+    ImageDraw.Draw(shape).polygon(wood_points, fill=255)
+    outside_shape = np.asarray(shape) == 0
+    np.testing.assert_array_equal(
+        result[3:13, 3:17][outside_shape],
+        before[3:13, 3:17][outside_shape],
+    )
+    builder._material.close()
+    shape.close()
+
+
+def test_queued_protected_seams_blend_together_with_undo_and_project_round_trip(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((16, 22, 4), dtype=np.uint8)
+    pixels[:] = (8, 12, 18, 255)
+    rectangles = [
+        (1, 1, (20, 40, 60)),
+        (8, 1, (220, 170, 120)),
+        (1, 8, (10, 200, 40)),
+        (8, 8, (180, 50, 180)),
+        (15, 1, (220, 200, 20)),
+        (15, 8, (20, 170, 210)),
+    ]
+    regions = []
+    for index, (x, y, color) in enumerate(rectangles):
+        pixels[y:y + 4, x:x + 4] = (*color, 180)
+        regions.append({
+            "name": f"seam {index}",
+            "group": "",
+            "locked": False,
+            "x": x,
+            "y": y,
+            "width": 4,
+            "height": 4,
+        })
+    load_pixels(builder, pixels, tmp_path / "seams.png")
+    builder._regions = regions
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._refresh_linked_region_choices()
+    builder._refresh_canvas()
+    builder._reset_history()
+    builder._seam_width.setValue(2)
+    builder._seam_strength.setValue(100)
+
+    def queue(first, first_edge, second, second_edge):
+        builder._linked_first_region.setCurrentIndex(
+            builder._linked_first_region.findData(first)
+        )
+        builder._linked_first_edge.setCurrentIndex(
+            builder._linked_first_edge.findData(first_edge)
+        )
+        builder._linked_second_region.setCurrentIndex(
+            builder._linked_second_region.findData(second)
+        )
+        builder._linked_second_edge.setCurrentIndex(
+            builder._linked_second_edge.findData(second_edge)
+        )
+        builder._queue_linked_region_edge()
+
+    queue(0, "right", 1, "left")
+    queue(2, "right", 3, "left")
+    queue(4, "bottom", 5, "top")
+    assert builder._seam_link_list.count() == 3
+    builder._regions[2]["locked"] = True
+    builder._regions[5]["locked"] = True
+    builder._refresh_region_list()
+    before = np.asarray(builder._working_image).copy()
+
+    project = tmp_path / "seams.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog_impl(template=False)
+    builder._clear_queued_seam_links()
+    builder._load_project(str(project))
+    assert builder._seam_links == [
+        (0, "right", 1, "left", False),
+        (2, "right", 3, "left", False),
+        (4, "bottom", 5, "top", False),
+    ]
+    assert builder._regions[2]["locked"] and builder._regions[5]["locked"]
+    before = np.asarray(builder._working_image).copy()
+
+    builder._blend_queued_seam_links()
+    blended = np.asarray(builder._working_image).copy()
+    for x, y, _color in (rectangles[2], rectangles[5]):
+        np.testing.assert_array_equal(blended[y:y + 4, x:x + 4], before[y:y + 4, x:x + 4])
+    assert np.any(blended[1:5, 1:5, :3] != before[1:5, 1:5, :3]) or np.any(
+        blended[1:5, 8:12, :3] != before[1:5, 8:12, :3]
+    )
+    assert np.any(blended[8:12, 8:12, :3] != before[8:12, 8:12, :3])
+    assert np.any(blended[1:5, 15:19, :3] != before[1:5, 15:19, :3])
+    np.testing.assert_array_equal(blended[:, :, 3], before[:, :, 3])
+
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), before)
+    builder.redo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), blended)
+
+    reconstructed_path = tmp_path / "seams-reconstructed.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(reconstructed_path), "PNG Image (*.png)")):
+        builder._save_reconstruction()
+    with Image.open(reconstructed_path) as reconstructed:
+        np.testing.assert_array_equal(np.asarray(reconstructed), blended)

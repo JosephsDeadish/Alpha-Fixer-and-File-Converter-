@@ -1,0 +1,174 @@
+import io
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from PIL import Image
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
+
+from src.core.seed_color_region import MAX_SEED_IMAGE_PIXELS
+from src.ui.seed_color_region_dialog import SeedColorRegionDialog
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def dialog(app):
+    widget = SeedColorRegionDialog()
+    widget.show()
+    app.processEvents()
+    yield widget
+    widget.close()
+    widget.deleteLater()
+    app.processEvents()
+
+
+def click_pixel(dialog, x, y):
+    rect = dialog.canvas.image_rect()
+    point = QPoint(
+        round(rect.left() + (x + 0.5) * rect.width() / dialog._display.width()),
+        round(rect.top() + (y + 0.5) * rect.height() / dialog._display.height()),
+    )
+    QTest.mouseClick(dialog.canvas, Qt.MouseButton.LeftButton, pos=point)
+
+
+def test_click_preview_tolerances_and_atlas_result_are_non_destructive(dialog):
+    pixels = np.zeros((8, 12, 4), dtype=np.uint8)
+    pixels[2:6, 3:9] = (40, 100, 50, 200)
+    pixels[2, 4] = (45, 100, 50, 50)
+    pixels[3, 5, 3] = 0
+    image = Image.fromarray(pixels)
+    try:
+        dialog.set_image(image)
+        assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+        click_pixel(dialog, 3, 2)
+        result = dialog.selected_region()
+        assert (result["x"], result["y"], result["width"], result["height"]) == (3, 2, 6, 4)
+        assert dialog.canvas._overlay.pixelColor(5, 3).alpha() == 0
+        assert dialog.canvas._overlay.pixelColor(4, 2).alpha() == 0
+        dialog.color_tolerance.setValue(5)
+        assert dialog.canvas._overlay.pixelColor(4, 2).alpha() == 50 * 120 // 255
+        dialog.alpha_tolerance.setValue(100)
+        assert dialog.canvas._overlay.pixelColor(4, 2).alpha() == 0
+        assert dialog.canvas._overlay.pixelColor(3, 2).alpha() == 200 * 120 // 255
+        result = dialog.selected_region()
+        result["mask_runs"].clear()
+        assert dialog.selected_region()["mask_runs"]
+        assert np.array_equal(np.asarray(image), pixels)
+        assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+        dialog.accept()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert dialog.selected_region()["x"] == 3
+    finally:
+        image.close()
+
+
+def test_click_mapping_letterboxing_edges_and_transparent_seed(dialog, app):
+    image = Image.new("RGBA", (8, 2), (25, 30, 40, 255))
+    image.putpixel((7, 1), (0, 0, 0, 0))
+    try:
+        dialog.set_image(image)
+        app.processEvents()
+        rect = dialog.canvas.image_rect()
+        assert rect.top() > 0
+        QTest.mouseClick(dialog.canvas, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+        assert dialog.selected_region() is None
+        click_pixel(dialog, 0, 0)
+        assert "Seed (0, 0)" in dialog.status.text()
+        click_pixel(dialog, 7, 1)
+        assert dialog.selected_region() is None
+        assert "transparent" in dialog.status.text()
+        assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+        click_pixel(dialog, 6, 1)
+        assert "Seed (6, 1)" in dialog.status.text()
+    finally:
+        image.close()
+
+
+def test_load_first_frame_from_bytes_and_cancel_file_chooser(dialog):
+    stream = io.BytesIO()
+    with Image.new("RGBA", (4, 3), (10, 20, 30, 120)) as image:
+        image.save(stream, format="PNG")
+    stream.seek(0)
+    assert dialog.load_image(stream)
+    click_pixel(dialog, 3, 2)
+    expected = dialog.selected_region()
+    with patch("src.ui.seed_color_region_dialog.QFileDialog.getOpenFileName", return_value=("", "")):
+        QTest.mouseClick(dialog.load_button, Qt.MouseButton.LeftButton)
+    assert dialog.selected_region() == expected
+
+
+def test_load_button_and_ok_button(dialog):
+    source = Image.new("RGB", (3, 2), "blue")
+    with patch("src.ui.seed_color_region_dialog.QFileDialog.getOpenFileName",
+               return_value=("chosen.png", "")), \
+         patch("src.ui.seed_color_region_dialog.Image.open", return_value=source) as opener:
+        QTest.mouseClick(dialog.load_button, Qt.MouseButton.LeftButton)
+    opener.assert_called_once_with("chosen.png")
+    click_pixel(dialog, 2, 1)
+    QTest.mouseClick(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok),
+                     Qt.MouseButton.LeftButton)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selected_region() == {
+        "x": 0, "y": 0, "width": 3, "height": 2,
+        "mask_runs": [[0, 0, 3], [1, 0, 3]],
+    }
+
+
+def test_failed_load_and_failed_detection_clear_stale_selection(dialog):
+    with Image.new("RGBA", (2, 2), "red") as image:
+        dialog.set_image(image)
+    click_pixel(dialog, 0, 0)
+    assert dialog.selected_region()
+    assert not dialog.load_image(io.BytesIO(b"not an image"))
+    assert dialog.selected_region() is None
+    assert "Could not load" in dialog.status.text()
+    click_pixel(dialog, 0, 0)
+    with patch("src.ui.seed_color_region_dialog.detect_seed_color_region",
+               side_effect=ValueError("run limit")):
+        dialog.color_tolerance.setValue(1)
+    assert dialog.selected_region() is None
+    assert "run limit" in dialog.status.text()
+    assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+
+
+def test_oversized_input_rejected_before_decode_and_no_stale_result(dialog):
+    with Image.new("RGB", (2, 2), "red") as image:
+        dialog.set_image(image)
+    click_pixel(dialog, 0, 0)
+    with Image.new("1", (MAX_SEED_IMAGE_PIXELS + 1, 1)) as oversized:
+        with pytest.raises(ValueError, match="pixel limit"):
+            dialog.set_image(oversized)
+    assert dialog.selected_region() is None
+
+
+def test_reject_clears_result_and_accept_requires_selection(dialog):
+    dialog.accept()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    with Image.new("RGB", (2, 2), "red") as image:
+        dialog.set_image(image)
+    click_pixel(dialog, 0, 0)
+    assert dialog.selected_region()
+    dialog.reject()
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert dialog.selected_region() is None
+
+
+def test_current_image_is_copied_and_accept_returns_exact_mask(dialog):
+    with Image.new("RGBA", (6, 5), (0, 0, 0, 0)) as image:
+        for point in ((2, 1), (3, 1), (2, 2), (2, 3)):
+            image.putpixel(point, (75, 100, 25, 160))
+        dialog.set_image(image)
+        image.putpixel((2, 1), (0, 0, 0, 0))
+    click_pixel(dialog, 2, 1)
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selected_region() == {
+        "x": 2, "y": 1, "width": 2, "height": 3,
+        "mask_runs": [[0, 0, 2], [1, 0, 1], [2, 0, 1]],
+    }

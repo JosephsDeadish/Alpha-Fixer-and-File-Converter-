@@ -108,6 +108,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
     inventory = {
         "atlas_open": ("_btn_open_atlas",), "atlas_detect": ("_btn_detect",),
         "atlas_select": ("_btn_rectangle",), "atlas_undo": ("_btn_undo",),
+        "atlas_seed_region": ("_btn_seed_region",),
         "atlas_redo": ("_btn_redo",), "atlas_open_project": ("_btn_open_project",),
         "atlas_save_project": ("_btn_save_project",), "atlas_recover": ("_btn_recover",),
         "atlas_canvas": ("_canvas",), "atlas_selection_mode": ("_selection_mode",),
@@ -125,6 +126,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_detect_opaque_gutters": ("_detect_opaque_gutters",),
         "atlas_detect_color_tolerance": ("_detect_color_tolerance",),
         "atlas_load_material": ("_btn_load_material",),
+        "atlas_continuous_material": ("_btn_continuous_material",),
         "atlas_material_preset": ("_material_preset_combo",),
         "atlas_apply_preset": ("_btn_apply_material_preset",),
         "atlas_save_preset": ("_btn_save_material_preset",),
@@ -149,6 +151,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_link_edge": ("_linked_first_edge", "_linked_second_edge"),
         "atlas_link_reverse": ("_linked_reverse",),
         "atlas_blend_pair": ("_btn_blend_pair",), "atlas_queue_link": ("_btn_queue_link",),
+        "atlas_linked_edge_dialog": ("_btn_linked_edge_dialog",),
         "atlas_seam_links": ("_seam_link_list",), "atlas_remove_link": ("_btn_remove_link",),
         "atlas_clear_links": ("_btn_clear_links",), "atlas_blend_links": ("_btn_blend_links",),
         "atlas_wrap": ("_wrap_horizontal", "_wrap_vertical"),

@@ -1,0 +1,286 @@
+"""Transactional cross-image linked-edge seam correction primitives."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from collections.abc import Hashable, Mapping, Sequence
+
+import numpy as np
+from PIL import Image
+
+
+MAX_IMAGE_PIXELS = 16_000_000
+MAX_IMAGES = 64
+MAX_TOTAL_IMAGE_PIXELS = 32_000_000
+MAX_LINKS = 1024
+MAX_SAMPLES = 500_000
+_EDGES = frozenset({"left", "right", "top", "bottom"})
+
+
+@dataclass(frozen=True)
+class EdgeRef:
+    """An edge of a rectangular region in one named input image.
+
+    ``region`` uses the atlas convention: integer ``x``, ``y``, ``width``,
+    and ``height`` values. Image identifiers are keys in the ``images`` map.
+    """
+
+    image_id: Hashable
+    region: Mapping
+    edge: str
+
+
+@dataclass(frozen=True)
+class EdgeLink:
+    """A pair of edges to match; reverse alignment maps opposite endpoints."""
+
+    first: EdgeRef
+    second: EdgeRef
+    reverse: bool = False
+
+
+def correct_linked_edges_batch(
+    images: Mapping[Hashable, Image.Image],
+    links: Sequence[EdgeLink],
+    *,
+    blend_width: int = 1,
+    strength: float = 1.0,
+    protected: Mapping[Hashable, Image.Image] | None = None,
+) -> dict[Hashable, Image.Image]:
+    """Return corrected RGBA copies for all images, using a shared snapshot.
+
+    Every edge match is sampled from the original inputs, not from intermediate
+    edits. Overlapping proposals (including corners and self-links) are
+    averaged together per pixel, so link ordering cannot affect the result.
+    Protected mask pixels are left byte-for-byte unchanged, and alpha is never
+    modified. Validation and computation finish before any result is returned;
+    caller-owned images and masks are never mutated.
+
+    ``links`` contains :class:`EdgeLink` values. Along-edge coordinates are
+    matched by normalized position, optionally reversed. Regions are bounded
+    rectangles in image coordinates. ``protected`` maps image identifiers to
+    same-sized masks (any nonzero mask value protects that pixel).
+    Input count, total input pixels and edge samples have fixed working limits.
+    """
+    if not isinstance(images, Mapping) or not 1 <= len(images) <= MAX_IMAGES:
+        raise ValueError(f"images must contain 1 to {MAX_IMAGES} images")
+    if type(blend_width) is not int or not 1 <= blend_width <= 1024:
+        raise ValueError("blend_width must be an integer from 1 to 1024")
+    if (type(strength) not in (int, float)
+            or not math.isfinite(strength) or not 0 <= strength <= 1):
+        raise ValueError("strength must be a finite number from 0 to 1")
+    if (not isinstance(links, Sequence) or isinstance(links, (str, bytes))
+            or not 1 <= len(links) <= MAX_LINKS):
+        raise ValueError(f"links must contain 1 to {MAX_LINKS} edge links")
+    if protected is not None and not isinstance(protected, Mapping):
+        raise ValueError("protected must map image identifiers to masks")
+
+    image_ids = list(images)
+    id_to_index = {}
+    sizes = []
+    total_pixels = 0
+    for index, image_id in enumerate(image_ids):
+        try:
+            id_to_index[image_id] = index
+        except TypeError as exc:
+            raise ValueError("Image identifiers must be hashable") from exc
+        image = images[image_id]
+        if not isinstance(image, Image.Image):
+            raise ValueError("Every input must be a Pillow image")
+        if (image.width < 1 or image.height < 1
+                or image.width * image.height > MAX_IMAGE_PIXELS):
+            raise ValueError(f"Images are limited to {MAX_IMAGE_PIXELS:,} pixels")
+        total_pixels += image.width * image.height
+        if total_pixels > MAX_TOTAL_IMAGE_PIXELS:
+            raise ValueError(
+                f"Images exceed the {MAX_TOTAL_IMAGE_PIXELS:,}-pixel total working limit"
+            )
+        sizes.append(image.size)
+
+    if protected is not None:
+        for image_id, mask in protected.items():
+            if image_id not in id_to_index:
+                raise ValueError("A protected mask refers to an unknown image")
+            if not isinstance(mask, Image.Image) or mask.size != sizes[id_to_index[image_id]]:
+                raise ValueError("Protected masks must match their image dimensions")
+
+    def region_box(region: Mapping, size: tuple[int, int]) -> tuple[int, int, int, int]:
+        if not isinstance(region, Mapping):
+            raise ValueError("Edge regions must be coordinate mappings")
+        values = tuple(region.get(key) for key in ("x", "y", "width", "height"))
+        if any(type(value) is not int for value in values):
+            raise ValueError("Region coordinates must be integers")
+        x, y, width, height = values
+        if (width < 1 or height < 1 or x < 0 or y < 0
+                or x + width > size[0] or y + height > size[1]):
+            raise ValueError("Edge region lies outside its image")
+        return x, y, x + width, y + height
+
+    prepared = []
+    sample_count = 0
+    for link in links:
+        if (not isinstance(link, EdgeLink)
+                or not isinstance(link.first, EdgeRef)
+                or not isinstance(link.second, EdgeRef)
+                or type(link.reverse) is not bool
+                or type(link.first.edge) is not str
+                or type(link.second.edge) is not str
+                or link.first.edge not in _EDGES
+                or link.second.edge not in _EDGES):
+            raise ValueError("Each link must contain two valid edge references")
+        try:
+            first_index = id_to_index[link.first.image_id]
+            second_index = id_to_index[link.second.image_id]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("An edge link refers to an unknown image") from exc
+        first_box = region_box(link.first.region, sizes[first_index])
+        second_box = region_box(link.second.region, sizes[second_index])
+
+        def edge_shape(edge: str, box: tuple[int, int, int, int]) -> tuple[int, int]:
+            box_width, box_height = box[2] - box[0], box[3] - box[1]
+            return (box_height, box_width) if edge in ("left", "right") else (box_width, box_height)
+
+        first_length, first_depth = edge_shape(link.first.edge, first_box)
+        second_length, second_depth = edge_shape(link.second.edge, second_box)
+        band_width = min(blend_width, first_depth, second_depth)
+        if first_index == second_index and first_box == second_box:
+            same_axis = (
+                link.first.edge in ("left", "right")
+                and link.second.edge in ("left", "right")
+            ) or (
+                link.first.edge in ("top", "bottom")
+                and link.second.edge in ("top", "bottom")
+            )
+            if not same_axis or link.first.edge == link.second.edge:
+                raise ValueError("A same-region self-link must pair opposite edges")
+            extent = (first_box[2] - first_box[0]
+                      if link.first.edge in ("left", "right")
+                      else first_box[3] - first_box[1])
+            band_width = min(band_width, extent // 2)
+        sample_count += first_length * band_width
+        if sample_count > MAX_SAMPLES:
+            raise ValueError(f"Correction exceeds the {MAX_SAMPLES:,}-sample limit")
+        prepared.append((
+            first_index, second_index, first_box, second_box,
+            link.first.edge, link.second.edge, first_length, second_length,
+            band_width, link.reverse,
+        ))
+
+    # Snapshot all source pixels and masks before calculating any proposals.
+    originals = []
+    protections = []
+    for image_id in image_ids:
+        rgba = images[image_id].convert("RGBA")
+        try:
+            originals.append(np.array(rgba, dtype=np.uint8, copy=True))
+        finally:
+            rgba.close()
+        mask = protected.get(image_id) if protected is not None else None
+        if mask is None:
+            protections.append(None)
+        else:
+            mask_l = mask.convert("L")
+            try:
+                protections.append(np.asarray(mask_l) > 0)
+            finally:
+                mask_l.close()
+
+    proposal_indices = [[] for _ in image_ids]
+    proposal_targets = [[] for _ in image_ids]
+    proposal_weights = [[] for _ in image_ids]
+
+    def positions(edge: str, box: tuple[int, int, int, int],
+                  along: np.ndarray, depth: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        x0, y0, x1, y1 = box
+        if edge == "left":
+            return x0 + depth, y0 + along
+        if edge == "right":
+            return x1 - 1 - depth, y0 + along
+        if edge == "top":
+            return x0 + along, y0 + depth
+        return x0 + along, y1 - 1 - depth
+
+    for (first_index, second_index, first_box, second_box, first_edge,
+         second_edge, first_length, second_length, band_width, reverse) in prepared:
+        if band_width == 0:
+            continue
+        along_first = np.arange(first_length, dtype=np.int64)
+        if first_length == 1 or second_length == 1:
+            along_second = np.zeros(first_length, dtype=np.int64)
+        else:
+            fractions = along_first / (first_length - 1)
+            if reverse:
+                fractions = 1 - fractions
+            along_second = np.rint(fractions * (second_length - 1)).astype(np.int64)
+        depths = np.arange(band_width, dtype=np.int64)[None, :]
+        first_x, first_y = positions(first_edge, first_box, along_first[:, None], depths)
+        second_x, second_y = positions(second_edge, second_box, along_second[:, None], depths)
+        first_x, first_y = np.broadcast_arrays(first_x, first_y)
+        second_x, second_y = np.broadcast_arrays(second_x, second_y)
+        if first_index == second_index:
+            valid = (first_x != second_x) | (first_y != second_y)
+        else:
+            valid = np.ones(first_x.shape, dtype=bool)
+        first_pixels = originals[first_index]
+        second_pixels = originals[second_index]
+        weights = np.broadcast_to(
+            strength * (blend_width - depths) / blend_width, valid.shape
+        )
+        valid &= weights > 0
+        if not np.any(valid):
+            continue
+
+        targets = (
+            first_pixels[first_y, first_x, :3].astype(np.float32)
+            + second_pixels[second_y, second_x, :3].astype(np.float32)
+        ) * 0.5
+        first_flat = first_y[valid] * first_pixels.shape[1] + first_x[valid]
+        second_flat = second_y[valid] * second_pixels.shape[1] + second_x[valid]
+        valid_targets = targets[valid]
+        valid_weights = weights[valid]
+        first_allowed = (np.ones(first_flat.size, dtype=bool)
+                         if protections[first_index] is None
+                         else ~protections[first_index].ravel()[first_flat])
+        second_allowed = (np.ones(second_flat.size, dtype=bool)
+                          if protections[second_index] is None
+                          else ~protections[second_index].ravel()[second_flat])
+        if np.any(first_allowed):
+            proposal_indices[first_index].append(first_flat[first_allowed])
+            proposal_targets[first_index].append(valid_targets[first_allowed])
+            proposal_weights[first_index].append(valid_weights[first_allowed])
+        if np.any(second_allowed):
+            proposal_indices[second_index].append(second_flat[second_allowed])
+            proposal_targets[second_index].append(valid_targets[second_allowed])
+            proposal_weights[second_index].append(valid_weights[second_allowed])
+
+    corrected = [pixels.copy() for pixels in originals]
+    for index, pixels in enumerate(corrected):
+        if not proposal_indices[index]:
+            continue
+        flat_indices = np.concatenate(proposal_indices[index])
+        targets = np.concatenate(proposal_targets[index])
+        weights = np.concatenate(proposal_weights[index]).astype(np.float32, copy=False)
+        unique_indices, inverse = np.unique(flat_indices, return_inverse=True)
+        target_sums = np.zeros((unique_indices.size, 3), dtype=np.float32)
+        weight_sums = np.zeros(unique_indices.size, dtype=np.float32)
+        strongest_weights = np.zeros(unique_indices.size, dtype=np.float32)
+        np.add.at(target_sums, inverse, targets * weights[:, None])
+        np.add.at(weight_sums, inverse, weights)
+        np.maximum.at(strongest_weights, inverse, weights)
+        target_average = target_sums / weight_sums[:, None]
+        flat = pixels.reshape(-1, 4)
+        original_rgb = flat[unique_indices, :3].astype(np.float32)
+        flat[unique_indices, :3] = np.rint(
+            original_rgb * (1 - strongest_weights[:, None])
+            + target_average * strongest_weights[:, None]
+        ).astype(np.uint8)
+
+    results = {}
+    try:
+        for image_id, pixels in zip(image_ids, corrected):
+            results[image_id] = Image.fromarray(pixels, "RGBA")
+    except Exception:
+        for result in results.values():
+            result.close()
+        raise
+    return results

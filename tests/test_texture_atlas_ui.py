@@ -565,7 +565,8 @@ def test_contour_editing_keeps_mask_run_holes_and_legacy_regions(atlas_builder, 
     builder._selected = 0
     builder._after_region_change("Loaded a mask-run island.")
     builder._contour_editing.setChecked(True)
-    assert not builder._contour_editing.isEnabled()
+    assert builder._contour_editing.isEnabled()
+    assert builder._regions[0]["mask_runs"] == region["mask_runs"]
 
     path = tmp_path / "mask-run.atlas.json"
     save_project(path, builder._source_path, builder._source_image.size,

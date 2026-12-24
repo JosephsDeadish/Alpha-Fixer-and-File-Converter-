@@ -7,13 +7,13 @@ import math
 from pathlib import Path
 import re
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops
 from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
@@ -24,11 +24,12 @@ from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, apply_material, apply_material_regions, correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
-    polygon_mask, reconstruct_atlas, replace_region, replace_regions,
-    resize_region_mask_runs,
+    mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
+    resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
     tiled_preview, validate_material_mesh,
 )
+from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_presets import (
     MATERIAL_PRESETS_SETTING, MAX_MATERIAL_PRESETS, MAX_PRESET_NAME_LENGTH,
     MATERIAL_PRESET_DEFAULTS,
@@ -37,6 +38,9 @@ from ..core.texture_atlas_presets import (
 )
 from ..core.alpha_processor import load_image
 from ..core.atomic_output import staged_output_path
+from .continuous_material_dialog import ContinuousMaterialDialog
+from .linked_edge_dialog import LinkedEdgeDialog
+from .seed_color_region_dialog import SeedColorRegionDialog
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,7 @@ class AtlasCanvas(QGraphicsView):
     polygon_finished = pyqtSignal(object)
     material_point_moved = pyqtSignal(int, float, float)
     region_vertex_moved = pyqtSignal(int, int, int, int)
+    region_contour_vertex_moved = pyqtSignal(int, int, int, int, int)
     region_vertex_drag_finished = pyqtSignal(bool)
 
     def __init__(self, parent=None):
@@ -84,6 +89,8 @@ class AtlasCanvas(QGraphicsView):
         self._vertex_path_item = None
         self._vertex_handles = []
         self._vertex_points = []
+        self._vertex_contours = []
+        self._vertex_is_legacy = False
         self._vertex_origin = (0, 0)
         self._vertex_bounds = (0, 0)
         self._vertex_region = -1
@@ -112,6 +119,7 @@ class AtlasCanvas(QGraphicsView):
         self._vertex_path_item = None
         self._vertex_handles.clear()
         self._vertex_points = []
+        self._vertex_contours = []
         self._dragged_vertex = None
         self._selection_start = None
         self._rubber_band = None
@@ -137,6 +145,24 @@ class AtlasCanvas(QGraphicsView):
         self, region_index: int, points: list[list[int]], origin: tuple[int, int],
         bounds: tuple[int, int], *, enabled: bool,
     ) -> None:
+        self._set_region_contours(
+            region_index, [points] if points else [], origin, bounds,
+            enabled=enabled, legacy=True,
+        )
+
+    def set_region_contours(
+        self, region_index: int, contours: list[list[list[int]]],
+        origin: tuple[int, int], bounds: tuple[int, int], *, enabled: bool,
+    ) -> None:
+        self._set_region_contours(
+            region_index, contours, origin, bounds, enabled=enabled, legacy=False,
+        )
+
+    def _set_region_contours(
+        self, region_index: int, contours: list[list[list[int]]],
+        origin: tuple[int, int], bounds: tuple[int, int], *,
+        enabled: bool, legacy: bool,
+    ) -> None:
         if self._vertex_path_item is not None:
             self._scene.removeItem(self._vertex_path_item)
             self._vertex_path_item = None
@@ -144,36 +170,50 @@ class AtlasCanvas(QGraphicsView):
             self._scene.removeItem(handle)
         self._vertex_handles.clear()
         self._vertex_points = []
+        self._vertex_contours = []
         self._vertex_region = region_index
         self._vertex_origin = origin
         self._vertex_bounds = bounds
+        self._vertex_is_legacy = legacy
         if not enabled:
             return
-        self._vertex_points = [tuple(point) for point in points]
+        self._vertex_contours = [
+            [tuple(point) for point in contour] for contour in contours
+        ]
+        self._vertex_points = (
+            self._vertex_contours[0] if self._vertex_contours else []
+        )
         self._refresh_vertex_contour()
-        for x, y in self._vertex_points:
-            handle = self._scene.addEllipse(
-                -5, -5, 10, 10, QPen(QColor("#20242b")), QColor("#ffe066")
-            )
-            handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
-            handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
-            handle.setPos(origin[0] + x, origin[1] + y)
-            handle.setZValue(6)
-            self._vertex_handles.append(handle)
+        for contour_index, contour in enumerate(self._vertex_contours):
+            for point_index, (x, y) in enumerate(contour):
+                handle = self._scene.addEllipse(
+                    -5, -5, 10, 10, QPen(QColor("#20242b")),
+                    QColor("#ffe066" if contour_index == 0 else "#71e6cf"),
+                )
+                handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+                handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                handle.setPos(origin[0] + x, origin[1] + y)
+                handle.setZValue(6)
+                handle.setData(0, (contour_index, point_index))
+                self._vertex_handles.append(handle)
 
     def _refresh_vertex_contour(self) -> None:
         if self._vertex_path_item is not None:
             self._scene.removeItem(self._vertex_path_item)
-        if len(self._vertex_points) < 2:
+        if not self._vertex_contours:
             self._vertex_path_item = None
             return
-        path = QPainterPath(QPointF(
-            self._vertex_origin[0] + self._vertex_points[0][0],
-            self._vertex_origin[1] + self._vertex_points[0][1],
-        ))
-        for x, y in self._vertex_points[1:]:
-            path.lineTo(self._vertex_origin[0] + x, self._vertex_origin[1] + y)
-        path.closeSubpath()
+        path = QPainterPath()
+        for contour in self._vertex_contours:
+            if len(contour) < 2:
+                continue
+            path.moveTo(
+                self._vertex_origin[0] + contour[0][0],
+                self._vertex_origin[1] + contour[0][1],
+            )
+            for x, y in contour[1:]:
+                path.lineTo(self._vertex_origin[0] + x, self._vertex_origin[1] + y)
+            path.closeSubpath()
         pen = QPen(QColor("#ffe066"), 0)
         pen.setCosmetic(True)
         self._vertex_path_item = self._scene.addPath(path, pen)
@@ -211,7 +251,7 @@ class AtlasCanvas(QGraphicsView):
                 for index, handle in enumerate(self._vertex_handles):
                     position = self.mapFromScene(handle.pos())
                     if (position - event.position().toPoint()).manhattanLength() <= 12:
-                        self._dragged_vertex = index
+                        self._dragged_vertex = handle.data(0)
                         self._vertex_drag_changed = False
                         event.accept()
                         return
@@ -248,15 +288,23 @@ class AtlasCanvas(QGraphicsView):
                     self._vertex_bounds[0] - 1)
             y = min(max(round(point.y() - self._vertex_origin[1]), 0),
                     self._vertex_bounds[1] - 1)
-            index = self._dragged_vertex
-            if self._vertex_points[index] != (x, y):
-                self._vertex_points[index] = (x, y)
-                self._vertex_handles[index].setPos(
+            ring_index, point_index = self._dragged_vertex
+            contour = self._vertex_contours[ring_index]
+            if contour[point_index] != (x, y):
+                contour[point_index] = (x, y)
+                handle_index = sum(
+                    len(ring) for ring in self._vertex_contours[:ring_index]
+                ) + point_index
+                self._vertex_handles[handle_index].setPos(
                     self._vertex_origin[0] + x, self._vertex_origin[1] + y
                 )
                 self._refresh_vertex_contour()
                 self._vertex_drag_changed = True
-                self.region_vertex_moved.emit(self._vertex_region, index, x, y)
+                self.region_contour_vertex_moved.emit(
+                    self._vertex_region, ring_index, point_index, x, y
+                )
+                if self._vertex_is_legacy and ring_index == 0:
+                    self.region_vertex_moved.emit(self._vertex_region, point_index, x, y)
             event.accept()
             return
         if self._dragged_material_point is not None:
@@ -427,6 +475,8 @@ class TextureAtlasBuilder(QWidget):
         self._material: Image.Image | None = None
         self._preview_image: Image.Image | None = None
         self._preview_kind: str | None = None
+        self._linked_edge_dialog = None
+        self._continuous_material_dialog = None
         self._material_preview_timer = QTimer(self)
         self._material_preview_timer.setSingleShot(True)
         self._material_preview_timer.setInterval(100)
@@ -464,6 +514,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_open_atlas, "atlas_open"),
             (self._btn_detect, "atlas_detect"),
             (self._btn_rectangle, "atlas_select"),
+            (self._btn_seed_region, "atlas_seed_region"),
             (self._btn_undo, "atlas_undo"),
             (self._btn_redo, "atlas_redo"),
             (self._btn_open_project, "atlas_open_project"),
@@ -491,6 +542,7 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_color_tolerance, "atlas_detect_color_tolerance"),
             (self._material_preset_combo, "atlas_material_preset"),
             (self._btn_load_material, "atlas_load_material"),
+            (self._btn_continuous_material, "atlas_continuous_material"),
             (self._btn_apply_material_preset, "atlas_apply_preset"),
             (self._btn_save_material_preset, "atlas_save_preset"),
             (self._btn_delete_material_preset, "atlas_delete_preset"),
@@ -519,6 +571,7 @@ class TextureAtlasBuilder(QWidget):
             (self._linked_second_edge, "atlas_link_edge"),
             (self._linked_reverse, "atlas_link_reverse"),
             (self._btn_blend_pair, "atlas_blend_pair"),
+            (self._btn_linked_edge_dialog, "atlas_linked_edge_dialog"),
             (self._btn_queue_link, "atlas_queue_link"),
             (self._seam_link_list, "atlas_seam_links"),
             (self._seam_link_list.viewport(), "atlas_seam_links"),
@@ -594,6 +647,9 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.polygon_finished.connect(self._add_region_from_polygon)
         self._canvas.material_point_moved.connect(self._move_material_point)
         self._canvas.region_vertex_moved.connect(self._move_region_vertex)
+        self._canvas.region_contour_vertex_moved.connect(
+            self._move_region_contour_vertex
+        )
         self._canvas.region_vertex_drag_finished.connect(self._finish_region_vertex_drag)
         self._workspace.addWidget(self._canvas)
         self._inspector = QTabWidget()
@@ -643,10 +699,13 @@ class TextureAtlasBuilder(QWidget):
         selection_hint = QLabel("Double-click or right-click to finish polygon selection.")
         selection_hint.setWordWrap(True)
         layout.addWidget(selection_hint)
-        self._contour_editing = QCheckBox("Edit polygon vertices")
+        self._btn_seed_region = self._button(
+            "Select connected color region…", self._select_seed_color_region, layout,
+        )
+        self._contour_editing = QCheckBox("Edit region contours")
         self._contour_editing.setToolTip(
-            "Enable dragging yellow vertices on polygon or freehand regions. "
-            "Detected mask-run shapes, including holes, stay intact."
+            "Drag contour handles to reshape polygon and detected mask regions. "
+            "Concavities and holes are retained; source alpha is unchanged."
         )
         self._contour_editing.toggled.connect(lambda _checked: self._refresh_canvas())
         layout.addWidget(self._contour_editing)
@@ -731,6 +790,14 @@ class TextureAtlasBuilder(QWidget):
 
     def _build_material_panel(self) -> QWidget:
         page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
+        self._btn_continuous_material = self._button(
+            "Continuous material across image copies…",
+            self._open_continuous_material_dialog, layout,
+        )
+        self._btn_continuous_material.setToolTip(
+            "Open a separate two-image preview and PNG-copy export. "
+            "It does not edit this atlas or its undo history."
+        )
         self._btn_load_material = self._button("Load material…", self._load_material, layout)
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
@@ -1010,6 +1077,14 @@ class TextureAtlasBuilder(QWidget):
 
     def _build_seam_panel(self) -> QWidget:
         page, layout = self._page("Correct opposite atlas edges or manually pair edges from two regions.")
+        self._btn_linked_edge_dialog = self._button(
+            "Correct edges across image copies…",
+            self._open_linked_edge_dialog, layout,
+        )
+        self._btn_linked_edge_dialog.setToolTip(
+            "Open a separate two-image preview and PNG-copy export. "
+            "It does not edit this atlas or its undo history."
+        )
         self._linked_first_region = QComboBox()
         self._linked_second_region = QComboBox()
         self._linked_first_edge = QComboBox()
@@ -1055,8 +1130,8 @@ class TextureAtlasBuilder(QWidget):
         info = QLabel(
             "Queued links blend together from one source snapshot; shared corners "
             "are averaged symmetrically and locked-region pixels stay unchanged. "
-            "Cross-file seam relationships, automatic confidence scoring, and "
-            "topology-aware 3D correction are not included."
+            "Automatic confidence scoring and topology-aware 3D correction "
+            "are not included."
         )
         info.setWordWrap(True)
         layout.addWidget(info)
@@ -1149,17 +1224,12 @@ class TextureAtlasBuilder(QWidget):
         if not self._seam_links:
             self._set_status("Queue at least one edge link before blending.")
             return
-        protected = Image.new("L", self._working_image.size, 0)
+        protected = None
         corrected = None
         try:
-            draw = ImageDraw.Draw(protected)
-            for region in self._regions:
-                if region.get("locked"):
-                    draw.rectangle((
-                        region["x"], region["y"],
-                        region["x"] + region["width"] - 1,
-                        region["y"] + region["height"] - 1,
-                    ), fill=255)
+            protected = build_locked_region_mask(
+                self._working_image.size, self._regions
+            )
             links = [
                 (
                     self._regions[first_index], first_edge,
@@ -1184,7 +1254,8 @@ class TextureAtlasBuilder(QWidget):
         except Exception as error:
             self._show_error("Multi-edge seam correction failed", error)
         finally:
-            protected.close()
+            if protected is not None:
+                protected.close()
             if corrected is not None:
                 corrected.close()
 
@@ -1231,6 +1302,27 @@ class TextureAtlasBuilder(QWidget):
         button.setMinimumHeight(28)
         layout.addWidget(button)
         return button
+
+    def _open_linked_edge_dialog(self) -> None:
+        self._open_copy_dialog("_linked_edge_dialog", LinkedEdgeDialog)
+
+    def _open_continuous_material_dialog(self) -> None:
+        self._open_copy_dialog("_continuous_material_dialog", ContinuousMaterialDialog)
+
+    def _open_copy_dialog(self, attribute: str, dialog_type) -> None:
+        dialog = getattr(self, attribute)
+        if dialog is None:
+            dialog = dialog_type(self)
+            setattr(self, attribute, dialog)
+
+            def cleanup(_result):
+                setattr(self, attribute, None)
+                dialog.deleteLater()
+
+            dialog.finished.connect(cleanup)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _setup_shortcuts(self) -> None:
         self._shortcuts = {}
@@ -1364,6 +1456,35 @@ class TextureAtlasBuilder(QWidget):
         self._selected = len(self._regions) - 1
         self._after_region_change("Added polygon/freehand mask region.")
 
+    def _select_seed_color_region(self) -> None:
+        if not self._require_image():
+            return
+        dialog = SeedColorRegionDialog(self)
+        finished = False
+        try:
+            dialog.load_button.setEnabled(False)
+            dialog.set_image(self._working_image)
+            result = dialog.exec()
+            finished = True
+            if result != QDialog.DialogCode.Accepted:
+                return
+            geometry = dialog.selected_region()
+            if not geometry or not geometry.get("mask_runs"):
+                return
+            self._canvas.set_selection_enabled(False)
+            self._regions.append({
+                "name": f"Region {len(self._regions) + 1}",
+                "group": "", "locked": False, **geometry,
+            })
+            self._selected = len(self._regions) - 1
+            self._after_region_change("Added connected color region.")
+        except Exception as error:
+            self._show_error("Cannot select connected color region", error)
+        finally:
+            if not finished:
+                dialog.reject()
+            dialog.deleteLater()
+
     def _select_region(self, index: int) -> None:
         self._selected = index if 0 <= index < len(self._regions) else -1
         self._update_region_controls()
@@ -1402,7 +1523,10 @@ class TextureAtlasBuilder(QWidget):
         self._updating_region_fields = False
         editable = active and not region.get("locked", False)
         self._contour_editing.setEnabled(
-            editable and isinstance(region.get("points"), list)
+            editable and any(
+                isinstance(region.get(key), list)
+                for key in ("points", "mask_runs", "contours")
+            )
         )
         self._region_name.setEnabled(editable)
         self._region_group.setEnabled(editable)
@@ -1427,11 +1551,21 @@ class TextureAtlasBuilder(QWidget):
             return
         points = region.get("points")
         resized_mask_runs = None
+        resized_contours = None
         old_width, old_height = region["width"], region["height"]
         if (region.get("mask_runs") is not None
                 and (values["width"], values["height"]) != (old_width, old_height)):
             try:
                 resized_mask_runs = resize_region_mask_runs(
+                    region, (values["width"], values["height"])
+                )
+            except ValueError as error:
+                self._set_status(f"Region shape could not be resized: {error}")
+                return
+        if (region.get("contours") is not None
+                and (values["width"], values["height"]) != (old_width, old_height)):
+            try:
+                resized_contours = resize_region_contours(
                     region, (values["width"], values["height"])
                 )
             except ValueError as error:
@@ -1457,6 +1591,8 @@ class TextureAtlasBuilder(QWidget):
         region.update(values)
         if resized_mask_runs is not None:
             region["mask_runs"] = resized_mask_runs
+        if resized_contours is not None:
+            region["contours"] = resized_contours
         self._push_history()
         self._refresh_region_list()
         self._refresh_canvas()
@@ -1475,11 +1611,45 @@ class TextureAtlasBuilder(QWidget):
             return
         region["points"][point_index] = [x, y]
 
+    def _move_region_contour_vertex(
+        self, region_index: int, contour_index: int, point_index: int,
+        x: int, y: int,
+    ) -> None:
+        if (region_index != self._selected
+                or not 0 <= region_index < len(self._regions)):
+            return
+        region = self._regions[region_index]
+        if region.get("locked", False):
+            return
+        if isinstance(region.get("points"), list):
+            if contour_index == 0 and 0 <= point_index < len(region["points"]):
+                region["points"][point_index] = [x, y]
+            return
+        if "contours" not in region:
+            runs = region.get("mask_runs")
+            if not isinstance(runs, list):
+                return
+            try:
+                region["contours"] = mask_runs_to_contours(
+                    runs, (region["width"], region["height"])
+                )
+            except ValueError as error:
+                self._set_status(f"Region contour could not be edited: {error}")
+                return
+            del region["mask_runs"]
+        contours = region["contours"]
+        if (not 0 <= contour_index < len(contours)
+                or not 0 <= point_index < len(contours[contour_index])):
+            return
+        contours[contour_index][point_index] = [x, y]
+
     def _finish_region_vertex_drag(self, changed: bool) -> None:
         if not changed:
             return
         self._push_history()
-        self._set_status("Updated polygon contour; atlas pixels and alpha were not changed.")
+        self._set_status(
+            "Updated region contour; atlas pixels and source alpha were not changed."
+        )
         self._schedule_autosave()
 
     def _duplicate_region(self) -> None:
@@ -1756,14 +1926,9 @@ class TextureAtlasBuilder(QWidget):
         protected = None
         corrected = None
         try:
-            if 0 <= self._selected < len(self._regions) and self._region_locked.isChecked():
-                protected = Image.new("L", self._working_image.size, 0)
-                region = self._regions[self._selected]
-                ImageDraw.Draw(protected).rectangle((
-                    region["x"], region["y"],
-                    region["x"] + region["width"] - 1,
-                    region["y"] + region["height"] - 1,
-                ), fill=255)
+            protected = build_locked_region_mask(
+                self._working_image.size, self._regions
+            )
             corrected = correct_wrapping(
                 self._working_image,
                 horizontal=self._wrap_horizontal.isChecked(),
@@ -1774,7 +1939,7 @@ class TextureAtlasBuilder(QWidget):
             )
             self._working_image = corrected
             corrected = None
-            self._after_image_change("Opposite edge bands blended together; protected region and alpha are preserved.")
+            self._after_image_change("Opposite edge bands blended together; locked pixels and alpha are preserved.")
         except Exception as error:
             self._show_error("Seam correction failed", error)
         finally:
@@ -1803,8 +1968,12 @@ class TextureAtlasBuilder(QWidget):
         if first_region.get("locked") or second_region.get("locked"):
             self._set_status("Unlock both regions before correcting their linked edges.")
             return
+        protected = None
         corrected = None
         try:
+            protected = build_locked_region_mask(
+                self._working_image.size, self._regions
+            )
             corrected = correct_linked_edges(
                 self._working_image,
                 first_region,
@@ -1815,17 +1984,20 @@ class TextureAtlasBuilder(QWidget):
                 strength=self._seam_strength.value() / 100,
                 reverse_alignment=self._linked_reverse.isChecked(),
             )
+            corrected.paste(self._working_image, (0, 0), protected)
             self._working_image = corrected
             corrected = None
             alignment = "reversed" if self._linked_reverse.isChecked() else "forward"
             self._after_image_change(
                 f"Blended {first_region['name']} {first_edge} with "
                 f"{second_region['name']} {second_edge} ({alignment} alignment); "
-                "alpha and unrelated pixels are preserved."
+                "locked pixels, alpha, and unrelated pixels are preserved."
             )
         except Exception as error:
             self._show_error("Linked-edge correction failed", error)
         finally:
+            if protected is not None:
+                protected.close()
             if corrected is not None:
                 corrected.close()
 
@@ -2335,17 +2507,37 @@ class TextureAtlasBuilder(QWidget):
                 if 0 <= self._selected < len(self._regions) else {}
             )
             points = region.get("points")
-            self._canvas.set_region_vertices(
-                self._selected, points if isinstance(points, list) else [],
-                (region.get("x", 0), region.get("y", 0)),
-                (region.get("width", 0), region.get("height", 0)),
-                enabled=(
-                    self._inspector.currentIndex() == 0
-                    and self._contour_editing.isChecked()
-                    and not region.get("locked", False)
-                    and isinstance(points, list)
-                ),
+            origin = (region.get("x", 0), region.get("y", 0))
+            width, height = region.get("width", 0), region.get("height", 0)
+            enabled = (
+                self._inspector.currentIndex() == 0
+                and self._contour_editing.isChecked()
+                and not region.get("locked", False)
             )
+            if isinstance(points, list):
+                self._canvas.set_region_vertices(
+                    self._selected, points, origin, (width, height),
+                    enabled=enabled,
+                )
+            else:
+                contours = region.get("contours")
+                if (enabled and contours is None
+                        and isinstance(region.get("mask_runs"), list)):
+                    try:
+                        contours = mask_runs_to_contours(
+                            region["mask_runs"], (width, height)
+                        )
+                    except ValueError as error:
+                        contours = []
+                        if enabled:
+                            self._set_status(
+                                f"Region contour could not be displayed: {error}"
+                            )
+                self._canvas.set_region_contours(
+                    self._selected,
+                    contours if isinstance(contours, list) else [],
+                    origin, (width + 1, height + 1), enabled=enabled,
+                )
         if refresh_preview:
             self._schedule_material_preview()
 
@@ -2354,6 +2546,9 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        for dialog in (self._linked_edge_dialog, self._continuous_material_dialog):
+            if dialog is not None:
+                dialog.reject()
         self._material_preview_timer.stop()
         if self._autosave_timer.isActive():
             self._autosave()
