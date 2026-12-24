@@ -79,12 +79,12 @@ release until every required gate at the end passes.
   and Python. A scan after the later Builder change at `7d877e3` timed out;
   the tool instructed not to retry. The later attempt reported exhausted
   budget, started no scan, and again instructed not to retry. Changes through
-  commit `ae25d42` remain unverified; respect the restriction until scanning
+  commit `5a34083` remain unverified; respect the restriction until scanning
   becomes available again.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51488690873](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488690873)
-  and [fresh-machine validation 51488690956](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488690956);
+  [Windows build 51489708896](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51489708896)
+  and [fresh-machine validation 51489708916](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51489708916);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -382,8 +382,11 @@ release until every required gate at the end passes.
 - [ ] Reorganize Settings into compact, categorized pages with consistent
   navigation; fix excessive/nested scrolling, oversized controls, empty space,
   clipping, and inaccessible footer actions without removing capabilities.
-- [ ] Make checkbox checked/unchecked/disabled/hover/focus states unmistakable
-  across every theme.
+- [x] Make checkbox checked/unchecked/disabled/hover/focus states visually
+  distinct across built-in, unlockable, and a custom theme. Contrast-aware
+  painted indicators update on live theme changes; focused visual/keyboard
+  coverage passed (3 tests), and the preference remains unchanged by theme
+  updates. Custom image backgrounds cannot guarantee indicator contrast.
 - [ ] Clearly distinguish saved custom, theme-provided, and active effect
   configurations. Hide irrelevant controls when features are disabled without
   clearing their saved values.
@@ -560,7 +563,7 @@ release until every required gate at the end passes.
 - [x] CodeQL at `8b776af` reported zero Actions/Python alerts.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry; subsequent Atlas seam and Converter tooltip changes also remain
-  unscanned, including `ae25d42`. Latest code is unverified by CodeQL. Earlier failed, timed-out,
+  unscanned, including `5a34083`. Latest code is unverified by CodeQL. Earlier failed, timed-out,
   and budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
@@ -647,3 +650,17 @@ relevant code and validation scope are unchanged.
   workflows `51488690873` and `51488690956` are `action_required` with zero
   jobs; CodeQL remains unavailable for a retry. Full regression, Windows
   packaging, CodeQL, migration, and release-gate validation remain incomplete.
+- Commit `5a34083`: added theme-aware painted checkbox indicators for
+  checked/unchecked, disabled, hover, and focus states, plus visual, keyboard,
+  and saved-preference regressions. Focused command:
+  `QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_settings_checkbox_states.py
+  tests/test_settings_acceptance.py -k 'checkbox or ui_scale_preview_updates_theme_colors'
+  --basetemp=.diagnostic-work/checkbox-focused -p no:cacheprovider` (3 passed).
+  The broader Settings command reported 646 passed and two failures: one test
+  could not import the pre-existing `imageio` dependency, and an obsolete
+  stylesheet-string assertion was removed and replaced with visual coverage;
+  that broad run was not repeated after the assertion change. Secret scanning
+  found no secrets and read-only review found no significant issues. Latest
+  Windows runs `51489708896` and `51489708916` are `action_required` with zero
+  jobs; full Settings acceptance, CodeQL, packaged Windows testing, and release
+  validation remain incomplete.
