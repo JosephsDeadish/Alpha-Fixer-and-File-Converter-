@@ -409,11 +409,12 @@ working feature or focused test result does not complete a stage.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid
-  detection falls back to alpha; opaque segmentation is limited to the
-  uniform/tolerance-bounded border case above and does not provide general
-  color/pattern matching or all partially transparent boundaries. The alpha
-  threshold and opaque border color tolerance are configurable, but explicit
-  per-region alpha overrides are still absent.
+  detection falls back to alpha; opaque segmentation supports reliable
+  uniform/tolerance-bounded borders, including objects occupying most of the
+  atlas, but does not provide general color/pattern matching or all partially
+  transparent boundaries. A majority-foreground opaque-object regression
+  passed in the focused detector run (15 tests); explicit per-region alpha
+  overrides are still absent.
 - [ ] Add explicit placement/orientation/dimension overrides and material
   continuity across regions and files. Current operations preserve the source
   extent and alpha by default and offer opacity/shading/variation controls, but

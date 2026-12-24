@@ -183,7 +183,7 @@ def _detect_opaque_background_islands(
         & ((color_distance > color_tolerance) | (pixels[:, :, 3] != 255))
     )
     count = int(np.count_nonzero(foreground))
-    if not count or count * 2 > foreground.size:
+    if not count:
         return []
     run_count = (np.count_nonzero(foreground[:, 0])
                  + np.count_nonzero(foreground[:, 1:] & ~foreground[:, :-1]))

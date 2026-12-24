@@ -273,6 +273,28 @@ def test_opaque_fallback_detects_flat_irregular_objects(monkeypatch):
         image.close()
 
 
+def test_opaque_fallback_detects_majority_foreground_object_with_hole(monkeypatch):
+    pixels = np.full((12, 12, 4), (7, 11, 13, 255), dtype=np.uint8)
+    pixels[1:11, 1:11] = (200, 40, 30, 255)
+    pixels[5:7, 5:7] = (7, 11, 13, 255)
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        regions = detect_regions(image)
+        assert [(region["x"], region["y"], region["width"], region["height"])
+                for region in regions] == [(1, 1, 10, 10)]
+        extracted = extract_region(image, regions[0])
+        try:
+            assert extracted.getpixel((4, 4))[3] == 0
+            assert extracted.getpixel((0, 0))[3] == 255
+        finally:
+            extracted.close()
+    finally:
+        image.close()
+
+
 def test_opaque_fallback_does_not_invent_regions_for_uniform_images():
     image = Image.new("RGBA", (14, 14), (24, 27, 29, 255))
     try:
