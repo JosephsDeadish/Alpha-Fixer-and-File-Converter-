@@ -80,13 +80,15 @@ release until every required gate at the end passes.
 - [ ] CodeQL on committed code at `8b776af` reported zero alerts for Actions
   and Python. A scan after the later Builder change at `7d877e3` timed out;
   the tool instructed not to retry. The later attempt reported exhausted
-  budget, started no scan, and again instructed not to retry. Changes through
-  commit `5a34083` remain unverified; respect the restriction until scanning
-  becomes available again.
+  budget, started no scan, and again instructed not to retry. An implementation
+  agent later reported a CodeQL invocation after `b9d361d` returned zero
+  Python/Actions alerts, but the result did not identify the scanned commit or
+  say whether uncommitted changes were included. It cannot certify the current
+  code: `e19fd9b` and later remain unverified. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51489708896](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51489708896)
-  and [fresh-machine validation 51489708916](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51489708916);
+  [Windows build 51490393007](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490393007)
+  and [fresh-machine validation 51490392992](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490392992);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -172,8 +174,9 @@ release until every required gate at the end passes.
 - [x] Expose single-pair manual linking in the Seams panel with region/edge
   selectors, alignment reversal, locked-region safeguards, undo/recovery
   integration, and self-connected opposite-edge handling. Atlas core/UI tests
-  passed together (20 tests); cross-file/persistent seam graphs and confidence
-  suggestions remain open.
+  passed together (20 tests). Queued same-atlas links are now also persisted
+  in projects, templates, and recovery, with invalid/stale records discarded
+  safely; cross-file seam graphs and confidence suggestions remain open.
 - [x] Blend horizontal and vertical self-wrap edges from one original pixel
   snapshot, combine overlapping corner bands symmetrically, and process large
   corners in bounded chunks. Preserve alpha/protected pixels and leave
@@ -185,8 +188,9 @@ release until every required gate at the end passes.
   one source snapshot, averaging shared-corner contributions. Blend distance
   and strength are adjustable; locked/protected pixels and alpha are preserved,
   and the correction is undoable. The expanded Atlas core/UI run passed
-  (116 tests). Queued relationships are session-only; cross-file seam graphs
-  and saved link definitions remain open.
+  (116 tests). Same-atlas link definitions now round-trip through projects,
+  templates, and recovery, and queue edits schedule recovery. Cross-file seam
+  graphs remain open.
 - [x] Add alternating horizontal/vertical mirror choices to the Atlas tiled
   preview and refresh the view when counts or mirror modes change. Core and UI
   suites passed together (26 tests), including exact pixel/alpha arrangement,
@@ -564,9 +568,11 @@ release until every required gate at the end passes.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
 - [x] CodeQL at `8b776af` reported zero Actions/Python alerts.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
-  to retry; subsequent Atlas seam and Converter tooltip changes also remain
-  unscanned, including `5a34083`. Latest code is unverified by CodeQL. Earlier failed, timed-out,
-  and budget-exhausted attempts remain incomplete.
+  to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
+  output did not identify the scanned commit or inclusion of uncommitted
+  changes; `e19fd9b` and latest code remain unverified. Respect the no-retry
+  restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
+  incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
@@ -668,3 +674,14 @@ relevant code and validation scope are unchanged.
   Windows runs `51489708896` and `51489708916` are `action_required` with zero
   jobs; full Settings acceptance, CodeQL, packaged Windows testing, and release
   validation remain incomplete.
+- Commit `e19fd9b`: queued same-atlas seam links now persist through project,
+  template, and recovery settings with validation of record shape, region
+  indices, edge names, and reversal flags; legacy projects without links
+  restore an empty queue. Queue changes schedule recovery, and links are
+  cleared when regions change or undo/redo restores a checkpoint. The focused
+  seam selection passed (5 tests); Atlas core/UI suites passed (73 tests).
+  Secret scanning found no secrets. An agent reported a zero-alert CodeQL
+  invocation after `b9d361d`, but its output did not identify the scan target;
+  no later scan was run. Latest Windows runs `51490393007` and `51490392992`
+  are `action_required` with zero jobs. Cross-file seam graphs, whole-suite,
+  Windows/package, and release-gate validation remain incomplete.

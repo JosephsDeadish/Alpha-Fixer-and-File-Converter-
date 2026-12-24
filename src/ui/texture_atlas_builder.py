@@ -458,6 +458,22 @@ class TextureAtlasBuilder(QWidget):
                 control.valueChanged.connect(self._schedule_autosave)
         self._btn_recover.setVisible(self._recovery_path.is_file())
 
+    def register_tooltips(self, mgr) -> None:
+        """Register Atlas controls that provide contextual help."""
+        for widget, key in (
+            (self._contour_editing, "atlas_contour_editing"),
+            (self._detect_min, "atlas_detect_min_size"),
+            (self._detect_alpha, "atlas_detect_alpha_threshold"),
+            (self._detect_tolerance, "atlas_detect_gutter_tolerance"),
+            (self._detect_opaque_gutters, "atlas_detect_opaque_gutters"),
+            (self._detect_color_tolerance, "atlas_detect_color_tolerance"),
+            (self._material_preset_combo, "atlas_material_preset"),
+            (self._material_bend_x, "atlas_material_bend"),
+            (self._material_bend_y, "atlas_material_bend"),
+            (self._material_custom_points, "atlas_material_custom_points"),
+        ):
+            mgr.register(widget, key)
+
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
@@ -553,8 +569,8 @@ class TextureAtlasBuilder(QWidget):
         layout.addWidget(selection_hint)
         self._contour_editing = QCheckBox("Edit polygon vertices")
         self._contour_editing.setToolTip(
-            "Drag yellow points to edit a polygon or freehand contour. "
-            "Detected mask-run shapes are left intact, including holes."
+            "Enable dragging yellow vertices on polygon or freehand regions. "
+            "Detected mask-run shapes, including holes, stay intact."
         )
         self._contour_editing.toggled.connect(lambda _checked: self._refresh_canvas())
         layout.addWidget(self._contour_editing)
@@ -593,26 +609,37 @@ class TextureAtlasBuilder(QWidget):
         self._detect_min = QSpinBox()
         self._detect_min.setRange(1, 8192)
         self._detect_min.setValue(4)
-        self._detect_min.setToolTip("Minimum width and height of a detected region, in pixels.")
+        self._detect_min.setToolTip(
+            "Minimum width and height, in pixels, for a detected region."
+        )
         self._detect_alpha = QSpinBox()
         self._detect_alpha.setRange(0, 255)
         self._detect_alpha.setValue(8)
-        self._detect_alpha.setToolTip("Pixels with alpha above this value are foreground.")
+        self._detect_alpha.setToolTip(
+            "Pixels with alpha above this value are foreground; lower or equal values "
+            "can form transparent gutters."
+        )
         self._detect_tolerance = QDoubleSpinBox()
         self._detect_tolerance.setRange(0, 100)
         self._detect_tolerance.setDecimals(2)
         self._detect_tolerance.setSingleStep(0.5)
         self._detect_tolerance.setValue(98)
         self._detect_tolerance.setSuffix(" %")
-        self._detect_tolerance.setToolTip("Required consistency for a detected gutter.")
+        self._detect_tolerance.setToolTip(
+            "How consistently a candidate line must match a gutter; higher percentages "
+            "are stricter."
+        )
         self._detect_opaque_gutters = QCheckBox("Detect opaque gutters")
         self._detect_opaque_gutters.setChecked(True)
-        self._detect_opaque_gutters.setToolTip("Use RGB color as well as alpha to identify gutters.")
+        self._detect_opaque_gutters.setToolTip(
+            "Also use RGB color boundaries to detect gutters in opaque atlases."
+        )
         self._detect_color_tolerance = QSpinBox()
         self._detect_color_tolerance.setRange(0, 255)
         self._detect_color_tolerance.setValue(0)
         self._detect_color_tolerance.setToolTip(
-            "Maximum per-channel RGB variation allowed along an opaque atlas border."
+            "Maximum per-channel RGB variation allowed along an opaque atlas border; "
+            "0 requires an exact color match."
         )
         form = QFormLayout()
         form.addRow("Minimum region size (px)", self._detect_min)
@@ -636,7 +663,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_preset_combo = QComboBox()
         self._material_preset_combo.setAccessibleName("Saved material presets")
         self._material_preset_combo.setToolTip(
-            "Reusable mapping settings saved independently of this atlas and its regions."
+            "Reusable material-mapping settings saved independently of this atlas, "
+            "its regions, and the material image."
         )
         self._material_preset_combo.setPlaceholderText("No saved presets")
         preset_form.addRow("Material preset", self._material_preset_combo)
@@ -693,7 +721,7 @@ class TextureAtlasBuilder(QWidget):
             control.setSuffix(" %")
             control.setToolTip(
                 "Quadratic planar texture-coordinate bend, measured at the opposite-axis edges. "
-                "Does not deform the region shape."
+                "It changes the mapping, not the region shape."
             )
         self._material_mirror_x = QCheckBox("Mirror alternating columns")
         self._material_mirror_y = QCheckBox("Mirror alternating rows")
@@ -713,7 +741,8 @@ class TextureAtlasBuilder(QWidget):
             point_rows.append((f"{name} X / Y", row))
         self._material_custom_points = QCheckBox("Use custom perspective corners")
         self._material_custom_points.setToolTip(
-            "Drag the yellow corners on the canvas or enter region-local X/Y coordinates."
+            "Enable custom perspective corners. Drag the yellow canvas handles or enter "
+            "coordinates relative to the selected region."
         )
         self._material_custom_points.toggled.connect(self._material_custom_points_changed)
         self._material_mesh_custom = QCheckBox("Use custom mesh points")
