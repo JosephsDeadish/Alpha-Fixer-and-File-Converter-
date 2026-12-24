@@ -2469,7 +2469,7 @@ _NORMAL: dict[str, list[str]] = {
         "Shared-zone tip: copy one painted zone, then reuse it elsewhere without redrawing the whole layout.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace overwrites its paint; Add coverage keeps it and adds the copied area.",
+        "Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard is unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Paste uses the selected sizing and optional preview settings.",
         "Pasting changes the destination zone's painted area, not its alpha value. Undo restores the previous painted area.",
     ],
@@ -4210,6 +4210,7 @@ _DUMBED: dict[str, list[str]] = {
         "Use Save when your zones are ready; it applies the current edits and asks where to export.",
         "The loaded image stays unchanged; Save writes the applied result to the path you choose.",
         "The default PNG output keeps the edited transparency intact.",
+        "Save applies the painted zone values before opening the export dialog.",
     ],
     "sa_show_highlights": [
         "Shows or hides the coloured zone overlays. Basically a 'see the highlights' button when you are comparing the painted layout with the original image.",
@@ -4710,7 +4711,7 @@ _DUMBED: dict[str, list[str]] = {
         "Copy one painted zone, then reuse it elsewhere instead of redrawing the whole thing.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace wipes its old paint; Add coverage keeps it and adds the copy.",
+        "Paste the zone clipboard into the active zone. Replace wipes its existing paint; Add coverage keeps it and adds the copy. The source clipboard stays unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Your selected sizing and optional preview settings apply.",
         "Paste changes the painted area, not the destination's alpha value. Undo can bring the old area back. Phew.",
     ],
@@ -7039,9 +7040,14 @@ _VULGAR: dict[str, list[str]] = {
         "Copy the shared zone once and reuse that damn thing anywhere else instead of tracing it again.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace overwrites its paint; Add coverage keeps it and adds the copied area. No damn mystery.",
+        "Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard stays unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. The selected sizing and optional preview settings still fucking matter.",
         "Paste changes the painted area, not the destination's alpha value. Undo brings the old area back if you screwed up.",
+        "Pick the destination zone before pasting: only that zone's paint is changed.",
+        "Replace swaps the destination paint for the copied mask. Add coverage keeps the existing paint too.",
+        "Sizing choices control how the copied mask fits. Check them before you slap it onto the destination.",
+        "The zone clipboard holds one copied or imported zone at a time, not an entire bloody layout.",
+        "Pasting is a drawing edit, so Undo can reverse the change without changing the zone's alpha setting.",
     ],
     "sa_undo": [
         "Undo the last drawing action. Ctrl+Z also works, you Ctrl+Z addict.",
@@ -7135,11 +7141,17 @@ _VULGAR: dict[str, list[str]] = {
         "Clear Timeline wipes the edit list, not your source media or existing exports. Easy does it.",
         "Clearing is undoable, so Undo can put the clips back before you panic.",
         "This clears the timeline. It does not delete the files from your drive, for fuck's sake.",
+        "Want a fresh lineup? Clear the timeline without touching the original media.",
+        "Cleared the wrong edit? Undo restores the clips instead of making you import them all again.",
+        "Old exports stay on disk when you clear this timeline. They're not part of the edit list.",
     ],
     "video_import_diagnostics": [
         "Show or hide import details; Copy details puts the summary and diagnostic text on your clipboard.",
         "These buttons only show up when there are import details to expose. No mystery.",
         "Copy details copies text, not your media files. Your clipboard can relax.",
+        "Open the diagnostics to see what happened during import instead of guessing blindly.",
+        "Copy details includes the summary and diagnostic text for sharing or troubleshooting.",
+        "Hide the diagnostics when you're done reading; it won't remove the imported clips.",
     ],
     "video_trim": [
         "Use these sliders to chop off the boring shit at the start or end of the selected clip.",
@@ -7163,6 +7175,9 @@ _VULGAR: dict[str, list[str]] = {
         "Preview audio is its own thing; these controls change playback, not exported MP4 sound.",
         "Enable it to hear source audio in video previews. GIF and still-image sections stay silent.",
         "Mute and volume here only affect preview playback. Export has separate audio settings.",
+        "Quiet preview, loud export? These controls are separate, so check the export settings too.",
+        "The preview mute button doesn't silently rewrite your MP4 audio choices.",
+        "Turn preview audio on for video sound; stills and GIFs don't magically sprout audio.",
     ],
     "video_stream_selection": [
         "Pick the video and audio streams for this clip, then use Reload Streams to apply them.",
@@ -7204,6 +7219,9 @@ _VULGAR: dict[str, list[str]] = {
         "Apply a saved preset for its format, FPS, and MP4 audio options. It does not edit your clip lineup.",
         "Save new stores the current export settings; Delete removes the selected preset. No project gets deleted.",
         "Presets save export choices, not the clips or editable project. Keep the distinction straight.",
+        "Select a preset and hit Apply to use its saved export choices.",
+        "Save new remembers the current export controls under a name you choose. Your timeline stays put.",
+        "Delete removes the selected preset, not your clips or source files. Breathe.",
     ],
     "timeline_move_earlier": [
         "Move the selected frame or clip one damn position earlier.",
@@ -7856,6 +7874,99 @@ for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTR
         f"{_unfiltered_tip}\nStill unclear? Hover again before blaming the damned button.",
         f"{_unfiltered_tip}\nCongratulations, the tooltip has done its damn job.",
     ]
+
+_SETTINGS_TAB_TIP_VARIANTS = {
+    "settings_theme_tab": (
+        (
+            "Choose a built-in or unlocked theme from the theme controls.",
+            "Edit palette colors to customize the application's appearance.",
+            "Set a custom image, GIF, or video background in this tab.",
+            "Use the theme background option to follow the selected theme.",
+            "Export preferences as a JSON recovery backup.",
+            "Import a preferences backup to restore saved settings.",
+            "Search settings to find theme and background controls.",
+        ),
+        (
+            "Pick a built-in or unlocked theme here.",
+            "Change the palette colors to suit your taste.",
+            "Choose a picture, GIF, or video as a background.",
+            "Follow the theme background instead of a custom file if you prefer.",
+            "Export preferences to a JSON recovery backup.",
+            "Import a backup to restore saved preferences.",
+            "Use Settings search to find a theme control.",
+        ),
+        (
+            "Pick a built-in or unlocked theme. Make the damn window yours.",
+            "Change palette colors until the interface looks right to you.",
+            "Set an image, GIF, or video background for the window.",
+            "Follow the theme background instead of your custom file if you want.",
+            "Export preferences to JSON before your settings experiment goes sideways.",
+            "Import a preferences backup to restore a saved setup.",
+            "Use Settings search instead of hunting for a damn theme control.",
+        ),
+    ),
+    "settings_general_tab": (
+        (
+            "Choose the tooltip wording mode and visual style here.",
+            "Adjust UI scale and layout for your display.",
+            "Configure history controls without changing source files.",
+            "Use individual resets to restore a selected settings category.",
+            "Tooltip Off suppresses popups while accessible descriptions remain available.",
+            "Choose Normal, Beginner, or No Filter for tooltip wording.",
+            "Use Settings search to find general controls.",
+        ),
+        (
+            "Choose how tooltips look and what they say.",
+            "Adjust the UI scale and layout for your screen.",
+            "Find history controls here; your source files stay put.",
+            "Reset an individual settings category when needed.",
+            "Turn tooltip popups off without removing accessible descriptions.",
+            "Pick Normal, Beginner, or No Filter tooltip wording.",
+            "Search Settings when you cannot find a control.",
+        ),
+        (
+            "Pick your tooltip wording and style. Polite is optional.",
+            "Adjust UI scale and layout so the controls fit your damn screen.",
+            "History controls live here, not inside your source files.",
+            "Reset a selected settings category without resetting everything.",
+            "Turn off tooltip popups; accessible descriptions still exist.",
+            "Normal, Beginner, or No Filter: choose how chatty the tips get.",
+            "Search Settings instead of playing hide-and-seek with a control.",
+        ),
+    ),
+    "settings_sound_tab": (
+        (
+            "Enable or disable application sounds using the sound controls.",
+            "Choose a sound profile for application events.",
+            "Set the volume for application sounds.",
+            "Choose a custom click sound file if desired.",
+            "Clear the custom click sound to return to the built-in sound.",
+            "Configure sounds for individual events.",
+            "Use Settings search to find sound controls.",
+        ),
+        (
+            "Turn application sounds on or off here.",
+            "Pick a sound profile for app events.",
+            "Adjust how loud application sounds play.",
+            "Choose your own click sound file.",
+            "Clear the custom click sound to use the built-in one again.",
+            "Choose which events play sounds.",
+            "Search Settings to find a sound control.",
+        ),
+        (
+            "Turn app sounds on or off. Silence is a valid damn choice.",
+            "Pick a sound profile for application events.",
+            "Set the volume before the next click surprises you.",
+            "Choose a custom click sound file if the built-in one isn't your thing.",
+            "Clear the custom click sound to get the built-in sound back.",
+            "Choose which events get to make noise.",
+            "Search Settings for the sound control instead of guessing blindly.",
+        ),
+    ),
+}
+for _tip_key, _variants in _SETTINGS_TAB_TIP_VARIANTS.items():
+    for _tips, _extra in zip((_NORMAL, _DUMBED, _VULGAR), _variants):
+        _tips[_tip_key] = [_tips[_tip_key][0], *_extra]
 
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),

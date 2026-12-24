@@ -73,6 +73,24 @@ working feature or focused test result does not complete a stage.
   advanced to 98%, but became non-responsive before producing a summary and
   was terminated after more than 19 minutes. It also exposed multiple test
   failures; this incomplete run is not a full-suite pass.
+  A subsequent 5,213-test verbose faulthandler run segfaulted at the GIF
+  stylesheet case around 35%, with 1,802 passes, three failures, and four
+  skips before termination. The failures were the intermittent Converter
+  `test_unknown_page_count_preserves_first_page_and_discloses_limit` and two
+  No Filter tooltip-variant count checks. The Converter module passed alone
+  (210 passed, three skipped), so its cumulative failure remains unresolved.
+  Tooltip variant counts were corrected and the affected tooltip selection
+  passed (122 tests, 68 subtests). A separate bounded theme/UI run timed out
+  in `test_tool_root_geometry_across_builtin_themes_and_font_extremes` after
+  showing eight failures; this is not evidence that it caused the earlier
+  98% stall. Those eight tests were rerun with retained failure output:
+  inaccurate tooltip expectations and stale incremental-GIF test fixtures
+  were updated, and the settings stub gained the required `sync` method.
+  The Video probe/export class then passed (60 passed, five skipped). Other
+  bounded selections passed: Painter/safe-save/seed-region (328), Video
+  precise-frame/audio (234 passed, one skipped), and Video timing/layout/
+  undo/workspace/cancellation (83 passed, one skipped, seven subtests).
+  None substitutes for a passing full suite or identifies the 98% stall.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
@@ -502,10 +520,32 @@ working feature or focused test result does not complete a stage.
 - [ ] Define an extensible offline extraction-adapter interface and add
   verified adapters for explicitly supported formats. Document exact format
   and version coverage; never claim universal game extraction support.
+- [ ] Add a dedicated Details workspace within Atlas Builder for imported
+  character, clothing, creature, and arbitrary surface details without a
+  predefined UV layout. Support independent non-destructive layer visibility,
+  opacity, masks, blending, placement, transforms, and deformation.
+- [x] Add an initial Details tab with up to 16 embedded image layers, numeric
+  placement/scale/rotation, opacity, visibility, ordering, removal, history,
+  project/recovery persistence, canvas and tiled preview, and reconstructed
+  PNG output. Layers retain the underlying atlas alpha and respect locked and
+  unlocked region shapes. The implementing agent reported 149 Atlas tests and
+  three Details workflow tests passing. Layer masks, blend modes, deformation,
+  editing tools, automatic matching and the remaining acceptance below are not
+  implemented; extraction and base-editing operations still use base pixels.
+- [ ] Provide editable matching of detail color, undertones, brightness,
+  contrast, shading, grain, and transparency with live previews, plus mirrored
+  copying, feathering, healing, cloning, localized blending, and correction.
+- [ ] Support selective clothing and armor recoloring, fabric and surface
+  replacement, and pattern wrapping while retaining folds and lighting.
+  Supply reusable offline detail/material libraries, presets, and region
+  templates; integrate layers with mapping, seams, project/recovery and
+  undo/redo. Preserve original atlas extent, UV placement and alpha by default.
 - **Acceptance:** tests cover exact reconstruction, irregular regions,
   perspective/shape warping, transparency, multi-edge seams, wrapping,
   persistence/recovery, undo/redo, batch failures, and operation without
-  optional 3D dependencies.
+  optional 3D dependencies. Details acceptance also requires representative
+  character, fabric and environmental workflows, layer persistence/history,
+  editable matching, and offline operation without model dependencies.
 
 ### 3. Theme and effects behavior
 

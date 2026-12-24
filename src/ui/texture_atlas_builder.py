@@ -43,6 +43,7 @@ from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
+from .atlas_details import import_layer, render_details, validate_layers
 
 logger = logging.getLogger(__name__)
 
@@ -517,6 +518,9 @@ class TextureAtlasBuilder(QWidget):
         self._region_tokens = []
         self._next_region_token = 0
         self._history_region_tokens = []
+        self._detail_layers = []
+        self._history_details = []
+        self._updating_details = False
         self._material: Image.Image | None = None
         self._preview_image: Image.Image | None = None
         self._preview_kind: str | None = None
@@ -712,6 +716,7 @@ class TextureAtlasBuilder(QWidget):
         self._inspector.addTab(self._build_seam_panel(), "Seams")
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
         self._inspector.addTab(self._build_reconstruction_panel(), "Rebuild")
+        self._inspector.addTab(self._build_details_panel(), "Details")
         self._inspector.currentChanged.connect(self._material_tab_changed)
         self._workspace.addWidget(self._inspector)
         self._workspace.setStretchFactor(0, 1)
@@ -737,6 +742,127 @@ class TextureAtlasBuilder(QWidget):
         page.setFrameShape(QScrollArea.Shape.NoFrame)
         page.setWidget(contents)
         return page, layout
+
+    def _build_details_panel(self) -> QWidget:
+        page, layout = self._page(
+            "Imported image layers appear in atlas and PNG previews without changing the base. "
+            "Layers are clipped to unlocked regions (or the atlas if there are no regions); "
+            "locked shapes and atlas alpha are preserved."
+        )
+        self._detail_list = QListWidget()
+        self._detail_list.setAccessibleName("Detail layers, bottom to top")
+        self._detail_list.currentRowChanged.connect(self._detail_selection_changed)
+        layout.addWidget(self._detail_list)
+        row = QHBoxLayout()
+        for text, slot in (("Import…", self._import_detail), ("Remove", self._remove_detail),
+                           ("Down", lambda: self._move_detail(-1)),
+                           ("Up", lambda: self._move_detail(1))):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        layout.addLayout(row)
+        form = QFormLayout()
+        self._detail_visible = QCheckBox("Visible")
+        self._detail_visible.toggled.connect(self._detail_changed)
+        form.addRow("", self._detail_visible)
+        self._detail_controls = {}
+        for key, label, low, high, suffix in (
+            ("opacity", "Opacity", 0, 100, "%"),
+            ("x", "X", -32768, 32768, " px"),
+            ("y", "Y", -32768, 32768, " px"),
+            ("scale", "Scale", 1, 400, "%"),
+            ("rotation", "Rotation", -180, 180, "°"),
+        ):
+            spin = QSpinBox()
+            spin.setRange(low, high)
+            spin.setSuffix(suffix)
+            spin.setAccessibleName("Detail " + label)
+            spin.valueChanged.connect(self._detail_changed)
+            self._detail_controls[key] = spin
+            form.addRow(label, spin)
+        layout.addLayout(form)
+        layout.addStretch(1)
+        self._refresh_details()
+        return page
+
+    def _detail_selection_changed(self, index: int) -> None:
+        self._updating_details = True
+        try:
+            selected = 0 <= index < len(self._detail_layers)
+            self._detail_visible.setEnabled(selected)
+            for control in self._detail_controls.values():
+                control.setEnabled(selected)
+            if selected:
+                layer = self._detail_layers[index]
+                self._detail_visible.setChecked(layer["visible"])
+                for key, control in self._detail_controls.items():
+                    control.setValue(layer[key])
+        finally:
+            self._updating_details = False
+
+    def _refresh_details(self, selected: int = -1) -> None:
+        self._detail_list.blockSignals(True)
+        self._detail_list.clear()
+        for layer in self._detail_layers:
+            self._detail_list.addItem(("● " if layer["visible"] else "○ ") + layer["name"])
+        self._detail_list.setCurrentRow(selected)
+        self._detail_list.blockSignals(False)
+        self._detail_selection_changed(selected)
+
+    def _detail_commit(self, selected: int, message: str) -> None:
+        self._refresh_details(selected)
+        self._push_history()
+        self._restore_atlas_view()
+        self._set_status(message)
+        self._schedule_autosave()
+
+    def _import_detail(self) -> None:
+        if not self._require_image():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Detail Image", "", "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)"
+        )
+        if not path:
+            return
+        try:
+            layers = self._detail_layers + [import_layer(path)]
+            validate_layers(layers)
+        except Exception as error:
+            self._show_error("Cannot import detail", error)
+            return
+        self._detail_layers = layers
+        self._detail_commit(len(layers) - 1, "Detail imported; the base atlas is unchanged.")
+
+    def _detail_changed(self, *_args) -> None:
+        index = self._detail_list.currentRow()
+        if self._updating_details or not 0 <= index < len(self._detail_layers):
+            return
+        layers = copy.deepcopy(self._detail_layers)
+        layers[index]["visible"] = self._detail_visible.isChecked()
+        for key, control in self._detail_controls.items():
+            layers[index][key] = control.value()
+        try:
+            validate_layers(layers)
+        except ValueError as error:
+            self._detail_selection_changed(index)
+            self._set_status(str(error))
+            return
+        if layers != self._detail_layers:
+            self._detail_layers = layers
+            self._detail_commit(index, "Detail updated; the base atlas is unchanged.")
+
+    def _remove_detail(self) -> None:
+        index = self._detail_list.currentRow()
+        if 0 <= index < len(self._detail_layers):
+            self._detail_layers.pop(index)
+            self._detail_commit(min(index, len(self._detail_layers) - 1), "Detail removed.")
+
+    def _move_detail(self, direction: int) -> None:
+        index = self._detail_list.currentRow()
+        target = index + direction
+        if 0 <= index < len(self._detail_layers) and 0 <= target < len(self._detail_layers):
+            self._detail_layers[index], self._detail_layers[target] = self._detail_layers[target], self._detail_layers[index]
+            self._detail_commit(target, "Detail layer order changed.")
 
     def _build_region_panel(self) -> QWidget:
         page, layout = self._page("Detected or manually selected atlas regions.")
@@ -1504,6 +1630,12 @@ class TextureAtlasBuilder(QWidget):
         if image.width * image.height > MAX_ATLAS_PIXELS:
             image.close()
             raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+        source_image = image.convert("RGBA")
+        try:
+            working_image = source_image.copy()
+        except Exception:
+            source_image.close()
+            raise
         self._clear_queued_seam_links()
         self._clear_history()
         if self._source_image is not None:
@@ -1517,12 +1649,14 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.stop()
         self._source_path = path
         self._canvas.set_selection_enabled(False)
-        self._source_image = image.convert("RGBA")
-        self._working_image = self._source_image.copy()
+        self._source_image = source_image
+        self._working_image = working_image
         self._regions = []
         self._selected = -1
         self._contour_sampling_records = []
         self._region_tokens = []
+        self._detail_layers = []
+        self._refresh_details()
         self._preview_image = None
         self._reset_history()
         self._refresh_region_list()
@@ -2685,7 +2819,8 @@ class TextureAtlasBuilder(QWidget):
                 or not self._material_targets_available()):
             return
         try:
-            preview = self._render_material()
+            with self._render_material() as material_preview:
+                preview = render_details(material_preview, self._regions, self._detail_layers)
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = preview
@@ -2875,13 +3010,14 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.stop()
         preview = None
         try:
-            preview = tiled_preview(
-                self._working_image,
-                self._tile_columns.value(),
-                self._tile_rows.value(),
-                mirror_x=self._tile_mirror_x.isChecked(),
-                mirror_y=self._tile_mirror_y.isChecked(),
-            )
+            with render_details(self._working_image, self._regions, self._detail_layers) as composite:
+                preview = tiled_preview(
+                    composite,
+                    self._tile_columns.value(),
+                    self._tile_rows.value(),
+                    mirror_x=self._tile_mirror_x.isChecked(),
+                    mirror_y=self._tile_mirror_y.isChecked(),
+                )
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = preview
@@ -3048,9 +3184,10 @@ class TextureAtlasBuilder(QWidget):
             path += ".png"
         atlas = None
         try:
-            atlas = reconstruct_atlas(
-                self._working_image, self._regions, upscale=self._upscale.value()
-            )
+            with render_details(self._working_image, self._regions, self._detail_layers) as composite:
+                atlas = reconstruct_atlas(
+                    composite, self._regions, upscale=self._upscale.value()
+                )
             with staged_output_path(path) as staged:
                 atlas.save(staged, format="PNG")
             self._set_status(f"Reconstructed PNG saved to {path}; all regions kept at their UV coordinates.")
@@ -3094,12 +3231,25 @@ class TextureAtlasBuilder(QWidget):
         image = None
         try:
             document = load_project(path)
+            pending = [document["settings"]]
+            while pending:
+                value = pending.pop()
+                if type(value) is dict:
+                    pending.extend(value.values())
+                elif type(value) is list:
+                    pending.extend(value)
+                elif type(value) in (int, float):
+                    if not -2147483648 <= value <= 2147483647:
+                        raise ValueError("Invalid numeric atlas project setting")
+            details = copy.deepcopy(validate_layers(document["settings"].get("details", [])))
             image = decode_project_image(document)
             if image is None:
                 if self._working_image is not None and self._working_image.size == tuple(document["size"]):
                     image = self._working_image.copy()
                 elif document["source"] and Path(document["source"]).is_file():
                     with Image.open(document["source"]) as source:
+                        if source.size != tuple(document["size"]):
+                            raise ValueError("Project atlas dimensions do not match its saved region coordinates")
                         source.load()
                         image = source.convert("RGBA")
                 else:
@@ -3109,6 +3259,8 @@ class TextureAtlasBuilder(QWidget):
             self._load_atlas(document["source"], image)
             image = None
             self._regions = copy.deepcopy(document["regions"])
+            self._detail_layers = details
+            self._refresh_details(0 if details else -1)
             self._selected = 0 if self._regions else -1
             self._restore_project_settings(document["settings"])
             self._after_region_change("Opened saved atlas project/template.", clear_links=False)
@@ -3122,6 +3274,7 @@ class TextureAtlasBuilder(QWidget):
     def _project_settings(self) -> dict:
         tolerance = self._detect_tolerance.value()
         return {
+            "details": copy.deepcopy(self._detail_layers),
             "detection_min": self._detect_min.value(),
             "alpha_threshold": self._detect_alpha.value(),
             "seam_tolerance": int(tolerance) if tolerance.is_integer() else tolerance,
@@ -3367,6 +3520,7 @@ class TextureAtlasBuilder(QWidget):
                 closed.add(id(image))
         self._history = []
         self._history_region_tokens = []
+        self._history_details = []
         self._history_index = -1
 
     def _push_history(self) -> None:
@@ -3377,10 +3531,12 @@ class TextureAtlasBuilder(QWidget):
                 image.close()
         self._history = self._history[:self._history_index + 1]
         self._history_region_tokens = self._history_region_tokens[:self._history_index + 1]
+        self._history_details = self._history_details[:self._history_index + 1]
         tokens = [self._region_token(region) for region in self._regions]
         self._region_tokens = list(zip(self._regions, tokens))
         self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
         self._history_region_tokens.append(tokens)
+        self._history_details.append(copy.deepcopy(self._detail_layers))
         self._history_index = len(self._history) - 1
         max_bytes = MAX_ATLAS_PIXELS * 4 * 3
         while len(self._history) > 2 and sum(
@@ -3388,6 +3544,7 @@ class TextureAtlasBuilder(QWidget):
         ) > max_bytes:
             image, _regions = self._history.pop(0)
             self._history_region_tokens.pop(0)
+            self._history_details.pop(0)
             if image is not self._working_image:
                 image.close()
             self._history_index -= 1
@@ -3408,6 +3565,8 @@ class TextureAtlasBuilder(QWidget):
         self._clear_queued_seam_links()
         self._working_image, saved_regions = self._history[self._history_index]
         self._regions = copy.deepcopy(saved_regions)
+        self._detail_layers = copy.deepcopy(self._history_details[self._history_index])
+        self._refresh_details(min(self._detail_list.currentRow(), len(self._detail_layers) - 1))
         self._region_tokens = list(zip(
             self._regions, self._history_region_tokens[self._history_index]
         ))
@@ -3440,7 +3599,12 @@ class TextureAtlasBuilder(QWidget):
         if self._preview_image is not None:
             return
         if self._working_image is not None:
-            self._canvas.set_image(self._working_image, self._regions, self._selected)
+            try:
+                with render_details(self._working_image, self._regions, self._detail_layers) as composite:
+                    self._canvas.set_image(composite, self._regions, self._selected)
+            except Exception as error:
+                self._canvas.set_image(self._working_image, self._regions, self._selected)
+                self._set_status(f"Detail preview unavailable: {error}")
             region = (
                 self._regions[self._selected]
                 if 0 <= self._selected < len(self._regions) else {}

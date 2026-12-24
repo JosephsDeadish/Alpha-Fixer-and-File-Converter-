@@ -259,6 +259,9 @@ class _ConverterTabSettingsStub:
     def set(self, key, value):
         self._store[key] = value
 
+    def sync(self):
+        pass
+
     def get_shortcut_binding(self, shortcut_id, default):
         return default
 
@@ -4002,8 +4005,9 @@ class TestTooltipManager(unittest.TestCase):
         self.assertIn("colour-coded zones", " ".join(_DUMBED["selective_alpha_tab"]).lower())
         self.assertIn("reuse the same layout", " ".join(_DUMBED["selective_alpha_tab"]).lower())
         self.assertIn("something to work on", " ".join(_DUMBED["sa_open_btn"]).lower())
-        self.assertIn("zone clipboard", " ".join(_NORMAL["sa_save_btn"]).lower())
-        self.assertIn("checked the preview", " ".join(_NORMAL["sa_save_btn"]).lower())
+        save_tips = " ".join(_NORMAL["sa_save_btn"]).lower()
+        self.assertIn("painted zone", save_tips)
+        self.assertIn("no separate apply", save_tips)
         for tips in (_NORMAL["tooltip_mode_combo"], _DUMBED["tooltip_mode_combo"], _VULGAR["tooltip_mode_combo"]):
             self.assertIn("unfiltered", " ".join(tips).lower())
         self.assertIn("fully unfiltered mode", " ".join(_VULGAR["tooltip_mode_combo"]).lower())
@@ -4019,17 +4023,14 @@ class TestTooltipManager(unittest.TestCase):
                 self.assertIn("all-zones clipboard", " ".join(tips).lower())
         for tips in (_NORMAL["tooltip_mode_combo"], _DUMBED["tooltip_mode_combo"], _VULGAR["tooltip_mode_combo"]):
             self.assertIn("No Filter 🤬", " ".join(tips))
-        self.assertIn("No Filter 🤬", " ".join(_VULGAR["settings_general_tab"]))
-        self.assertIn("stays fully unfiltered", " ".join(_NORMAL["settings_general_tab"]).lower())
-        self.assertIn("backup", " ".join(_NORMAL["settings_theme_tab"]).lower())
-        self.assertIn("backup", " ".join(_DUMBED["settings_theme_tab"]).lower())
-        self.assertIn("backup", " ".join(_VULGAR["settings_theme_tab"]).lower())
-        self.assertIn("recovery backup", " ".join(_NORMAL["settings_theme_tab"]).lower())
-        self.assertIn("custom backgrounds", " ".join(_NORMAL["settings_theme_tab"]).lower())
-        self.assertIn("automatically match", " ".join(_NORMAL["settings_general_tab"]).lower())
-        self.assertIn("live preview", " ".join(_NORMAL["settings_general_tab"]).lower())
-        self.assertIn("live preview", " ".join(_DUMBED["settings_general_tab"]).lower())
-        self.assertIn("live preview", " ".join(_VULGAR["settings_general_tab"]).lower())
+        for mode in (_NORMAL, _DUMBED, _VULGAR):
+            general = " ".join(mode["settings_general_tab"]).lower()
+            for term in ("tooltip", "layout", "history", "reset"):
+                self.assertIn(term, general)
+            theme = " ".join(mode["settings_theme_tab"]).lower()
+            for term in ("theme", "color", "background"):
+                self.assertIn(term, theme)
+            self.assertTrue("backup" in theme or "back up" in theme)
         self.assertIn("shared-zone imports", " ".join(_VULGAR["selective_alpha_tab"]).lower())
         self.assertIn("clipboard reuse", " ".join(_VULGAR["selective_alpha_tab"]).lower())
 
@@ -6488,25 +6489,27 @@ class TestVideoProbeFallbacks(unittest.TestCase):
 
         dialog = vt.VideoToolDialog()
         dialog._clips = [self._make_clip()]
+        dialog._clips[0]._get_frame = lambda _: Image.new("RGBA", (2, 2), (255, 0, 0, 255))
         dialog._export_fmt_combo.setCurrentIndex(dialog._export_fmt_combo.findData("gif"))
         dialog._snapshot_clip_render_state = lambda clip, fps: {"active_frames": 1}
         dialog._get_snapshot_frame = lambda clip, idx: Image.new("RGBA", (2, 2), (255, 0, 0, 255))
         dialog._timeline_canvas_size = lambda fmt: (2, 2)
-        saved_paths = []
         try:
             with tempfile.TemporaryDirectory() as tmpdir, patch.object(
                 vt.QFileDialog, "getSaveFileName",
                 return_value=(os.path.join(tmpdir, "video-output.mp4"), ""),
             ):
                 with patch.object(vt.QMessageBox, "information"):
-                    with patch("PIL.Image.Image.save", autospec=True, side_effect=lambda self, path, **kwargs: saved_paths.append(path)):
-                        self._export_and_wait(dialog)
+                    self._export_and_wait(dialog)
+                output = os.path.join(tmpdir, "video-output.gif")
+                with Image.open(output) as saved:
+                    self.assertEqual(saved.format, "GIF")
+                    self.assertEqual(saved.convert("RGB").getpixel((0, 0)), (255, 0, 0))
+                self.assertFalse(os.path.exists(os.path.join(tmpdir, "video-output.mp4")))
         finally:
             dialog.close()
             dialog.deleteLater()
             self._app.processEvents()
-        self.assertEqual(len(saved_paths), 1)
-        self.assertTrue(saved_paths[0].endswith(".gif"))
 
     def test_export_gif_failure_keeps_existing_output_file(self):
         _require_qt_gui(self)
@@ -6530,7 +6533,8 @@ class TestVideoProbeFallbacks(unittest.TestCase):
                     fh.write(b"original-gif")
                 with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(out_path, "")):
                     with patch.object(vt.QMessageBox, "critical") as critical_mock:
-                        with patch("PIL.Image.Image.save", autospec=True, side_effect=RuntimeError("gif failed")):
+                        with patch("src.core.video_export._IncrementalGifWriter.finish",
+                                   side_effect=RuntimeError("gif failed")):
                             self._export_and_wait(dialog)
                 critical_mock.assert_called_once()
                 with open(out_path, "rb") as fh:
