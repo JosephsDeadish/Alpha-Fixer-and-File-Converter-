@@ -409,7 +409,7 @@ def test_atlas_detector_failure_is_distinguished_from_no_cells(alpha):
     with Image.fromarray(pixels()) as image:
         raw = _pil_to_qimage(image)
     widget._on_compare_ready(raw, raw)
-    with patch("src.core.alpha_processor.detect_atlas_cells", side_effect=ValueError("broken")):
+    with patch("src.core.texture_atlas.detect_regions", side_effect=ValueError("broken")):
         widget._atlas_detect_check.setChecked(True)
     assert widget._atlas_error
     assert "atlas scan failed" in widget._preview_helper_lbl.text()

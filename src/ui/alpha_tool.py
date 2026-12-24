@@ -1,6 +1,7 @@
 """
 Alpha & RGBA Adjuster tab widget.
 """
+import copy
 import datetime
 import logging
 import os
@@ -626,6 +627,7 @@ class AlphaFixerTab(QWidget):
         self._preview_helper_lbl.setWordWrap(True)
         ca_layout.addWidget(self._preview_helper_lbl)
         self._atlas_cells: list[tuple[int, int, int, int]] = []
+        self._atlas_regions: list[dict] = []
         self._atlas_error = False
 
         # Row: [Before stats panel] [BeforeAfterWidget] [After stats panel]
@@ -1700,6 +1702,7 @@ class AlphaFixerTab(QWidget):
             label.setToolTip("")
             label.setAccessibleDescription("")
         self._atlas_cells = []
+        self._atlas_regions = []
         self._atlas_error = False
         item = self._file_list.item(row)
         if item and os.path.isfile(item.text()):
@@ -2349,20 +2352,35 @@ class AlphaFixerTab(QWidget):
     def _on_atlas_detect_toggled(self, checked: bool) -> None:
         self._atlas_error = False
         self._atlas_cells = []
+        self._atlas_regions = []
         raw = self._compare.before_image()
         if checked and raw is not None and not raw.isNull():
             try:
                 import numpy as np
-                from ..core.alpha_processor import detect_atlas_cells
+                from PIL import Image
+                from ..core.texture_atlas import MAX_ATLAS_PIXELS, detect_regions
                 src = raw.convertToFormat(QImage.Format.Format_ARGB32)
                 w, h = src.width(), src.height()
+                if w * h > MAX_ATLAS_PIXELS:
+                    raise ValueError(
+                        f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit"
+                    )
                 ptr = src.bits()
                 ptr.setsize(src.sizeInBytes())
                 bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-                self._atlas_cells = detect_atlas_cells(
-                    bgra[:, :, 3].copy(), min_size=4, alpha_threshold=12,
-                    seam_tolerance=0.98, rgb=bgra[:, :, [2, 1, 0]]
-                )
+                rgba = bgra[:, :, [2, 1, 0, 3]]
+                image = Image.fromarray(rgba, "RGBA")
+                try:
+                    self._atlas_regions = detect_regions(
+                        image, min_size=4, alpha_threshold=12,
+                        seam_tolerance=0.98, opaque_gutters=True,
+                    )
+                finally:
+                    image.close()
+                self._atlas_cells = [
+                    (region["x"], region["y"], region["width"], region["height"])
+                    for region in self._atlas_regions
+                ]
                 if not self._atlas_cells:
                     self._status_lbl.setText(
                         "Atlas scan inconclusive: no clear regions found."
@@ -2374,6 +2392,8 @@ class AlphaFixerTab(QWidget):
             except Exception:
                 logger.exception("Atlas detection failed")
                 self._atlas_error = True
+                self._atlas_cells = []
+                self._atlas_regions = []
                 self._status_lbl.setText("Atlas detection failed; see the log for details.")
                 self._log_msg("⚠ Atlas detection failed; see the application log for details.")
         self._apply_alpha_vis_to_compare()
@@ -2386,7 +2406,10 @@ class AlphaFixerTab(QWidget):
         tabs = getattr(window, "_tabs", None)
         if not path or builder is None or tabs is None:
             return
-        regions = list(self._atlas_cells) if self._atlas_detect_check.isChecked() else []
+        regions = (
+            copy.deepcopy(self._atlas_regions)
+            if self._atlas_detect_check.isChecked() else []
+        )
         preview = self._compare.before_image()
         if builder._working_image is not None:
             answer = QMessageBox.question(
@@ -2417,11 +2440,7 @@ class AlphaFixerTab(QWidget):
             finally:
                 image.close()
             if regions:
-                builder._regions = [
-                    {"name": f"Region {index}", "group": "", "locked": False,
-                     "x": x, "y": y, "width": width, "height": height}
-                    for index, (x, y, width, height) in enumerate(regions, 1)
-                ]
+                builder._regions = regions
                 builder._selected = 0
                 builder._after_region_change(f"Imported {len(regions)} preview regions.")
         except Exception as error:
@@ -2509,6 +2528,7 @@ class AlphaFixerTab(QWidget):
             self._on_atlas_detect_toggled(True)
         else:
             self._atlas_cells = []
+            self._atlas_regions = []
         self._apply_alpha_vis_to_compare()
         self._refresh_preview_helper_status()
         # Notify main window so it can play the preview sound (opt-in, off by default)
@@ -2590,6 +2610,7 @@ class AlphaFixerTab(QWidget):
             label.setToolTip("")
             label.setAccessibleDescription("")
         self._atlas_cells = []
+        self._atlas_regions = []
         self._atlas_error = False
         self._refresh_preview_helper_status()
         self._log_msg(f"⚠ Preview failed: {err.splitlines()[0]}")

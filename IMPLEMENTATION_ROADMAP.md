@@ -87,12 +87,16 @@ release until every required gate at the end passes.
   retained. Alpha/Atlas handoff, saved-preference, stale-source, error and
   layout regressions passed (91 tests); existing core detector coverage
   remains.
-- [x] Add an alpha-island bounding-box fallback when grid detection finds no
-  regions, preserving existing grid results and bounding fallback pixel count
-  and fragmentation. Atlas core/UI suites passed (36 tests); 300 randomized
-  comparisons passed. Large or highly fragmented fallback inputs require
-  manual selection; irregular contour masks and synchronous grid detection
-  remain open.
+- [x] Add bounded 4-connected alpha-island fallback when grid detection finds
+  no regions, preserving existing grid results and limiting pixel count and
+  fragmentation. Island regions now carry sorted row-span masks, preserving
+  concavities and transparent holes through extraction, material application,
+  replacement, reconstruction, project persistence, and Builder resizing.
+  Alpha's Show Atlas reuses this detector and transfers masks without
+  rescanning. The focused Atlas suite passed (79 tests); 300 earlier randomized
+  comparisons passed. Fully opaque signal-based segmentation, editable vector
+  contours, large/highly fragmented fallback inputs, and synchronous grid
+  detection remain open.
 - [x] Add a core-only linked-edge blending primitive with forward/reversed
   alignment, irregular-mask protection, alpha preservation, and unchanged
   non-target pixels. The Atlas core suite passed (9 tests) and the existing
@@ -150,8 +154,10 @@ release until every required gate at the end passes.
   mapping graph or self-wrap relationship.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
-  Existing grid/alpha detection and bounding-box fallback do not satisfy this
-  broader detection requirement; configurable alpha overrides are also absent.
+  Alpha-island masks now preserve holes and concave boundaries when grid
+  detection falls back to alpha; this does not provide opaque texture
+  segmentation, color/pattern matching, or all partially transparent
+  boundaries. Configurable alpha overrides are also absent.
 - [ ] Add explicit placement/orientation/dimension overrides and material
   continuity across regions and files. Current operations preserve the source
   extent and alpha by default and offer opacity/shading/variation controls, but

@@ -103,6 +103,28 @@ def test_legacy_or_invalid_tiling_settings_restore_safe_defaults(atlas_builder):
     assert builder._tile_mirror_y.isChecked() is True
 
 
+def test_resizing_detected_mask_region_updates_persisted_shape(atlas_builder, tmp_path):
+    builder = atlas_builder
+    region = {
+        "name": "Island", "group": "", "locked": False,
+        "x": 2, "y": 2, "width": 8, "height": 8,
+        "mask_runs": [[0, 1, 7], [1, 0, 8], [2, 1, 7], [3, 2, 6]],
+    }
+    builder._regions = [region]
+    builder._selected = 0
+    builder._refresh_region_list()
+
+    builder._region_spins["width"].setValue(5)
+
+    assert region["width"] == 5
+    assert region["mask_runs"]
+    assert all(0 <= y < region["height"] and 0 <= left < right <= region["width"]
+               for y, left, right in region["mask_runs"])
+    builder._recovery_path = tmp_path / "mask-recovery.atlas.json"
+    builder._autosave()
+    assert load_project(builder._recovery_path)["regions"] == [region]
+
+
 def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, tmp_path):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 8, 8)

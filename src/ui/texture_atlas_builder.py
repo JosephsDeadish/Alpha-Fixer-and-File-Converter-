@@ -23,6 +23,7 @@ from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, apply_material, apply_material_regions, correct_linked_edges, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     polygon_mask, reconstruct_atlas, replace_region, replace_regions,
+    resize_region_mask_runs,
     save_extractions, save_project,
     tiled_preview,
 )
@@ -859,9 +860,6 @@ class TextureAtlasBuilder(QWidget):
         region = self._regions[self._selected]
         if region.get("locked", False) and not self._region_locked.isChecked():
             pass
-        region["name"] = self._region_name.text().strip() or f"Region {self._selected + 1}"
-        region["group"] = self._region_group.text().strip()
-        region["locked"] = self._region_locked.isChecked()
         values = {key: spin.value() for key, spin in self._region_spins.items()}
         values["width"] = max(1, values["width"])
         values["height"] = max(1, values["height"])
@@ -872,8 +870,18 @@ class TextureAtlasBuilder(QWidget):
             self._set_status("Region dimensions must remain within the atlas.")
             return
         points = region.get("points")
+        resized_mask_runs = None
+        old_width, old_height = region["width"], region["height"]
+        if (region.get("mask_runs") is not None
+                and (values["width"], values["height"]) != (old_width, old_height)):
+            try:
+                resized_mask_runs = resize_region_mask_runs(
+                    region, (values["width"], values["height"])
+                )
+            except ValueError as error:
+                self._set_status(f"Region shape could not be resized: {error}")
+                return
         if points is not None:
-            old_width, old_height = region["width"], region["height"]
             region["points"] = [
                 [
                     min(values["width"] - 1, round(
@@ -887,7 +895,12 @@ class TextureAtlasBuilder(QWidget):
                 ]
                 for point in points
             ]
+        region["name"] = self._region_name.text().strip() or f"Region {self._selected + 1}"
+        region["group"] = self._region_group.text().strip()
+        region["locked"] = self._region_locked.isChecked()
         region.update(values)
+        if resized_mask_runs is not None:
+            region["mask_runs"] = resized_mask_runs
         self._push_history()
         self._refresh_region_list()
         self._refresh_canvas()

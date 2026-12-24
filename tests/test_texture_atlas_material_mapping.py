@@ -247,6 +247,33 @@ def test_atlas_coordinate_regions_match_whole_atlas_transform(repeat):
         image.close()
 
 
+def test_multi_region_application_preserves_detected_mask_runs_and_locked_pixels():
+    original = Image.new("RGBA", (5, 5), (20, 40, 60, 180))
+    material = Image.new("RGBA", (2, 2), (220, 30, 70, 255))
+    regions = [
+        {
+            "x": 0, "y": 0, "width": 5, "height": 5,
+            "mask_runs": [[y, 0, 5] for y in range(5)],
+        },
+        {
+            "x": 0, "y": 0, "width": 5, "height": 5, "locked": True,
+            "mask_runs": [[2, 2, 3]],
+        },
+    ]
+    try:
+        result = texture_atlas.apply_material_regions(
+            original, regions, material, opacity=1, preserve_shading=False,
+        )
+        try:
+            assert result.getpixel((0, 0)) == (220, 30, 70, 180)
+            assert result.getpixel((2, 2)) == original.getpixel((2, 2))
+        finally:
+            result.close()
+    finally:
+        material.close()
+        original.close()
+
+
 def test_atlas_region_scope_validates_mapping_and_total_work(monkeypatch):
     original = Image.new("RGBA", (8, 8), "white")
     material = Image.new("RGB", (2, 2), "red")

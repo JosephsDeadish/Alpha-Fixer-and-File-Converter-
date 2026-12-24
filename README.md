@@ -29,10 +29,11 @@ SVG, XNB, and TIM can be saved after processing.
 - Batch process entire folders and subfolders
 - Custom output folder / filename suffix
 - **Show Atlas** overlays estimated region boundaries on the before/after
-  preview, using transparent seams and an automatic opaque-grid fallback.
-  Detection can be inconclusive or inaccurate and never changes output files.
+  preview using the shared Atlas Builder detector, including alpha-defined
+  islands when grid detection finds no regions. Detection can be inconclusive
+  or inaccurate and never changes output files.
 - **Open in Texture Atlas Builder** opens the selected original texture and
-  transfers all currently displayed region rectangles, without rescanning.
+  transfers all detected region geometry and alpha masks, without rescanning.
   Save existing builder work before replacing it. Editing and reconstruction
   are available in the builder, not in the Alpha preview.
 - Existing `alpha_preview_detect_atlas` preferences carry over to Show Atlas;
@@ -44,8 +45,9 @@ An offline 2D workspace for atlas region editing and material application; it
 does not require a 3D model, internet access, or an external application.
 
 **Features:**
-- Detect rectangular regions, refine selections manually, and edit polygon
-  masks; extract, replace, and reconstruct atlas regions.
+- Detect grid cells and bounded alpha islands, refine selections manually, and
+  edit polygon masks. Alpha-island masks preserve concavities and transparent
+  holes during extraction, material application, replacement, and reconstruction.
 - Save and recover projects, undo edits, create tiled previews, and correct
   linked region edges.
 - Apply a user-provided material to a selected region with planar, radial, or
@@ -60,8 +62,9 @@ does not require a 3D model, internet access, or an external application.
   Without repetition, the material is fitted to the atlas once per preview or
   application. Each unlocked region is limited to 4 million pixels and the sum
   of all region bounding-box areas to 16 million pixels.
-- Automatic mesh deformation, contour extraction, cross-file continuity and
-  self-wrap relationships are not provided.
+- Fully opaque texture segmentation, editable vector contours, arbitrary mesh
+  deformation, cross-file continuity and self-wrap relationships are not
+  provided.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.

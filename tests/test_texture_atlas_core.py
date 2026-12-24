@@ -19,6 +19,7 @@ from src.core.texture_atlas import (
     reconstruct_atlas,
     replace_region,
     replace_regions,
+    resize_region_mask_runs,
     save_extractions,
     save_project,
     tiled_preview,
@@ -74,6 +75,61 @@ def test_alpha_island_detection_handles_irregular_separate_islands_and_noise():
     with pytest.raises(ValueError, match="island detection"):
         detect_islands(image, min_size=True)
     image.close()
+
+
+def test_alpha_island_masks_preserve_concavity_holes_material_and_project_data(tmp_path):
+    pixels = np.zeros((12, 12, 4), dtype=np.uint8)
+    pixels[1:10, 1:10] = (40, 80, 120, 200)
+    pixels[3:8, 3:8, 3] = 0
+    pixels[1:4, 6:10, 3] = 0
+    original = Image.fromarray(pixels, "RGBA")
+    material = Image.new("RGBA", (2, 2), (220, 30, 70, 255))
+    replacement = Image.new("RGBA", (8, 9), (10, 200, 90, 255))
+    try:
+        regions = detect_islands(original, min_size=4)
+        assert len(regions) == 1
+        region = regions[0]
+        assert (region["x"], region["y"], region["width"], region["height"]) == (
+            1, 1, 9, 9,
+        )
+        extracted = extract_region(original, region)
+        try:
+            assert extracted.getpixel((3, 3))[3] == 0
+            assert extracted.getpixel((6, 0))[3] == 0
+            assert extracted.getpixel((0, 5))[3] == 200
+        finally:
+            extracted.close()
+
+        applied = apply_material(
+            original, region, material, opacity=1, preserve_shading=False,
+        )
+        try:
+            assert applied.getpixel((4, 4)) == original.getpixel((5, 5))
+            assert applied.getpixel((6, 0)) == original.getpixel((7, 1))
+            assert applied.getpixel((1, 1)) == (220, 30, 70, 200)
+        finally:
+            applied.close()
+
+        rebuilt = replace_region(original, region, replacement)
+        try:
+            assert rebuilt.getpixel((4, 4)) == original.getpixel((4, 4))
+            assert rebuilt.getpixel((0, 0)) == original.getpixel((0, 0))
+            assert rebuilt.getpixel((2, 2)) == (10, 200, 90, 200)
+        finally:
+            rebuilt.close()
+
+        project = tmp_path / "masked.atlas.json"
+        save_project(project, "masked.png", original.size, regions)
+        loaded = load_project(project)
+        assert loaded["regions"] == regions
+        resized = resize_region_mask_runs(region, (5, 5))
+        assert resized
+        assert all(0 <= y < 5 and 0 <= left < right <= 5
+                   for y, left, right in resized)
+    finally:
+        original.close()
+        material.close()
+        replacement.close()
 
 
 def test_island_fallback_when_grid_has_no_separators():

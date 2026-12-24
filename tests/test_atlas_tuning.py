@@ -74,7 +74,7 @@ def test_enabled_overlay_recomputes_for_new_image_and_reports_failure(alpha):
         raw = _pil_to_qimage(image)
     alpha._on_compare_ready(raw, raw)
     alpha._atlas_detect_check.setChecked(True)
-    with patch("src.core.alpha_processor.detect_atlas_cells", side_effect=ValueError("broken")):
+    with patch("src.core.texture_atlas.detect_regions", side_effect=ValueError("broken")):
         alpha._on_compare_ready(raw, raw)
     assert alpha._atlas_error
     assert alpha._atlas_cells == []
@@ -82,6 +82,25 @@ def test_enabled_overlay_recomputes_for_new_image_and_reports_failure(alpha):
     alpha._on_compare_ready(raw, raw)
     assert not alpha._atlas_error
     assert len(alpha._atlas_cells) == 4
+
+
+def test_show_atlas_uses_shared_detector_for_holey_alpha_islands(alpha):
+    pixels = np.zeros((12, 12, 4), dtype=np.uint8)
+    pixels[1:11, 1:11] = (40, 80, 120, 200)
+    pixels[4:8, 4:8, 3] = 0
+    with Image.fromarray(pixels, "RGBA") as image:
+        raw = _pil_to_qimage(image)
+    alpha._on_compare_ready(raw, raw)
+    alpha._atlas_detect_check.setChecked(True)
+
+    assert len(alpha._atlas_regions) == 1
+    region = alpha._atlas_regions[0]
+    assert region["mask_runs"]
+    assert (region["x"], region["y"], region["width"], region["height"]) == (
+        1, 1, 10, 10,
+    )
+    alpha._atlas_detect_check.setChecked(False)
+    assert alpha._atlas_regions == []
 
 
 def test_old_preference_is_loaded_and_preserved(app, settings):
@@ -196,12 +215,23 @@ def test_open_transfers_displayed_regions_including_duplicates(app, settings, tm
         alpha._file_list.setCurrentRow(0)
         alpha._preview_debounce.stop()
         alpha._on_compare_ready(raw, raw)
-        with patch("src.core.alpha_processor.detect_atlas_cells", return_value=rectangles) as detect:
+        detected_regions = [
+            {"name": "Region 1", "group": "", "locked": False,
+             "x": 2, "y": 2, "width": 8, "height": 8},
+            {"name": "Region 2", "group": "", "locked": False,
+             "x": 3, "y": 3, "width": 6, "height": 6},
+            {"name": "Island 3", "group": "", "locked": False,
+             "x": 3, "y": 3, "width": 6, "height": 6,
+             "mask_runs": [[0, 0, 6], [1, 0, 6]]},
+        ]
+        with patch("src.core.texture_atlas.detect_regions",
+                   return_value=detected_regions) as detect:
             alpha._atlas_detect_check.setChecked(True)
             alpha._btn_open_atlas_builder.click()
             assert detect.call_count == 1
         assert [(r["x"], r["y"], r["width"], r["height"])
                 for r in builder._regions] == rectangles
+        assert builder._regions == detected_regions
         assert builder._region_list.count() == 3
         assert builder._source_path == str(source)
         assert builder._autosave_timer.isActive()

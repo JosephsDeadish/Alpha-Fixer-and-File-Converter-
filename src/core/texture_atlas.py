@@ -41,6 +41,32 @@ def _region_box(region: dict, size: tuple[int, int]) -> tuple[int, int, int, int
     return x, y, x + width, y + height
 
 
+def _validate_mask_runs(runs: list, size: tuple[int, int]) -> None:
+    width, height = size
+    if type(runs) is not list or len(runs) > MAX_ISLAND_RUNS:
+        raise ValueError("Invalid or oversized region mask")
+    previous_y = previous_right = -1
+    for run in runs:
+        if (type(run) is not list or len(run) != 3
+                or any(type(value) is not int for value in run)):
+            raise ValueError("Region mask runs must contain integer row spans")
+        y, left, right = run
+        if (not 0 <= y < height or not 0 <= left < right <= width
+                or y < previous_y
+                or (y == previous_y and left <= previous_right)):
+            raise ValueError("Region mask runs must be sorted, disjoint, and in bounds")
+        previous_y, previous_right = y, right
+
+
+def _validate_region_shape(region: dict) -> None:
+    if "points" in region and "mask_runs" in region:
+        raise ValueError("A region cannot have both polygon points and mask runs")
+    if "mask_runs" in region:
+        _validate_mask_runs(
+            region["mask_runs"], (region["width"], region["height"])
+        )
+
+
 def detect_regions(
     image: Image.Image,
     *,
@@ -169,19 +195,24 @@ def detect_islands(
         left, right = int(start % stride), int(end % stride)
         component = root(index)
         if component not in bounds:
-            bounds[component] = [left, y, right, y + 1]
+            bounds[component] = [left, y, right, y + 1, [[y, left, right]]]
         else:
             box = bounds[component]
             box[0] = min(box[0], left)
             box[2] = max(box[2], right)
             box[3] = y + 1
+            box[4].append([y, left, right])
 
     islands = []
-    for left, top, right, bottom in bounds.values():
+    for left, top, right, bottom, runs in bounds.values():
         box_width, box_height = right - left, bottom - top
         if box_width >= min_size and box_height >= min_size:
             islands.append({
                 "x": left, "y": top, "width": box_width, "height": box_height,
+                "mask_runs": [
+                    [run_y - top, run_left - left, run_right - left]
+                    for run_y, run_left, run_right in runs
+                ],
             })
     islands.sort(key=lambda region: (region["y"], region["x"]))
     for index, island in enumerate(islands):
@@ -192,10 +223,13 @@ def detect_islands(
 def extract_region(image: Image.Image, region: dict) -> Image.Image:
     _validate_atlas(image)
     cropped = image.crop(_region_box(region, image.size)).convert("RGBA")
-    points = region.get("points")
-    if points is None:
+    try:
+        mask = _region_shape_mask(cropped.size, region)
+    except Exception:
+        cropped.close()
+        raise
+    if mask is None:
         return cropped
-    mask = polygon_mask(cropped.size, points)
     alpha = cropped.getchannel("A")
     try:
         clipped = ImageChops.multiply(alpha, mask)
@@ -265,10 +299,10 @@ def reconstruct_atlas(
             try:
                 if resized.size != (box[2] - box[0], box[3] - box[1]):
                     raise ValueError("Replacement dimensions must match the original region")
-                if region.get("points") is not None:
-                    shape = polygon_mask(
-                        (box[2] - box[0], box[3] - box[1]), region["points"]
-                    )
+                shape = _region_shape_mask(
+                    (box[2] - box[0], box[3] - box[1]), region
+                )
+                if shape is not None:
                     try:
                         output.paste(resized, box[:2], shape)
                     finally:
@@ -386,6 +420,69 @@ def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.
     mask = Image.new("L", (width, height), 0)
     ImageDraw.Draw(mask).polygon(points, fill=255)
     return mask
+
+
+def _region_shape_mask(
+    size: tuple[int, int], region: dict,
+) -> Image.Image | None:
+    """Create the exact local shape mask for a polygon or run-length region."""
+    _validate_region_shape(region)
+    points = region.get("points")
+    if points is not None:
+        return polygon_mask(size, points)
+    runs = region.get("mask_runs")
+    if runs is None:
+        return None
+    _validate_mask_runs(runs, size)
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    for y, left, right in runs:
+        draw.rectangle((left, y, right - 1, y), fill=255)
+    return mask
+
+
+def mask_runs_from_image(mask: Image.Image) -> list[list[int]]:
+    """Encode a binary image as bounded, sorted row spans."""
+    if (not isinstance(mask, Image.Image) or mask.width < 1 or mask.height < 1
+            or mask.width * mask.height > MAX_ATLAS_PIXELS):
+        raise ValueError("Invalid region mask image")
+    grayscale = mask.convert("L")
+    try:
+        pixels = np.asarray(grayscale) > 0
+    finally:
+        grayscale.close()
+    padded = np.pad(pixels, ((0, 0), (1, 1)))
+    changes = np.diff(padded.astype(np.int8), axis=1)
+    starts = np.flatnonzero(changes == 1)
+    ends = np.flatnonzero(changes == -1)
+    if len(starts) > MAX_ISLAND_RUNS:
+        raise ValueError("Region mask exceeds the configured run limit")
+    stride = mask.width + 1
+    return [
+        [int(start // stride), int(start % stride), int(end % stride)]
+        for start, end in zip(starts, ends)
+    ]
+
+
+def resize_region_mask_runs(region: dict, size: tuple[int, int]) -> list[list[int]]:
+    """Resize a run-length region shape with nearest-neighbor sampling."""
+    width, height = size
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or width * height > MAX_ATLAS_PIXELS
+            or "mask_runs" not in region):
+        raise ValueError("Invalid region mask resize")
+    mask = _region_shape_mask((region["width"], region["height"]), region)
+    if mask is None:
+        raise ValueError("Region does not have a run-length mask")
+    try:
+        resized = mask.resize(size, Image.Resampling.NEAREST)
+        try:
+            return mask_runs_from_image(resized)
+        finally:
+            resized.close()
+    finally:
+        mask.close()
 
 
 def _material_perspective_transform(
@@ -626,11 +723,18 @@ def apply_material(
     if perspective_quad is not None:
         _material_perspective_transform(perspective_quad)
 
-    generated_mask = None
+    generated_mask = _region_shape_mask((width, height), region)
     combined_mask = None
-    if mask is None and region.get("points") is not None:
-        generated_mask = polygon_mask((width, height), region["points"])
-        mask = generated_mask
+    if generated_mask is not None:
+        if mask is None:
+            mask = generated_mask
+        else:
+            provided_mask = mask.convert("L")
+            try:
+                combined_mask = ImageChops.multiply(provided_mask, generated_mask)
+            finally:
+                provided_mask.close()
+            mask = combined_mask
     perspective_mask = None
     if perspective_quad is not None:
         perspective_mask = Image.new("L", (width, height), 0)
@@ -642,9 +746,12 @@ def apply_material(
         else:
             region_mask = mask.convert("L")
             try:
-                combined_mask = ImageChops.multiply(region_mask, perspective_mask)
+                next_mask = ImageChops.multiply(region_mask, perspective_mask)
             finally:
                 region_mask.close()
+            if combined_mask is not None:
+                combined_mask.close()
+            combined_mask = next_mask
             mask = combined_mask
 
     source = original.crop(box).convert("RGBA")
@@ -699,10 +806,12 @@ def apply_material(
             blend_mask = Image.new("L", (width, height), round(opacity * 255))
             if mask is not None:
                 region_mask = mask.convert("L")
-                combined_mask = ImageChops.multiply(blend_mask, region_mask)
-                blend_mask.close()
-                region_mask.close()
-                blend_mask = combined_mask
+                try:
+                    blend_combined = ImageChops.multiply(blend_mask, region_mask)
+                finally:
+                    blend_mask.close()
+                    region_mask.close()
+                blend_mask = blend_combined
             blended = Image.composite(material_rgb, original_rgb, blend_mask)
             alpha = source.getchannel("A")
             try:
@@ -760,9 +869,14 @@ def apply_material_regions(
         for region, box in zip(regions, boxes):
             if not region.get("locked", False):
                 continue
-            if region.get("points") is not None:
-                with closing(polygon_mask((region["width"], region["height"]), region["points"])) as shape:
+            shape = _region_shape_mask(
+                (region["width"], region["height"]), region
+            )
+            if shape is not None:
+                try:
                     protected.paste(255, box[:2], shape)
+                finally:
+                    shape.close()
             else:
                 ImageDraw.Draw(protected).rectangle(
                     (box[0], box[1], box[2] - 1, box[3] - 1), fill=255
@@ -772,9 +886,12 @@ def apply_material_regions(
             with closing(original.crop(box).convert("RGBA")) as crop, closing(crop.getchannel("A")) as alpha:
                 shape = alpha.point(lambda value: 255 if value else 0)
             try:
-                if region.get("points") is not None:
-                    with closing(polygon_mask(shape.size, region["points"])) as polygon:
-                        combined = ImageChops.multiply(shape, polygon)
+                region_mask = _region_shape_mask(shape.size, region)
+                if region_mask is not None:
+                    try:
+                        combined = ImageChops.multiply(shape, region_mask)
+                    finally:
+                        region_mask.close()
                     shape.close()
                     shape = combined
                 with closing(protected.crop(box)) as locked, closing(ImageChops.invert(locked)) as allowed:
@@ -923,10 +1040,11 @@ def correct_linked_edges(
     output = original.copy()
 
     def shape_mask(region: dict, box: tuple[int, int, int, int]) -> np.ndarray | None:
-        points = region.get("points")
-        if points is None:
+        mask = _region_shape_mask(
+            (box[2] - box[0], box[3] - box[1]), region
+        )
+        if mask is None:
             return None
-        mask = polygon_mask((box[2] - box[0], box[3] - box[1]), points)
         try:
             return np.asarray(mask) > 0
         finally:
@@ -1045,7 +1163,10 @@ def _validate_project(document: dict) -> dict:
         name = region.get("name")
         if type(name) is not str or not name.strip() or len(name) > 256:
             raise ValueError("Invalid atlas region name")
-        allowed = {"name", "x", "y", "width", "height", "group", "locked", "points"}
+        allowed = {
+            "name", "x", "y", "width", "height", "group", "locked",
+            "points", "mask_runs",
+        }
         if not set(region) <= allowed:
             raise ValueError("Unsupported atlas region data")
         if ("group" in region and (type(region["group"]) is not str or len(region["group"]) > 256)
@@ -1060,6 +1181,12 @@ def _validate_project(document: dict) -> dict:
                            or not 0 <= point[1] < region["height"]
                            for point in points)):
                 raise ValueError("Invalid saved polygon selection")
+        if "mask_runs" in region:
+            if "points" in region:
+                raise ValueError("Saved regions cannot combine polygons and mask runs")
+            _validate_mask_runs(
+                region["mask_runs"], (region["width"], region["height"])
+            )
         names.add(name)
     if type(document["settings"]) is not dict:
         raise ValueError("Invalid atlas project settings")
