@@ -458,7 +458,9 @@ release until every required gate at the end passes.
   artifacts were removed and the equivalent Git diff completed in 0.06 seconds.
   A subsequent invocation timed out and instructed not to retry. An earlier
   in-progress Atlas scan reported no alerts, but it does not validate this
-  final committed state; do not treat either timeout as a pass.
+  final committed state; do not treat either timeout as a pass. A later
+  invocation after the GIF, tooltip, and detector commits reported an exhausted
+  CodeQL budget, started no validation, and instructed not to retry.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
