@@ -20,14 +20,16 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_zone_alpha_variants_describe_the_actual_save_workflow():
+def test_zone_alpha_variants_describe_save_applying_the_current_values():
     for mode in MODES:
         variants = _MODE_TIPS[mode][0][KEY]
         assert len(variants) >= 2
         assert any("lower-numbered zone wins" in variant.lower() for variant in variants)
         for variant in variants:
             text = variant.lower()
-            assert "save result" in text
+            assert "save" in text
+            assert "appl" in text or "use" in text
+            assert "save result" not in text
             assert "apply alpha zones" not in text
             assert "click apply" not in text
             assert "ps2" not in text

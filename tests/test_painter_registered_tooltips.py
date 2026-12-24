@@ -1,0 +1,149 @@
+import ast
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+from PyQt6.QtCore import QEvent, QPoint
+from PyQt6.QtGui import QHelpEvent
+from PyQt6.QtWidgets import QApplication, QToolTip
+
+from src.ui.selective_alpha_tool import SelectiveAlphaTool, _ZoneRow
+from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+
+
+MODES = ("Normal", "Beginner", "No Filter 🤬")
+EXPECTED_REGISTERED_KEYS = {
+    "sa_active_zone_combo",
+    "sa_autocorrect",
+    "sa_az_slot_add",
+    "sa_az_slot_clear",
+    "sa_az_slot_combo",
+    "sa_az_slot_del",
+    "sa_az_slot_rename",
+    "sa_brush_spin",
+    "sa_canvas",
+    "sa_clear_all",
+    "sa_close_poly",
+    "sa_copy_all_zones",
+    "sa_eraser_spin",
+    "sa_history_overlay",
+    "sa_import_shared",
+    "sa_import_to_az_slot",
+    "sa_import_zone_clipboard",
+    "sa_open_btn",
+    "sa_paste_all_zones",
+    "sa_save_btn",
+    "sa_show_highlights",
+    "sa_slot_add",
+    "sa_slot_clear",
+    "sa_slot_combo",
+    "sa_slot_del",
+    "sa_slot_paste",
+    "sa_slot_rename",
+    "sa_slot_save",
+    "sa_status_lbl",
+    "sa_tool_ellipse",
+    "sa_tool_eraser",
+    "sa_tool_fill",
+    "sa_tool_freehand",
+    "sa_tool_line",
+    "sa_tool_polygon",
+    "sa_tool_rect",
+    "sa_tool_transform",
+    "sa_zone_alpha_spin",
+    "sa_zone_clear",
+    "sa_zone_copy_mask",
+    "sa_zone_paste_mask",
+    "sa_zone_visibility",
+    "sa_zoom_overlay",
+}
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def _painter_registered_keys() -> set[str]:
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / "src/ui/selective_alpha_tool.py").read_text(encoding="utf-8"))
+    return {
+        call.args[1].value
+        for method in ast.walk(tree)
+        if isinstance(method, ast.FunctionDef) and method.name == "register_tooltips"
+        for call in ast.walk(method)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "register"
+        and len(call.args) > 1
+        and isinstance(call.args[1], ast.Constant)
+        and isinstance(call.args[1].value, str)
+    }
+
+
+def test_every_registered_painter_control_has_complete_mode_help():
+    registered = _painter_registered_keys()
+    assert registered == EXPECTED_REGISTERED_KEYS
+
+    for mode in MODES:
+        tips = _MODE_TIPS[mode][0]
+        assert registered <= tips.keys()
+        assert all(
+            tips[key] and all(isinstance(text, str) and text.strip() for text in tips[key])
+            for key in registered
+        )
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_every_registered_painter_control_resolves_its_mode_at_runtime(app, mode):
+    settings = Mock()
+    active_mode = [mode]
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode[0] if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    painter = SelectiveAlphaTool()
+    row = _ZoneRow(0)
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    try:
+        painter.register_tooltips(manager)
+        row.register_tooltips(manager)
+
+        registered_widgets = [
+            (ref(), manager._widget_keys[widget_id])
+            for widget_id, ref in manager._widget_refs.items()
+            if ref() is not None
+        ]
+        assert {key for _, key in registered_widgets} == EXPECTED_REGISTERED_KEYS
+
+        with patch.object(QToolTip, "showText") as show:
+            for widget, key in registered_widgets:
+                manager._last_shown_key = None
+                manager._cycle[key] = 0
+                show.reset_mock()
+                assert manager.eventFilter(widget, event)
+                assert show.call_args.args[1] == _MODE_TIPS[mode][0][key][0]
+    finally:
+        row.close()
+        row.deleteLater()
+        painter.close()
+        painter.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_painter_help_matches_save_erase_and_edge_snap_controls(mode):
+    tips = _MODE_TIPS[mode][0]
+    save_help = "\n".join(tips["sa_save_btn"]).lower()
+    alpha_help = "\n".join(tips["sa_zone_alpha_spin"]).lower()
+    eraser_help = "\n".join(tips["sa_tool_eraser"]).lower()
+    snap_help = "\n".join(tips["sa_autocorrect"]).lower()
+
+    assert "save applies" in save_help
+    assert "apply first" not in save_help
+    assert "result preview" not in save_help
+    assert "save result" not in alpha_help
+    assert "all zones" not in eraser_help
+    assert "active zone" in eraser_help
+    assert "fill" in snap_help
+    assert "works with brush, line, and polygon" not in snap_help
