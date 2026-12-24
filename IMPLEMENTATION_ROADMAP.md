@@ -34,8 +34,13 @@ release until every required gate at the end passes.
   300-second snapshot had 2,066 passed, two failed, and five skipped (43%),
   with the lifecycle plateau test active. The two GIF font-layout failures
   were reproduced with the application's inherited stylesheet and addressed as
-  described below; the full suite must still be rerun to validate the fix in
-  context and investigate the abort.
+  described below. The latest faulthandler run collected 4,853 tests and
+  segfaulted at 35% in
+  `test_frame_grid_reflows_when_application_font_stylesheet_changes`, at the
+  first application stylesheet update. The exact test passed alone, its module
+  passed (15 passed, 1 skipped), and ordered 23- and 101-test predecessor
+  windows passed; a 501-test replay was stopped incomplete. The full suite
+  remains unresolved.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
@@ -44,8 +49,9 @@ release until every required gate at the end passes.
   sizes from its natural content hint before screen fitting; the shortcut UX
   suite passes (19 tests). The exact case and the Settings module followed by
   it also pass in isolation, so this fixes the recorded clipping but does not
-  prove it caused the native abort. The Qt assertion condition and
-  order-dependent trigger remain unidentified.
+  prove it caused that native abort. The latest full run also exposed the
+  separate GIF stylesheet-change segfault described above; its order-dependent
+  trigger remains unidentified.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -62,19 +68,12 @@ release until every required gate at the end passes.
   the tool instructed not to retry. Subsequent Atlas seam and Converter
   tooltip changes have not been scanned; latest code remains unverified.
 - [ ] Current Windows validation, packaged executable verification, and
-  whole-application acceptance remain outstanding. Latest PR-triggered Windows
-  build (51474479542) and fresh-machine validation (51474479544) both require
-  action; the build has no jobs and neither run has failed-job logs. After
-  subsequent commits, the latest runs are
-  [Windows build 51480913401](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51480913401)
-  and [fresh-machine validation 51480913263](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51480913263),
-  both `action_required` with zero jobs. After the latest commit, the current
-  runs are [Windows build 51482733397](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51482733397)
-  and [fresh-machine validation 51482733391](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51482733391),
-  also `action_required` with zero jobs. The repository owner must open both
-  current workflow links and choose GitHub's **Approve and run** action (if
-  presented) so Windows/package and runtime validation can execute. Approval
-  is not a passing result.
+  whole-application acceptance remain outstanding. The latest runs are
+  [Windows build 51483870607](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51483870607)
+  and [fresh-machine validation 51483870559](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51483870559);
+  both are `action_required` with zero jobs. The repository owner must open
+  each link and choose GitHub's **Approve and run** action (if presented).
+  Approval is not a passing result.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
   its unused color variable. `shellcheck` and `bash -n` both pass.
 - [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
@@ -566,9 +565,9 @@ relevant code and validation scope are unchanged.
   color tolerance. Atlas core detection tests passed (39); the focused Builder
   detection/persistence selection passed (9, 16 deselected). The isolated native
   abort case passed. CodeQL at `8f4e12c` found zero Actions/Python alerts, and
-  the   changed source/test/roadmap files passed secret scanning. The contour
-  interaction suite still needs a fresh run; whole-suite, Windows/package, and
-  release validation remain open. No release was published.
+  the changed source/test/roadmap files passed secret scanning. Whole-suite,
+  Windows/package, and release validation remain open. No release was
+  published.
 - Commit `8b776af`: key-capture dialog sizing and converter decoder mocks.
   `tests/test_shortcut_dialog_ux_regressions.py` passed 19 tests;
   `tests/test_release_readiness.py -k
@@ -585,3 +584,15 @@ relevant code and validation scope are unchanged.
   Windows build and fresh-machine runs 51482733397 and 51482733391 both need
   owner approval and have zero jobs. Whole-suite, native Windows/package, and
   release validation remain incomplete; no release was published.
+- Commit `96c753e`: simultaneous Atlas self-wrap correction now uses one source
+  snapshot and bounded, symmetric corner blending; 13 previously missing
+  Converter controls have all three tooltip variants. Focused Atlas tests
+  passed (114); the tooltip/manager tests were run by the implementation agent
+  (56 tests, 132 subtests), and review found no significant issues. Secret
+  scanning found no secrets. `PYTHONFAULTHANDLER=1 pytest -q` collected 4,853
+  tests but segfaulted at 35% in the GIF stylesheet-change case. The exact
+  case, its module (15 passed, 1 skipped), and ordered 23-/101-test windows
+  passed; the 501-test replay was stopped incomplete. CodeQL timed out on the
+  preceding Builder change and instructed not to retry; this commit was not
+  scanned. Current Windows runs 51483870607 and 51483870559 are
+  `action_required` with zero jobs. No release was published.
