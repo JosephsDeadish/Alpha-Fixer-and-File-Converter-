@@ -5,18 +5,19 @@ import json
 import os
 
 from PyQt6 import sip
-from PyQt6.QtCore import pyqtSignal, Qt, QPoint, QRect, QSize, QTimer, QSignalBlocker, QEvent
-from PyQt6.QtGui import QColor, QImage, QImageReader, QMovie, QPixmap
+from PyQt6.QtCore import pyqtSignal, Qt, QPoint, QPointF, QRect, QSize, QTimer, QSignalBlocker, QEvent
+from PyQt6.QtGui import QColor, QImage, QImageReader, QMovie, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QComboBox, QTabWidget, QWidget, QGridLayout, QCheckBox,
+    QComboBox, QTabWidget, QWidget, QGridLayout, QCheckBox as QtCheckBox,
     QLineEdit, QColorDialog, QGroupBox, QScrollArea,
     QMessageBox, QInputDialog, QSpinBox, QFileDialog, QSlider,
     QAbstractButton, QAbstractItemView, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox,
-    QFrame, QPlainTextEdit, QTextEdit, QSizePolicy,
+    QFrame, QPlainTextEdit, QTextEdit, QSizePolicy, QStyle, QStyleOptionButton,
 )
 
-from .theme_engine import DEFAULT_THEME, PRESET_THEMES, HIDDEN_THEMES, THEME_DESCRIPTIONS, THEME_EFFECTS
+from .theme_engine import (DEFAULT_THEME, PRESET_THEMES, HIDDEN_THEMES, THEME_DESCRIPTIONS,
+                           THEME_EFFECTS, _painted_color, _readable_color)
 from .tooltip_manager import TOOLTIP_MODES, TOOLTIP_MODE_ITEM_TIPS, normalize_tooltip_mode
 from ..core.settings_manager import (
     DEFAULT_CUSTOM_EMOJI,
@@ -44,6 +45,47 @@ _TRAIL_INTENSITY_MAX = 100
 _TRAIL_INTENSITY_DEFAULT = 100
 
 _APPLICATION_GUARD: QApplication | None = None
+
+
+class QCheckBox(QtCheckBox):
+    """Paint a legible state mark independently of Qt's stylesheet indicator."""
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        theme = {**DEFAULT_THEME, **getattr(self.window(), "_theme", {})}
+        background = _painted_color(theme["background"], DEFAULT_THEME["background"])
+        surface = _painted_color(theme["surface"], background)
+        fill = _painted_color(
+            theme["surface"] if not self.isEnabled() else
+            theme["accent"] if self.isChecked() else theme["input_bg"], surface)
+        ink = _readable_color((fill,), theme["text"], theme["panda_white"])
+        border = _readable_color((fill,), theme["border"], theme["text"])
+        if self.isEnabled() and (self.hasFocus() or self.underMouse()):
+            border = ink
+
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(rect, QColor(surface))
+        pen = QPen(QColor(border), 2)
+        if not self.isEnabled():
+            pen.setStyle(Qt.PenStyle.DashLine)
+        elif self.hasFocus():
+            pen.setStyle(Qt.PenStyle.DotLine)
+        elif self.underMouse():
+            pen.setWidth(3)
+        painter.setPen(pen)
+        painter.setBrush(QColor(fill))
+        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 3, 3)
+        if self.isChecked():
+            painter.setPen(QPen(QColor(ink), 2.5, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.drawLine(QPointF(rect.left() + rect.width() * .25, rect.center().y()),
+                             QPointF(rect.left() + rect.width() * .43, rect.top() + rect.height() * .68))
+            painter.drawLine(QPointF(rect.left() + rect.width() * .43, rect.top() + rect.height() * .68),
+                             QPointF(rect.left() + rect.width() * .77, rect.top() + rect.height() * .32))
 
 
 def _ensure_qapplication() -> QApplication:
@@ -421,8 +463,13 @@ class SettingsDialog(QDialog):
         self.resize(init_w, init_h)
         self._setup_ui()
         self._load_values()
+        self.theme_changed.connect(self._update_checkbox_indicators)
         if tooltip_mgr is not None:
             self.register_tooltips(tooltip_mgr)
+
+    def _update_checkbox_indicators(self, _theme):
+        for checkbox in self.findChildren(QCheckBox):
+            checkbox.update()
 
     def _flush_pending_preferences(self) -> None:
         if self._theme_debounce.isActive():
@@ -468,12 +515,6 @@ class SettingsDialog(QDialog):
         self.setStyleSheet(
             self.styleSheet()
             + (
-                f'\nQCheckBox::indicator:unchecked {{ border: 2px solid {self._theme.get("border", "#888888")}; background: {self._theme.get("input_bg", "#202020")}; }}'
-                f'\nQCheckBox::indicator:checked {{ border: 2px solid {self._theme.get("accent", "#e94560")}; background: {self._theme.get("accent", "#e94560")}; }}'
-                f'\nQCheckBox::indicator:unchecked:hover {{ border: 3px solid {self._theme.get("text", "#ffffff")}; }}'
-                f'\nQCheckBox::indicator:checked:hover {{ border: 3px solid {self._theme.get("text", "#ffffff")}; background: {self._theme.get("accent", "#e94560")}; }}'
-                f'\nQCheckBox::indicator:disabled {{ border: 2px dashed {self._theme.get("text_secondary", "#999999")}; background: {self._theme.get("surface", "#303030")}; }}'
-                f'\nQCheckBox::indicator:enabled:focus {{ border: 3px dotted {self._theme.get("text", "#ffffff")}; }}'
                 '\nQWidget[customBgTransparent="true"],'
                 '\nQLabel[customBgTransparent="true"],'
                 '\nQGroupBox[customBgTransparent="true"],'

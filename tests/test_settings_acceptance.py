@@ -849,17 +849,6 @@ def test_individual_setting_reset_preserves_other_preferences(dialog):
     assert manager.get("bg_drip_enabled") is False
 
 
-def test_settings_dialog_checkbox_state_styles_are_explicit(dialog):
-    widget, _manager = dialog
-    stylesheet = widget.styleSheet()
-    assert "indicator:unchecked" in stylesheet
-    assert "indicator:checked" in stylesheet
-    assert "indicator:unchecked:hover" in stylesheet
-    assert "indicator:checked:hover" in stylesheet
-    assert "indicator:disabled" in stylesheet
-    assert "indicator:enabled:focus" in stylesheet
-
-
 def test_ui_scale_preview_updates_theme_colors(dialog):
     from src.ui.theme_engine import PRESET_THEMES
 
