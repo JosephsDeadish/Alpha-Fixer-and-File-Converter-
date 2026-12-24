@@ -54,8 +54,9 @@ does not require a 3D model, internet access, or an external application.
 - Save and recover projects, undo edits, create tiled previews, and queue
   multiple linked region edges for one simultaneous correction. Blend distance
   and strength are adjustable; shared corners are averaged from the same source
-  image, while locked regions and alpha remain unchanged. Queued links are
-  session-only and are cleared when regions change.
+  image, while locked regions and alpha remain unchanged. Queued same-atlas
+  links are saved in projects, templates and recovery, and cleared when regions
+  change or an undo/redo checkpoint is restored.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.

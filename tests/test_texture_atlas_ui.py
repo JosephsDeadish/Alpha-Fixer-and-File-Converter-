@@ -206,6 +206,98 @@ def test_queued_multi_edge_correction_protects_locks_and_supports_undo(atlas_bui
     assert not builder._seam_links
 
 
+@pytest.mark.parametrize("template", [False, True])
+def test_queued_seam_links_project_and_recovery_round_trip(atlas_builder, tmp_path, template):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(10, 2, 4, 4)
+    builder._linked_first_region.setCurrentIndex(builder._linked_first_region.findData(0))
+    builder._linked_second_region.setCurrentIndex(builder._linked_second_region.findData(1))
+    builder._linked_first_edge.setCurrentIndex(builder._linked_first_edge.findData("right"))
+    builder._linked_second_edge.setCurrentIndex(builder._linked_second_edge.findData("left"))
+    builder._linked_reverse.setChecked(True)
+    builder._autosave_timer.stop()
+    builder._queue_linked_region_edge()
+    assert builder._autosave_timer.isActive()
+    expected = [(0, "right", 1, "left", True)]
+    builder._autosave()
+    assert load_project(builder._recovery_path)["settings"]["seam_links"] == [
+        [0, "right", 1, "left", True]
+    ]
+
+    path = tmp_path / "saved.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(path), "")):
+        builder._save_project_dialog_impl(template=template)
+    for saved in (path, builder._recovery_path):
+        builder._clear_queued_seam_links()
+        builder._load_project(str(saved))
+        assert builder._seam_links == expected
+        assert builder._seam_link_list.count() == 1
+        assert "reversed" in builder._seam_link_list.item(0).text()
+
+    builder._delete_region()
+    assert builder._seam_links == []
+    builder.undo()
+    assert builder._seam_links == []
+
+
+def test_invalid_and_legacy_seam_link_settings(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(10, 2, 4, 4)
+    valid = [0, "top", 1, "bottom", False]
+    builder._restore_project_settings({"seam_links": [
+        valid, None, {}, [], [0, "top", 1, "bottom"],
+        [True, "top", 1, "bottom", False],
+        [-1, "top", 1, "bottom", False],
+        [0, "top", 2, "bottom", False],
+        [0, [], 1, "bottom", False],
+        [0, "TOP", 1, "bottom", False],
+        [0, "top", 1, "bad", False],
+        [0, "top", 1, "bottom", 1],
+        [0, "top", 1, "bottom", False, "extra"],
+    ]})
+    assert builder._seam_links == [tuple(valid)]
+    assert builder._seam_link_list.count() == 1
+
+    path = tmp_path / "invalid-links.atlas.json"
+    save_project(path, builder._source_path, builder._source_image.size, builder._regions,
+                 {"seam_links": [valid, [0, "top", 99, "bottom", False]]},
+                 builder._working_image)
+    builder._load_project(str(path))
+    assert builder._seam_links == [tuple(valid)]
+
+    save_project(path, builder._source_path, builder._source_image.size, builder._regions,
+                 {}, builder._working_image)
+    builder._load_project(str(path))
+    assert builder._seam_links == []
+
+    for settings in ({"seam_links": "invalid"}, {"seam_links": {}}, {}):
+        builder._seam_links = [tuple(valid)]
+        builder._restore_project_settings(settings)
+        assert builder._seam_links == []
+        assert builder._seam_link_list.count() == 0
+
+
+def test_removing_and_clearing_seam_links_schedule_recovery(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._seam_links = [(0, "top", 0, "bottom", False)] * 2
+    builder._refresh_queued_seam_link_list()
+    builder._seam_link_list.setCurrentRow(0)
+    builder._autosave_timer.stop()
+    builder._remove_queued_seam_link()
+    assert builder._autosave_timer.isActive()
+    builder._autosave()
+    assert len(load_project(builder._recovery_path)["settings"]["seam_links"]) == 1
+    builder._autosave_timer.stop()
+    builder._clear_queued_seam_links()
+    assert builder._autosave_timer.isActive()
+    builder._autosave()
+    assert load_project(builder._recovery_path)["settings"]["seam_links"] == []
+
+
 def test_detection_limit_reports_error_without_discarding_existing_regions(atlas_builder):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 4, 4)
