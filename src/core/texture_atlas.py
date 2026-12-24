@@ -1244,6 +1244,174 @@ def correct_linked_edges(
     return Image.fromarray(output, "RGBA")
 
 
+def correct_linked_edges_many(
+    image: Image.Image,
+    links: list[tuple[dict, str, dict, str, bool]],
+    *,
+    blend_width: int = 1,
+    strength: float = 1.0,
+    protected: Image.Image | None = None,
+) -> Image.Image:
+    """Blend several linked edges simultaneously, averaging shared corner edits."""
+    _validate_atlas(image)
+    if (type(links) is not list or not links or len(links) > 1024
+            or type(blend_width) is not int or not 1 <= blend_width <= 1024
+            or not math.isfinite(strength) or not 0 <= strength <= 1
+            or (protected is not None and protected.size != image.size)):
+        raise ValueError("Invalid multi-edge correction settings")
+
+    rgba = image.convert("RGBA")
+    try:
+        original = np.asarray(rgba, dtype=np.uint8).copy()
+    finally:
+        rgba.close()
+    protection = None
+    if protected is not None:
+        protected_l = protected.convert("L")
+        try:
+            protection = np.asarray(protected_l) > 0
+        finally:
+            protected_l.close()
+
+    edge_names = {"left", "right", "top", "bottom"}
+    height, width = original.shape[:2]
+    endpoint_indices = []
+    endpoint_targets = []
+    endpoint_weights = []
+    sample_count = 0
+
+    def edge_shape(edge: str, box: tuple[int, int, int, int]) -> tuple[int, int]:
+        box_width, box_height = box[2] - box[0], box[3] - box[1]
+        return (box_height, box_width) if edge in {"left", "right"} else (box_width, box_height)
+
+    def positions(
+        edge: str, box: tuple[int, int, int, int],
+        along: np.ndarray, depth: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        x0, y0, x1, y1 = box
+        if edge == "left":
+            return x0 + depth, y0 + along
+        if edge == "right":
+            return x1 - 1 - depth, y0 + along
+        if edge == "top":
+            return x0 + along, y0 + depth
+        return x0 + along, y1 - 1 - depth
+
+    def shape_mask(region: dict, box: tuple[int, int, int, int]) -> np.ndarray | None:
+        mask = _region_shape_mask((box[2] - box[0], box[3] - box[1]), region)
+        if mask is None:
+            return None
+        try:
+            return np.asarray(mask) > 0
+        finally:
+            mask.close()
+
+    for link in links:
+        if (type(link) not in (tuple, list) or len(link) != 5
+                or type(link[1]) is not str or link[1] not in edge_names
+                or type(link[3]) is not str or link[3] not in edge_names
+                or type(link[4]) is not bool):
+            raise ValueError("Invalid multi-edge link")
+        first_region, first_edge, second_region, second_edge, reverse_alignment = link
+        first_box = _region_box(first_region, image.size)
+        second_box = _region_box(second_region, image.size)
+        first_length, first_depth = edge_shape(first_edge, first_box)
+        second_length, second_depth = edge_shape(second_edge, second_box)
+        band_width = min(blend_width, first_depth, second_depth)
+        if first_box == second_box:
+            same_axis = (
+                first_edge in {"left", "right"}
+                and second_edge in {"left", "right"}
+            ) or (
+                first_edge in {"top", "bottom"}
+                and second_edge in {"top", "bottom"}
+            )
+            if not same_axis or first_edge == second_edge:
+                raise ValueError("A self-connected region must link opposite edges")
+            extent = (
+                first_box[2] - first_box[0]
+                if first_edge in {"left", "right"}
+                else first_box[3] - first_box[1]
+            )
+            band_width = min(band_width, extent // 2)
+        pair_samples = first_length * band_width
+        sample_count += pair_samples
+        if sample_count > 500_000:
+            raise ValueError("Multi-edge correction exceeds the sample working limit")
+
+        along_first = np.arange(first_length, dtype=np.int64)
+        if first_length == 1 or second_length == 1:
+            along_second = np.zeros(first_length, dtype=np.int64)
+        else:
+            fraction = along_first / (first_length - 1)
+            if reverse_alignment:
+                fraction = 1 - fraction
+            along_second = np.rint(fraction * (second_length - 1)).astype(np.int64)
+        depths = np.arange(band_width, dtype=np.int64)[None, :]
+        first_x, first_y = positions(first_edge, first_box, along_first[:, None], depths)
+        second_x, second_y = positions(second_edge, second_box, along_second[:, None], depths)
+        valid = (first_x != second_x) | (first_y != second_y)
+
+        first_mask = shape_mask(first_region, first_box)
+        second_mask = shape_mask(second_region, second_box)
+        if first_mask is not None:
+            valid &= first_mask[
+                first_y - first_box[1], first_x - first_box[0]
+            ]
+        if second_mask is not None:
+            valid &= second_mask[
+                second_y - second_box[1], second_x - second_box[0]
+            ]
+        if not np.any(valid):
+            continue
+
+        first_colors = original[first_y, first_x, :3]
+        second_colors = original[second_y, second_x, :3]
+        targets = (
+            first_colors.astype(np.float32) + second_colors.astype(np.float32)
+        ) * 0.5
+        weights = np.broadcast_to(
+            strength * (blend_width - depths) / blend_width, valid.shape
+        )
+        valid &= weights > 0
+        if not np.any(valid):
+            continue
+        target_colors = targets[valid]
+        pair_weights = weights[valid]
+        first_indices = first_y[valid] * width + first_x[valid]
+        second_indices = second_y[valid] * width + second_x[valid]
+        if protection is None:
+            first_allowed = second_allowed = np.ones(first_indices.size, dtype=bool)
+        else:
+            first_allowed = ~protection.ravel()[first_indices]
+            second_allowed = ~protection.ravel()[second_indices]
+        endpoint_indices.extend((first_indices[first_allowed], second_indices[second_allowed]))
+        endpoint_targets.extend((target_colors[first_allowed], target_colors[second_allowed]))
+        endpoint_weights.extend((pair_weights[first_allowed], pair_weights[second_allowed]))
+
+    if not endpoint_indices:
+        return Image.fromarray(original, "RGBA")
+
+    indices = np.concatenate(endpoint_indices)
+    targets = np.concatenate(endpoint_targets)
+    weights = np.concatenate(endpoint_weights).astype(np.float32, copy=False)
+    unique_indices, inverse = np.unique(indices, return_inverse=True)
+    target_sums = np.zeros((unique_indices.size, 3), dtype=np.float32)
+    weight_sums = np.zeros(unique_indices.size, dtype=np.float32)
+    strongest_weights = np.zeros(unique_indices.size, dtype=np.float32)
+    np.add.at(target_sums, inverse, targets * weights[:, None])
+    np.add.at(weight_sums, inverse, weights)
+    np.maximum.at(strongest_weights, inverse, weights)
+    target_average = target_sums / weight_sums[:, None]
+    original_flat = original.reshape(-1, 4)
+    source_colors = original_flat[unique_indices, :3].astype(np.float32)
+    original_flat[unique_indices, :3] = np.rint(
+        source_colors * (1 - strongest_weights[:, None])
+        + target_average * strongest_weights[:, None]
+    ).astype(np.uint8)
+    return Image.fromarray(original, "RGBA")
+
+
 def tiled_preview(
     image: Image.Image,
     columns: int = 3,

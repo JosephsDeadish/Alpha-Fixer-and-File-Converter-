@@ -51,7 +51,13 @@ release until every required gate at the end passes.
   it also pass in isolation, so this fixes the recorded clipping but does not
   prove it caused that native abort. The latest full run also exposed the
   separate GIF stylesheet-change segfault described above; its order-dependent
-  trigger remains unidentified.
+  trigger remains unidentified. This execution's pytest collection found
+  4,853 tests, with the GIF stylesheet target at collection index 1,779. An
+  isolated run of the immediately preceding `test_format_history_ux_regressions.py`
+  module followed by `test_gif_builder_drag_regressions.py` passed (92 passed,
+  1 skipped) with faulthandler enabled. That short sequence does not reproduce
+  or explain the cumulative full-suite crash; longer predecessor reduction
+  remains open.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed

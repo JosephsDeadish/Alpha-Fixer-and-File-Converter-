@@ -21,7 +21,8 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, apply_material, apply_material_regions, correct_linked_edges, correct_wrapping, decode_project_image,
+    MAX_ATLAS_PIXELS, apply_material, apply_material_regions, correct_linked_edges,
+    correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_region_mask_runs,
@@ -421,6 +422,7 @@ class TextureAtlasBuilder(QWidget):
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
         self._regions: list[dict] = []
+        self._seam_links: list[tuple[int, str, int, str, bool]] = []
         self._selected = -1
         self._material: Image.Image | None = None
         self._preview_image: Image.Image | None = None
@@ -885,6 +887,15 @@ class TextureAtlasBuilder(QWidget):
         self._linked_reverse = QCheckBox("Reverse edge alignment")
         layout.addWidget(self._linked_reverse)
         self._button("Blend paired region edges", self._correct_linked_region_edges, layout)
+        self._button("Queue edge link", self._queue_linked_region_edge, layout)
+        self._seam_link_list = QListWidget()
+        self._seam_link_list.setMaximumHeight(110)
+        layout.addWidget(self._seam_link_list)
+        link_actions = QHBoxLayout()
+        self._button("Remove queued link", self._remove_queued_seam_link, link_actions)
+        self._button("Clear queued links", self._clear_queued_seam_links, link_actions)
+        layout.addLayout(link_actions)
+        self._button("Blend queued links together", self._blend_queued_seam_links, layout)
         self._wrap_horizontal = QCheckBox("Wrap left ↔ right")
         self._wrap_vertical = QCheckBox("Wrap top ↔ bottom")
         self._wrap_horizontal.setChecked(True)
@@ -903,7 +914,8 @@ class TextureAtlasBuilder(QWidget):
         layout.addLayout(form)
         self._button("Correct wrapping edges", self._correct_seams, layout)
         info = QLabel(
-            "Manual links currently affect one edge pair in this atlas. "
+            "Queued links blend together from one source snapshot; shared corners "
+            "are averaged symmetrically and locked-region pixels stay unchanged. "
             "Cross-file seam relationships, automatic confidence scoring, and "
             "topology-aware 3D correction are not included."
         )
@@ -924,6 +936,100 @@ class TextureAtlasBuilder(QWidget):
                     label = f"🔒 {label}"
                 combo.addItem(label, index)
             combo.blockSignals(False)
+        self._refresh_queued_seam_link_list()
+
+    def _refresh_queued_seam_link_list(self) -> None:
+        if not hasattr(self, "_seam_link_list"):
+            return
+        self._seam_link_list.clear()
+        self._seam_links = [
+            link for link in self._seam_links
+            if 0 <= link[0] < len(self._regions) and 0 <= link[2] < len(self._regions)
+        ]
+        for first_index, first_edge, second_index, second_edge, reverse in self._seam_links:
+            first = self._regions[first_index]["name"]
+            second = self._regions[second_index]["name"]
+            alignment = "reversed" if reverse else "forward"
+            self._seam_link_list.addItem(
+                f"{first} · {first_edge} ↔ {second} · {second_edge} ({alignment})"
+            )
+
+    def _queue_linked_region_edge(self) -> None:
+        first_index = self._linked_first_region.currentData()
+        second_index = self._linked_second_region.currentData()
+        if (type(first_index) is not int or type(second_index) is not int
+                or not 0 <= first_index < len(self._regions)
+                or not 0 <= second_index < len(self._regions)):
+            self._set_status("Choose two atlas regions before queuing an edge link.")
+            return
+        if (self._regions[first_index].get("locked")
+                or self._regions[second_index].get("locked")):
+            self._set_status("Unlock both regions before queuing their edge link.")
+            return
+        self._seam_links.append((
+            first_index,
+            self._linked_first_edge.currentData(),
+            second_index,
+            self._linked_second_edge.currentData(),
+            self._linked_reverse.isChecked(),
+        ))
+        self._refresh_queued_seam_link_list()
+        self._set_status(f"Queued {len(self._seam_links)} seam link(s).")
+
+    def _remove_queued_seam_link(self) -> None:
+        row = self._seam_link_list.currentRow()
+        if 0 <= row < len(self._seam_links):
+            self._seam_links.pop(row)
+            self._refresh_queued_seam_link_list()
+
+    def _clear_queued_seam_links(self) -> None:
+        self._seam_links.clear()
+        self._refresh_queued_seam_link_list()
+
+    def _blend_queued_seam_links(self) -> None:
+        if not self._require_image():
+            return
+        if not self._seam_links:
+            self._set_status("Queue at least one edge link before blending.")
+            return
+        protected = Image.new("L", self._working_image.size, 0)
+        corrected = None
+        try:
+            draw = ImageDraw.Draw(protected)
+            for region in self._regions:
+                if region.get("locked"):
+                    draw.rectangle((
+                        region["x"], region["y"],
+                        region["x"] + region["width"] - 1,
+                        region["y"] + region["height"] - 1,
+                    ), fill=255)
+            links = [
+                (
+                    self._regions[first_index], first_edge,
+                    self._regions[second_index], second_edge, reverse,
+                )
+                for first_index, first_edge, second_index, second_edge, reverse
+                in self._seam_links
+            ]
+            corrected = correct_linked_edges_many(
+                self._working_image,
+                links,
+                blend_width=self._seam_width.value(),
+                strength=self._seam_strength.value() / 100,
+                protected=protected,
+            )
+            self._working_image = corrected
+            corrected = None
+            self._after_image_change(
+                f"Blended {len(links)} queued seam link(s) together; locked pixels, "
+                "alpha, and UV placement are preserved."
+            )
+        except Exception as error:
+            self._show_error("Multi-edge seam correction failed", error)
+        finally:
+            protected.close()
+            if corrected is not None:
+                corrected.close()
 
     def _build_tiling_panel(self) -> QWidget:
         page, layout = self._page("Preview the current atlas repeated in a grid.")
@@ -1013,6 +1119,7 @@ class TextureAtlasBuilder(QWidget):
         if image.width * image.height > MAX_ATLAS_PIXELS:
             image.close()
             raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+        self._clear_queued_seam_links()
         self._clear_history()
         if self._source_image is not None:
             self._source_image.close()
@@ -1973,6 +2080,7 @@ class TextureAtlasBuilder(QWidget):
         self._restore_history()
 
     def _restore_history(self) -> None:
+        self._clear_queued_seam_links()
         self._working_image, saved_regions = self._history[self._history_index]
         self._regions = copy.deepcopy(saved_regions)
         self._selected = min(self._selected, len(self._regions) - 1)
@@ -1982,6 +2090,7 @@ class TextureAtlasBuilder(QWidget):
         self._schedule_autosave()
 
     def _after_region_change(self, message: str) -> None:
+        self._clear_queued_seam_links()
         self._push_history()
         self._refresh_region_list()
         self._refresh_canvas()
