@@ -617,6 +617,9 @@ class _FrameListWidget(QListWidget):
         self.setIconSize(QSize(_THUMB_W, _THUMB_H))
         self.setSpacing(6)
         self.setUniformItemSizes(True)
+        self._grid_size_timer = QTimer(self)
+        self._grid_size_timer.setSingleShot(True)
+        self._grid_size_timer.timeout.connect(self._update_frame_grid_size)
         self._update_frame_grid_size()
         self.setViewMode(QListWidget.ViewMode.IconMode)
         self.setMovement(QListWidget.Movement.Snap)
@@ -647,7 +650,9 @@ class _FrameListWidget(QListWidget):
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
-            self._update_frame_grid_size()
+            # Defer layout mutation until Qt finishes propagating style/font
+            # changes through the widget tree.
+            self._grid_size_timer.start(0)
 
     def set_entry(self, item: QListWidgetItem, entry: _FrameEntry) -> None:
         self._next_entry_token += 1
