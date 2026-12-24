@@ -2414,6 +2414,7 @@ _NORMAL: dict[str, list[str]] = {
         "Set the active zone's alpha from 0 (transparent) to 255 (opaque). Save Result applies the current zone values before saving.",
         "Each zone has its own alpha value. Change it without repainting; Save Result applies the current values to the painted zones.",
         "128 is approximately half opacity in the output; 0 is transparent and 255 opaque. Save Result applies the current values.",
+        "Where zones overlap, the lower-numbered zone wins. Save Result applies that zone's alpha to the overlapping pixels.",
     ],
     "sa_zone_select": [
         "Select this zone as the active painting target.",
@@ -4641,6 +4642,7 @@ _DUMBED: dict[str, list[str]] = {
         "Set the active zone's alpha: 0 is invisible, 255 is solid. Save Result applies the current values before saving.",
         "Each zone gets its own alpha. Change it without repainting; Save Result applies the current values. You've got this.",
         "128 is about half opacity, 0 is transparent, and 255 is opaque. Save Result applies the current values.",
+        "Zones overlap? The lower-numbered zone wins. Save Result uses its alpha on the overlap. No guessing required.",
     ],
     "sa_zone_select": [
         "Click Select to make this zone the active painting target.",
@@ -6940,6 +6942,12 @@ _VULGAR: dict[str, list[str]] = {
         "Set the active zone's alpha: 0 is transparent, 255 is opaque. Save Result applies the current values before saving, damn it.",
         "Every zone gets its own alpha. Change it without repainting; Save Result applies the current values. No fucking magic button needed.",
         "128 is about half opacity, 0 is transparent, and 255 is opaque. Save Result applies the current values, so pick your damn number.",
+        "Pick the zone and set its alpha. Save Result uses the current values; you don't have to repaint the damn mask.",
+        "Zone alpha is a number from 0 to 255. Save Result applies it to this zone's painted pixels, subject to overlap priority.",
+        "Want another zone's opacity? Select that zone first. Save Result applies the current values, not your wishful thinking.",
+        "You can change a zone's alpha after painting. Save Result uses the current values, so there's no need to redo your damn strokes.",
+        "Zero is transparent and 255 opaque. Set the active zone's alpha, then use Save Result; simple as hell.",
+        "Where zones overlap, the lower-numbered zone wins. Save Result uses its alpha there, so check the damn zone numbers.",
     ],
     "sa_zone_select": [
         "Select this zone to start painting into it. Activates the zone for all drawing tools.",

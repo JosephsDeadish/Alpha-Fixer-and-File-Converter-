@@ -51,8 +51,11 @@ does not require a 3D model, internet access, or an external application.
 - Tune minimum region size, alpha threshold, gutter tolerance and opaque-gutter
   detection. For small, fully opaque images with a uniform border, textured
   islands may also be detected when grid detection is inconclusive.
-- Save and recover projects, undo edits, create tiled previews, and correct
-  linked region edges.
+- Save and recover projects, undo edits, create tiled previews, and queue
+  multiple linked region edges for one simultaneous correction. Blend distance
+  and strength are adjustable; shared corners are averaged from the same source
+  image, while locked regions and alpha remain unchanged. Queued links are
+  session-only and are cleared when regions change.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.

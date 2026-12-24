@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, Qt
@@ -150,6 +150,60 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
     with Image.open(target) as reconstructed:
         assert reconstructed.size == builder._working_image.size
         assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
+
+
+def test_queued_multi_edge_correction_protects_locks_and_supports_undo(atlas_builder):
+    builder = atlas_builder
+    builder._regions = [
+        {"name": "corner", "x": 2, "y": 2, "width": 4, "height": 4,
+         "locked": False},
+        {"name": "right", "x": 10, "y": 2, "width": 4, "height": 4,
+         "locked": False},
+        {"name": "bottom", "x": 2, "y": 12, "width": 4, "height": 4,
+         "locked": False},
+    ]
+    draw = ImageDraw.Draw(builder._working_image)
+    draw.rectangle((2, 2, 5, 5), fill=(20, 40, 60, 180))
+    draw.rectangle((10, 2, 13, 5), fill=(220, 180, 140, 180))
+    draw.rectangle((2, 12, 5, 15), fill=(100, 160, 220, 180))
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._refresh_canvas()
+    builder._reset_history()
+    builder._seam_width.setValue(2)
+    builder._seam_strength.setValue(50)
+
+    def select_link(first, first_edge, second, second_edge):
+        builder._linked_first_region.setCurrentIndex(
+            builder._linked_first_region.findData(first)
+        )
+        builder._linked_first_edge.setCurrentIndex(
+            builder._linked_first_edge.findData(first_edge)
+        )
+        builder._linked_second_region.setCurrentIndex(
+            builder._linked_second_region.findData(second)
+        )
+        builder._linked_second_edge.setCurrentIndex(
+            builder._linked_second_edge.findData(second_edge)
+        )
+        builder._queue_linked_region_edge()
+
+    select_link(0, "right", 1, "left")
+    select_link(0, "bottom", 2, "top")
+    assert builder._seam_link_list.count() == 2
+    builder._regions[0]["locked"] = True
+    before = np.asarray(builder._working_image).copy()
+
+    builder._blend_queued_seam_links()
+    corrected = np.asarray(builder._working_image)
+    assert np.array_equal(corrected[2:6, 2:6], before[2:6, 2:6])
+    assert not np.array_equal(corrected[2, 10, :3], before[2, 10, :3])
+    assert not np.array_equal(corrected[12, 2, :3], before[12, 2, :3])
+    assert np.array_equal(corrected[..., 3], before[..., 3])
+
+    builder.undo()
+    assert np.array_equal(np.asarray(builder._working_image), before)
+    assert not builder._seam_links
 
 
 def test_detection_limit_reports_error_without_discarding_existing_regions(atlas_builder):

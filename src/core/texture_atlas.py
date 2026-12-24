@@ -1350,6 +1350,8 @@ def correct_linked_edges_many(
         depths = np.arange(band_width, dtype=np.int64)[None, :]
         first_x, first_y = positions(first_edge, first_box, along_first[:, None], depths)
         second_x, second_y = positions(second_edge, second_box, along_second[:, None], depths)
+        first_x, first_y = np.broadcast_arrays(first_x, first_y)
+        second_x, second_y = np.broadcast_arrays(second_x, second_y)
         valid = (first_x != second_x) | (first_y != second_y)
 
         first_mask = shape_mask(first_region, first_box)

@@ -56,8 +56,11 @@ release until every required gate at the end passes.
   isolated run of the immediately preceding `test_format_history_ux_regressions.py`
   module followed by `test_gif_builder_drag_regressions.py` passed (92 passed,
   1 skipped) with faulthandler enabled. That short sequence does not reproduce
-  or explain the cumulative full-suite crash; longer predecessor reduction
-  remains open.
+  or explain the cumulative full-suite crash. A separate process-isolated
+  229-test ordered selection (layout/UX predecessors plus the target, omitting
+  temporary-directory fixtures) also passed without a crash under Python 3.12,
+  PyQt 6.12.2 / Qt 6.12.0. The complete 1,780-test prefix was stopped before
+  completion; exact root cause and longer predecessor reduction remain open.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -171,6 +174,12 @@ release until every required gate at the end passes.
   contour/preset run passed (114 tests), including chunk-size and corner
   regressions. Simultaneous multi-edge correction across separate regions or
   files remains open.
+- [x] Queue multiple region-edge pairs and correct them simultaneously from
+  one source snapshot, averaging shared-corner contributions. Blend distance
+  and strength are adjustable; locked/protected pixels and alpha are preserved,
+  and the correction is undoable. The expanded Atlas core/UI run passed
+  (116 tests). Queued relationships are session-only; cross-file seam graphs
+  and saved link definitions remain open.
 - [x] Add alternating horizontal/vertical mirror choices to the Atlas tiled
   preview and refresh the view when counts or mirror modes change. Core and UI
   suites passed together (26 tests), including exact pixel/alpha arrangement,
@@ -402,6 +411,10 @@ release until every required gate at the end passes.
   replacement/add-coverage behavior. The focused content acceptance case
   passed (1 test, 1,597 subtests), and the broader selected tooltip checks
   passed as noted above; the full tooltip audit remains open.
+- [x] Clarify Alpha Painter active-zone alpha behavior in all three tooltip
+  modes: where masks overlap, lower-numbered zones take priority when saving.
+  The focused tooltip, live-mode, and core command passed (11 tests); this
+  documents existing processor behavior without changing rendering.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -478,6 +491,13 @@ release until every required gate at the end passes.
   without changing existing paths or stored preferences. App-path compatibility
   and frozen settings/log fallback tests passed (3 tests); migration to any new
   storage identifier remains open.
+- [x] Verify branded SettingsManager startup can reopen and update a legacy
+  `AlphaFixerConverter.ini` without dropping an existing preference, unlock
+  flag, or saved-theme record. The focused read/write/reload regression passed
+  (the full application-path test class passed, 3 tests). This is compatibility
+  by retaining the established storage path, not a migration of separate
+  project, history, backup, or portable-folder data; those remain part of the
+  migration audit below.
 - [x] Use the current display name in the single-instance notice and supply
   centrally derived Windows version information to both PyInstaller specs.
   Packaging/branding tests passed (31 tests), including serialization of the

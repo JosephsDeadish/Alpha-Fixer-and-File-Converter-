@@ -10,6 +10,7 @@ from src.core.texture_atlas import (
     apply_material,
     correct_wrapping,
     correct_linked_edges,
+    correct_linked_edges_many,
     detect_islands,
     detect_regions,
     extract_region,
@@ -753,6 +754,77 @@ def test_linked_opposite_edges_of_one_region_limit_overlapping_blend_bands():
     assert np.array_equal(result[2:6, 4:6], pixels[2:6, 4:6])
     image.close()
     corrected.close()
+
+
+def test_multiple_linked_edges_average_shared_corners_and_preserve_alpha():
+    pixels = np.full((14, 14, 4), (30, 40, 50, 117), dtype=np.uint8)
+    pixels[2:6, 2:6, :3] = (20, 40, 60)
+    pixels[2:6, 9:13, :3] = (220, 180, 140)
+    pixels[9:13, 2:6, :3] = (100, 160, 220)
+    image = Image.fromarray(pixels, "RGBA")
+    first = {"name": "corner", "x": 2, "y": 2, "width": 4, "height": 4}
+    right = {"name": "right", "x": 9, "y": 2, "width": 4, "height": 4}
+    bottom = {"name": "bottom", "x": 2, "y": 9, "width": 4, "height": 4}
+    links = [
+        (first, "right", right, "left", False),
+        (first, "bottom", bottom, "top", False),
+    ]
+    try:
+        corrected = correct_linked_edges_many(
+            image, links, blend_width=2, strength=1,
+        )
+        try:
+            result = np.asarray(corrected)
+            # The shared corner is influenced by both pairings from the same
+            # source snapshot rather than whichever edge happened to run last.
+            expected = np.rint(
+                ((pixels[5, 5, :3].astype(np.float32)
+                  + pixels[5, 9, :3].astype(np.float32)) / 2
+                 + (pixels[5, 5, :3].astype(np.float32)
+                    + pixels[9, 5, :3].astype(np.float32)) / 2) / 2
+            ).astype(np.uint8)
+            assert np.array_equal(result[5, 5, :3], expected)
+            assert np.array_equal(result[..., 3], pixels[..., 3])
+            assert np.array_equal(result[0, :], pixels[0, :])
+            assert np.array_equal(np.asarray(image), pixels)
+        finally:
+            corrected.close()
+
+        protected = Image.new("L", image.size, 0)
+        protected.putpixel((5, 5), 255)
+        try:
+            protected_result = correct_linked_edges_many(
+                image, links, blend_width=2, strength=0.5,
+                protected=protected,
+            )
+            try:
+                protected_pixels = np.asarray(protected_result)
+                assert np.array_equal(protected_pixels[5, 5], pixels[5, 5])
+                assert not np.array_equal(protected_pixels[5, 9, :3], pixels[5, 9, :3])
+                assert np.array_equal(protected_pixels[..., 3], pixels[..., 3])
+            finally:
+                protected_result.close()
+        finally:
+            protected.close()
+    finally:
+        image.close()
+
+
+def test_multiple_linked_edges_validate_controls_and_bound_work():
+    image = Image.new("RGBA", (8, 8), (1, 2, 3, 4))
+    region = {"name": "r", "x": 0, "y": 0, "width": 4, "height": 4}
+    link = (region, "right", region, "left", False)
+    try:
+        with pytest.raises(ValueError, match="multi-edge"):
+            correct_linked_edges_many(image, [])
+        with pytest.raises(ValueError, match="multi-edge"):
+            correct_linked_edges_many(image, [link], blend_width=True)
+        with pytest.raises(ValueError, match="self-connected"):
+            correct_linked_edges_many(
+                image, [(region, "left", region, "top", False)]
+            )
+    finally:
+        image.close()
 
 
 def test_project_template_and_batch_extraction_persist_safely(tmp_path):

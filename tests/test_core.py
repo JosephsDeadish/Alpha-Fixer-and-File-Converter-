@@ -134,6 +134,48 @@ class TestAppPaths(unittest.TestCase):
                     )
         self.assertEqual(APP_NAME, LEGACY_APP_IDENTIFIER)
 
+    def test_branded_settings_manager_preserves_legacy_preferences(self):
+        import json
+        from PyQt6.QtCore import QSettings
+        from src.core.settings_manager import SettingsManager
+        from src.version import LEGACY_APP_IDENTIFIER
+
+        with tempfile.TemporaryDirectory() as directory:
+            legacy_path = Path(directory) / f"{LEGACY_APP_IDENTIFIER}.ini"
+            legacy = QSettings(str(legacy_path), QSettings.Format.IniFormat)
+            saved_theme = {"name": "Legacy Favorite", "accent": "#123456"}
+            legacy.setValue("font_size", 17)
+            legacy.setValue("unlock_sakura", True)
+            legacy.setValue("saved_themes", json.dumps({"Legacy Favorite": saved_theme}))
+            legacy.sync()
+
+            with mock.patch(
+                "src.core.settings_manager._settings_ini_path",
+                return_value=str(legacy_path),
+            ):
+                settings = SettingsManager()
+                try:
+                    self.assertEqual(settings.get("font_size"), 17)
+                    self.assertTrue(settings.get("unlock_sakura"))
+                    self.assertEqual(
+                        settings._saved_theme_records(),
+                        {"Legacy Favorite": saved_theme},
+                    )
+                    settings.set("font_size", 18)
+                    settings.sync()
+                    reloaded = SettingsManager()
+                    try:
+                        self.assertEqual(reloaded.get("font_size"), 18)
+                        self.assertTrue(reloaded.get("unlock_sakura"))
+                        self.assertEqual(
+                            reloaded._saved_theme_records(),
+                            {"Legacy Favorite": saved_theme},
+                        )
+                    finally:
+                        reloaded._qs.sync()
+                finally:
+                    settings._qs.sync()
+
     def test_writable_app_directory_logs_when_falling_back(self):
         from src.core import app_paths
 
