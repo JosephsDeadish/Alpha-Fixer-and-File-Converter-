@@ -1,0 +1,148 @@
+"""Validation and persistence helpers for reusable atlas material presets."""
+from __future__ import annotations
+
+import json
+import math
+
+
+MATERIAL_PRESETS_SETTING = "texture_atlas_material_presets"
+MAX_MATERIAL_PRESETS = 100
+MAX_PRESET_NAME_LENGTH = 80
+
+MATERIAL_PRESET_DEFAULTS = {
+    "material_opacity": 100,
+    "material_scale": 1.0,
+    "material_rotation": 0.0,
+    "material_offset_x": 0,
+    "material_offset_y": 0,
+    "material_repeat": True,
+    "material_shading": True,
+    "material_mapping": "planar",
+    "material_direction": 0.0,
+    "material_bend_x": 0.0,
+    "material_bend_y": 0.0,
+    "material_variation": 0.0,
+    "material_mirror_x": False,
+    "material_mirror_y": False,
+    "material_custom_points": False,
+    "material_points": [[0.0, 0.0] for _ in range(4)],
+}
+
+_INTEGER_RANGES = {
+    "material_opacity": (0, 100),
+    "material_offset_x": (-8192, 8192),
+    "material_offset_y": (-8192, 8192),
+}
+_FLOAT_RANGES = {
+    "material_scale": (0.05, 16),
+    "material_rotation": (-180, 180),
+    "material_direction": (-180, 180),
+    "material_bend_x": (-100, 100),
+    "material_bend_y": (-100, 100),
+    "material_variation": (0, 1),
+}
+_BOOLEAN_KEYS = {
+    "material_repeat",
+    "material_shading",
+    "material_mirror_x",
+    "material_mirror_y",
+    "material_custom_points",
+}
+
+
+def _finite_number(value: object) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def validate_material_settings(settings: object) -> dict:
+    """Return a complete settings snapshot, rejecting malformed values."""
+    if type(settings) is not dict:
+        raise ValueError("Material preset settings must be an object")
+
+    validated = dict(MATERIAL_PRESET_DEFAULTS)
+    for key, (minimum, maximum) in _INTEGER_RANGES.items():
+        if key not in settings:
+            continue
+        value = settings[key]
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise ValueError(f"Invalid material preset setting: {key}")
+        validated[key] = value
+
+    for key, (minimum, maximum) in _FLOAT_RANGES.items():
+        if key not in settings:
+            continue
+        value = settings[key]
+        if (type(value) not in (int, float) or not _finite_number(value)
+                or not minimum <= value <= maximum):
+            raise ValueError(f"Invalid material preset setting: {key}")
+        validated[key] = float(value)
+
+    mapping = settings.get("material_mapping", validated["material_mapping"])
+    if mapping not in ("planar", "radial", "perspective"):
+        raise ValueError("Invalid material preset setting: material_mapping")
+    validated["material_mapping"] = mapping
+
+    for key in _BOOLEAN_KEYS:
+        if key not in settings:
+            continue
+        if type(settings[key]) is not bool:
+            raise ValueError(f"Invalid material preset setting: {key}")
+        validated[key] = settings[key]
+
+    points = settings.get("material_points", validated["material_points"])
+    if (type(points) is not list or len(points) != 4
+            or any(type(point) is not list or len(point) != 2 for point in points)
+            or any(type(value) not in (int, float) or not _finite_number(value)
+                   or not -8192 <= value <= 8192
+                   for point in points for value in point)):
+        raise ValueError("Invalid material preset setting: material_points")
+    validated["material_points"] = [
+        [float(value) for value in point] for point in points
+    ]
+    return validated
+
+
+def normalize_material_presets(raw: object) -> list[dict]:
+    """Load valid saved records, ignoring malformed and duplicate entries."""
+    if isinstance(raw, str):
+        if len(raw) > 512_000:
+            return []
+        try:
+            raw = json.loads(raw)
+        except (json.JSONDecodeError, RecursionError):
+            return []
+    if type(raw) is not list:
+        return []
+
+    records = []
+    names = set()
+    for record in raw[:MAX_MATERIAL_PRESETS]:
+        if type(record) is not dict:
+            continue
+        name = record.get("name")
+        if (type(name) is not str or not name.strip()
+                or len(name) > MAX_PRESET_NAME_LENGTH):
+            continue
+        key = name.strip().casefold()
+        if key in names:
+            continue
+        try:
+            settings = validate_material_settings(record.get("settings"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        records.append({"name": name.strip(), "settings": settings})
+        names.add(key)
+    return records
+
+
+def save_material_presets(settings_manager, presets: list[dict]) -> None:
+    """Persist a validated preset list when a settings manager is available."""
+    if settings_manager is None:
+        return
+    settings_manager.set(MATERIAL_PRESETS_SETTING, json.dumps(presets, allow_nan=False))
+    sync = getattr(settings_manager, "sync", None)
+    if callable(sync):
+        sync()

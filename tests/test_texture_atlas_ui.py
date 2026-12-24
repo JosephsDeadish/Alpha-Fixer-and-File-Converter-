@@ -9,7 +9,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from src.core.settings_manager import SettingsManager
-from src.core.texture_atlas import load_project
+from src.core.texture_atlas import load_project, save_project
 from src.ui.main_window import MainWindow
 from src.ui.texture_atlas_builder import AtlasCanvas, TextureAtlasBuilder
 
@@ -339,6 +339,74 @@ def test_manually_linked_region_edges_preserve_pixels_and_support_undo(atlas_bui
     builder.undo()
     assert builder._working_image.getpixel((5, 4)) == (70, 90, 110, 180)
     assert builder._working_image.getpixel((12, 4)) == (70, 90, 110, 180)
+
+
+def test_polygon_vertices_drag_persist_and_undo_without_changing_atlas(
+        app, atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_polygon({
+        "x": 3, "y": 4, "width": 10, "height": 8,
+        "points": [[1, 1], [8, 1], [8, 6], [1, 6]],
+    })
+    before_pixels = builder._working_image.tobytes()
+    builder._contour_editing.setChecked(True)
+    builder.resize(1000, 700)
+    builder.show()
+    app.processEvents()
+
+    canvas = builder._canvas
+    start = canvas.mapFromScene(QPointF(4, 5))
+    destination = canvas.mapFromScene(QPointF(6, 6))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), destination, delay=20)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=destination)
+
+    edited = [[2, 2], [8, 1], [8, 6], [1, 6]]
+    assert builder._regions[0]["points"] == edited
+    assert (builder._regions[0]["x"], builder._regions[0]["y"],
+            builder._regions[0]["width"], builder._regions[0]["height"]) == (3, 4, 10, 8)
+    assert builder._working_image.tobytes() == before_pixels
+
+    path = tmp_path / "vertices.atlas.json"
+    save_project(path, builder._source_path, builder._source_image.size,
+                 builder._regions, builder._project_settings(), builder._working_image)
+    assert load_project(path)["regions"][0]["points"] == edited
+
+    builder.undo()
+    assert builder._regions[0]["points"] == [[1, 1], [8, 1], [8, 6], [1, 6]]
+    builder.redo()
+    assert builder._regions[0]["points"] == edited
+    assert builder._working_image.tobytes() == before_pixels
+
+
+def test_contour_editing_keeps_mask_run_holes_and_legacy_regions(atlas_builder, tmp_path):
+    builder = atlas_builder
+    region = {
+        "name": "Island", "group": "", "locked": False,
+        "x": 4, "y": 3, "width": 5, "height": 5,
+        "mask_runs": [[0, 0, 5], [1, 0, 5], [2, 0, 2], [2, 3, 5],
+                      [3, 0, 5], [4, 0, 5]],
+    }
+    builder._regions = [region]
+    builder._selected = 0
+    builder._after_region_change("Loaded a mask-run island.")
+    builder._contour_editing.setChecked(True)
+    assert not builder._contour_editing.isEnabled()
+
+    path = tmp_path / "mask-run.atlas.json"
+    save_project(path, builder._source_path, builder._source_image.size,
+                 builder._regions, builder._project_settings(), builder._working_image)
+    saved_region = load_project(path)["regions"][0]
+    assert saved_region["mask_runs"] == region["mask_runs"]
+    assert "points" not in saved_region
+
+    legacy_path = tmp_path / "legacy.atlas.json"
+    rectangle = {
+        "name": "Old region", "x": 1, "y": 2, "width": 3, "height": 4,
+    }
+    save_project(legacy_path, builder._source_path, builder._source_image.size,
+                 [rectangle], {}, builder._working_image)
+    assert load_project(legacy_path)["regions"] == [rectangle]
 
 
 def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder, tmp_path):

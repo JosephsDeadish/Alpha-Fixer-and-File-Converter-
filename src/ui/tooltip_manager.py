@@ -1803,6 +1803,7 @@ _NORMAL: dict[str, list[str]] = {
         "Check to preserve EXIF data. Uncheck to strip it for cleaner files.",
         "Congratulations on finding the metadata toggle. Important for photo workflows.",
         "EXIF = camera model, date, GPS. ICC = color profile. Both controlled by this.",
+        "Copies supported EXIF, ICC, and DPI metadata to JPEG, PNG, WEBP, TIFF, and AVIF outputs. TIFF-to-TIFF preserves decodable pages and supported per-page metadata; other outputs and previews use page 1. Private TIFF tags and original compression or layout are not guaranteed.",
     ],
     "before_stats_panel": [
         "Alpha channel statistics for the BEFORE (original) image.",
@@ -4140,6 +4141,7 @@ _DUMBED: dict[str, list[str]] = {
         "Check to preserve EXIF data. Uncheck to strip it for cleaner files.",
         "Congratulations on finding the metadata toggle. Important for photo workflows.",
         "EXIF = camera model, date, GPS. ICC = color profile. Both controlled by this.",
+        "Keep supported photo information and DPI in JPEG, PNG, WEBP, TIFF, or AVIF output. TIFF-to-TIFF can keep multiple pages; other outputs and previews show page 1. Some TIFF details may not survive.",
     ],
     "before_stats_panel": [
         "This shows the alpha stats BEFORE you did anything. Original image. Untouched.",
@@ -6442,6 +6444,7 @@ _VULGAR: dict[str, list[str]] = {
         "Checked = metadata preserved. Unchecked = stripped out. Simple binary choice. Make it.",
         "Your EXIF data contains your life story (camera model, date, GPS). Check this to keep that story intact.",
         "Photographers: always check this. Game devs working with textures: don't bother, game engines don't give a single shit about EXIF. Two different worlds. Pick yours.",
+        "Keep supported EXIF, ICC, and DPI in JPEG, PNG, WEBP, TIFF, or AVIF. TIFF-to-TIFF can keep multiple pages; other outputs and previews use page 1. Private TIFF tags and the original layout aren't fucking guaranteed.",
     ],
     "before_stats_panel": [
         "BEFORE stats. Min, max, mean alpha. The raw untouched shit before you fucked with it.",

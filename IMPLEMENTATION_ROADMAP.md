@@ -53,8 +53,8 @@ release until every required gate at the end passes.
   build (51474479542) and fresh-machine validation (51474479544) both require
   action; the build has no jobs and neither run has failed-job logs. After
   subsequent commits, the latest runs are
-  [Windows build 51477620181](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477620181)
-  and [fresh-machine validation 51477620282](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477620282),
+  [Windows build 51477728649](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477728649)
+  and [fresh-machine validation 51477728592](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477728592),
   both `action_required` with zero jobs. The repository owner must open each
   workflow link and choose GitHub's **Approve and run** action (if presented)
   so the Windows/package and runtime matrix can execute. Do not treat approval
@@ -154,9 +154,12 @@ release until every required gate at the end passes.
   wrap modes remain open.
 - [ ] Finish automatic/manual island detection, rectangular/irregular
   selection, extraction, replacement, and exact reconstruction while preserving
-  placement, proportions, transparency, shading, and detail. Alpha-island
-  detection returns bounded pixel masks but not editable vector contours;
-  grid detection remains synchronous.
+  placement, proportions, transparency, shading, and detail. Selected
+  polygon/freehand regions now expose draggable contour vertices and preserve
+  bounds/source pixels with existing project geometry, but this new control
+  lacks focused interaction/undo regression coverage. Alpha-island detection
+  returns bounded pixel masks rather than editable contours; transparent-mask
+  contours remain intentionally unchanged. Grid detection remains synchronous.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
@@ -168,8 +171,12 @@ release until every required gate at the end passes.
   deterministic repeat variation. Source alpha and atlas placement are
   preserved by default. Core and UI suites passed (10 and 19 tests,
   respectively).
-- [ ] Add arbitrary mesh deformation, editable curvature, and mapping controls
-  beyond the four perspective corners. These are not implemented.
+- [x] Add independent horizontal/vertical quadratic bends for planar material
+  mapping, with live controls, zero defaults, project persistence, and
+  atlas-coordinate continuity for all-region application. The Atlas
+  mapping/core/UI suites passed (94 tests: 27 mapping, 12 mapping UI, 33 core,
+  22 UI). This bends sampling coordinates only; arbitrary mesh deformation,
+  editable vector curvature, and mesh control grids remain unimplemented.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
@@ -327,6 +334,11 @@ release until every required gate at the end passes.
 
 ### 5. Tooltip coverage and mode resolution
 
+- [x] Clarify Converter's Preserve Metadata tooltip in Normal, Beginner, and
+  No Filter, covering supported output formats, page-1 preview/output behavior,
+  multipage TIFF-to-TIFF, and unsupported private TIFF fidelity. Two registry
+  regressions passed. Converter's full tooltip inventory is not complete:
+  thirteen controls remain unregistered.
 - [x] Apply Settings tooltip-mode changes immediately, including Off, while
   retaining the debounced general refresh. Changing or resetting the mode
   dismisses the old tooltip. Settings acceptance and tooltip live-style tests

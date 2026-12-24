@@ -14,6 +14,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
+    QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
     QScrollArea, QTabWidget, QVBoxLayout, QWidget,
@@ -26,6 +27,12 @@ from ..core.texture_atlas import (
     resize_region_mask_runs,
     save_extractions, save_project,
     tiled_preview,
+)
+from ..core.texture_atlas_presets import (
+    MATERIAL_PRESETS_SETTING, MAX_MATERIAL_PRESETS, MAX_PRESET_NAME_LENGTH,
+    MATERIAL_PRESET_DEFAULTS,
+    normalize_material_presets, save_material_presets,
+    validate_material_settings,
 )
 from ..core.alpha_processor import load_image
 from ..core.atomic_output import staged_output_path
@@ -50,6 +57,8 @@ class AtlasCanvas(QGraphicsView):
     selection_finished = pyqtSignal(int, int, int, int)
     polygon_finished = pyqtSignal(object)
     material_point_moved = pyqtSignal(int, float, float)
+    region_vertex_moved = pyqtSignal(int, int, int, int)
+    region_vertex_drag_finished = pyqtSignal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -71,6 +80,14 @@ class AtlasCanvas(QGraphicsView):
         self._material_handles = []
         self._material_origin = (0, 0)
         self._dragged_material_point = None
+        self._vertex_path_item = None
+        self._vertex_handles = []
+        self._vertex_points = []
+        self._vertex_origin = (0, 0)
+        self._vertex_bounds = (0, 0)
+        self._vertex_region = -1
+        self._dragged_vertex = None
+        self._vertex_drag_changed = False
 
     def set_selection_mode(self, mode: str) -> None:
         if mode not in ("rectangle", "polygon", "freehand"):
@@ -91,6 +108,10 @@ class AtlasCanvas(QGraphicsView):
         self._scene.clear()
         self._region_items.clear()
         self._material_handles.clear()
+        self._vertex_path_item = None
+        self._vertex_handles.clear()
+        self._vertex_points = []
+        self._dragged_vertex = None
         self._selection_start = None
         self._rubber_band = None
         self._selection_points.clear()
@@ -110,6 +131,53 @@ class AtlasCanvas(QGraphicsView):
             self._region_items.append(item)
         self._scene.setSceneRect(QRectF(0, 0, image.width, image.height))
         self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def set_region_vertices(
+        self, region_index: int, points: list[list[int]], origin: tuple[int, int],
+        bounds: tuple[int, int], *, enabled: bool,
+    ) -> None:
+        if self._vertex_path_item is not None:
+            self._scene.removeItem(self._vertex_path_item)
+            self._vertex_path_item = None
+        for handle in self._vertex_handles:
+            self._scene.removeItem(handle)
+        self._vertex_handles.clear()
+        self._vertex_points = []
+        self._vertex_region = region_index
+        self._vertex_origin = origin
+        self._vertex_bounds = bounds
+        if not enabled:
+            return
+        self._vertex_points = [tuple(point) for point in points]
+        self._refresh_vertex_contour()
+        for x, y in self._vertex_points:
+            handle = self._scene.addEllipse(
+                -5, -5, 10, 10, QPen(QColor("#20242b")), QColor("#ffe066")
+            )
+            handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            handle.setPos(origin[0] + x, origin[1] + y)
+            handle.setZValue(6)
+            self._vertex_handles.append(handle)
+
+    def _refresh_vertex_contour(self) -> None:
+        if self._vertex_path_item is not None:
+            self._scene.removeItem(self._vertex_path_item)
+        if len(self._vertex_points) < 2:
+            self._vertex_path_item = None
+            return
+        path = QPainterPath(QPointF(
+            self._vertex_origin[0] + self._vertex_points[0][0],
+            self._vertex_origin[1] + self._vertex_points[0][1],
+        ))
+        for x, y in self._vertex_points[1:]:
+            path.lineTo(self._vertex_origin[0] + x, self._vertex_origin[1] + y)
+        path.closeSubpath()
+        pen = QPen(QColor("#ffe066"), 0)
+        pen.setCosmetic(True)
+        self._vertex_path_item = self._scene.addPath(path, pen)
+        self._vertex_path_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._vertex_path_item.setZValue(5)
 
     def set_material_points(self, points, origin) -> None:
         for handle in self._material_handles:
@@ -138,6 +206,14 @@ class AtlasCanvas(QGraphicsView):
                     self._dragged_material_point = index
                     event.accept()
                     return
+            if not self._selection_enabled:
+                for index, handle in enumerate(self._vertex_handles):
+                    position = self.mapFromScene(handle.pos())
+                    if (position - event.position().toPoint()).manhattanLength() <= 12:
+                        self._dragged_vertex = index
+                        self._vertex_drag_changed = False
+                        event.accept()
+                        return
         if (self._selection_enabled and event.button() == Qt.MouseButton.RightButton
                 and self._selection_mode == "polygon"):
             self._finish_polygon()
@@ -165,6 +241,23 @@ class AtlasCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._dragged_vertex is not None:
+            point = self.mapToScene(event.position().toPoint())
+            x = min(max(round(point.x() - self._vertex_origin[0]), 0),
+                    self._vertex_bounds[0] - 1)
+            y = min(max(round(point.y() - self._vertex_origin[1]), 0),
+                    self._vertex_bounds[1] - 1)
+            index = self._dragged_vertex
+            if self._vertex_points[index] != (x, y):
+                self._vertex_points[index] = (x, y)
+                self._vertex_handles[index].setPos(
+                    self._vertex_origin[0] + x, self._vertex_origin[1] + y
+                )
+                self._refresh_vertex_contour()
+                self._vertex_drag_changed = True
+                self.region_vertex_moved.emit(self._vertex_region, index, x, y)
+            event.accept()
+            return
         if self._dragged_material_point is not None:
             point = self.mapToScene(event.position().toPoint())
             bounds = self._scene.sceneRect()
@@ -200,6 +293,13 @@ class AtlasCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._dragged_vertex is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._dragged_vertex = None
+            changed = self._vertex_drag_changed
+            self._vertex_drag_changed = False
+            self.region_vertex_drag_finished.emit(changed)
+            event.accept()
+            return
         if self._dragged_material_point is not None and event.button() == Qt.MouseButton.LeftButton:
             self._dragged_material_point = None
             event.accept()
@@ -332,6 +432,7 @@ class TextureAtlasBuilder(QWidget):
         self._history: list[tuple[Image.Image, list[dict]]] = []
         self._history_index = -1
         self._updating_region_fields = False
+        self._material_presets = self._read_material_presets()
         self._build_ui()
         self._setup_shortcuts()
         self._recovery_path = (
@@ -390,6 +491,8 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.selection_finished.connect(self._add_region_from_selection)
         self._canvas.polygon_finished.connect(self._add_region_from_polygon)
         self._canvas.material_point_moved.connect(self._move_material_point)
+        self._canvas.region_vertex_moved.connect(self._move_region_vertex)
+        self._canvas.region_vertex_drag_finished.connect(self._finish_region_vertex_drag)
         self._workspace.addWidget(self._canvas)
         self._inspector = QTabWidget()
         self._inspector.setMinimumWidth(270)
@@ -438,6 +541,13 @@ class TextureAtlasBuilder(QWidget):
         selection_hint = QLabel("Double-click or right-click to finish polygon selection.")
         selection_hint.setWordWrap(True)
         layout.addWidget(selection_hint)
+        self._contour_editing = QCheckBox("Edit polygon vertices")
+        self._contour_editing.setToolTip(
+            "Drag yellow points to edit a polygon or freehand contour. "
+            "Detected mask-run shapes are left intact, including holes."
+        )
+        self._contour_editing.toggled.connect(lambda _checked: self._refresh_canvas())
+        layout.addWidget(self._contour_editing)
         self._region_list = QListWidget()
         self._region_list.currentRowChanged.connect(self._select_region)
         layout.addWidget(self._region_list, 1)
@@ -505,6 +615,29 @@ class TextureAtlasBuilder(QWidget):
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
         layout.addWidget(self._material_name)
+        preset_form = QFormLayout()
+        self._material_preset_combo = QComboBox()
+        self._material_preset_combo.setAccessibleName("Saved material presets")
+        self._material_preset_combo.setToolTip(
+            "Reusable mapping settings saved independently of this atlas and its regions."
+        )
+        self._material_preset_combo.setPlaceholderText("No saved presets")
+        preset_form.addRow("Material preset", self._material_preset_combo)
+        preset_buttons = QHBoxLayout()
+        self._btn_apply_material_preset = QPushButton("Apply Preset")
+        self._btn_apply_material_preset.clicked.connect(self._apply_material_preset)
+        self._btn_save_material_preset = QPushButton("Save Preset…")
+        self._btn_save_material_preset.clicked.connect(self._save_material_preset)
+        self._btn_delete_material_preset = QPushButton("Delete Preset")
+        self._btn_delete_material_preset.clicked.connect(self._delete_material_preset)
+        for button in (
+            self._btn_apply_material_preset,
+            self._btn_save_material_preset,
+            self._btn_delete_material_preset,
+        ):
+            preset_buttons.addWidget(button)
+        preset_form.addRow("", preset_buttons)
+        layout.addLayout(preset_form)
         form = QFormLayout()
         self._material_opacity = QSpinBox()
         self._material_opacity.setRange(0, 100)
@@ -605,7 +738,122 @@ class TextureAtlasBuilder(QWidget):
         self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
         self._material_mapping_changed()
+        self._refresh_material_preset_list()
         return page
+
+    def _read_material_presets(self) -> list[dict]:
+        if self._settings is None:
+            return []
+        try:
+            raw = self._settings.get(MATERIAL_PRESETS_SETTING, "[]")
+        except Exception:
+            logger.warning("Could not read saved atlas material presets", exc_info=True)
+            return []
+        return normalize_material_presets(raw)
+
+    def _persist_material_presets(self) -> None:
+        try:
+            save_material_presets(self._settings, self._material_presets)
+        except Exception as error:
+            self._show_error("Cannot save material presets", error)
+
+    def _refresh_material_preset_list(self) -> None:
+        self._material_preset_combo.clear()
+        for preset in self._material_presets:
+            self._material_preset_combo.addItem(preset["name"], preset)
+        available = bool(self._material_presets)
+        self._btn_apply_material_preset.setEnabled(available)
+        self._btn_delete_material_preset.setEnabled(available)
+
+    def _save_material_preset(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Save Material Preset", "Preset name:",
+        )
+        name = name.strip()
+        if not accepted:
+            return
+        if not name or len(name) > MAX_PRESET_NAME_LENGTH:
+            self._show_error(
+                "Invalid material preset name",
+                f"Enter a name between 1 and {MAX_PRESET_NAME_LENGTH} characters.",
+            )
+            return
+        if any(preset["name"].casefold() == name.casefold()
+               for preset in self._material_presets):
+            self._show_error("Material preset already exists", name)
+            return
+        project_settings = self._project_settings()
+        try:
+            material_settings = validate_material_settings({
+                key: project_settings[key] for key in MATERIAL_PRESET_DEFAULTS
+            })
+        except (TypeError, ValueError, OverflowError) as error:
+            self._show_error("Cannot save material preset", error)
+            return
+        if len(self._material_presets) >= MAX_MATERIAL_PRESETS:
+            self._show_error("Material preset limit reached", "Delete a preset before saving another.")
+            return
+        self._material_presets.append({"name": name, "settings": material_settings})
+        self._persist_material_presets()
+        self._refresh_material_preset_list()
+        index = self._material_preset_combo.findText(name)
+        self._material_preset_combo.setCurrentIndex(index)
+        self._set_status(f"Saved material preset “{name}”.")
+
+    def _apply_material_preset(self) -> None:
+        preset = self._material_preset_combo.currentData()
+        if type(preset) is not dict:
+            return
+        try:
+            values = validate_material_settings(preset.get("settings"))
+        except (TypeError, ValueError, OverflowError) as error:
+            self._show_error("Cannot apply material preset", error)
+            return
+        for key, control in (
+            ("material_opacity", self._material_opacity),
+            ("material_scale", self._material_scale),
+            ("material_rotation", self._material_rotation),
+            ("material_offset_x", self._material_offset_x),
+            ("material_offset_y", self._material_offset_y),
+            ("material_direction", self._material_direction),
+            ("material_bend_x", self._material_bend_x),
+            ("material_bend_y", self._material_bend_y),
+            ("material_variation", self._material_variation),
+        ):
+            control.setValue(values[key])
+        mapping_index = self._material_mapping.findData(values["material_mapping"])
+        self._material_mapping.setCurrentIndex(mapping_index)
+        for key, control in (
+            ("material_repeat", self._material_repeat),
+            ("material_shading", self._material_shading),
+            ("material_mirror_x", self._material_mirror_x),
+            ("material_mirror_y", self._material_mirror_y),
+            ("material_custom_points", self._material_custom_points),
+        ):
+            control.setChecked(values[key])
+        for controls, point in zip(self._material_points, values["material_points"]):
+            for control, value in zip(controls, point):
+                control.setValue(value)
+        name = preset.get("name", self._material_preset_combo.currentText())
+        self._set_status(f"Applied material preset “{name}”; atlas regions were unchanged.")
+
+    def _delete_material_preset(self) -> None:
+        preset = self._material_preset_combo.currentData()
+        if type(preset) is not dict:
+            return
+        name = preset["name"]
+        response = QMessageBox.question(
+            self, "Delete Material Preset",
+            f"Delete the saved material preset “{name}”?",
+        )
+        if response != QMessageBox.StandardButton.Yes:
+            return
+        self._material_presets = [
+            item for item in self._material_presets if item["name"] != name
+        ]
+        self._persist_material_presets()
+        self._refresh_material_preset_list()
+        self._set_status(f"Deleted material preset “{name}”.")
 
     def _build_seam_panel(self) -> QWidget:
         page, layout = self._page("Correct opposite atlas edges or manually pair edges from two regions.")
@@ -876,6 +1124,9 @@ class TextureAtlasBuilder(QWidget):
         self._region_locked.setChecked(bool(region.get("locked", False)))
         self._updating_region_fields = False
         editable = active and not region.get("locked", False)
+        self._contour_editing.setEnabled(
+            editable and isinstance(region.get("points"), list)
+        )
         self._region_name.setEnabled(editable)
         self._region_group.setEnabled(editable)
         for spin in self._region_spins.values():
@@ -932,6 +1183,26 @@ class TextureAtlasBuilder(QWidget):
         self._push_history()
         self._refresh_region_list()
         self._refresh_canvas()
+        self._schedule_autosave()
+
+    def _move_region_vertex(
+        self, region_index: int, point_index: int, x: int, y: int,
+    ) -> None:
+        if (region_index != self._selected
+                or not 0 <= region_index < len(self._regions)):
+            return
+        region = self._regions[region_index]
+        if (region.get("locked", False)
+                or not isinstance(region.get("points"), list)
+                or not 0 <= point_index < len(region["points"])):
+            return
+        region["points"][point_index] = [x, y]
+
+    def _finish_region_vertex_drag(self, changed: bool) -> None:
+        if not changed:
+            return
+        self._push_history()
+        self._set_status("Updated polygon contour; atlas pixels and alpha were not changed.")
         self._schedule_autosave()
 
     def _duplicate_region(self) -> None:
@@ -1712,6 +1983,22 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._working_image is not None:
             self._canvas.set_image(self._working_image, self._regions, self._selected)
+            region = (
+                self._regions[self._selected]
+                if 0 <= self._selected < len(self._regions) else {}
+            )
+            points = region.get("points")
+            self._canvas.set_region_vertices(
+                self._selected, points if isinstance(points, list) else [],
+                (region.get("x", 0), region.get("y", 0)),
+                (region.get("width", 0), region.get("height", 0)),
+                enabled=(
+                    self._inspector.currentIndex() == 0
+                    and self._contour_editing.isChecked()
+                    and not region.get("locked", False)
+                    and isinstance(points, list)
+                ),
+            )
         if refresh_preview:
             self._schedule_material_preview()
 

@@ -146,6 +146,31 @@ def test_planar_bend_changes_sampling_not_region_or_alpha():
         material.close()
 
 
+def test_planar_bend_respects_polygon_and_zero_bend_is_unchanged():
+    original = Image.new("RGBA", (7, 7), (15, 25, 35, 75))
+    material, _ = _color_grid()
+    region = {"x": 1, "y": 1, "width": 5, "height": 5,
+              "points": [[0, 0], [4, 0], [0, 4]]}
+    try:
+        default = texture_atlas.apply_material(original, region, material)
+        zero = texture_atlas.apply_material(original, region, material, bend=(0, 0))
+        bent = texture_atlas.apply_material(
+            original, region, material, bend=(0.4, 0.3), preserve_shading=False,
+        )
+        try:
+            assert default.tobytes() == zero.tobytes()
+            assert bent.getpixel((4, 4)) == original.getpixel((5, 5))
+            assert bent.getpixel((0, 0)) != original.getpixel((1, 1))
+            assert np.all(np.asarray(bent)[:, :, 3] == 75)
+        finally:
+            default.close()
+            zero.close()
+            bent.close()
+    finally:
+        original.close()
+        material.close()
+
+
 @pytest.mark.parametrize("bend", [(float("nan"), 0), (1.01, 0), (True, 0),
                                   (0,), "bad", None])
 def test_planar_bend_rejects_invalid_values(bend):
@@ -163,13 +188,14 @@ def test_planar_bend_rejects_invalid_values(bend):
             )
 
 
-def test_atlas_coordinate_bend_is_continuous_across_regions():
+@pytest.mark.parametrize("repeat", [True, False])
+def test_atlas_coordinate_bend_is_continuous_across_regions(repeat):
     original = Image.new("RGBA", (9, 7), (20, 40, 60, 123))
     material = Image.fromarray(np.random.default_rng(42).integers(
         0, 256, (3, 5, 3), dtype=np.uint8), "RGB")
     regions = [{"x": 0, "y": 0, "width": 4, "height": 7},
                {"x": 4, "y": 0, "width": 5, "height": 7}]
-    options = dict(bend=(0.23, -0.19), rotation=17, repeat=True,
+    options = dict(bend=(0.23, -0.19), rotation=17, repeat=repeat,
                    offset=(1, -2), preserve_shading=False)
     try:
         result = texture_atlas.apply_material_regions(original, regions, material, **options)
