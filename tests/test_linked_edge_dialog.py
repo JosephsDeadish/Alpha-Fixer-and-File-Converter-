@@ -96,6 +96,26 @@ def test_queued_horizontal_vertical_links_preview_together_with_protection(dialo
         protected.close()
 
 
+def test_unify_endpoints_preview_updates_all_connected_images(dialog):
+    load_pair(dialog)
+    dialog._images["second"].putpixel((0, 1), (100, 40, 60, 177))
+    dialog._images["second"].putpixel((1, 0), (200, 40, 60, 177))
+    dialog.edge_boxes["first"].setCurrentText("right")
+    dialog.edge_boxes["second"].setCurrentText("left")
+    dialog.add_link()
+    dialog.edge_boxes["first"].setCurrentText("bottom")
+    dialog.edge_boxes["second"].setCurrentText("top")
+    dialog.add_link()
+    dialog.unify_corners.setChecked(True)
+    dialog.refresh_preview()
+    assert dialog._results["first"].getpixel((1, 1)) == (107, 40, 60, 33)
+    assert dialog._results["second"].getpixel((0, 1)) == (107, 40, 60, 177)
+    assert dialog._results["second"].getpixel((1, 0)) == (107, 40, 60, 177)
+    assert dialog._images["first"].getpixel((1, 1)) == (20, 40, 60, 33)
+    dialog.unify_corners.setChecked(False)
+    assert not dialog.save_buttons["first"].isEnabled()
+
+
 def test_queue_supports_same_image_self_link_and_removal(dialog):
     load_pair(dialog)
     dialog._images["first"].putpixel((0, 0), (220, 40, 60, 33))
@@ -377,6 +397,7 @@ def test_project_roundtrip_portable_queue_draft_masks_and_controls(dialog, tmp_p
     dialog.strength.setValue(0.35)
     dialog.color_tolerance_box.setValue(43.2)
     dialog.color_tolerance_enabled.setChecked(True)
+    dialog.unify_corners.setChecked(True)
     dialog.refresh_preview()
     expected = {slot: image.tobytes() for slot, image in dialog._results.items()}
     project = assets / "seams.json"
@@ -395,9 +416,31 @@ def test_project_roundtrip_portable_queue_draft_masks_and_controls(dialog, tmp_p
     assert dialog.strength.value() == 0.35
     assert dialog.color_tolerance_enabled.isChecked()
     assert dialog.color_tolerance_box.value() == 43.2
+    assert dialog.unify_corners.isChecked()
     assert not dialog._results
     dialog.refresh_preview()
     assert {slot: image.tobytes() for slot, image in dialog._results.items()} == expected
+
+
+def test_legacy_project_defaults_corner_unification_off(dialog, tmp_path):
+    assets = tmp_path / "source"
+    project_assets(assets)
+    dialog.load_image("first", str(assets / "first.png"))
+    dialog.load_image("second", str(assets / "second.png"))
+    project = assets / "seams.json"
+    dialog.unify_corners.setChecked(True)
+    dialog.save_project(str(project))
+    data = json.loads(project.read_text())
+    del data["controls"]["unify_corners"]
+    project.write_text(json.dumps(data))
+    dialog.unify_corners.setChecked(True)
+    dialog.load_project(str(project))
+    assert not dialog.unify_corners.isChecked()
+    data["controls"]["unify_corners"] = 1
+    project.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="unify corners"):
+        dialog.load_project(str(project))
+    assert not dialog.unify_corners.isChecked()
 
 
 @pytest.mark.parametrize("damage", ["missing", "mask_size", "region", "version",

@@ -1,0 +1,286 @@
+import json
+import uuid
+from unittest.mock import Mock
+
+import pytest
+
+from src.core.texture_atlas import save_project
+from src.core.texture_atlas_workspace import (
+    FORMAT,
+    VERSION,
+    migrate_legacy_projects,
+    reconcile_atlas,
+    read_workspace,
+    resolve_region_ids,
+    validate_workspace,
+    write_workspace,
+)
+
+
+def _legacy_project(path, source, regions):
+    save_project(path, source, (32, 24), regions)
+    return path.read_bytes()
+
+
+def test_migration_builds_deterministic_multifile_manifest_without_rewriting(tmp_path):
+    atlas_dir = tmp_path / "atlases"
+    atlas_dir.mkdir()
+    first = atlas_dir / "first.atlas.json"
+    second = atlas_dir / "second.atlas.json"
+    regions_a = [
+        {"name": "Body", "x": 1, "y": 2, "width": 8, "height": 9},
+        {"name": "Eye", "x": 12, "y": 3, "width": 4, "height": 5},
+    ]
+    regions_b = [{"name": "Trim", "x": 5, "y": 6, "width": 3, "height": 4}]
+    first_bytes = _legacy_project(first, "/assets/first.png", regions_a)
+    second_bytes = _legacy_project(second, "/assets/second.png", regions_b)
+    inputs = [(first, "atlases/first.atlas.json"),
+              (second, "atlases/second.atlas.json")]
+
+    workspace = migrate_legacy_projects(inputs)
+    repeated = migrate_legacy_projects(inputs)
+
+    assert workspace == repeated
+    assert workspace["format"] == FORMAT
+    assert workspace["version"] == VERSION
+    assert len(workspace["atlases"]) == 2
+    assert workspace["atlases"][0]["project"] == "atlases/first.atlas.json"
+    assert len(workspace["atlases"][0]["region_ids"]) == len(regions_a)
+    assert len(set(workspace["atlases"][0]["region_ids"])) == len(regions_a)
+    assert len(workspace["atlases"][0]["region_signatures"]) == len(regions_a)
+    assert first.read_bytes() == first_bytes
+    assert second.read_bytes() == second_bytes
+
+    manifest = tmp_path / "workspace.atlas-workspace.json"
+    write_workspace(manifest, workspace)
+    loaded = read_workspace(manifest)
+    assert loaded == workspace
+    assert resolve_region_ids(manifest, loaded["atlases"][0]["id"]) == list(zip(
+        loaded["atlases"][0]["region_ids"], regions_a,
+    ))
+    assert all(str(uuid.UUID(atlas["id"])) == atlas["id"]
+               for atlas in loaded["atlases"])
+
+
+def test_migration_rejects_bad_legacy_projects_and_unsafe_references(tmp_path):
+    project = tmp_path / "old.atlas.json"
+    _legacy_project(project, "/assets/old.png", [
+        {"name": "A", "x": 0, "y": 0, "width": 4, "height": 4},
+    ])
+    with pytest.raises(ValueError, match="stay within"):
+        migrate_legacy_projects([(project, "../outside.atlas.json")])
+    with pytest.raises(ValueError, match="stay within"):
+        migrate_legacy_projects([(project, "C:/outside.atlas.json")])
+
+    payload = json.loads(project.read_text())
+    payload["version"] = 2
+    project.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="v1"):
+        migrate_legacy_projects([(project, "old.atlas.json")])
+
+
+def test_region_id_resolution_rejects_reordering_and_definition_changes(tmp_path):
+    project = tmp_path / "atlas.json"
+    original_regions = [
+        {"name": "First", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "Second", "x": 8, "y": 0, "width": 4, "height": 4},
+    ]
+    _legacy_project(project, "/assets/atlas.png", original_regions)
+    workspace_path = tmp_path / "workspace.json"
+    workspace = migrate_legacy_projects([(project, "atlas.json")])
+    write_workspace(workspace_path, workspace)
+    atlas_id = workspace["atlases"][0]["id"]
+
+    reordered = list(reversed(original_regions))
+    save_project(project, "/assets/atlas.png", (32, 24), reordered)
+    with pytest.raises(ValueError, match="refusing index-based ID rebinding"):
+        resolve_region_ids(workspace_path, atlas_id)
+
+    edited = [dict(region) for region in original_regions]
+    edited[0]["name"] = "Renamed"
+    save_project(project, "/assets/atlas.png", (32, 24), edited)
+    with pytest.raises(ValueError, match="refusing index-based ID rebinding"):
+        resolve_region_ids(workspace_path, atlas_id)
+
+
+@pytest.mark.parametrize("change", ["source", "size"])
+def test_region_id_resolution_rejects_different_atlas_with_identical_regions(
+        tmp_path, change):
+    project = tmp_path / "atlas.json"
+    regions = [
+        {"name": "First", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "Second", "x": 8, "y": 0, "width": 4, "height": 4},
+    ]
+    _legacy_project(project, "/assets/original.png", regions)
+    workspace_path = tmp_path / "workspace.json"
+    workspace = migrate_legacy_projects([(project, "atlas.json")])
+    write_workspace(workspace_path, workspace)
+    atlas_id = workspace["atlases"][0]["id"]
+
+    source = "/assets/replacement.png" if change == "source" else "/assets/original.png"
+    size = (40, 30) if change == "size" else (32, 24)
+    save_project(project, source, size, regions)
+    with pytest.raises(ValueError, match="source identity"):
+        resolve_region_ids(workspace_path, atlas_id)
+
+
+def test_reconcile_relocation_and_region_changes_uses_only_explicit_mappings(tmp_path):
+    old_dir = tmp_path / "old"
+    new_dir = tmp_path / "relocated"
+    old_dir.mkdir()
+    new_dir.mkdir()
+    old_project = old_dir / "atlas.json"
+    old_regions = [
+        {"name": "First", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "Second", "x": 8, "y": 0, "width": 4, "height": 4},
+    ]
+    _legacy_project(old_project, "/assets/original.png", old_regions)
+    workspace_path = tmp_path / "workspace.json"
+    workspace = migrate_legacy_projects([(old_project, "old/atlas.json")])
+    write_workspace(workspace_path, workspace)
+    old_entry = workspace["atlases"][0]
+    original_id = old_entry["id"]
+    first_id, second_id = old_entry["region_ids"]
+    original_identity = old_entry["source_identity"]
+    original_signatures = list(old_entry["region_signatures"])
+
+    replacement_regions = [
+        old_regions[1],
+        {"name": "New", "x": 16, "y": 1, "width": 5, "height": 5},
+        {"name": "First edited", "x": 1, "y": 0, "width": 4, "height": 4},
+    ]
+    replacement = new_dir / "atlas.json"
+    _legacy_project(replacement, "/assets/relocated.png", replacement_regions)
+    updated = reconcile_atlas(
+        workspace_path,
+        original_id,
+        replacement,
+        "relocated/atlas.json",
+        {first_id: 2, second_id: 0},
+    )
+
+    entry = updated["atlases"][0]
+    assert entry["id"] == original_id
+    assert entry["project"] == "relocated/atlas.json"
+    assert entry["source_identity"] != original_identity
+    assert entry["region_signatures"] != original_signatures
+    assert entry["region_ids"][0] == second_id
+    assert entry["region_ids"][2] == first_id
+    assert entry["region_ids"][1] not in {first_id, second_id}
+    assert len(set(entry["region_ids"])) == 3
+    assert resolve_region_ids(workspace_path, original_id) == list(zip(
+        entry["region_ids"], replacement_regions,
+    ))
+
+
+@pytest.mark.parametrize("mapping", [
+    lambda ids: {ids[0]: 0, ids[1]: 0},
+    lambda ids: {str(uuid.uuid4()): 0},
+    lambda ids: {ids[0]: True},
+    lambda ids: {ids[0]: 2},
+])
+def test_reconcile_rejects_bad_mapping_without_changing_manifest(tmp_path, mapping):
+    project_dir = tmp_path / "atlases"
+    project_dir.mkdir()
+    old_project = project_dir / "old.json"
+    regions = [
+        {"name": "One", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "Two", "x": 8, "y": 0, "width": 4, "height": 4},
+    ]
+    _legacy_project(old_project, "/assets/old.png", regions)
+    replacement = project_dir / "new.json"
+    _legacy_project(replacement, "/assets/new.png", regions)
+    workspace_path = tmp_path / "workspace.json"
+    workspace = migrate_legacy_projects([(old_project, "atlases/old.json")])
+    write_workspace(workspace_path, workspace)
+    before = workspace_path.read_bytes()
+    entry = workspace["atlases"][0]
+
+    with pytest.raises(ValueError):
+        reconcile_atlas(
+            workspace_path, entry["id"], replacement,
+            "atlases/new.json", mapping(entry["region_ids"]),
+        )
+
+    assert workspace_path.read_bytes() == before
+
+
+def test_reconcile_rejects_unsafe_reference_without_changing_manifest(tmp_path):
+    old_project = tmp_path / "old.json"
+    replacement = tmp_path / "replacement.json"
+    regions = [{"name": "One", "x": 0, "y": 0, "width": 4, "height": 4}]
+    _legacy_project(old_project, "/assets/old.png", regions)
+    _legacy_project(replacement, "/assets/new.png", regions)
+    workspace_path = tmp_path / "workspace.json"
+    workspace = migrate_legacy_projects([(old_project, "old.json")])
+    write_workspace(workspace_path, workspace)
+    before = workspace_path.read_bytes()
+    entry = workspace["atlases"][0]
+
+    with pytest.raises(ValueError, match="stay within"):
+        reconcile_atlas(
+            workspace_path, entry["id"], replacement,
+            "../escape.json", {},
+        )
+
+    assert workspace_path.read_bytes() == before
+
+
+def test_migration_enforces_atlas_limit_before_reading_the_next_project(monkeypatch):
+    read_project = Mock(return_value={
+        "source": "atlas.png",
+        "size": [32, 24],
+        "regions": [],
+    })
+    monkeypatch.setattr(
+        "src.core.texture_atlas_workspace._read_legacy_project", read_project,
+    )
+    projects = (
+        (f"atlas-{index}.json", f"atlas-{index}.json")
+        for index in range(4097)
+    )
+
+    with pytest.raises(ValueError, match="atlas-count"):
+        migrate_legacy_projects(projects)
+
+    assert read_project.call_count == 4096
+
+
+def test_workspace_validation_rejects_duplicate_ids_and_noncanonical_versions():
+    atlas_id = str(uuid.uuid4())
+    region_id = str(uuid.uuid4())
+    document = {
+        "format": FORMAT,
+        "version": VERSION,
+        "id": str(uuid.uuid4()),
+        "atlases": [
+            {"id": atlas_id, "project": "one.atlas.json",
+             "source_identity": "0" * 64,
+             "region_ids": [region_id], "region_signatures": ["0" * 64]},
+            {"id": atlas_id, "project": "two.atlas.json", "region_ids": [],
+             "source_identity": "0" * 64, "region_signatures": []},
+        ],
+    }
+    with pytest.raises(ValueError, match="duplicate workspace atlas"):
+        validate_workspace(document)
+
+    document["atlases"][1]["id"] = str(uuid.uuid4())
+    document["atlases"][1]["region_ids"] = [region_id]
+    document["atlases"][1]["region_signatures"] = ["0" * 64]
+    with pytest.raises(ValueError, match="duplicate workspace region"):
+        validate_workspace(document)
+
+    document["version"] = True
+    with pytest.raises(ValueError, match="format/version"):
+        validate_workspace(document)
+
+
+def test_workspace_reader_rejects_ambiguous_json(tmp_path):
+    manifest = tmp_path / "workspace.json"
+    manifest.write_text(
+        '{"format":"formatomancer-texture-atlas-workspace",'
+        '"format":"formatomancer-texture-atlas-workspace",'
+        '"version":1,"id":"00000000-0000-0000-0000-000000000000","atlases":[]}'
+    )
+    with pytest.raises(ValueError, match="Duplicate workspace field"):
+        read_workspace(manifest)

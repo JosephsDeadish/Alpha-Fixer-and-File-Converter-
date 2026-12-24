@@ -62,6 +62,7 @@ def correct_linked_edges_batch(
     strength: float = 1.0,
     protected: Mapping[Hashable, Image.Image] | None = None,
     color_tolerance: float | None = None,
+    unify_corners: bool = False,
 ) -> dict[Hashable, Image.Image]:
     """Return corrected RGBA copies for all images, using a shared snapshot.
 
@@ -87,11 +88,17 @@ def correct_linked_edges_batch(
     contribute or receive RGB corrections. ``protected`` maps image
     identifiers to same-sized masks (any nonzero mask value protects that pixel).
     Input count, total input pixels and edge samples have fixed working limits.
+    With ``unify_corners``, pairs that map endpoints on both edges join
+    unprotected endpoint groups sharing their original-color mean.
+    Full-strength matches then agree at these junctions; protected pixels and
+    partially blended seams need not.
     """
     if not isinstance(images, Mapping) or not 1 <= len(images) <= MAX_IMAGES:
         raise ValueError(f"images must contain 1 to {MAX_IMAGES} images")
     if type(blend_width) is not int or not 1 <= blend_width <= 1024:
         raise ValueError("blend_width must be an integer from 1 to 1024")
+    if type(unify_corners) is not bool:
+        raise ValueError("unify_corners must be a boolean")
     if (type(strength) not in (int, float)
             or not math.isfinite(strength) or not 0 <= strength <= 1):
         raise ValueError("strength must be a finite number from 0 to 1")
@@ -236,6 +243,13 @@ def correct_linked_edges_batch(
     proposal_indices = [[] for _ in image_ids]
     proposal_targets = [[] for _ in image_ids]
     proposal_weights = [[] for _ in image_ids]
+    corner_parents = {}
+
+    def corner_root(node):
+        while corner_parents[node] != node:
+            corner_parents[node] = corner_parents[corner_parents[node]]
+            node = corner_parents[node]
+        return node
 
     def positions(edge: str, box: tuple[int, int, int, int],
                   along: np.ndarray, depth: np.ndarray,
@@ -360,6 +374,32 @@ def correct_linked_edges_batch(
         second_allowed = (np.ones(second_flat.size, dtype=bool)
                           if protections[second_index] is None
                           else ~protections[second_index].ravel()[second_flat])
+        if unify_corners:
+            for along_index in {0, first_length - 1}:
+                if (not valid[along_index, 0]
+                        or safe_along_second[along_index] not in (0, second_length - 1)):
+                    continue
+                first_node = (
+                    first_index,
+                    int(first_y[along_index, 0] * first_pixels.shape[1]
+                        + first_x[along_index, 0]),
+                )
+                second_node = (
+                    second_index,
+                    int(second_y[along_index, 0] * second_pixels.shape[1]
+                        + second_x[along_index, 0]),
+                )
+                if any(
+                    protections[index] is not None
+                    and protections[index].ravel()[flat]
+                    for index, flat in (first_node, second_node)
+                ):
+                    continue
+                for node in (first_node, second_node):
+                    corner_parents.setdefault(node, node)
+                first_root, second_root = map(corner_root, (first_node, second_node))
+                if first_root != second_root:
+                    corner_parents[second_root] = first_root
         if np.any(first_allowed):
             proposal_indices[first_index].append(first_flat[first_allowed])
             proposal_targets[first_index].append(valid_targets[first_allowed])
@@ -370,12 +410,31 @@ def correct_linked_edges_batch(
             proposal_weights[second_index].append(valid_weights[second_allowed])
 
     corrected = [pixels.copy() for pixels in originals]
+    corner_targets = [{} for _ in image_ids]
+    if corner_parents:
+        groups = {}
+        for node in corner_parents:
+            groups.setdefault(corner_root(node), []).append(node)
+        for nodes in groups.values():
+            target = np.mean([
+                originals[index].reshape(-1, 4)[flat, :3].astype(np.float32)
+                for index, flat in nodes
+            ], axis=0)
+            for index, flat in nodes:
+                corner_targets[index][flat] = target
     for index, pixels in enumerate(corrected):
         if not proposal_indices[index]:
             continue
         flat_indices = np.concatenate(proposal_indices[index])
         targets = np.concatenate(proposal_targets[index])
         weights = np.concatenate(proposal_weights[index]).astype(np.float32, copy=False)
+        if corner_targets[index]:
+            keys = np.array(sorted(corner_targets[index]), dtype=np.int64)
+            positions_in_keys = np.searchsorted(keys, flat_indices)
+            safe_positions = np.minimum(positions_in_keys, len(keys) - 1)
+            matches = (positions_in_keys < len(keys)) & (keys[safe_positions] == flat_indices)
+            lookup = np.array([corner_targets[index][int(key)] for key in keys])
+            targets[matches] = lookup[safe_positions[matches]]
         unique_indices, inverse = np.unique(flat_indices, return_inverse=True)
         target_sums = np.zeros((unique_indices.size, 3), dtype=np.float32)
         weight_sums = np.zeros(unique_indices.size, dtype=np.float32)

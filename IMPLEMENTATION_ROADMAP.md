@@ -97,6 +97,15 @@ working feature or focused test result does not complete a stage.
   passed together (24 passed, 1 skipped), and the previously intermittent
   unknown-page-count Converter case passed alone (1). These checks do not
   reproduce or resolve the cumulative full-suite crash/hang.
+  At `6b90bfc`, an additional 1,869-test ordered prefix timed out after 180
+  seconds before the GIF target, with three failures whose summaries were not
+  emitted; the crash cause remains unknown. A fail-fast replay stopped after
+  825 passes and 3 skips on an obsolete tooltip source-occurrence assertion,
+  independent of the native abort. That assertion was replaced with behavioral
+  coverage of all three tooltip modes and registration (2 focused tests
+  passed); the complete ordered prefix has not been rerun. GIF module (15 passed, 1 skipped),
+  Converter target (1 passed), and Linux lifecycle plateau (1 passed in
+  18.04 seconds) again passed individually.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -133,6 +142,11 @@ working feature or focused test result does not complete a stage.
   are `action_required` with zero jobs. The repository owner must open each
   link and choose GitHub's **Approve and run** action (if presented); neither
   approval nor a started workflow is yet recorded as a validation pass.
+  At documentation-only commit `6b90bfc`, the later
+  [Windows build 51525363393](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525363393)
+  and
+  [fresh-machine validation 51525363445](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525363445)
+  also require action; they do not validate subsequent code changes.
   Approval is not a passing result; the previous `51493960912` and
   `51493960854` runs were also action-required.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
@@ -219,6 +233,16 @@ working feature or focused test result does not complete a stage.
   passed together (20 tests). Queued same-atlas links are now also persisted
   in projects, templates, and recovery, with invalid/stale records discarded
   safely; cross-file seam graphs and confidence suggestions remain open.
+- [x] Add a core-only, versioned workspace manifest for grouping legacy
+  atlas projects with stable workspace, file, and region identifiers. Read-only
+  migration preserves existing project files; resolution validates project
+  identity and region definitions and rejects stale index bindings or paths
+  outside the workspace. Explicit reconciliation can relink and preserve IDs
+  for caller-mapped regions after edits or reordering without guessing. The
+  implementing agent reported 58 passing workspace and Atlas core tests.
+  This is not integrated into Builder and does not yet support material/seam
+  projects, shared transactions, or IDs for materials, masks, meshes,
+  controls, seam links, and corner groups.
 - [x] Blend horizontal and vertical self-wrap edges from one original pixel
   snapshot, combine overlapping corner bands symmetrically, and process large
   corners in bounded chunks. Preserve alpha/protected pixels and leave
@@ -339,12 +363,20 @@ working feature or focused test result does not complete a stage.
   separately (95 tests). Raster fallback is staircase-shaped and limited to
   8,192 triangles; excessive/unsupported geometry reports an error in this
   mode while existing mapping modes remain usable.
-- [ ] Finish boundary mapping controls placed on arbitrary concave contour
-  vertices, localized influence, curved directional flow, and editable
-  automatic suggestions for branching, radial, and architectural regions.
-  Current mapping handles remain a regular grid; only grid vertices that lie
-  on contour edges are inserted. Dominant-axis orientation is still only a
-  2D starting suggestion, not curved-flow or UV-topology reconstruction.
+- [x] Add selectable/draggable contour-vertex material sampling handles,
+  including hole vertices, pin/reset, non-destructive preview, project
+  restoration, and association across atlas undo/redo. The implementing agent
+  reported 195 focused mapping/contour/Builder tests passed, including grid
+  edit/resize rejection across modes and invalid project restoration. This
+  supports up to 256 contour vertices and rejects inverted sampling triangles.
+  Handle changes are not individual undo steps or material presets; raster
+  cell-edge clipping can leave degenerate sampling triangles, and at capacity
+  the oldest stale contour-history record may be discarded.
+- [ ] Finish arbitrary interior handle placement/removal, localized influence,
+  curved directional flow, and editable automatic suggestions for branching,
+  radial, and architectural regions. Existing interior handles remain a
+  regular grid. Dominant-axis orientation is still only a 2D starting
+  suggestion, not curved-flow or UV-topology reconstruction.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
@@ -409,6 +441,15 @@ working feature or focused test result does not complete a stage.
   Cross-file mapping/dialog and the complete focused Atlas/tooltip suites
   passed together (277 tests). This does not integrate the standalone dialog
   into the Builder workspace or create shared cross-file undo/history.
+- [x] Add an optional connected-endpoint correction to the standalone
+  cross-file seam dialog. At full strength, eligible unprotected edge
+  endpoints in a linked group share one original-color average; the setting
+  supports preview, export, and project reload, while older projects default
+  to the existing correction behavior. Color filtering, shape masks, alpha,
+  protection and partial strength remain in effect. The focused linked-edge
+  core/dialog suite passed (47 tests). Protected endpoints and partial
+  strength can intentionally prevent equality. This does not yet create a
+  workspace-wide corner graph or shared undo across files.
 - [ ] Integrate edge, contour, color, pattern, and transparency detection for
   opaque atlases, partially transparent boundaries, and transparent holes.
   Alpha-island masks now preserve holes and concave boundaries when grid

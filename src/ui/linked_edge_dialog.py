@@ -211,6 +211,13 @@ class LinkedEdgeDialog(QDialog):
         self.color_tolerance_box.setEnabled(False)
         self.color_tolerance_box.valueChanged.connect(self._invalidate)
         form.addRow("Maximum RGB distance", self.color_tolerance_box)
+        self.unify_corners = QCheckBox("Unify connected seam endpoints")
+        self.unify_corners.setToolTip(
+            "At full strength, connected unprotected edge endpoints share one "
+            "color. Protected pixels and partial-strength blends can remain different."
+        )
+        self.unify_corners.toggled.connect(self._invalidate)
+        form.addRow(self.unify_corners)
         layout.addLayout(form)
         self.link_list = QListWidget()
         self.link_list.currentRowChanged.connect(self._queue_selection_changed)
@@ -513,6 +520,7 @@ class LinkedEdgeDialog(QDialog):
                 self.color_tolerance_box.value()
                 if self.color_tolerance_enabled.isChecked() else None
             ),
+            unify_corners=self.unify_corners.isChecked(),
         )
         self._invalidate()
         self._results = results
@@ -559,6 +567,8 @@ class LinkedEdgeDialog(QDialog):
                 "color_tolerance": self.color_tolerance_box.value(),
             },
         }
+        if self.unify_corners.isChecked():
+            project["controls"]["unify_corners"] = True
         data = json.dumps(project, ensure_ascii=True, allow_nan=False, indent=2).encode("utf-8")
         if len(data) > _PROJECT_MAX_BYTES or len(self._link_queue) > MAX_LINKS:
             raise ValueError("Project exceeds the size or link limit")
@@ -619,8 +629,15 @@ class LinkedEdgeDialog(QDialog):
             _validate_link(project["draft"], images)
             selected = _number(project["selected"], -1, len(links) - 1,
                                "selected link", integer=True)
-            controls = _object(project["controls"], ("blend_width", "strength",
-                               "color_tolerance_enabled", "color_tolerance"), "controls")
+            controls = project["controls"]
+            control_keys = {"blend_width", "strength", "color_tolerance_enabled",
+                            "color_tolerance"}
+            if (not isinstance(controls, dict)
+                    or not control_keys <= set(controls)
+                    or not set(controls) <= control_keys | {"unify_corners"}):
+                raise ValueError("Invalid controls")
+            if type(controls.get("unify_corners", False)) is not bool:
+                raise ValueError("Invalid unify corners")
             _number(controls["blend_width"], 1, 1024, "blend width", integer=True)
             _number(controls["strength"], 0, 1, "strength")
             if type(controls["color_tolerance_enabled"]) is not bool:
@@ -651,6 +668,7 @@ class LinkedEdgeDialog(QDialog):
         self.strength.setValue(controls["strength"])
         self.color_tolerance_box.setValue(controls["color_tolerance"])
         self.color_tolerance_enabled.setChecked(controls["color_tolerance_enabled"])
+        self.unify_corners.setChecked(controls.get("unify_corners", False))
         self._invalidate()
         self._update_queue_controls()
 

@@ -379,6 +379,269 @@ def test_silhouette_preview_displays_contour_triangulation(builder):
     assert builder._working_image.tobytes() == original
 
 
+def test_contour_sampling_drag_pin_reset_and_project_roundtrip(builder, tmp_path):
+    builder.resize(900, 600)
+    builder.show()
+    builder._material.close()
+    builder._material = Image.new("RGB", (10, 10))
+    builder._material.putdata([(x * 25, y * 25, 10) for y in range(10) for x in range(10)])
+    builder._material_shading.setChecked(False)
+    builder._material_repeat.setChecked(False)
+    builder._material_mesh_resolution.setValue(2)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._contour_sampling_edit.setChecked(True)
+    QTest.qWait(150)
+    original = builder._working_image.tobytes()
+    before = builder._preview_image.tobytes()
+    canvas = builder._canvas
+    assert builder._contour_sampling_vertices == [(0, 0), (9, 0), (0, 9)]
+    start = canvas.mapFromScene(canvas._material_handles[0].pos())
+    destination = canvas.mapFromScene(canvas._material_handles[0].pos() + QPointF(1, 1))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), destination, delay=10)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=destination)
+    QTest.qWait(150)
+    assert builder._contour_overrides()[0][2:] == pytest.approx([1 / 9, 1 / 9], abs=.005)
+    moved = builder._contour_overrides()
+    assert builder._preview_image.tobytes() != before
+    assert builder._working_image.tobytes() == original
+    builder._contour_sampling_pin.setChecked(True)
+    saved = builder._project_settings()
+    path = tmp_path / "contour.atlas.json"
+    save_project(path, "atlas.png", (12, 12), builder._regions, saved, builder._working_image)
+    builder._move_material_point(0, 2, 2)
+    assert builder._contour_overrides() == moved
+    builder._reset_contour_sampling()
+    assert not builder._contour_overrides()
+    builder._load_project(str(path))
+    QTest.qWait(150)
+    assert builder._contour_overrides() == moved
+    assert builder._contour_sampling_pin.isChecked()
+    expected = builder._preview_image.tobytes()
+    builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+    assert builder._contour_overrides() == moved
+    builder.redo()
+    assert builder._contour_overrides() == moved
+
+
+def test_contour_sampling_does_not_transfer_to_identical_regions(builder):
+    import copy
+    first = builder._regions[0]
+    builder._contour_handle((0, 0), True)["uv"] = [.1, .1]
+    builder._regions.append(copy.deepcopy(first))
+    builder._after_region_change("Duplicate")
+    builder._selected = 1
+    assert builder._contour_overrides() == []
+    builder._selected = 0
+    assert builder._contour_overrides() == [[0, 0, .1, .1]]
+    builder._regions.pop(0)
+    assert builder._contour_overrides() == []
+    assert builder._saved_contour_sampling() == []
+    builder._after_region_change("Delete")
+    builder.undo()
+    assert builder._contour_overrides() == [[0, 0, .1, .1]]
+    builder.redo()
+    assert builder._contour_overrides() == []
+
+
+def test_grid_edits_reject_invalid_contour_mapping_transactionally(builder):
+    builder._material_mesh_resolution.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_custom.setChecked(True)
+    builder._contour_handle((0, 0), True)["uv"] = [.2, .2]
+    QTest.qWait(150)
+    before = builder._preview_image.tobytes()
+    initial = [point[:] for point in builder._material_sampling_values]
+    builder._material_sampling_points[1][0].setValue(.01)
+    assert builder._material_sampling_values == initial
+    assert builder._material_sampling_points[1][0].value() == .5
+    handle = builder._canvas._material_handles[1]
+    handle.setPos(1.09, 1)
+    builder._move_material_point(1, .09, 0)
+    assert builder._material_sampling_values == initial
+    assert handle.pos().x() == pytest.approx(5.5)
+    QTest.qWait(150)
+    assert builder._preview_image.tobytes() == before
+    builder._material_sampling_points[1][0].setValue(.4)
+    assert builder._material_sampling_values[1][0] == .4
+
+
+@pytest.mark.parametrize("control", ["rows", "resolution"])
+def test_resize_rejects_invalid_contour_mapping_transactionally(builder, control):
+    builder._material_mesh_resolution.setValue(2)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._contour_handle((0, 0), True)["uv"] = [.01, .33]
+    QTest.qWait(150)
+    before = builder._preview_image.tobytes()
+    old_values = [point[:] for point in builder._material_sampling_values]
+    getattr(builder, "_material_mesh_" + control).setValue(4)
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value()) == (2, 2)
+    assert builder._material_mesh_resolution.value() == 2
+    assert builder._material_sampling_values == old_values
+    QTest.qWait(150)
+    assert builder._preview_image.tobytes() == before
+
+
+@pytest.mark.parametrize("control", ["rows", "resolution"])
+def test_mesh_mode_resize_preserves_saved_silhouette_mapping(builder, control):
+    builder._material_mesh_resolution.setValue(2)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._contour_sampling_edit.setChecked(True)
+    QTest.qWait(150)
+    builder._move_material_point(0, .09, 2.97)
+    QTest.qWait(150)
+    assert builder._contour_overrides() == [[0, 0, .01, .33]]
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    old_values = [point[:] for point in builder._material_sampling_values]
+    old_pins = builder._material_sampling_pins[:]
+    old_custom = builder._material_mesh_custom.isChecked()
+    getattr(builder, "_material_mesh_" + control).setValue(4)
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value(),
+            builder._material_mesh_resolution.value()) == (2, 2, 2)
+    assert builder._material_sampling_values == old_values
+    assert builder._material_sampling_pins == old_pins
+    assert builder._material_mesh_custom.isChecked() == old_custom
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+    assert builder._contour_overrides() == [[0, 0, .01, .33]]
+
+
+def test_mesh_mode_custom_toggle_preserves_saved_silhouette_mapping(builder):
+    builder._material_mesh_resolution.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_custom.setChecked(True)
+    builder._material_sampling_points[1][0].setValue(.01)
+    assert builder._material_sampling_values[1][0] == .01
+    builder._material_mesh_custom.setChecked(False)
+    builder._contour_sampling_edit.setChecked(True)
+    QTest.qWait(150)
+    builder._move_material_point(0, 1.8, 1.8)
+    QTest.qWait(150)
+    assert builder._contour_overrides() == [[0, 0, .2, .2]]
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    builder._material_mesh_custom.setChecked(True)
+    assert not builder._material_mesh_custom.isChecked()
+    assert builder._material_sampling_values[1][0] == .01
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+    assert builder._contour_overrides() == [[0, 0, .2, .2]]
+
+
+def test_mesh_mode_resolution_rollback_keeps_rectangular_grid(builder):
+    builder._material_mesh_resolution.setValue(2)
+    builder._material_mesh_columns.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._contour_sampling_edit.setChecked(True)
+    QTest.qWait(150)
+    builder._move_material_point(0, .09, 2.97)
+    assert builder._contour_overrides() == [[0, 0, .01, .33]]
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
+    old_values = [point[:] for point in builder._material_sampling_values]
+    builder._material_mesh_resolution.setValue(4)
+    assert (builder._material_mesh_rows.value(), builder._material_mesh_columns.value(),
+            builder._material_mesh_resolution.value()) == (2, 3, 2)
+    assert builder._material_sampling_values == old_values
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+
+
+def test_restore_discards_invalid_contour_sampling(builder):
+    builder._material_mesh_resolution.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._contour_handle((0, 0), True)["uv"] = [.2, .2]
+    settings = builder._project_settings()
+    settings["material_contour_sampling"][0]["handles"][0]["uv"] = [.8, .8]
+    builder._restore_project_settings(settings)
+    assert builder._contour_overrides() == []
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+
+
+def test_restore_validates_contours_after_restoring_grid(builder):
+    builder._material_mesh_resolution.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._contour_handle((0, 0), True)["uv"] = [.2, .2]
+    saved = builder._project_settings()
+    builder._reset_contour_sampling()
+    builder._material_mesh_resolution.setValue(4)
+    builder._restore_project_settings(saved)
+    assert builder._material_mesh_rows.value() == 3
+    assert builder._contour_overrides() == [[0, 0, .2, .2]]
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+
+
+def test_restore_resets_grid_with_inverted_silhouette(builder):
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    settings = builder._project_settings()
+    grid = [[x / 3, y / 3] for y in range(4) for x in range(4)]
+    for index, point in {5: [.18, .12], 6: [.52, .36],
+                         9: [.3, .77], 10: [.45, .84]}.items():
+        grid[index] = point
+    settings["material_mesh_custom"] = True
+    settings["material_sampling_mesh_points"] = grid
+    builder._restore_project_settings(settings)
+    assert builder._material_sampling_values == builder._default_sampling_mesh_values()
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+
+
+def test_grid_edit_checks_contours_of_other_regions(builder):
+    import copy
+    builder._material_mesh_resolution.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_custom.setChecked(True)
+    builder._contour_handle((0, 0), True)["uv"] = [.2, .2]
+    builder._regions.append(copy.deepcopy(builder._regions[0]))
+    builder._selected = 1
+    builder._material_sampling_points[1][0].setValue(.01)
+    assert builder._material_sampling_values[1][0] == .5
+
+
+def test_stale_contour_records_are_recoverable_at_capacity(builder):
+    region = builder._regions[0]
+    for offset in range(65):
+        region["x"] = offset
+        builder._contour_handle((0, 0), True)["uv"] = [.1, .1]
+    assert len(builder._contour_sampling_records) == 64
+    assert builder._contour_overrides() == [[0, 0, .1, .1]]
+    region["x"] += 1
+    builder._reset_contour_sampling()
+    assert builder._contour_sampling_records == []
+
+
 def test_silhouette_sampling_mesh_resolution_preserves_mapping_and_reset(builder):
     builder._material_mapping.setCurrentIndex(
         builder._material_mapping.findData("silhouette_mesh")

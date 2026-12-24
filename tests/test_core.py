@@ -1601,15 +1601,31 @@ class TestSettingsManagerDefaults(unittest.TestCase):
                       "settings_dialog.py must register reset_unlocks_btn with tooltip manager")
 
     def test_reset_unlocks_btn_tooltip_in_all_modes(self):
-        """tooltip_manager.py must have reset_unlocks_btn in all 3 tip modes."""
-        tm_path = os.path.join(
-            os.path.dirname(__file__), "..", "src", "ui", "tooltip_manager.py"
-        )
-        with open(tm_path) as f:
-            source = f.read()
-        count = source.count('"reset_unlocks_btn"')
-        self.assertEqual(count, 3,
-                         f"reset_unlocks_btn must appear in all 3 tip dicts (_NORMAL, _DUMBED, _VULGAR); found {count}")
+        """The registered reset-unlocks control resolves a tooltip in every mode."""
+        from PyQt6.QtWidgets import QToolTip
+        from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+
+        class Settings:
+            mode = "Normal"
+
+            def get(self, key, default=None):
+                return self.mode if key == "tooltip_mode" else default
+
+        key = "reset_unlocks_btn"
+        settings = Settings()
+        manager = TooltipManager(settings)
+        control = object()
+        event = mock.Mock()
+        event.globalPos.return_value = None
+        for mode in ("Normal", "Beginner", "No Filter 🤬"):
+            settings.mode = mode
+            with mock.patch.object(QToolTip, "showText") as show, \
+                    mock.patch.object(QToolTip, "hideText"):
+                self.assertTrue(manager._show_tip_for_key(control, event, key))
+                self.assertEqual(
+                    show.call_args.args[1],
+                    _MODE_TIPS[mode][0][key][0],
+                )
 
 
 # ---------------------------------------------------------------------------

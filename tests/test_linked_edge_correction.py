@@ -21,6 +21,94 @@ def solid_image(size, color, alpha=255):
 
 
 class LinkedEdgeCorrectionTests(unittest.TestCase):
+    def test_corner_unification_excludes_offset_interior_pixels(self):
+        first = solid_image((1, 3), (0, 0, 0))
+        second = solid_image((1, 3), (100, 0, 0))
+        third = solid_image((1, 1), (200, 0, 0))
+        tall = {"x": 0, "y": 0, "width": 1, "height": 3}
+        corner = {"x": 0, "y": 0, "width": 1, "height": 1}
+        results = {}
+        try:
+            results = correct_linked_edges_batch(
+                {"a": first, "b": second, "c": third},
+                [
+                    EdgeLink(EdgeRef("a", tall, "left"),
+                             EdgeRef("b", tall, "left"),
+                             alignment="start", offset=1),
+                    EdgeLink(EdgeRef("a", corner, "left"),
+                             EdgeRef("c", corner, "left")),
+                ],
+                unify_corners=True,
+            )
+            self.assertEqual(results["a"].getpixel((0, 0))[0], 100)
+            self.assertEqual(results["b"].getpixel((0, 1))[0], 50)
+            self.assertEqual(results["c"].getpixel((0, 0))[0], 100)
+        finally:
+            for image in (first, second, third, *results.values()):
+                image.close()
+
+    def test_corner_unification_handles_opposite_edge_self_links(self):
+        image = solid_image((2, 2), (0, 0, 0), alpha=92)
+        for point, value in zip(((0, 0), (1, 0), (0, 1), (1, 1)), (0, 40, 80, 120)):
+            image.putpixel(point, (value, 0, 0, 92))
+        region = {"x": 0, "y": 0, "width": 2, "height": 2}
+        result = {}
+        try:
+            result = correct_linked_edges_batch(
+                {"a": image},
+                [EdgeLink(EdgeRef("a", region, "left"), EdgeRef("a", region, "right")),
+                 EdgeLink(EdgeRef("a", region, "top"), EdgeRef("a", region, "bottom"))],
+                unify_corners=True,
+            )
+            self.assertTrue(np.all(np.array(result["a"]) == (60, 0, 0, 92)))
+        finally:
+            image.close()
+            for corrected in result.values():
+                corrected.close()
+
+    def test_connected_corner_colors_are_unified_across_files(self):
+        images = {
+            "a": solid_image((1, 1), (0, 0, 0), alpha=30),
+            "b": solid_image((1, 1), (90, 0, 0), alpha=100),
+            "c": solid_image((1, 1), (210, 0, 0), alpha=200),
+        }
+        region = {"x": 0, "y": 0, "width": 1, "height": 1}
+        links = [
+            EdgeLink(EdgeRef("a", region, "left"), EdgeRef("b", region, "left")),
+            EdgeLink(EdgeRef("b", region, "left"), EdgeRef("c", region, "left")),
+        ]
+        results = []
+        protection = Image.new("L", (1, 1), 255)
+        try:
+            for batch, kwargs in (
+                (links, {}),
+                (list(reversed(links)), {}),
+                (links, {"protected": {"b": protection}}),
+                (links, {"strength": 0.5}),
+                (links, {"color_tolerance": 100}),
+            ):
+                results.append(correct_linked_edges_batch(
+                    images, batch, unify_corners=True, **kwargs,
+                ))
+            for result in results[:2]:
+                self.assertEqual(
+                    [result[key].getpixel((0, 0)) for key in ("a", "b", "c")],
+                    [(100, 0, 0, 30), (100, 0, 0, 100), (100, 0, 0, 200)],
+                )
+            self.assertEqual(results[2]["b"].getpixel((0, 0)), (90, 0, 0, 100))
+            self.assertEqual(results[3]["a"].getpixel((0, 0)), (50, 0, 0, 30))
+            self.assertEqual(results[4]["c"].getpixel((0, 0)), (210, 0, 0, 200))
+            self.assertEqual(images["a"].getpixel((0, 0)), (0, 0, 0, 30))
+            with self.assertRaisesRegex(ValueError, "unify_corners"):
+                correct_linked_edges_batch(images, links, unify_corners=1)
+        finally:
+            protection.close()
+            for image in images.values():
+                image.close()
+            for result in results:
+                for image in result.values():
+                    image.close()
+
     def test_unequal_edge_alignment_modes(self):
         first = solid_image((1, 2), (0, 0, 0))
         second = solid_image((1, 4), (0, 0, 0))

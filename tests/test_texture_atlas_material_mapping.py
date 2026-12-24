@@ -451,6 +451,114 @@ def test_organic_polygon_preserves_exact_pixels_outside_and_source_alpha():
     material.close()
 
 
+def test_contour_vertex_sampling_changes_uv_without_changing_triangulation():
+    region = {"x": 0, "y": 0, "width": 16, "height": 16,
+              "points": [[2, 2], [13, 2], [2, 13]]}
+    grid = [[0, 0], [1, 0], [0, 1], [1, 1]]
+    baseline = texture_atlas.build_silhouette_mapping_triangles(region, grid, 2, 2)
+    edited = texture_atlas.build_silhouette_mapping_triangles(
+        region, grid, 2, 2, [[2, 2, .3, .3]]
+    )
+    assert [triangle[0] for triangle in edited] == [triangle[0] for triangle in baseline]
+    assert edited[0][1] != baseline[0][1]
+    with pytest.raises(ValueError, match="fold or collapse"):
+        texture_atlas.build_silhouette_mapping_triangles(
+            region, grid, 2, 2, [[2, 2, .9, .9]]
+        )
+    for bad in ([[3, 3, .2, .2]], [[2, 2, float("nan"), .2]],
+                [[2, 2, .2, .2], [2, 2, .3, .3]]):
+        with pytest.raises(ValueError):
+            texture_atlas.build_silhouette_mapping_triangles(region, grid, 2, 2, bad)
+
+
+def test_contour_vertex_sampling_preserves_mask_and_alpha():
+    region = {"x": 0, "y": 0, "width": 16, "height": 16,
+              "points": [[2, 2], [13, 2], [2, 13]]}
+    original = Image.new("RGBA", (16, 16), (90, 90, 90, 127))
+    material = Image.new("RGB", (16, 16))
+    material.putdata([(x * 15, y * 15, 20) for y in range(16) for x in range(16)])
+    kwargs = dict(mapping="silhouette_mesh", mesh_rows=2, mesh_columns=2,
+                  repeat=False, preserve_shading=False)
+    baseline = texture_atlas.apply_material(original, region, material, **kwargs)
+    edited = texture_atlas.apply_material(
+        original, region, material, contour_sample_points=[[2, 2, .3, .3]], **kwargs
+    )
+    assert edited.tobytes() != baseline.tobytes()
+    assert edited.getchannel("A").tobytes() == original.getchannel("A").tobytes()
+    assert edited.getpixel((15, 15)) == original.getpixel((15, 15))
+    with pytest.raises(ValueError, match="only valid"):
+        texture_atlas.apply_material(original, region, material,
+                                     contour_sample_points=[[2, 2, .3, .3]])
+    original.close()
+    material.close()
+    baseline.close()
+    edited.close()
+
+
+@pytest.mark.parametrize("shape", [
+    {"contours": [[[0, 0], [10, 0], [10, 10], [0, 10]]]},
+    {"mask_runs": [[y, 0, 10] for y in range(10)]},
+])
+def test_contour_sampling_pixel_cell_edges_accept_noop_and_valid_edit(shape):
+    region = {"x": 0, "y": 0, "width": 10, "height": 10, **shape}
+    grid = [[0, 0], [1, 0], [0, 1], [1, 1]]
+    vertices = texture_atlas.silhouette_contour_vertices(region)
+    assert any(x == 10 for x, _ in vertices)
+    assert any(y == 10 for _, y in vertices)
+    baseline = texture_atlas.build_silhouette_mapping_triangles(region, grid, 2, 2)
+    unchanged = texture_atlas.build_silhouette_mapping_triangles(
+        region, grid, 2, 2,
+        [[x, y, min(x / 9, 1), min(y / 9, 1)] for x, y in vertices],
+    )
+    assert unchanged == baseline
+    edited = texture_atlas.build_silhouette_mapping_triangles(
+        region, grid, 2, 2, [[0, 0, .03, .03]]
+    )
+    assert [triangle[0] for triangle in edited] == [triangle[0] for triangle in baseline]
+    assert edited != baseline
+    original = Image.new("RGBA", (10, 10), (100, 100, 100, 127))
+    material = Image.new("RGB", (10, 10), (240, 40, 20))
+    options = dict(mapping="silhouette_mesh", mesh_rows=2, mesh_columns=2)
+    normal = texture_atlas.apply_material(original, region, material, **options)
+    noop = texture_atlas.apply_material(
+        original, region, material,
+        contour_sample_points=[[x, y, min(x / 9, 1), min(y / 9, 1)] for x, y in vertices],
+        **options,
+    )
+    assert noop.tobytes() == normal.tobytes()
+    normal.close()
+    noop.close()
+    original.close()
+    material.close()
+
+
+def test_contour_sampling_supports_hole_vertices():
+    region = {"x": 0, "y": 0, "width": 20, "height": 20, "contours": [
+        [[1, 1], [18, 1], [18, 18], [1, 18]],
+        [[6, 6], [6, 13], [13, 13], [13, 6]],
+    ]}
+    grid = [[0, 0], [1, 0], [0, 1], [1, 1]]
+    baseline = texture_atlas.build_silhouette_mapping_triangles(region, grid, 2, 2)
+    edited = texture_atlas.build_silhouette_mapping_triangles(
+        region, grid, 2, 2, [[6, 6, .3, .3]]
+    )
+    assert [triangle[0] for triangle in edited] == [triangle[0] for triangle in baseline]
+    assert edited != baseline
+
+
+@pytest.mark.parametrize("overrides", [None, [[0, 0, .001, .001]]])
+def test_silhouette_rejects_inverted_triangles_even_with_valid_grid(overrides):
+    region = {"x": 0, "y": 0, "width": 10, "height": 10,
+              "points": [[0, 0], [9, 0], [0, 9]]}
+    grid = [[x / 3, y / 3] for y in range(4) for x in range(4)]
+    for index, point in {5: [.18, .12], 6: [.52, .36],
+                         9: [.3, .77], 10: [.45, .84]}.items():
+        grid[index] = point
+    texture_atlas.validate_material_sampling_mesh(grid, 4, 4)
+    with pytest.raises(ValueError, match="fold or collapse"):
+        texture_atlas.build_silhouette_mapping_triangles(region, grid, 4, 4, overrides)
+
+
 def test_repeated_mapping_supports_offset_direction_and_mirroring():
     original = Image.new("RGBA", (6, 2), (0, 0, 0, 255))
     material = Image.new(

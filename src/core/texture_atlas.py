@@ -1123,17 +1123,36 @@ def _split_silhouette_boundary_vertices(triangles, points):
     return mesh
 
 
+def silhouette_contour_vertices(region: dict) -> list[tuple[int, int]]:
+    """Return unique explicit silhouette vertices, including hole boundaries."""
+    width, height = region["width"], region["height"]
+    _validate_region_shape(region)
+    contours = (
+        region.get("contours")
+        or ([region["points"]] if "points" in region else None)
+        or (mask_runs_to_contours(region["mask_runs"], (width, height))
+            if "mask_runs" in region else [[
+                [0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1],
+            ]])
+    )
+    return list(dict.fromkeys(tuple(point) for contour in contours for point in contour))
+
+
 def build_silhouette_mapping_triangles(
     region: dict,
     mesh_sample_points,
     mesh_rows: int,
     mesh_columns: int,
+    contour_sample_points=None,
 ) -> tuple:
     """Build a contour-constrained output mesh sampled through the editable grid.
 
     The region silhouette stays fixed. Interior sampling-grid handles are
     inserted into the contour triangulation and their validated UV coordinates
-    drive deterministic piecewise-linear material sampling.
+    drive deterministic piecewise-linear material sampling. Optional contour
+    handles are (local x, local y, normalized u, normalized v) quadruples.
+    A handle must identify an explicit contour vertex; at most 256 may be set.
+    Existing pixel-cell-edge degeneracies are permitted but cannot worsen.
     """
     width, height = region.get("width"), region.get("height")
     if (type(width) is not int or type(height) is not int
@@ -1185,7 +1204,27 @@ def build_silhouette_mapping_triangles(
         for y in range(mesh_rows)
         for x in range(mesh_columns)
     ]
-    mesh = _split_silhouette_boundary_vertices(raw_triangles, grid_points)
+    if contour_sample_points is None:
+        contour_sample_points = []
+    if type(contour_sample_points) not in (list, tuple) or len(contour_sample_points) > 256:
+        raise ValueError("Invalid or oversized contour sampling handles")
+    allowed = set(silhouette_contour_vertices(region)) if contour_sample_points else set()
+    overrides = {}
+    for entry in contour_sample_points:
+        if (type(entry) not in (list, tuple) or len(entry) != 4
+                or any(type(v) is not int for v in entry[:2])
+                or any(type(v) not in (int, float) or not 0 <= v <= 1
+                       or not math.isfinite(v) for v in entry[2:])):
+            raise ValueError("Contour sampling handles require finite normalized UV coordinates")
+        point = tuple(entry[:2])
+        if point not in allowed or point in overrides:
+            raise ValueError("Contour sampling handle must identify a unique contour vertex")
+        overrides[point] = tuple(float(v) for v in entry[2:])
+    overrides = {point: uv for point, uv in overrides.items()
+                 if uv != sample_uv(*point)}
+    mesh = _split_silhouette_boundary_vertices(
+        raw_triangles, grid_points + list(overrides)
+    )
     present = {point for triangle in mesh for point in triangle}
     interior_points = [
         point
@@ -1232,13 +1271,19 @@ def build_silhouette_mapping_triangles(
                 continue
             raise
 
+    present = {point for triangle in mesh for point in triangle}
+    if not overrides.keys() <= present:
+        raise ValueError("Contour sampling vertex is unavailable in this triangulation")
     mapped = []
     for triangle in mesh:
         target = tuple(
             (point[0] / (width - 1), point[1] / (height - 1))
             for point in triangle
         )
-        source = tuple(sample_uv(point[0], point[1]) for point in triangle)
+        source = tuple(
+            overrides.get(point, sample_uv(point[0], point[1]))
+            for point in triangle
+        )
         a, b, c = target
         determinant = (
             (b[0] - a[0]) * (c[1] - a[1])
@@ -1246,6 +1291,30 @@ def build_silhouette_mapping_triangles(
         )
         if not math.isfinite(determinant) or determinant <= 0:
             raise ValueError("Silhouette mesh contains a folded or degenerate triangle")
+        baseline = tuple(sample_uv(point[0], point[1]) for point in triangle)
+        a0, b0, c0 = baseline
+        baseline_determinant = (
+            (b0[0] - a0[0]) * (c0[1] - a0[1])
+            - (b0[1] - a0[1]) * (c0[0] - a0[0])
+        )
+        a, b, c = source
+        source_determinant = (
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0])
+        )
+        tolerance = 1e-10 * determinant
+        clipped = tuple((min(x, 1.0), min(y, 1.0)) for x, y in target)
+        p, q, r = clipped
+        clipped_determinant = (
+            (q[0] - p[0]) * (r[1] - p[1])
+            - (q[1] - p[1]) * (r[0] - p[0])
+        )
+        clipped_degeneracy = (abs(clipped_determinant) <= tolerance
+                              and abs(baseline_determinant) <= tolerance)
+        if (not math.isfinite(source_determinant)
+                or source_determinant < -tolerance
+                or (source_determinant <= tolerance and not clipped_degeneracy)):
+            raise ValueError("Contour sampling would fold or collapse the mesh")
         mapped.append((target, source, determinant))
     if width * height * len(mapped) > MESH_MAX_PIXEL_TESTS:
         raise ValueError(
@@ -1456,6 +1525,7 @@ def apply_material(
     perspective_points: tuple[tuple[float, float], ...] | None = None,
     mesh_points: tuple[tuple[float, float], ...] | None = None,
     mesh_sample_points: tuple[tuple[float, float], ...] | None = None,
+    contour_sample_points=None,
     mesh_rows: int | None = None,
     mesh_columns: int | None = None,
     mesh_resolution: int | None = None,
@@ -1493,6 +1563,8 @@ def apply_material(
     ``MAX_MATERIAL_PIXELS`` or meshes exceeding ``MESH_MAX_PIXEL_TESTS``.
     Atlas coordinates are available for planar mapping;
     a non-repeating material is fitted to the atlas instead of the region.
+    ``contour_sample_points`` optionally overrides material coordinates at
+    silhouette vertices without changing the region geometry or source alpha.
     """
     _validate_atlas(original)
     _validate_atlas(material)
@@ -1543,6 +1615,8 @@ def apply_material(
         raise ValueError("perspective_points are only valid for perspective mapping")
 
     mesh_triangles = None
+    if mapping != "silhouette_mesh" and contour_sample_points is not None:
+        raise ValueError("contour_sample_points are only valid for silhouette mesh mapping")
     if mapping == "mesh":
         if mesh_sample_points is not None:
             raise ValueError("mesh_sample_points are only valid for silhouette mesh mapping")
@@ -1574,6 +1648,7 @@ def apply_material(
             ]
         mesh_triangles = build_silhouette_mapping_triangles(
             region, mesh_sample_points, mesh_rows, mesh_columns,
+            contour_sample_points,
         )
     elif mesh_points is not None:
         raise ValueError("mesh_points are only valid for mesh mapping")

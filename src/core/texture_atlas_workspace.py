@@ -1,0 +1,358 @@
+"""Versioned workspace manifests for grouping standalone texture-atlas projects.
+
+The manifest stores stable IDs separately from the existing v1 atlas project
+files, so they remain readable by older application versions. Region IDs map
+to the corresponding region-list indexes in each referenced project, guarded
+by hashes of the original validated region definitions. Consumers must call
+``resolve_region_ids`` before binding IDs to regions; it rejects edits and
+reordering instead of silently assigning an old ID to a different region.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import uuid
+
+from . import texture_atlas
+from .atomic_output import staged_output_path
+
+FORMAT = "formatomancer-texture-atlas-workspace"
+VERSION = 1
+MAX_WORKSPACE_BYTES = 1 * 1024 * 1024
+MAX_WORKSPACE_ATLASES = 4096
+MAX_WORKSPACE_REGIONS = texture_atlas.MAX_REGIONS
+_MIGRATION_NAMESPACE = uuid.UUID("13f70cf7-3e5a-5e7d-b5ef-2a0450d8be16")
+
+
+def _is_uuid(value):
+    if type(value) is not str:
+        return False
+    try:
+        return str(uuid.UUID(value)) == value
+    except (ValueError, AttributeError):
+        return False
+
+
+def _project_reference(value):
+    if (type(value) is not str or not value or len(value) > 4096
+            or "\0" in value or "\\" in value):
+        raise ValueError("Invalid workspace project reference")
+    path = Path(value)
+    windows_path = PureWindowsPath(value)
+    if (path.is_absolute() or windows_path.is_absolute() or windows_path.drive
+            or any(part in ("", ".", "..") for part in value.split("/"))):
+        raise ValueError("Workspace project references must stay within the workspace")
+    return value
+
+
+def validate_workspace(document):
+    """Validate a workspace manifest without coercing or changing its IDs."""
+    expected = {"format", "version", "id", "atlases"}
+    if type(document) is not dict or set(document) != expected:
+        raise ValueError("Invalid atlas workspace fields")
+    if (document["format"] != FORMAT or type(document["version"]) is not int
+            or document["version"] != VERSION):
+        raise ValueError("Unsupported atlas workspace format/version")
+    if not _is_uuid(document["id"]):
+        raise ValueError("Invalid atlas workspace ID")
+    atlases = document["atlases"]
+    if type(atlases) is not list or len(atlases) > MAX_WORKSPACE_ATLASES:
+        raise ValueError("Invalid or oversized atlas workspace")
+
+    atlas_ids = set()
+    references = set()
+    region_ids = set()
+    for atlas in atlases:
+        if (type(atlas) is not dict
+                or set(atlas) != {
+                    "id", "project", "source_identity", "region_ids",
+                    "region_signatures",
+                }):
+            raise ValueError("Invalid workspace atlas fields")
+        if not _is_uuid(atlas["id"]) or atlas["id"] in atlas_ids:
+            raise ValueError("Invalid or duplicate workspace atlas ID")
+        atlas_ids.add(atlas["id"])
+        reference = _project_reference(atlas["project"])
+        if reference in references:
+            raise ValueError("Duplicate workspace project reference")
+        references.add(reference)
+        source_identity = atlas["source_identity"]
+        if (type(source_identity) is not str or len(source_identity) != 64
+                or any(char not in "0123456789abcdef"
+                       for char in source_identity)):
+            raise ValueError("Invalid workspace atlas source identity")
+        ids = atlas["region_ids"]
+        if type(ids) is not list or len(ids) > MAX_WORKSPACE_REGIONS:
+            raise ValueError("Invalid or oversized workspace region IDs")
+        signatures = atlas["region_signatures"]
+        if (type(signatures) is not list or len(signatures) != len(ids)
+                or any(type(signature) is not str or len(signature) != 64
+                       or any(char not in "0123456789abcdef" for char in signature)
+                       for signature in signatures)):
+            raise ValueError("Invalid workspace region definition signatures")
+        for region_id in ids:
+            if not _is_uuid(region_id) or region_id in region_ids:
+                raise ValueError("Invalid or duplicate workspace region ID")
+            region_ids.add(region_id)
+    return document
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate workspace field: {key}")
+        result[key] = value
+    return result
+
+
+def _read_json(path):
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_WORKSPACE_BYTES + 1)
+    if len(payload) > MAX_WORKSPACE_BYTES:
+        raise ValueError("Atlas workspace exceeds the 1 MiB limit")
+    try:
+        return json.loads(
+            payload,
+            object_pairs_hook=_unique_object,
+            parse_constant=lambda value: (_ for _ in ()).throw(
+                ValueError(f"Invalid JSON constant: {value}")),
+        )
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid atlas workspace JSON") from error
+
+
+def read_workspace(path):
+    """Read and validate a bounded, unambiguous workspace manifest."""
+    return validate_workspace(_read_json(path))
+
+
+def write_workspace(path, document):
+    """Atomically publish a validated manifest, replacing only a complete file."""
+    validate_workspace(document)
+    payload = json.dumps(
+        document, ensure_ascii=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    if len(payload) > MAX_WORKSPACE_BYTES:
+        raise ValueError("Atlas workspace exceeds the 1 MiB limit")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def _read_legacy_project(path):
+    """Strictly parse an existing v1 atlas file using its authoritative validator."""
+    with open(path, "rb") as stream:
+        payload = stream.read(texture_atlas.MAX_PROJECT_BYTES + 1)
+    if len(payload) > texture_atlas.MAX_PROJECT_BYTES:
+        raise ValueError("Atlas project exceeds the 96 MiB limit")
+    try:
+        document = json.loads(
+            payload,
+            object_pairs_hook=_unique_object,
+            parse_constant=lambda value: (_ for _ in ()).throw(
+                ValueError(f"Invalid JSON constant: {value}")),
+        )
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid atlas project JSON") from error
+    if (type(document) is not dict or type(document.get("version")) is not int
+            or document.get("version") != 1):
+        raise ValueError("Only existing v1 atlas projects can be migrated")
+    return texture_atlas._validate_project(document)
+
+
+def _legacy_atlas_id(reference, document):
+    descriptor = json.dumps(
+        [reference, document["source"], document["size"]],
+        ensure_ascii=True, separators=(",", ":"),
+    )
+    return str(uuid.uuid5(_MIGRATION_NAMESPACE, descriptor))
+
+
+def _source_identity(document):
+    descriptor = json.dumps(
+        [document["source"], document["size"]],
+        ensure_ascii=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(descriptor).hexdigest()
+
+
+def _legacy_region_ids(atlas_id, regions):
+    ids = []
+    seen = {}
+    for region in regions:
+        fingerprint = json.dumps(
+            region, ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+        )
+        duplicate_number = seen.get(fingerprint, 0)
+        seen[fingerprint] = duplicate_number + 1
+        ids.append(str(uuid.uuid5(
+            uuid.UUID(atlas_id), f"{fingerprint}\0{duplicate_number}",
+        )))
+    return ids
+
+
+def _region_signature(region):
+    canonical = json.dumps(
+        region, ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def resolve_region_ids(workspace_path, atlas_id):
+    """Return ``(region_id, region)`` pairs only while saved definitions match.
+
+    The region-ID array is index-based for compatibility with the legacy atlas
+    format. Signatures pin each index to its validated original definition, so
+    editing or reordering regions fails closed rather than rebinding IDs. The
+    referenced project is resolved from the manifest, not caller-selected.
+    """
+    workspace = read_workspace(workspace_path)
+    atlas_entry = next(
+        (atlas for atlas in workspace["atlases"] if atlas["id"] == atlas_id),
+        None,
+    )
+    if atlas_entry is None:
+        raise ValueError("Atlas ID is not present in this workspace")
+    workspace_directory = Path(workspace_path).absolute().parent.resolve()
+    project_path = (workspace_directory / atlas_entry["project"]).resolve()
+    if not project_path.is_relative_to(workspace_directory):
+        raise ValueError("Workspace project resolves outside the workspace")
+    project = _read_legacy_project(project_path)
+    if _source_identity(project) != atlas_entry["source_identity"]:
+        raise ValueError(
+            "Referenced atlas project source identity does not match the workspace",
+        )
+    regions = project["regions"]
+    signatures = [_region_signature(region) for region in regions]
+    if signatures != atlas_entry["region_signatures"]:
+        raise ValueError(
+            "Atlas region definitions changed; refusing index-based ID rebinding",
+        )
+    return list(zip(atlas_entry["region_ids"], regions))
+
+
+def reconcile_atlas(
+        workspace_path, atlas_id, replacement_project_path,
+        replacement_reference, region_mapping):
+    """Rebind an atlas only through explicit old-ID to replacement-index choices.
+
+    Existing IDs omitted from ``region_mapping`` are retired. Replacement
+    regions without a supplied old ID receive new deterministic IDs; no
+    similarity-based matching is attempted. The manifest is updated only after
+    the replacement reference, project, and complete mapping validate.
+    """
+    workspace = read_workspace(workspace_path)
+    atlas_entry = next(
+        (atlas for atlas in workspace["atlases"] if atlas["id"] == atlas_id),
+        None,
+    )
+    if atlas_entry is None:
+        raise ValueError("Atlas ID is not present in this workspace")
+    if type(region_mapping) is not dict:
+        raise ValueError("Region mapping must be a dictionary")
+
+    replacement_reference = _project_reference(replacement_reference)
+    for atlas in workspace["atlases"]:
+        if atlas is not atlas_entry and atlas["project"] == replacement_reference:
+            raise ValueError("Replacement project reference is already in use")
+
+    workspace_directory = Path(workspace_path).absolute().parent.resolve()
+    expected_path = (workspace_directory / replacement_reference).resolve()
+    supplied_path = Path(replacement_project_path).absolute().resolve()
+    if not expected_path.is_relative_to(workspace_directory):
+        raise ValueError("Workspace project resolves outside the workspace")
+    if supplied_path != expected_path:
+        raise ValueError("Replacement project path does not match its workspace reference")
+
+    project = _read_legacy_project(supplied_path)
+    regions = project["regions"]
+    old_ids = set(atlas_entry["region_ids"])
+    assigned = {}
+    for old_id, new_index in region_mapping.items():
+        if type(old_id) is not str or old_id not in old_ids:
+            raise ValueError("Region mapping contains an unknown old region ID")
+        if type(new_index) is not int or not 0 <= new_index < len(regions):
+            raise ValueError("Region mapping index is outside the replacement project")
+        if new_index in assigned:
+            raise ValueError("Region mapping assigns multiple IDs to one region")
+        assigned[new_index] = old_id
+
+    identity = _source_identity(project)
+    new_ids = [None] * len(regions)
+    for index, old_id in assigned.items():
+        new_ids[index] = old_id
+    used_ids = set(old_ids)
+    for index, region in enumerate(regions):
+        if new_ids[index] is not None:
+            continue
+        signature = _region_signature(region)
+        salt = 0
+        while True:
+            candidate = str(uuid.uuid5(
+                uuid.UUID(atlas_id),
+                f"new-region\0{replacement_reference}\0{identity}\0"
+                f"{index}\0{signature}\0{salt}",
+            ))
+            if candidate not in used_ids:
+                break
+            salt += 1
+        new_ids[index] = candidate
+        used_ids.add(candidate)
+
+    atlas_entry.update({
+        "project": replacement_reference,
+        "source_identity": identity,
+        "region_ids": new_ids,
+        "region_signatures": [_region_signature(region) for region in regions],
+    })
+    validate_workspace(workspace)
+    write_workspace(workspace_path, workspace)
+    return workspace
+
+
+def migrate_legacy_projects(projects):
+    """Create a workspace manifest from one or more validated v1 atlas files.
+
+    ``projects`` is an iterable of ``(file_path, workspace_relative_reference)``
+    pairs. Migration is read-only: it does not rewrite legacy project files or
+    publish the returned manifest. Generated IDs are deterministic for the
+    same references and legacy contents; subsequent edits should preserve the
+    IDs in the manifest rather than rerunning migration.
+    """
+    atlas_entries = []
+    workspace_ids = []
+    references = set()
+    for file_path, reference in projects:
+        if len(atlas_entries) >= MAX_WORKSPACE_ATLASES:
+            raise ValueError("Atlas workspace exceeds the atlas-count limit")
+        reference = _project_reference(reference)
+        if reference in references:
+            raise ValueError("Duplicate workspace project reference")
+        references.add(reference)
+        project = _read_legacy_project(file_path)
+        atlas_id = _legacy_atlas_id(reference, project)
+        workspace_ids.append(atlas_id)
+        atlas_entries.append({
+            "id": atlas_id,
+            "project": reference,
+            "source_identity": _source_identity(project),
+            "region_ids": _legacy_region_ids(atlas_id, project["regions"]),
+            "region_signatures": [
+                _region_signature(region) for region in project["regions"]
+            ],
+        })
+    workspace_id = str(uuid.uuid5(
+        _MIGRATION_NAMESPACE, "workspace\0" + "\0".join(workspace_ids),
+    ))
+    return validate_workspace({
+        "format": FORMAT,
+        "version": VERSION,
+        "id": workspace_id,
+        "atlases": atlas_entries,
+    })
