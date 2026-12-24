@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 from src.core.settings_manager import SettingsManager
 from src.ui.main_window import MainWindow, _resolve_trail_appearance
 from src.ui.settings_dialog import SettingsDialog
+from src.version import APP_DISPLAY_NAME
 
 
 @pytest.fixture(scope="module")
@@ -50,6 +51,9 @@ def test_main_window_uses_alpha_fixer_name_in_visible_tab_help(app, tmp_path):
         assert "Alpha Fixer" in window._tabs.tabText(0)
         assert "Alpha Fixer" in window._tabs.tabBar().tabToolTip(0)
         assert window._shortcut_map["tab_1"]["desc"] == "Switch to Alpha Fixer tab"
+        assert window._make_toolbar_panda_icon().toolTip() == APP_DISPLAY_NAME
+        with patch("os.path.isfile", return_value=False):
+            assert window._make_toolbar_panda_icon().toolTip() == APP_DISPLAY_NAME
     finally:
         window.close()
         sip.delete(window)

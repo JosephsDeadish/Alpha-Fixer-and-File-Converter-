@@ -3239,7 +3239,7 @@ class MainWindow(QMainWindow):
                     painter.end()
                     lbl = QLabel()
                     lbl.setPixmap(pix)
-                    lbl.setToolTip("Alpha && RGBA Adjuster  |  File Converter 🐼")
+                    lbl.setToolTip(APP_DISPLAY_NAME)
                     lbl.setContentsMargins(4, 0, 4, 0)
                     return lbl
                 except Exception:
@@ -3247,7 +3247,7 @@ class MainWindow(QMainWindow):
                 break
         # Fallback: plain text panda emoji
         lbl = QLabel("🐼")
-        lbl.setToolTip("Alpha && RGBA Adjuster  |  File Converter 🐼")
+        lbl.setToolTip(APP_DISPLAY_NAME)
         lbl.setContentsMargins(4, 0, 4, 0)
         return lbl
 
