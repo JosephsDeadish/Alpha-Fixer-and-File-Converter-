@@ -72,14 +72,16 @@ release until every required gate at the end passes.
   timing, cancellation, and writer cleanup. The focused export cases passed
   (9 tests), the updated source contracts passed (2), and `test_core.py`
   passed (636 tests, 24 subtests). This does not resolve the native abort.
-- [x] CodeQL on committed code at `8b776af` reported zero alerts for Actions
+- [ ] CodeQL on committed code at `8b776af` reported zero alerts for Actions
   and Python. A scan after the later Builder change at `7d877e3` timed out;
-  the tool instructed not to retry. Subsequent Atlas seam and Converter
-  tooltip changes have not been scanned; latest code remains unverified.
+  the tool instructed not to retry. The later attempt reported exhausted
+  budget, started no scan, and again instructed not to retry. Changes through
+  commit `9d3f6de` remain unverified; respect the restriction until scanning
+  becomes available again.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51483870607](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51483870607)
-  and [fresh-machine validation 51483870559](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51483870559);
+  [Windows build 51488035509](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488035509)
+  and [fresh-machine validation 51488035575](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488035575);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
