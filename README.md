@@ -59,6 +59,12 @@ does not require a 3D model, internet access, or an external application.
 - Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
   mirroring, blending, and repeat variation. Source alpha and region placement
   are preserved; source shading can be retained.
+- Planar mapping also has editable horizontal and vertical quadratic bends.
+  Each percentage shifts texture sampling at the opposite-axis edges by that
+  fraction of the selected region's width or height, with no shift at its
+  center. All-region scope instead uses atlas dimensions and coordinates so
+  neighboring regions share the same bend. This does not deform silhouettes
+  or provide arbitrary mesh control.
 - Alternatively choose **All unlocked regions (planar)** to preview and apply
   one atlas-coordinate pattern across rectangular and polygon regions. Locked
   shapes remain unchanged, including where they overlap unlocked regions.

@@ -118,6 +118,75 @@ def test_direction_rotates_planar_material_mapping():
     material.close()
 
 
+def test_planar_bend_changes_sampling_not_region_or_alpha():
+    pixels = np.full((7, 8, 4), (11, 22, 33, 99), dtype=np.uint8)
+    pixels[:, :, 3] = np.arange(56, dtype=np.uint8).reshape(7, 8)
+    texture = np.zeros((5, 5, 3), dtype=np.uint8)
+    texture[:, :, 0] = np.arange(5) * 40
+    texture[:, :, 1] = np.arange(5)[:, None] * 40
+    original = Image.fromarray(pixels, "RGBA")
+    material = Image.fromarray(texture, "RGB")
+    region = {"x": 2, "y": 1, "width": 5, "height": 5,
+              "points": [[0, 0], [4, 0], [4, 4], [0, 4]]}
+    try:
+        result = texture_atlas.apply_material(
+            original, region, material, repeat=False, bend=(0.2, -0.2),
+            preserve_shading=False,
+        )
+        try:
+            assert result.getpixel((2, 2))[:3] == (80, 80, 0)
+            assert result.getpixel((2, 0))[:3] == (120, 0, 0)
+            assert result.getpixel((0, 2))[:3] == (0, 40, 0)
+            assert np.array_equal(np.asarray(result)[:, :, 3], pixels[1:6, 2:7, 3])
+            assert np.array_equal(np.asarray(original), pixels)
+        finally:
+            result.close()
+    finally:
+        original.close()
+        material.close()
+
+
+@pytest.mark.parametrize("bend", [(float("nan"), 0), (1.01, 0), (True, 0),
+                                  (0,), "bad", None])
+def test_planar_bend_rejects_invalid_values(bend):
+    with Image.new("RGBA", (2, 2), "white") as original, \
+            Image.new("RGB", (2, 2), "red") as material:
+        with pytest.raises(ValueError, match="Invalid material transform"):
+            texture_atlas.apply_material(
+                original, {"x": 0, "y": 0, "width": 2, "height": 2},
+                material, bend=bend,
+            )
+        with pytest.raises(ValueError, match="Invalid material transform"):
+            texture_atlas.apply_material(
+                original, {"x": 0, "y": 0, "width": 2, "height": 2},
+                material, mapping="radial", bend=(0.1, 0),
+            )
+
+
+def test_atlas_coordinate_bend_is_continuous_across_regions():
+    original = Image.new("RGBA", (9, 7), (20, 40, 60, 123))
+    material = Image.fromarray(np.random.default_rng(42).integers(
+        0, 256, (3, 5, 3), dtype=np.uint8), "RGB")
+    regions = [{"x": 0, "y": 0, "width": 4, "height": 7},
+               {"x": 4, "y": 0, "width": 5, "height": 7}]
+    options = dict(bend=(0.23, -0.19), rotation=17, repeat=True,
+                   offset=(1, -2), preserve_shading=False)
+    try:
+        result = texture_atlas.apply_material_regions(original, regions, material, **options)
+        whole = texture_atlas.apply_material(
+            original, {"x": 0, "y": 0, "width": 9, "height": 7},
+            material, coordinate_space="atlas", **options,
+        )
+        try:
+            assert np.array_equal(np.asarray(result), np.asarray(whole))
+        finally:
+            result.close()
+            whole.close()
+    finally:
+        original.close()
+        material.close()
+
+
 def test_variation_is_deterministic_and_changes_repeated_tile_cells():
     original = Image.new("RGBA", (8, 2), (0, 0, 0, 255))
     material = Image.new("RGB", (2, 1), (128, 128, 128))

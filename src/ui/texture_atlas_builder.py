@@ -536,6 +536,15 @@ class TextureAtlasBuilder(QWidget):
         self._material_scope.addItem("All unlocked regions (planar)", "all")
         self._material_direction = QDoubleSpinBox()
         self._material_direction.setRange(-180, 180)
+        self._material_bend_x = QDoubleSpinBox()
+        self._material_bend_y = QDoubleSpinBox()
+        for control in (self._material_bend_x, self._material_bend_y):
+            control.setRange(-100, 100)
+            control.setSuffix(" %")
+            control.setToolTip(
+                "Quadratic planar texture-coordinate bend, measured at the opposite-axis edges. "
+                "Does not deform the region shape."
+            )
         self._material_mirror_x = QCheckBox("Mirror alternating columns")
         self._material_mirror_y = QCheckBox("Mirror alternating rows")
         self._material_points = []
@@ -563,6 +572,8 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mapping", self._material_mapping)
         form.addRow("Scope", self._material_scope)
         form.addRow("Direction °", self._material_direction)
+        form.addRow("Horizontal bend", self._material_bend_x)
+        form.addRow("Vertical bend", self._material_bend_y)
         form.addRow("Pattern scale", self._material_scale)
         form.addRow("Rotation °", self._material_rotation)
         form.addRow("Pattern offset X", self._material_offset_x)
@@ -583,7 +594,7 @@ class TextureAtlasBuilder(QWidget):
         self._button("Apply material to scope", self._apply_material, layout)
         for control in (self._material_opacity, self._material_scale, self._material_rotation,
                         self._material_offset_x, self._material_offset_y, self._material_direction,
-                        self._material_variation,
+                        self._material_variation, self._material_bend_x, self._material_bend_y,
                         *(spin for point in self._material_points for spin in point)):
             control.valueChanged.connect(self._schedule_material_preview)
         for control in (self._material_repeat, self._material_shading, self._material_mirror_x,
@@ -979,6 +990,9 @@ class TextureAtlasBuilder(QWidget):
 
     def _material_mapping_changed(self, *_args) -> None:
         perspective = self._material_mapping.currentData() == "perspective"
+        planar = self._material_mapping.currentData() == "planar"
+        self._material_bend_x.setEnabled(planar)
+        self._material_bend_y.setEnabled(planar)
         self._material_custom_points.setEnabled(perspective)
         for point in self._material_points:
             for spin in point:
@@ -1038,6 +1052,7 @@ class TextureAtlasBuilder(QWidget):
                            if self._material_repeat.isChecked() else 0.0),
                 mapping=self._material_mapping.currentData(),
                 direction=self._material_direction.value(),
+                bend=(self._material_bend_x.value() / 100, self._material_bend_y.value() / 100),
                 mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
             )
         region = self._regions[self._selected]
@@ -1078,6 +1093,8 @@ class TextureAtlasBuilder(QWidget):
                            if self._material_repeat.isChecked() else 0.0),
                 mapping=mapping,
                 direction=self._material_direction.value(),
+                bend=((self._material_bend_x.value() / 100, self._material_bend_y.value() / 100)
+                      if mapping == "planar" else (0.0, 0.0)),
                 mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
                 perspective_points=points,
             )
@@ -1491,6 +1508,8 @@ class TextureAtlasBuilder(QWidget):
             "material_mapping": self._material_mapping.currentData(),
             "material_scope": self._material_scope.currentData(),
             "material_direction": self._material_direction.value(),
+            "material_bend_x": self._material_bend_x.value(),
+            "material_bend_y": self._material_bend_y.value(),
             "material_variation": self._material_variation.value(),
             "material_mirror_x": self._material_mirror_x.isChecked(),
             "material_mirror_y": self._material_mirror_y.isChecked(),
@@ -1542,6 +1561,12 @@ class TextureAtlasBuilder(QWidget):
             if type(value) in (int, float) and math.isfinite(value):
                 control.setValue(value)
         variation = settings.get("material_variation")
+        for key, control in (("material_bend_x", self._material_bend_x),
+                             ("material_bend_y", self._material_bend_y)):
+            value = settings.get(key)
+            control.setValue(
+                value if type(value) in (int, float) and math.isfinite(value) else 0
+            )
         self._material_variation.setValue(
             variation if type(variation) in (int, float) and math.isfinite(variation) else 0
         )

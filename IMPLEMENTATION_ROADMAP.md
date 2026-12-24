@@ -51,7 +51,16 @@ release until every required gate at the end passes.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. Latest PR-triggered Windows
   build (51474479542) and fresh-machine validation (51474479544) both require
-  action; the build has no jobs and neither run has failed-job logs.
+  action; the build has no jobs and neither run has failed-job logs. After
+  subsequent commits, the latest runs are
+  [Windows build 51477620181](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477620181)
+  and [fresh-machine validation 51477620282](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51477620282),
+  both `action_required` with zero jobs. The repository owner must open each
+  workflow link and choose GitHub's **Approve and run** action (if presented)
+  so the Windows/package and runtime matrix can execute. Do not treat approval
+  as a passing validation.
+- [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
+  its unused color variable. `shellcheck` and `bash -n` both pass.
 - [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
   internal, and legacy storage identifiers; primary UI/package surfaces use
   the new brand. Remaining surfaces, Windows metadata, and data migration are

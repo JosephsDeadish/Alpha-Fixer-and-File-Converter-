@@ -571,6 +571,7 @@ def _material_map(
     mirror: tuple[bool, bool],
     variation: float,
     perspective_points: tuple[tuple[float, float], ...] | None,
+    bend: tuple[float, float],
     coordinate_origin: tuple[int, int] = (0, 0),
     coordinate_size: tuple[int, int] | None = None,
     tile_pixels: np.ndarray | None = None,
@@ -633,6 +634,10 @@ def _material_map(
         else:
             atlas_dx = x + coordinate_origin[0] - center_x
             atlas_dy = y + coordinate_origin[1] - center_y
+            normalized_x = atlas_dx / (center_x or 1.0)
+            normalized_y = atlas_dy / (center_y or 1.0)
+            atlas_dx = atlas_dx + bend[0] * coordinate_width * normalized_y ** 2
+            atlas_dy = atlas_dy + bend[1] * coordinate_height * normalized_x ** 2
             sample_x = atlas_dx * cosine - atlas_dy * sine + center_x
             sample_y = atlas_dx * sine + atlas_dy * cosine + center_y
 
@@ -714,6 +719,7 @@ def apply_material(
     mirror: bool | tuple[bool, bool] = False,
     perspective_points: tuple[tuple[float, float], ...] | None = None,
     coordinate_space: str = "region",
+    bend: tuple[float, float] = (0.0, 0.0),
     _tile_cache: dict | None = None,
 ) -> Image.Image:
     """Apply a repeating or fitted 2D material within an atlas region.
@@ -727,8 +733,12 @@ def apply_material(
     mapped extent. ``mirror`` alternates mirrored tiles horizontally and/or
     vertically. Perspective points are region-local corners ordered top-left,
     top-right, bottom-right, bottom-left. Polygon masks may describe any
-    organic silhouette. Arbitrary deformable mesh grids are not supported;
-    four-corner perspective mapping is the available control-point deformation.
+    organic silhouette. For planar mapping, ``bend`` gives horizontal and
+    vertical quadratic sampling displacement as fractions of the coordinate
+    width and height, in [-1, 1]. Each displacement grows from zero at the
+    center to the given fraction at the opposite-axis edges, before rotation.
+    Atlas coordinates use the full atlas dimensions and origin. This bends
+    texture coordinates, not the region silhouette; it is not a mesh warp.
 
     The result retains source alpha and, by default, modulates material color
     with source luminance. The returned image is the region crop, not a full
@@ -753,6 +763,10 @@ def apply_material(
             or mapping not in ("planar", "radial", "perspective")
             or coordinate_space not in ("region", "atlas")
             or (coordinate_space == "atlas" and mapping != "planar")
+            or type(bend) not in (tuple, list) or len(bend) != 2
+            or any(type(value) not in (int, float) or not math.isfinite(value)
+                   or not -1 <= value <= 1 for value in bend)
+            or (mapping != "planar" and any(bend))
             or type(repeat) is not bool or type(preserve_shading) is not bool
             or (variation > 0 and not repeat)):
         raise ValueError("Invalid material transform")
@@ -847,6 +861,7 @@ def apply_material(
             (width, height), tile, mapping=mapping, angle=rotation + direction,
             offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
             perspective_points=perspective_quad,
+            bend=tuple(bend),
             coordinate_origin=box[:2] if coordinate_space == "atlas" else (0, 0),
             coordinate_size=original.size if coordinate_space == "atlas" else None,
             tile_pixels=_tile_cache["pixels"] if _tile_cache is not None else None,

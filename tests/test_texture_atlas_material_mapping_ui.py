@@ -102,6 +102,50 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert render.call_args.kwargs["variation"] == 0.6
 
 
+def test_planar_bend_preview_apply_undo_and_project_roundtrip(builder, tmp_path):
+    builder._material.close()
+    builder._material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            builder._material.putpixel((x, y), (x * 60, y * 60, 10))
+    builder._material_shading.setChecked(False)
+    QTest.qWait(150)
+    original = builder._working_image.tobytes()
+    baseline = builder._preview_image.tobytes()
+    history = builder._history_index
+    builder._material_bend_x.setValue(30)
+    builder._material_bend_y.setValue(-20)
+    QTest.qWait(150)
+    assert builder._preview_image.tobytes() != baseline
+    assert builder._working_image.tobytes() == original
+    assert builder._history_index == history
+    expected = builder._preview_image.tobytes()
+    builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+    builder.redo()
+    assert builder._working_image.tobytes() == expected
+
+    path = tmp_path / "bend.json"
+    save_project(path, "atlas.png", builder._working_image.size, builder._regions,
+                 builder._project_settings(), builder._working_image)
+    builder._material_bend_x.setValue(0)
+    builder._material_bend_y.setValue(0)
+    builder._restore_project_settings(load_project(path)["settings"])
+    assert builder._material_bend_x.value() == 30
+    assert builder._material_bend_y.value() == -20
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("radial"))
+    assert not builder._material_bend_x.isEnabled()
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+    builder._restore_project_settings({})
+    assert builder._material_bend_x.value() == 0
+    assert builder._material_bend_y.value() == 0
+    builder._restore_project_settings({"material_bend_x": True, "material_bend_y": float("nan")})
+    assert builder._material_bend_x.value() == builder._material_bend_y.value() == 0
+
+
 def test_variation_restores_legacy_default_and_bounds(builder):
     assert builder._material_variation.value() == 0
     builder._material_variation.setValue(0.7)
