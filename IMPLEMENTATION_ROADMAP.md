@@ -59,8 +59,11 @@ release until every required gate at the end passes.
   or explain the cumulative full-suite crash. A separate process-isolated
   229-test ordered selection (layout/UX predecessors plus the target, omitting
   temporary-directory fixtures) also passed without a crash under Python 3.12,
-  PyQt 6.12.2 / Qt 6.12.0. The complete 1,780-test prefix was stopped before
-  completion; exact root cause and longer predecessor reduction remain open.
+  PyQt 6.12.2 / Qt 6.12.0. A process-isolated replay of the exact 1,780-test
+  collection prefix on the `f5a8b33` snapshot reached the stylesheet-update
+  target (collection position 1,780) and segfaulted there at 96%. This confirms
+  cumulative reproduction but does not identify a predecessor or root cause;
+  systematic sequence reduction is still in progress.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -76,12 +79,12 @@ release until every required gate at the end passes.
   and Python. A scan after the later Builder change at `7d877e3` timed out;
   the tool instructed not to retry. The later attempt reported exhausted
   budget, started no scan, and again instructed not to retry. Changes through
-  commit `9d3f6de` remain unverified; respect the restriction until scanning
+  commit `ae25d42` remain unverified; respect the restriction until scanning
   becomes available again.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51488035509](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488035509)
-  and [fresh-machine validation 51488035575](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488035575);
+  [Windows build 51488690873](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488690873)
+  and [fresh-machine validation 51488690956](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51488690956);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -219,8 +222,17 @@ release until every required gate at the end passes.
   mapping, with live controls, zero defaults, project persistence, and
   atlas-coordinate continuity for all-region application. The Atlas
   mapping/core/UI suites passed (94 tests: 27 mapping, 12 mapping UI, 33 core,
-  22 UI). This bends sampling coordinates only; arbitrary mesh deformation,
-  editable vector curvature, and mesh control grids remain unimplemented.
+  22 UI). This bends sampling coordinates only; arbitrary mesh deformation
+  remains distinct from the fixed-boundary mesh mapping below, and editable
+  vector curvature is still unimplemented.
+- [x] Add optional fixed-boundary 4×4 material-coordinate mapping with four
+  draggable interior vertices, normalized editable controls, non-destructive
+  preview, validated rejection of folded/nearly singular triangles, and
+  undoable application. Mesh controls persist in projects/recovery and
+  reusable material presets. Focused Atlas suites passed (135 tests). The
+  region boundary and silhouette do not deform; arbitrary vertex grids,
+  editable vector curvature, and mesh deformation across multiple regions
+  remain open.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
@@ -361,6 +373,8 @@ release until every required gate at the end passes.
   visual-effects override, clearer checkbox states, and compact footer
   improvements. After the final search changes, settings acceptance passed
   (44 tests), as did selected layout/background cases (140 tests).
+  Search now also scrolls the first matching group into view without changing
+  preferences; focused search acceptance passed (21 tests).
   Background-style/lifecycle regressions passed (39 tests) before the final
   search changes. Earlier, broader tooltip/theme settings (641 tests) and
   settings/trail/live-restoration (51 tests) passed before later edits; they
@@ -546,7 +560,7 @@ release until every required gate at the end passes.
 - [x] CodeQL at `8b776af` reported zero Actions/Python alerts.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry; subsequent Atlas seam and Converter tooltip changes also remain
-  unscanned. Latest code is unverified by CodeQL. Earlier failed, timed-out,
+  unscanned, including `ae25d42`. Latest code is unverified by CodeQL. Earlier failed, timed-out,
   and budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
@@ -624,3 +638,12 @@ relevant code and validation scope are unchanged.
   preceding Builder change and instructed not to retry; this commit was not
   scanned. Current Windows runs 51483870607 and 51483870559 are
   `action_required` with zero jobs. No release was published.
+- Commit `ae25d42`: added fixed-boundary 4×4 Atlas mesh material mapping and
+  Settings search reveal after scrolling. The implementation agents reported
+  135 focused Atlas tests and 21 focused Settings tests passing. Secret
+  scanning found no secrets. A faulthandler-enabled 1,780-test prefix replay
+  on the `f5a8b33` snapshot reproduced the native GIF stylesheet-update
+  segfault at the target, but did not yet identify its cause. Latest Windows
+  workflows `51488690873` and `51488690956` are `action_required` with zero
+  jobs; CodeQL remains unavailable for a retry. Full regression, Windows
+  packaging, CodeQL, migration, and release-gate validation remain incomplete.
