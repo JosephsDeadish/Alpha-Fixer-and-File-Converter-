@@ -106,6 +106,26 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert render.call_args.kwargs["variation"] == 0.6
 
 
+def test_auto_alignment_suggests_editable_direction_and_keeps_value_for_ambiguous_shape(builder):
+    builder._material_direction.setValue(20)
+    with patch(
+        "src.ui.texture_atlas_builder.suggest_material_direction",
+        return_value=-35,
+    ) as suggest:
+        builder._btn_align_material.click()
+    suggest.assert_called_once_with(builder._regions[builder._selected])
+    assert builder._material_direction.value() == -35
+    assert "Adjust it as needed" in builder._status.text()
+
+    with patch(
+        "src.ui.texture_atlas_builder.suggest_material_direction",
+        return_value=None,
+    ):
+        builder._btn_align_material.click()
+    assert builder._material_direction.value() == -35
+    assert "unchanged" in builder._status.text()
+
+
 def test_planar_bend_preview_apply_undo_and_project_roundtrip(builder, tmp_path):
     builder._material.close()
     builder._material = Image.new("RGB", (4, 4))

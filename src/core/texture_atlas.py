@@ -568,6 +568,51 @@ def _region_shape_mask(
     return mask
 
 
+def suggest_material_direction(region: dict) -> float | None:
+    """Suggest dominant image-space axis for a region, or None if ambiguous.
+
+    This is orientation assistance only; it does not infer a 3D surface or UV
+    topology. Shape analysis is bounded to a 4-megapixel source mask and a
+    128-by-128 moment sample.
+    """
+    if type(region) is not dict:
+        raise ValueError("Region must be an object")
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or width * height > MAX_MATERIAL_PIXELS):
+        raise ValueError("Region dimensions exceed the orientation-analysis limit")
+    _validate_region_shape(region)
+    shape = _region_shape_mask((width, height), region)
+    if shape is None:
+        variance_x = (width * width - 1) / 12
+        variance_y = (height * height - 1) / 12
+        if max(variance_x, variance_y) < max(1.0, min(variance_x, variance_y)) * 1.15:
+            return None
+        return 0.0 if variance_x > variance_y else -90.0
+    try:
+        shape.thumbnail((128, 128), Image.Resampling.NEAREST)
+        ys, xs = np.nonzero(np.asarray(shape, dtype=np.uint8))
+        if len(xs) < 2:
+            return None
+        coordinates = np.column_stack((
+            (xs + 0.5) * width / shape.width,
+            (ys + 0.5) * height / shape.height,
+        ))
+        covariance = np.cov(coordinates, rowvar=False, bias=True)
+        eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+        minor, major = max(0.0, float(eigenvalues[0])), max(0.0, float(eigenvalues[1]))
+        if major <= max(1.0, minor) * 1.15:
+            return None
+        axis_x, axis_y = eigenvectors[:, 1]
+        angle = math.degrees(math.atan2(float(axis_y), float(axis_x)))
+        return round((angle + 90) % 180 - 90, 2)
+    except np.linalg.LinAlgError:
+        return None
+    finally:
+        shape.close()
+
+
 def mask_runs_to_contours(
     runs: list, size: tuple[int, int],
 ) -> list[list[list[int]]]:

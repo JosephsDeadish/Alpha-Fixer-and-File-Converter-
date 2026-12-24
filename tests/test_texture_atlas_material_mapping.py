@@ -97,6 +97,48 @@ def test_material_repeat_factors_reject_invalid_values(key, value):
         )
 
 
+def test_suggest_material_direction_handles_axis_aligned_rotated_and_ambiguous_regions():
+    assert texture_atlas.suggest_material_direction({
+        "width": 24, "height": 5,
+    }) == 0
+    assert texture_atlas.suggest_material_direction({
+        "width": 5, "height": 24,
+    }) == -90
+    rotated = texture_atlas.suggest_material_direction({
+        "width": 40,
+        "height": 40,
+        "points": [[8, 14], [14, 8], [32, 26], [26, 32]],
+    })
+    assert rotated is not None
+    assert 40 <= rotated <= 50
+    with_hole = texture_atlas.suggest_material_direction({
+        "width": 40,
+        "height": 40,
+        "contours": [
+            [[8, 14], [14, 8], [32, 26], [26, 32]],
+            [[18, 19], [21, 16], [24, 19], [21, 22]],
+        ],
+    })
+    assert with_hole is not None and 40 <= with_hole <= 50
+    assert texture_atlas.suggest_material_direction({
+        "width": 20, "height": 20,
+    }) is None
+    assert texture_atlas.suggest_material_direction({
+        "width": 8, "height": 8,
+        "mask_runs": [[2, 2, 3]],
+    }) is None
+
+
+@pytest.mark.parametrize("region", [
+    None, {"width": 0, "height": 5}, {"width": True, "height": 5},
+    {"width": 2_049, "height": 2_049},
+    {"width": 10, "height": 10, "mask_runs": [[10, 0, 1]]},
+])
+def test_suggest_material_direction_rejects_malformed_or_oversized_regions(region):
+    with pytest.raises((TypeError, ValueError)):
+        texture_atlas.suggest_material_direction(region)
+
+
 def test_silhouette_sampling_mesh_deforms_material_without_deforming_region():
     image = Image.new("RGBA", (18, 14), (80, 90, 100, 0))
     for y in range(2, 12):

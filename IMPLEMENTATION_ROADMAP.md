@@ -272,9 +272,17 @@ working feature or focused test result does not complete a stage.
   output; values are bounded to 1–32 and persist with project/recovery settings
   and reusable presets. Core output/validation, UI argument/persistence, and
   preset round-trip tests pass. The focused Atlas core/UI/material/contour/
-  preset/seam/workflow and three-mode tooltip suites passed together (216
-  tests). Existing cross-file material preview remains at default frequency
-  and has no corresponding controls yet.
+  preset/seam/workflow, standalone cross-file material, and three-mode tooltip
+  suites passed together (284 tests). Both the primary Builder and standalone
+  cross-file preview expose these factors.
+- [x] Add bounded offline orientation assistance: estimate the selected mask's
+  dominant image-space axis from its shape and let the user apply the suggested
+  angle as an editable material direction. Rectangular, polygon, contour-with-
+  hole, mask-run, ambiguous-shape, malformed-input and work-bound cases are
+  covered. The combined focused Atlas/cross-file/tooltip suite passed (284
+  tests). This only suggests a 2D principal-axis direction; it does not
+  automatically map curved, branching, radial or architectural shapes, infer
+  3D UV topology, or replace manual mapping controls.
 - [x] Add independent horizontal/vertical quadratic bends for planar material
   mapping, with live controls, zero defaults, project persistence, and
   atlas-coordinate continuity for all-region application. The Atlas

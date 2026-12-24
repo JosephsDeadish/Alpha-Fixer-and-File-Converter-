@@ -143,6 +143,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_material_mapping": ("_material_mapping",),
         "atlas_material_scope": ("_material_scope",),
         "atlas_material_direction": ("_material_direction",),
+        "atlas_material_auto_align": ("_btn_align_material",),
         "atlas_material_bend": ("_material_bend_x", "_material_bend_y"),
         "atlas_material_mirror": ("_material_mirror_x", "_material_mirror_y"),
         "atlas_material_custom_points": ("_material_custom_points",),

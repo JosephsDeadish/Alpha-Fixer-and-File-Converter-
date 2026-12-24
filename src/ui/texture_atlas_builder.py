@@ -27,7 +27,8 @@ from ..core.texture_atlas import (
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
-    tiled_preview, validate_material_mesh, validate_material_sampling_mesh,
+    suggest_material_direction, tiled_preview, validate_material_mesh,
+    validate_material_sampling_mesh,
 )
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_presets import (
@@ -563,6 +564,7 @@ class TextureAtlasBuilder(QWidget):
             (self._material_mapping, "atlas_material_mapping"),
             (self._material_scope, "atlas_material_scope"),
             (self._material_direction, "atlas_material_direction"),
+            (self._btn_align_material, "atlas_material_auto_align"),
             (self._material_mirror_x, "atlas_material_mirror"),
             (self._material_mirror_y, "atlas_material_mirror"),
             (self._material_bend_x, "atlas_material_bend"),
@@ -878,6 +880,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_scope.addItem("All unlocked regions (planar)", "all")
         self._material_direction = QDoubleSpinBox()
         self._material_direction.setRange(-180, 180)
+        self._btn_align_material = QPushButton("Align to region")
+        self._btn_align_material.clicked.connect(self._align_material_to_region)
         self._material_bend_x = QDoubleSpinBox()
         self._material_bend_y = QDoubleSpinBox()
         for control in (self._material_bend_x, self._material_bend_y):
@@ -950,6 +954,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mapping", self._material_mapping)
         form.addRow("Scope", self._material_scope)
         form.addRow("Direction °", self._material_direction)
+        form.addRow("Orientation help", self._btn_align_material)
         form.addRow("Horizontal bend", self._material_bend_x)
         form.addRow("Vertical bend", self._material_bend_y)
         form.addRow("Pattern scale", self._material_scale)
@@ -2225,6 +2230,24 @@ class TextureAtlasBuilder(QWidget):
                     and any(not region.get("locked", False) for region in self._regions))
         return (0 <= self._selected < len(self._regions)
                 and not self._regions[self._selected].get("locked", False))
+
+    def _align_material_to_region(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            return
+        try:
+            direction = suggest_material_direction(self._regions[self._selected])
+        except (TypeError, ValueError, MemoryError) as error:
+            self._set_status(f"Could not analyze region orientation: {error}")
+            return
+        if direction is None:
+            self._set_status(
+                "No dominant region direction found; the current material direction is unchanged."
+            )
+            return
+        self._material_direction.setValue(direction)
+        self._set_status(
+            f"Suggested material direction: {direction:g}°. Adjust it as needed."
+        )
 
     def _render_material(self) -> Image.Image:
         if self._material_scope.currentData() == "all":
