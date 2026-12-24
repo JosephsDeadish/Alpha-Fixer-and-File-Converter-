@@ -240,13 +240,52 @@ def test_opaque_fallback_requires_opt_in_and_reliable_background():
         image.close()
 
 
-def test_opaque_fallback_does_not_identify_flat_components():
+def test_opaque_fallback_tolerates_configured_border_noise():
     pixels = _opaque_irregular_atlas()
-    foreground = np.any(pixels[:, :, :3] != (7, 11, 13), axis=2)
-    pixels[foreground] = (24, 27, 29, 255)
+    pixels[0, 9, :3] = (11, 15, 17)
     image = Image.fromarray(pixels, "RGBA")
     try:
+        with patch("src.core.texture_atlas.detect_atlas_cells", return_value=[]):
+            assert detect_regions(image) == []
+            regions = detect_regions(image, opaque_color_tolerance=4)
+        assert [(region["x"], region["y"], region["width"], region["height"])
+                for region in regions] == [(2, 2, 9, 8), (7, 7, 8, 7)]
+    finally:
+        image.close()
+
+
+def test_opaque_fallback_detects_flat_irregular_objects(monkeypatch):
+    pixels = np.full((14, 14, 4), (7, 11, 13, 255), dtype=np.uint8)
+    pixels[2:5, 2:5] = (200, 40, 30, 255)
+    pixels[4:8, 2:9] = (200, 40, 30, 255)
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        regions = detect_regions(image)
+        assert len(regions) == 1
+        assert (regions[0]["x"], regions[0]["y"], regions[0]["width"],
+                regions[0]["height"]) == (2, 2, 7, 6)
+        assert len(regions[0]["mask_runs"]) == 6
+    finally:
+        image.close()
+
+
+def test_opaque_fallback_does_not_invent_regions_for_uniform_images():
+    image = Image.new("RGBA", (14, 14), (24, 27, 29, 255))
+    try:
         assert detect_regions(image) == []
+    finally:
+        image.close()
+
+
+@pytest.mark.parametrize("tolerance", [True, -1, 256, 1.5])
+def test_opaque_color_tolerance_rejects_invalid_values(tolerance):
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 255))
+    try:
+        with pytest.raises(ValueError, match="detection settings"):
+            detect_regions(image, opaque_color_tolerance=tolerance)
     finally:
         image.close()
 

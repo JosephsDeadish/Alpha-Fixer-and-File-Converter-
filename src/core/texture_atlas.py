@@ -74,16 +74,20 @@ def detect_regions(
     alpha_threshold: int = 8,
     seam_tolerance: float = 0.985,
     opaque_gutters: bool = True,
+    opaque_color_tolerance: int = 0,
 ) -> list[dict]:
     """Detect grid cells first, then bounded alpha or opaque-background islands.
 
-    Opaque islands require an exact dominant border color and non-flat components;
-    background-colored pixels inside them cannot be distinguished from holes.
+    Opaque-background detection requires a uniform border within the configured
+    per-channel color tolerance; background-colored pixels inside objects cannot
+    be distinguished from holes.
     """
     _validate_atlas(image)
     if (type(min_size) is not int or min_size < 1
             or type(alpha_threshold) is not int or not 0 <= alpha_threshold <= 255
-            or not math.isfinite(seam_tolerance) or not 0 <= seam_tolerance <= 1):
+            or not math.isfinite(seam_tolerance) or not 0 <= seam_tolerance <= 1
+            or type(opaque_color_tolerance) is not int
+            or not 0 <= opaque_color_tolerance <= 255):
         raise ValueError("Invalid atlas detection settings")
     rgba = image.convert("RGBA")
     try:
@@ -97,14 +101,13 @@ def detect_regions(
         )
         opaque_regions = []
         if (not boxes and opaque_gutters and alpha_threshold < 255
-                and image.width * image.height <= MAX_ISLAND_PIXELS
-                and pixels[0, 0, 3] == 255
-                and np.all(pixels[0] == pixels[0, 0])
-                and np.all(pixels[-1] == pixels[0, 0])
-                and np.all(pixels[:, 0] == pixels[0, 0])
-                and np.all(pixels[:, -1] == pixels[0, 0])):
+                and np.all(pixels[0, :, 3] == 255)
+                and np.all(pixels[-1, :, 3] == 255)
+                and np.all(pixels[:, 0, 3] == 255)
+                and np.all(pixels[:, -1, 3] == 255)
+                and image.width * image.height <= MAX_ISLAND_PIXELS):
             opaque_regions = _detect_opaque_background_islands(
-                pixels, min_size, alpha_threshold,
+                pixels, min_size, alpha_threshold, opaque_color_tolerance,
             )
     finally:
         rgba.close()
@@ -123,17 +126,26 @@ def detect_regions(
 
 
 def _detect_opaque_background_islands(
-    pixels: np.ndarray, min_size: int, alpha_threshold: int,
+    pixels: np.ndarray,
+    min_size: int,
+    alpha_threshold: int,
+    color_tolerance: int = 0,
 ) -> list[dict]:
-    """Find textured components against an exact border, including soft edges."""
-    background = pixels[0, 0]
-    if not (np.all(pixels[0] == background) and np.all(pixels[-1] == background)
-            and np.all(pixels[:, 0] == background)
-            and np.all(pixels[:, -1] == background)):
+    """Find components against a flat, optionally noisy opaque image border."""
+    border = np.concatenate((
+        pixels[0], pixels[-1], pixels[1:-1, 0], pixels[1:-1, -1],
+    ))
+    if not np.all(border[:, 3] == 255):
         return []
+    border_rgb = border[:, :3].astype(np.int16)
+    background = np.median(border_rgb, axis=0).astype(np.int16)
+    if np.any(np.max(np.abs(border_rgb - background), axis=1) > color_tolerance):
+        return []
+    rgb = pixels[:, :, :3].astype(np.int16)
+    color_distance = np.max(np.abs(rgb - background), axis=2)
     foreground = (
         (pixels[:, :, 3] > alpha_threshold)
-        & np.any(pixels != background, axis=2)
+        & ((color_distance > color_tolerance) | (pixels[:, :, 3] != 255))
     )
     count = int(np.count_nonzero(foreground))
     if not count or count * 2 > foreground.size:
@@ -152,15 +164,7 @@ def _detect_opaque_background_islands(
         mask_image.close()
         alpha.close()
 
-    textured = []
-    for region in regions:
-        x, y = region["x"], region["y"]
-        first_y, first_left, _ = region["mask_runs"][0]
-        first = pixels[y + first_y, x + first_left, :3]
-        if any(np.any(pixels[y + row, x + left:x + right, :3] != first)
-               for row, left, right in region["mask_runs"]):
-            textured.append(region)
-    return textured
+    return regions
 
 
 def detect_islands(
