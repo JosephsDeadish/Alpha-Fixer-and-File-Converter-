@@ -84,13 +84,13 @@ release until every required gate at the end passes.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `09827c2` and later remain unverified. A further scan timed out after
+  code: `b4c6cc5` and later remain unverified. A further scan timed out after
   focused tests at prior HEAD `d0b2db9`, with Painter changes staged but not
   included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51493371936](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493371936)
-  and [fresh-machine validation 51493371925](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493371925);
+  [Windows build 51493960912](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493960912)
+  and [fresh-machine validation 51493960854](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493960854);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -480,6 +480,13 @@ release until every required gate at the end passes.
   snapping, and the Line brush-size control; registry completeness and runtime
   resolution passed (9 focused tests). Existing processing behavior is
   unchanged. Other tool and dynamic-control tooltip coverage remains open.
+- [x] Inventory Atlas Builder contextual help across file/project actions,
+  detection, selection, region metadata and geometry, extraction/replacement,
+  material presets/mapping/mesh controls, seam links, wrapping, tiling, and
+  reconstruction. Registered controls and viewports resolve all three modes,
+  including Off-mode behavior. The focused Atlas selection passed 62 tests
+  (17 tooltip, 30 Atlas UI, 15 material-mapping UI). Unregistered/dynamic
+  widgets across the application still need review.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -610,7 +617,7 @@ release until every required gate at the end passes.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `09827c2` and latest code remain unverified. Respect the no-retry
+  changes; `b4c6cc5` and latest code remain unverified. Respect the no-retry
   restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
   incomplete.
 - [ ] Build and verify both packaged Windows variants, including
@@ -766,6 +773,15 @@ relevant code and validation scope are unchanged.
   completeness/runtime tests passed (9); changed modules/tests compiled and
   `git diff --check` passed. Secret scanning found no secrets. A CodeQL attempt
   timed out at prior HEAD `d0b2db9` before the Painter changes were committed;
-  no retry was made. Latest Windows runs `51493371936` and `51493371925` are
+  no retry was made. Latest Windows runs `51493960912` and `51493960854` are
   `action_required` with zero jobs. Complete tooltips, full regression,
   current CodeQL, Windows/package, and release-gate validation remain incomplete.
+- Commit `b4c6cc5`: added mode-aware help for Atlas file/project actions,
+  selection, detection, region editing, extraction/replacement, material/mesh,
+  seam, wrapping, tile, and reconstruction controls, with runtime inventory
+  coverage in Normal, Beginner, No Filter, and Off. The focused Atlas selection
+  passed 62 tests (17 tooltip, 30 Atlas UI, 15 material-mapping UI). Secret
+  scanning found no secrets. Latest Windows runs `51493960912` and
+  `51493960854` are `action_required` with zero jobs. Unregistered/dynamic
+  application controls, full regression, CodeQL, Windows/package, and
+  release-gate validation remain incomplete.
