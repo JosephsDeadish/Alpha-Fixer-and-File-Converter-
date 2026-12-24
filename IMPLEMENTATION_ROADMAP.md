@@ -118,7 +118,8 @@ working feature or focused test result does not complete a stage.
   out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
   but not included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
-  whole-application acceptance remain outstanding. The current commit's
+  whole-application acceptance remain outstanding. The latest application
+  code is `d4ccc78`; its
   [Windows build 51521196640](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51521196640)
   and
   [fresh-machine validation 51521196657](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51521196657)
