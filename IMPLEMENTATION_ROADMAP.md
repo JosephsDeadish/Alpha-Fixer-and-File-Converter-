@@ -115,21 +115,24 @@ working feature or focused test result does not complete a stage.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `b4c6cc5` and later remain unverified. A further scan after
+  code: `b4c6cc5` and later remain unverified. The required scan after
+  `c4c8150` reported zero Actions/Python alerts. A follow-up scan after
+  `508fbec` timed out and explicitly instructed not to rerun; this newest
+  detector change is therefore unverified by CodeQL. A further scan after
   `ee1ba58` also timed out and explicitly instructed not to rerun; it returned
   no alert result and therefore does not validate that commit. Current
-  `ef6740e` includes later material changes and has no successful CodeQL
+  `508fbec` includes later material changes and has no successful CodeQL
   result. A scan timed
   out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
   but not included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
-  whole-application acceptance remain outstanding. The latest application
-  code is `ef6740e`; its
-  [Windows build 51521645377](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51521645377)
+  whole-application acceptance remain outstanding. On latest code `508fbec`,
+  [Windows build 51525115709](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525115709)
   and
-  [fresh-machine validation 51521645367](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51521645367)
+  [fresh-machine validation 51525115719](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525115719)
   are `action_required` with zero jobs. The repository owner must open each
-  link and choose GitHub's **Approve and run** action (if presented).
+  link and choose GitHub's **Approve and run** action (if presented); neither
+  approval nor a started workflow is yet recorded as a validation pass.
   Approval is not a passing result; the previous `51493960912` and
   `51493960854` runs were also action-required.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
