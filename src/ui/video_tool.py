@@ -4674,6 +4674,7 @@ class VideoToolDialog(QDialog):
                                  self._scrubber.value(), self._clip_list.currentRow())
 
     def _reflow_controls(self) -> None:
+        self._refresh_readout_minimum_heights()
         self._timeline._resize_track()
         self._timeline_scroll.setFixedHeight(max(
             100, self._timeline.height()
@@ -4723,6 +4724,23 @@ class VideoToolDialog(QDialog):
                 else QBoxLayout.Direction.TopToBottom
             )
         self._focus_timer.start(0)
+
+    def _refresh_readout_minimum_heights(self) -> None:
+        labels = [self._trim_start_lbl, self._trim_end_lbl]
+        for slider in (
+            self._brightness_slider, self._contrast_slider, self._saturation_slider,
+            self._sharpness_slider, self._black_slider, self._white_slider,
+        ):
+            label = next(
+                (candidate for candidate in self.findChildren(QLabel)
+                 if candidate.buddy() is slider),
+                None,
+            )
+            if label is not None:
+                labels.append(label)
+        for label in labels:
+            label.setMinimumHeight(0)
+            label.setMinimumHeight(label.sizeHint().height())
 
     def _schedule_focus_reveal(self, _previous, current) -> None:
         if current is not None and self._export_content.isAncestorOf(current):

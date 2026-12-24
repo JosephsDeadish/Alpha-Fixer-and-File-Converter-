@@ -22,10 +22,13 @@ release until every required gate at the end passes.
 - [x] Editor-project acceptance passed (326 passed, 1 skipped).
 - [x] A prior Windows build and DPI workflow (run 51435285663) passed before
   the latest Video/GIF changes. It is not current Windows validation.
-- [ ] Whole-repository pytest is not complete. Two runs in this session stopped
-  at 31% without surfacing a failure before interruption; one preceded the flock
-  lifecycle fix and the other preceded packaging changes. Earlier broad runs
-  also stalled or exposed failures.
+- [ ] Whole-repository pytest is not complete. A current non-fail-fast run
+  aborted natively around 60% after surfacing failures; an early `-x` run
+  exposed a stale Alpha detector test patch, which was corrected. The next
+  order-dependent failure was a 32px Video Builder white-point label clipping
+  issue; after fixing it, the ordered predecessor sequence passed (339 tests).
+  The full suite still needs rerunning to identify remaining failures and the
+  native abort; no incomplete run counts as passing.
 - [ ] CodeQL has not been run on the latest changes.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding.
@@ -53,6 +56,10 @@ release until every required gate at the end passes.
   not establish broader export or malformed-media coverage.
 - [x] Re-run TIM and XNB handler regressions (45 passed). This does not
   establish coverage of all supported formats or large-media behavior.
+- [x] Refresh Video adjustment/trim label minimum heights when fonts or styles
+  change to prevent the white-point label from clipping at larger font sizes.
+  The ordered suite leading into GIF/Video builder font acceptance passed
+  (339 tests); whole-suite acceptance remains open.
 - [x] Stream Video Builder GIF exports instead of retaining the rendered
   sequence, coalesce identical frames with GIF delay-limit splitting, and
   retain cancellation/staged-output cleanup. Combined video responsiveness
@@ -93,7 +100,7 @@ release until every required gate at the end passes.
   concavities and transparent holes through extraction, material application,
   replacement, reconstruction, project persistence, and Builder resizing.
   Alpha's Show Atlas reuses this detector and transfers masks without
-  rescanning. The focused Atlas suite passed (79 tests); 300 earlier randomized
+  rescanning. The focused Atlas suite passed (80 tests); 300 earlier randomized
   comparisons passed. Fully opaque signal-based segmentation, editable vector
   contours, large/highly fragmented fallback inputs, and synchronous grid
   detection remain open.
