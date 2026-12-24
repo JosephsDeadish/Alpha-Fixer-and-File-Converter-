@@ -41,7 +41,18 @@ working feature or focused test result does not complete a stage.
   order-dependent failure was a 32px Video Builder white-point label clipping
   issue; after fixing it, the ordered predecessor sequence passed (339 tests).
   The full suite still needs rerunning to identify remaining failures and the
-  native abort; no incomplete run counts as passing. A later faulthandler
+  native abort; no incomplete run counts as passing. The latest full run at
+  `61e9543` segfaulted at 36% in
+  `test_frame_grid_reflows_when_application_font_stylesheet_changes` at line
+  113, after four earlier failures whose identities were not emitted before
+  the process abort. This is the same unresolved GIF stylesheet-change crash;
+  the target module and smaller predecessor sequences have passed, but the
+  cumulative trigger remains unresolved. A fail-fast replay stopped earlier at
+  `test_unknown_page_count_preserves_first_page_and_discloses_limit` after
+  544 passes and 2,707 subtests; the test's worker emitted no `file_done`
+  signal in that ordered run. The exact test, its 210-test Converter module,
+  and the exact 548-test ordered prefix then passed (545 passed, 3 skipped,
+  2,707 subtests). Treat the failure as intermittent, not resolved. A later faulthandler
   diagnostic collected 4,795 tests but was interrupted after 300 seconds
   without identifying the abort; its temporary files were removed. The
   300-second snapshot had 2,066 passed, two failed, and five skipped (43%),
@@ -103,12 +114,14 @@ working feature or focused test result does not complete a stage.
   out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
   but not included. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
-  whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51493960912](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493960912)
-  and [fresh-machine validation 51493960854](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51493960854);
-  both are `action_required` with zero jobs. The repository owner must open
-  each link and choose GitHub's **Approve and run** action (if presented).
-  Approval is not a passing result.
+  whole-application acceptance remain outstanding. The current commit's
+  [Windows build 51519983611](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51519983611)
+  and
+  [fresh-machine validation 51519983733](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51519983733)
+  are `action_required` with zero jobs. The repository owner must open each
+  link and choose GitHub's **Approve and run** action (if presented).
+  Approval is not a passing result; the previous `51493960912` and
+  `51493960854` runs were also action-required.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
   its unused color variable. `shellcheck` and `bash -n` both pass.
 - [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
