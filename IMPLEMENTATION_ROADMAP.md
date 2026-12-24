@@ -141,6 +141,9 @@ release until every required gate at the end passes.
   preview or application, reusing them across regions and releasing them on
   success or failure. Focused material core tests passed (16); the Atlas
   core/UI rerun passed (63), including preview, apply and undo.
+- [x] Re-run the expanded Atlas detector, UI, material, seam-evidence, and
+  Alpha handoff regressions after the latest Atlas/UI edits: 76 tests passed.
+  This remains focused coverage; the acceptance gaps below are still open.
 - [ ] Support material continuity and seamless connections across multiple
   regions, separate texture files, and self-wrapping textures. Only the
   current-atlas planar scope above is implemented; there is no cross-file
@@ -186,6 +189,10 @@ release until every required gate at the end passes.
 - [x] Restore the cursor-trail appearance resolver at module scope; its new
   isolated regression passed (1 test, reported separately). Visual trail
   rendering and the broader effects audit remain open.
+- [x] Render emoji cursor trails using the configured custom color instead of
+  the platform emoji's white/default glyph color. Cache tinted glyph images
+  and invalidate that cache when the configured color changes. The focused
+  rendered-pixel and cache-invalidation regression passed (1 test).
 - [x] Default optional button-press animation to off while retaining an
   explicitly saved opt-in. The disk-backed default/preservation test passed,
   as did the updated main-window fallback contract test.
@@ -220,9 +227,9 @@ release until every required gate at the end passes.
   coordinate/DPI mapping, and cleanup using existing systems where practical.
   Decorative effects must not overlay controls/canvases/previews or enter
   exported files.
-- [ ] Reproduce and fix the reported Panda Dark bamboo/bat flock and pink
-  configured cursor-trail/white rendered-trail discrepancies. Verify multi-
-  window behavior, positions, colors, clipping, and immediate disable.
+- [ ] Reproduce and fix the reported Panda Dark bamboo/bat flock discrepancy.
+  Verify multi-window behavior, positions, colors, clipping, and immediate
+  disable for all effects; cursor-trail tint now has focused pixel coverage.
 - **Acceptance:** automated precedence, live-update, theme-switch, disable,
   cleanup, DPI, and multi-window tests pass for every effect category while
   saved custom configurations remain unchanged unless explicitly edited.
@@ -271,9 +278,11 @@ release until every required gate at the end passes.
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
   settings-focused checks passed (66 tests, 68 subtests). A concurrent broad
   tooltip/theme run reported five settings layout/hint-count failures. Later
-  settings-focused runs passed (44 acceptance and 140 layout/background tests),
-  but the exact broad run was not repeated after final settings edits. Complete
-  control inventory and runtime coverage remain open.
+  settings-focused runs passed (44 acceptance and 140 layout/background tests).
+  The current-state theme/settings/effects/trail selection passed (630 tests),
+  but it was not the exact broad run that reported 633 passes and five settings
+  failures; that exact failing suite still needs rerunning. Complete control
+  inventory and runtime coverage remain open.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants
@@ -378,11 +387,9 @@ release until every required gate at the end passes.
 - [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
   recovery, batch operation, and operation without optional 3D dependencies.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
-- [ ] CodeQL is unverified: the invocation after commit `3de9d9c` timed out
-  with an instruction not to retry; later code changes therefore have no
-  CodeQL result in that session. The invocation after the current implementation
-  stages also timed out and instructed not to retry, so CodeQL remains
-  unverified for the current changes.
+- [ ] CodeQL is unverified: prior invocations timed out with an instruction
+  not to retry. The current cursor-trail and roadmap follow-up changes therefore
+  have no CodeQL result; do not treat the timeout as a pass.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;
