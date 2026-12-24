@@ -1020,45 +1020,117 @@ def correct_wrapping(
     else:
         protection = None
     height, width = pixels.shape[:2]
-    for axis, enabled, extent in ((1, horizontal, width), (0, vertical, height)):
-        if not enabled:
-            continue
-        band = min(blend_width, extent // 2)
-        if band < 1:
-            continue
-        for offset in range(band):
-            left = offset
-            right = extent - 1 - offset
-            weight = strength * (1.0 - offset / band)
-            if axis == 1:
-                first = pixels[:, left, :3].astype(np.float32)
-                second = pixels[:, right, :3].astype(np.float32)
-                average = (first + second) * 0.5
-                pfirst = protection[:, left] if protection is not None else np.zeros(height, bool)
-                psecond = protection[:, right] if protection is not None else np.zeros(height, bool)
-                pixels[:, left, :3] = np.where(
-                    pfirst[:, None], pixels[:, left, :3],
-                    np.rint(first * (1 - weight) + average * weight),
+    original = pixels
+    output = original.copy()
+    horizontal_band = min(blend_width, width // 2) if horizontal else 0
+    vertical_band = min(blend_width, height // 2) if vertical else 0
+
+    def blend_pair(first: np.ndarray, second: np.ndarray, weight: float) -> tuple:
+        average = (first.astype(np.float32) + second.astype(np.float32)) * 0.5
+        return (
+            np.rint(first * (1 - weight) + average * weight).astype(np.uint8),
+            np.rint(second * (1 - weight) + average * weight).astype(np.uint8),
+        )
+
+    if horizontal_band:
+        first_row = vertical_band if vertical_band else 0
+        last_row = height - vertical_band if vertical_band else height
+        for depth in range(horizontal_band):
+            left, right = depth, width - 1 - depth
+            weight = strength * (1.0 - depth / horizontal_band)
+            first = original[first_row:last_row, left, :3]
+            second = original[first_row:last_row, right, :3]
+            first_blended, second_blended = blend_pair(first, second, weight)
+            if protection is not None:
+                first_blended = np.where(
+                    protection[first_row:last_row, left, None],
+                    first, first_blended,
+                )
+                second_blended = np.where(
+                    protection[first_row:last_row, right, None],
+                    second, second_blended,
+                )
+            output[first_row:last_row, left, :3] = first_blended
+            output[first_row:last_row, right, :3] = second_blended
+
+    if vertical_band:
+        first_column = horizontal_band if horizontal_band else 0
+        last_column = width - horizontal_band if horizontal_band else width
+        for depth in range(vertical_band):
+            top, bottom = depth, height - 1 - depth
+            weight = strength * (1.0 - depth / vertical_band)
+            first = original[top, first_column:last_column, :3]
+            second = original[bottom, first_column:last_column, :3]
+            first_blended, second_blended = blend_pair(first, second, weight)
+            if protection is not None:
+                first_blended = np.where(
+                    protection[top, first_column:last_column, None],
+                    first, first_blended,
+                )
+                second_blended = np.where(
+                    protection[bottom, first_column:last_column, None],
+                    second, second_blended,
+                )
+            output[top, first_column:last_column, :3] = first_blended
+            output[bottom, first_column:last_column, :3] = second_blended
+
+    if horizontal_band and vertical_band:
+        corners = (
+            original[:vertical_band, :horizontal_band, :3],
+            original[:vertical_band, width - horizontal_band:, :3][:, ::-1],
+            original[height - vertical_band:, :horizontal_band, :3][::-1],
+            original[height - vertical_band:, width - horizontal_band:, :3][::-1, ::-1],
+        )
+        horizontal_weights = strength * (
+            1 - np.arange(horizontal_band, dtype=np.float32) / horizontal_band
+        )
+        vertical_weights = strength * (
+            1 - np.arange(vertical_band, dtype=np.float32) / vertical_band
+        )
+        output_blocks = (
+            output[:vertical_band, :horizontal_band, :3],
+            output[:vertical_band, width - horizontal_band:, :3][:, ::-1],
+            output[height - vertical_band:, :horizontal_band, :3][::-1],
+            output[height - vertical_band:, width - horizontal_band:, :3][::-1, ::-1],
+        )
+        protection_blocks = None
+        if protection is not None:
+            protection_blocks = (
+                protection[:vertical_band, :horizontal_band],
+                protection[:vertical_band, width - horizontal_band:][:, ::-1],
+                protection[height - vertical_band:, :horizontal_band][::-1],
+                protection[height - vertical_band:, width - horizontal_band:][::-1, ::-1],
+            )
+        rows_per_chunk = max(
+            1, MATERIAL_MAP_CHUNK_PIXELS // max(4 * horizontal_band, 1)
+        )
+        for row_start in range(0, vertical_band, rows_per_chunk):
+            row_end = min(row_start + rows_per_chunk, vertical_band)
+            row_slice = slice(row_start, row_end)
+            average = np.zeros(
+                (row_end - row_start, horizontal_band, 3), dtype=np.float32
+            )
+            for corner in corners:
+                average += corner[row_slice].astype(np.float32)
+            average *= 0.25
+            weights = np.maximum(
+                vertical_weights[row_slice, None], horizontal_weights[None, :]
+            )[:, :, None]
+            for index, (source_block, output_block) in enumerate(
+                zip(corners, output_blocks)
+            ):
+                source = source_block[row_slice]
+                target = output_block[row_slice]
+                blended = np.rint(
+                    source * (1 - weights) + average * weights
                 ).astype(np.uint8)
-                pixels[:, right, :3] = np.where(
-                    psecond[:, None], pixels[:, right, :3],
-                    np.rint(second * (1 - weight) + average * weight),
-                ).astype(np.uint8)
-            else:
-                first = pixels[left, :, :3].astype(np.float32)
-                second = pixels[right, :, :3].astype(np.float32)
-                average = (first + second) * 0.5
-                pfirst = protection[left, :] if protection is not None else np.zeros(width, bool)
-                psecond = protection[right, :] if protection is not None else np.zeros(width, bool)
-                pixels[left, :, :3] = np.where(
-                    pfirst[:, None], pixels[left, :, :3],
-                    np.rint(first * (1 - weight) + average * weight),
-                ).astype(np.uint8)
-                pixels[right, :, :3] = np.where(
-                    psecond[:, None], pixels[right, :, :3],
-                    np.rint(second * (1 - weight) + average * weight),
-                ).astype(np.uint8)
-    return Image.fromarray(pixels, "RGBA")
+                if protection_blocks is not None:
+                    blended = np.where(
+                        protection_blocks[index][row_slice, :, None],
+                        source, blended,
+                    )
+                target[:] = blended
+    return Image.fromarray(output, "RGBA")
 
 
 def correct_linked_edges(

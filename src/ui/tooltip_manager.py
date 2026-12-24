@@ -7330,6 +7330,71 @@ for _tips in (_NORMAL, _DUMBED, _VULGAR):
 # Explicit wording for registered controls that previously relied on the
 # generic fallback.  Keep the Normal copy aligned with the useful native help.
 _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
+    "conv_advanced_toggle": (
+        "Show or hide advanced encoding, metadata, and resize controls. Collapsing them does not disable their settings.",
+        "Open or close the advanced settings. Closing them only hides the controls; enabled settings still apply.",
+        "Show or hide advanced settings. Closing the damn panel doesn't turn its settings off.",
+    ),
+    "conv_dds_variant": (
+        "Choose the DDS output variant. Auto uses RGB for opaque images and RGBA for transparent ones; BC1/DXT1, BC2/DXT3, and BC3/DXT5 compression requires ImageMagick/wand.",
+        "Pick how to save DDS files. Auto picks RGB or RGBA based on transparency; compressed BC1, BC2, and BC3 need ImageMagick/wand.",
+        "Pick a DDS output flavor. Auto chooses RGB or RGBA for transparency; BC1, BC2, and BC3 compression need ImageMagick/wand, damn it.",
+    ),
+    "conv_dds_layer_check": (
+        "Enable explicit zero-based layer selection for DX10 2D DDS arrays. Only BC1–BC5 UNORM and supported uncompressed DXGI formats are handled. Selected-layer DDS previews are disabled, queue thumbnails use Auto, and GIF Builder cannot open until this selection is disabled.",
+        "Choose one layer from a DX10 2D DDS array instead of Auto. Only BC1–BC5 UNORM and supported uncompressed DXGI formats work. DDS previews are disabled, thumbnails use Auto, and GIF Builder requires this option off.",
+        "Pick a damn DX10 2D DDS array layer explicitly. Only BC1–BC5 UNORM and supported uncompressed DXGI formats work; DDS previews are disabled, thumbnails use Auto, and GIF Builder needs this off.",
+    ),
+    "conv_dds_layer_index": (
+        "Set the zero-based DX10 2D DDS array layer index, from 0 to 2047, when explicit layer selection is enabled.",
+        "Enter the DDS array layer number starting at 0, up to 2047. Enable layer selection first.",
+        "Enter the zero-based DDS array layer index, 0 to 2047. Enable layer selection first, damn it.",
+    ),
+    "conv_tim_palette_check": (
+        "Enable one zero-based palette index for every TIM input in the batch; non-TIM files are unaffected. Direct-color TIMs and missing palettes fail individually. TIM previews and thumbnails do not show the selection; GIF Builder cannot open until it is disabled.",
+        "Choose the same palette for every TIM input, or leave this off for Auto. Non-TIM files are unaffected; direct-color TIMs and missing palettes fail individually. Previews and thumbnails won't show it, and GIF Builder requires this option off.",
+        "Pick one palette for every TIM input, or leave it on Auto. Non-TIM files are unaffected; direct-color TIMs and missing palettes fail individually. Previews and thumbnails won't show the damn selection, and GIF Builder needs this off.",
+    ),
+    "conv_tim_palette_index": (
+        "Set the zero-based TIM palette index in CLUT row-major order for every TIM input when explicit palette selection is enabled.",
+        "Enter the TIM palette number starting at 0, in CLUT row-major order. It applies to every TIM input when enabled.",
+        "Enter the zero-based TIM palette index in CLUT row-major order. It applies to every TIM input when enabled, damn it.",
+    ),
+    "conv_retry_failed": (
+        "Replace the queue with files that failed in the last batch and immediately retry conversion.",
+        "Keep only the last batch's failed files in the queue and run conversion again.",
+        "Replace the queue with the last batch's failed files and try the damn conversion again.",
+    ),
+    "conv_keep_failed": (
+        "Replace the queue with files that failed in the last batch for follow-up, without starting conversion.",
+        "Keep only the last batch's failed files in the queue so you can work on them without rerunning yet.",
+        "Replace the queue with the last batch's failed files for follow-up; this doesn't rerun the damn batch.",
+    ),
+    "conv_remove_failed": (
+        "Remove the last batch's failed files from the current queue, leaving the other queued files.",
+        "Remove the files that failed last time from the queue and keep the rest.",
+        "Remove the last batch's failed files from the queue; leave the rest the hell alone.",
+    ),
+    "conv_export_failures": (
+        "Save the most recent batch's failure details as a text or JSON report.",
+        "Save the latest batch's failure details to a text or JSON file.",
+        "Export the latest batch's failure details to a text or JSON report, damn it.",
+    ),
+    "conv_compare": (
+        "Drag the divider to compare the source on the left with the converted preview on the right.",
+        "Drag the divider to see the original on the left and the converted preview on the right.",
+        "Drag the divider: original on the left, converted preview on the right. Compare the damn images.",
+    ),
+    "conv_redock": (
+        "Close the floating preview window and return the preview to the Converter tab.",
+        "Bring the floating preview back into the Converter tab.",
+        "Close the floating preview and put it back in the Converter tab, damn it.",
+    ),
+    "conv_gif_speed": (
+        "Adjust animated GIF preview playback speed from 10% to 500%; 100% is normal. This changes preview playback only.",
+        "Change how fast the GIF preview plays. 100% is normal; this does not change the output.",
+        "Speed up or slow down the GIF preview. 100% is normal; this doesn't change the damn output.",
+    ),
     "alpha_atlas_detect_check": (
         "Detect sprite-atlas cells in the preview by finding mostly transparent seams. Draws colored boxes around detected regions; works independently of the alpha heat-map.",
         "Find sprite sections in the preview and draw boxes around them. This only changes what you see, not the saved image.",

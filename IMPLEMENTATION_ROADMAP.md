@@ -59,8 +59,8 @@ release until every required gate at the end passes.
   passed (636 tests, 24 subtests). This does not resolve the native abort.
 - [x] CodeQL on committed code at `8b776af` reported zero alerts for Actions
   and Python. A scan after the later Builder change at `7d877e3` timed out;
-  the tool instructed not to retry. The latest production change therefore
-  remains unverified by CodeQL.
+  the tool instructed not to retry. Subsequent Atlas seam and Converter
+  tooltip changes have not been scanned; latest code remains unverified.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. Latest PR-triggered Windows
   build (51474479542) and fresh-machine validation (51474479544) both require
@@ -157,8 +157,15 @@ release until every required gate at the end passes.
 - [x] Expose single-pair manual linking in the Seams panel with region/edge
   selectors, alignment reversal, locked-region safeguards, undo/recovery
   integration, and self-connected opposite-edge handling. Atlas core/UI tests
-  passed together (20 tests); cross-file/persistent seam graphs, confidence
-  suggestions, and simultaneous multi-edge/corner correction remain open.
+  passed together (20 tests); cross-file/persistent seam graphs and confidence
+  suggestions remain open.
+- [x] Blend horizontal and vertical self-wrap edges from one original pixel
+  snapshot, combine overlapping corner bands symmetrically, and process large
+  corners in bounded chunks. Preserve alpha/protected pixels and leave
+  unrelated pixels unchanged. The full focused Atlas core/detection/material/
+  contour/preset run passed (114 tests), including chunk-size and corner
+  regressions. Simultaneous multi-edge correction across separate regions or
+  files remains open.
 - [x] Add alternating horizontal/vertical mirror choices to the Atlas tiled
   preview and refresh the view when counts or mirror modes change. Core and UI
   suites passed together (26 tests), including exact pixel/alpha arrangement,
@@ -172,11 +179,11 @@ release until every required gate at the end passes.
   selection, extraction, replacement, and exact reconstruction while preserving
   placement, proportions, transparency, shading, and detail. Selected
   polygon/freehand regions now expose draggable contour vertices and preserve
-  bounds/source pixels with existing project geometry; a drag/persistence/
-  undo/redo regression is present, but full interaction coverage has not been
-  rerun against the committed implementation. Alpha-island detection returns
-  bounded pixel masks rather than editable contours; transparent-mask contours
-  remain intentionally unchanged. Grid detection remains synchronous.
+  bounds/source pixels with existing project geometry; drag/persistence/
+  undo/redo coverage passed in the 114-test focused Atlas run. Alpha-island
+  detection returns bounded pixel masks rather than editable contours;
+  transparent-mask contours remain intentionally unchanged. Grid detection
+  remains synchronous.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
@@ -363,8 +370,11 @@ release until every required gate at the end passes.
 - [x] Clarify Converter's Preserve Metadata tooltip in Normal, Beginner, and
   No Filter, covering supported output formats, page-1 preview/output behavior,
   multipage TIFF-to-TIFF, and unsupported private TIFF fidelity. Two registry
-  regressions passed. Converter's full tooltip inventory is not complete:
-  thirteen controls remain unregistered.
+  regressions passed. Thirteen previously unregistered Converter controls now
+  have explicit Normal, Beginner, and No Filter variants, including important
+  mode limitations; focused Converter tooltip and manager tests passed
+  (56 tests, 132 subtests). Tooltips for other tools still need a complete
+  inventory.
 - [x] Apply Settings tooltip-mode changes immediately, including Off, while
   retaining the debounced general refresh. Changing or resetting the mode
   dismisses the old tooltip. Settings acceptance and tooltip live-style tests
@@ -508,8 +518,9 @@ release until every required gate at the end passes.
 - [ ] Complete full regression tests, CodeQL, and secret scanning.
 - [x] CodeQL at `8b776af` reported zero Actions/Python alerts.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
-  to retry; latest code remains unverified by CodeQL. Earlier failed,
-  timed-out, and budget-exhausted attempts remain incomplete.
+  to retry; subsequent Atlas seam and Converter tooltip changes also remain
+  unscanned. Latest code is unverified by CodeQL. Earlier failed, timed-out,
+  and budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
 - [ ] Update user/developer documentation and this roadmap with actual results;

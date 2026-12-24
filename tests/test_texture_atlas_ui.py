@@ -384,7 +384,7 @@ def test_polygon_vertices_drag_persist_and_undo_without_changing_atlas(
 
     canvas = builder._canvas
     start = canvas.mapFromScene(QPointF(4, 5))
-    destination = canvas.mapFromScene(QPointF(6, 6))
+    destination = canvas.mapFromScene(QPointF(5, 6))
     QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseMove(canvas.viewport(), destination, delay=20)
     QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=destination)

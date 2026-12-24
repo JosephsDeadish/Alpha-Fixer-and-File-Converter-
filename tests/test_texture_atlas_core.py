@@ -598,6 +598,62 @@ def test_wrapping_blends_edges_and_corners_once_while_protecting_alpha():
     preview.close()
 
 
+def test_wrapping_uses_symmetric_four_corner_blend_from_original_pixels():
+    pixels = np.full((6, 8, 4), (17, 23, 31, 101), dtype=np.uint8)
+    pixels[:2, :2, :3] = 10
+    pixels[:2, -2:, :3] = 50
+    pixels[-2:, :2, :3] = 90
+    pixels[-2:, -2:, :3] = 130
+    pixels[:, :, 3] = np.arange(48, dtype=np.uint8).reshape(6, 8)
+    original = Image.fromarray(pixels, "RGBA")
+    protected = Image.new("L", original.size, 0)
+    protected.putpixel((0, 0), 255)
+    try:
+        result = correct_wrapping(
+            original, horizontal=True, vertical=True, blend_width=2,
+            protected=protected,
+        )
+        try:
+            output = np.asarray(result)
+            corner_average = np.array((70, 70, 70), dtype=np.uint8)
+            assert np.array_equal(output[0, 0], pixels[0, 0])
+            for point in ((0, 7), (5, 0), (5, 7)):
+                assert np.array_equal(output[point], (*corner_average, pixels[point][3]))
+            assert np.array_equal(output[1, 1, :3], (40, 40, 40))
+            assert np.array_equal(output[2, 3], pixels[2, 3])
+            assert np.array_equal(output[:, :, 3], pixels[:, :, 3])
+            assert np.array_equal(np.asarray(original), pixels)
+        finally:
+            result.close()
+    finally:
+        protected.close()
+        original.close()
+
+
+def test_wrapping_corner_chunks_match_single_chunk_result(monkeypatch):
+    pixels = np.random.default_rng(91).integers(0, 256, (12, 14, 4), dtype=np.uint8)
+    original = Image.fromarray(pixels, "RGBA")
+    try:
+        baseline = correct_wrapping(
+            original, horizontal=True, vertical=True, blend_width=3,
+        )
+        try:
+            monkeypatch.setattr(
+                "src.core.texture_atlas.MATERIAL_MAP_CHUNK_PIXELS", 7
+            )
+            chunked = correct_wrapping(
+                original, horizontal=True, vertical=True, blend_width=3,
+            )
+            try:
+                assert np.array_equal(np.asarray(chunked), np.asarray(baseline))
+            finally:
+                chunked.close()
+        finally:
+            baseline.close()
+    finally:
+        original.close()
+
+
 def test_tiled_preview_mirrors_alternate_columns_and_rows_without_mutating_source():
     pixels = np.array(
         [
