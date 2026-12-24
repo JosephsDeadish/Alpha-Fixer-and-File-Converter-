@@ -68,6 +68,11 @@ working feature or focused test result does not complete a stage.
   passed (15 passed, 1 skipped), and ordered 23- and 101-test predecessor
   windows passed; a 501-test replay was stopped incomplete. The full suite
   remains unresolved.
+  After deferring frame-grid relayout until Qt finishes style/font propagation,
+  a 5,211-test faulthandler run passed the former 35% GIF crash point and
+  advanced to 98%, but became non-responsive before producing a summary and
+  was terminated after more than 19 minutes. It also exposed multiple test
+  failures; this incomplete run is not a full-suite pass.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
