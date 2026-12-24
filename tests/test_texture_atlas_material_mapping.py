@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
@@ -162,7 +164,8 @@ def test_silhouette_sampling_mesh_deforms_material_without_deforming_region():
         [(0, 1), (.5, 1), (1, 1)],
     ]
     try:
-        expected_alpha = image.crop((3, 2, 15, 12)).getchannel("A")
+        expected_crop = image.crop((3, 2, 15, 12))
+        expected_alpha = expected_crop.getchannel("A")
         planar = texture_atlas.apply_material(
             image, region, material, mapping="silhouette_mesh",
             mesh_rows=3, mesh_columns=3, preserve_shading=False,
@@ -188,6 +191,109 @@ def test_silhouette_sampling_mesh_deforms_material_without_deforming_region():
     finally:
         image.close()
         material.close()
+
+
+def test_silhouette_mesh_triangulates_concavity_holes_and_nested_islands():
+    image = Image.new("RGBA", (18, 14), (80, 90, 100, 0))
+    for y in range(2, 12):
+        for x in range(3, 15):
+            image.putpixel((x, y), (80, 90, 100, 40 + (x * 11 + y * 7) % 216))
+    material = Image.new("RGB", (4, 4))
+    for y in range(4):
+        for x in range(4):
+            material.putpixel((x, y), (x * 70, y * 70, 30))
+    region = {
+        "x": 3, "y": 2, "width": 12, "height": 10,
+        "contours": [
+            [[0, 0], [12, 0], [12, 10], [0, 10]],
+            [[2, 2], [2, 8], [10, 8], [10, 2]],
+            [[5, 4], [7, 4], [7, 6], [5, 6]],
+        ],
+    }
+    points = [
+        [(0, 0), (.6, 0), (1, 0)],
+        [(0, .5), (.43, .56), (1, .5)],
+        [(0, 1), (.5, 1), (1, 1)],
+    ]
+    try:
+        original = image.tobytes()
+        with patch(
+            "src.core.texture_atlas.triangulate_region_contours",
+            wraps=texture_atlas.triangulate_region_contours,
+        ) as triangulate:
+            mapped = texture_atlas.apply_material(
+                image, region, material, mapping="silhouette_mesh",
+                mesh_sample_points=points, mesh_rows=3, mesh_columns=3,
+                repeat=False, preserve_shading=False,
+            )
+        expected_crop = image.crop((3, 2, 15, 12))
+        expected_alpha = expected_crop.getchannel("A")
+        try:
+            assert triangulate.call_count == 1
+            mapped_alpha = mapped.getchannel("A")
+            try:
+                assert mapped_alpha.tobytes() == expected_alpha.tobytes()
+            finally:
+                mapped_alpha.close()
+            assert mapped.getpixel((4, 4)) == image.getpixel((7, 6))
+            assert mapped.getpixel((6, 5)) != image.getpixel((9, 7))
+            assert image.tobytes() == original
+        finally:
+            expected_alpha.close()
+            expected_crop.close()
+            mapped.close()
+    finally:
+        image.close()
+        material.close()
+
+
+def test_invalid_contour_does_not_change_source_or_disable_planar_mapping():
+    image = Image.new("RGBA", (10, 10), (80, 90, 100, 170))
+    material = Image.new("RGB", (2, 2), (220, 30, 10))
+    region = {
+        "x": 1, "y": 1, "width": 8, "height": 8,
+        "contours": [[[0, 0], [8, 8], [0, 6], [6, 0]]],
+    }
+    original = image.tobytes()
+    try:
+        with pytest.raises(ValueError, match="non-self-intersecting"):
+            texture_atlas.apply_material(
+                image, region, material, mapping="silhouette_mesh",
+                mesh_rows=3, mesh_columns=3,
+            )
+        planar = texture_atlas.apply_material(image, region, material)
+        try:
+            assert planar.size == (8, 8)
+            assert image.tobytes() == original
+        finally:
+            planar.close()
+    finally:
+        image.close()
+        material.close()
+
+
+def test_raster_silhouette_fallback_handles_diagonal_pixel_contacts():
+    mask = Image.new("L", (4, 4), 0)
+    mask.putpixel((1, 1), 255)
+    mask.putpixel((2, 2), 255)
+    runs = texture_atlas.mask_runs_from_image(mask)
+    region = {
+        "width": 4, "height": 4, "mask_runs": runs,
+    }
+    try:
+        triangles = texture_atlas.triangulate_region_contours(region)
+        assert len(triangles) == 4
+        assert sum(
+            abs(
+                (triangle[1][0] - triangle[0][0])
+                * (triangle[2][1] - triangle[0][1])
+                - (triangle[1][1] - triangle[0][1])
+                * (triangle[2][0] - triangle[0][0])
+            ) / 2
+            for triangle in triangles
+        ) == 2
+    finally:
+        mask.close()
 
 
 @pytest.mark.parametrize("points", [

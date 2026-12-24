@@ -16,6 +16,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from .alpha_processor import detect_atlas_cells
 from .atomic_output import staged_output_path
+from .contour_triangulation import (
+    MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,
+    insert_interior_vertices, triangulate_contours, triangulate_mask,
+)
 
 MAX_ATLAS_PIXELS = 16_000_000
 MAX_REGIONS = 4096
@@ -1019,6 +1023,238 @@ def validate_material_sampling_mesh(points, mesh_rows: int, mesh_columns: int) -
     return tuple(triangles)
 
 
+def triangulate_region_contours(region: dict) -> list:
+    """Return a bounded even-odd triangulation for a region's editable silhouette."""
+    if type(region) is not dict:
+        raise ValueError("Invalid atlas region")
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 2 or height < 2
+            or width * height > MAX_MATERIAL_PIXELS):
+        raise ValueError("Silhouette mesh requires a bounded region at least 2 by 2")
+    _validate_region_shape(region)
+    if "contours" in region:
+        contours = region["contours"]
+    elif "mask_runs" in region:
+        contours = mask_runs_to_contours(
+            region["mask_runs"], (width, height),
+        )
+        try:
+            return triangulate_contours(contours)
+        except ValueError as contour_error:
+            shape = _region_shape_mask((width, height), region)
+            try:
+                raster = np.asarray(shape, dtype=np.uint8) > 0
+                try:
+                    return triangulate_mask(raster)
+                except ValueError as raster_error:
+                    raise ValueError(
+                        f"Raster-derived silhouette is too detailed for bounded "
+                        f"triangulation ({raster_error})"
+                    ) from contour_error
+            finally:
+                shape.close()
+    elif "points" in region:
+        points = region["points"]
+        polygon = polygon_mask((width, height), points)
+        polygon.close()
+        if any(
+            not 0 <= point[0] <= width or not 0 <= point[1] <= height
+            for point in points
+        ):
+            raise ValueError("Polygon points lie outside the region bounds")
+        contours = [points]
+    else:
+        contours = [[
+            [0, 0], [width - 1, 0],
+            [width - 1, height - 1], [0, height - 1],
+        ]]
+    return triangulate_contours(contours)
+
+
+def _split_silhouette_boundary_vertices(triangles, points):
+    """Split only contour-boundary edges at regular material-grid handles."""
+    mesh = list(triangles)
+    operations = 0
+    for point in sorted(set(points)):
+        if any(point == vertex for triangle in mesh for vertex in triangle):
+            continue
+        edge_counts: dict[tuple, list[tuple[int, int]]] = {}
+        for triangle_index, triangle in enumerate(mesh):
+            for edge_index in range(3):
+                edge = (
+                    triangle[edge_index],
+                    triangle[(edge_index + 1) % 3],
+                )
+                key = tuple(sorted(edge))
+                edge_counts.setdefault(key, []).append((triangle_index, edge_index))
+
+        candidates = []
+        for edge, incidences in edge_counts.items():
+            operations += 1
+            if operations > MAX_CONTOUR_OPERATIONS:
+                raise ValueError("Silhouette boundary refinement exceeds the operation budget")
+            first, second = edge
+            dx, dy = second[0] - first[0], second[1] - first[1]
+            cross = dx * (point[1] - first[1]) - dy * (point[0] - first[0])
+            tolerance = 1e-9 * max(1.0, abs(dx), abs(dy)) ** 2
+            on_segment = (
+                abs(cross) <= tolerance
+                and min(first[0], second[0]) - 1e-9 <= point[0] <= max(first[0], second[0]) + 1e-9
+                and min(first[1], second[1]) - 1e-9 <= point[1] <= max(first[1], second[1]) + 1e-9
+            )
+            if on_segment and len(incidences) == 1:
+                candidates.append((edge, incidences[0]))
+        if len(candidates) != 1:
+            continue
+        (first, second), (triangle_index, edge_index) = candidates[0]
+        triangle = mesh[triangle_index]
+        third = triangle[(edge_index + 2) % 3]
+        split = [(first, point, third), (point, second, third)]
+        if any(
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0]) <= 0
+            for a, b, c in split
+        ):
+            split = [(a, c, b) for a, b, c in split]
+        mesh[triangle_index:triangle_index + 1] = split
+        if len(mesh) > MAX_CONTOUR_TRIANGLES:
+            raise ValueError("Silhouette boundary refinement exceeds the triangle budget")
+    return mesh
+
+
+def build_silhouette_mapping_triangles(
+    region: dict,
+    mesh_sample_points,
+    mesh_rows: int,
+    mesh_columns: int,
+) -> tuple:
+    """Build a contour-constrained output mesh sampled through the editable grid.
+
+    The region silhouette stays fixed. Interior sampling-grid handles are
+    inserted into the contour triangulation and their validated UV coordinates
+    drive deterministic piecewise-linear material sampling.
+    """
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 2 or height < 2):
+        raise ValueError("Silhouette mesh requires a region at least 2 by 2")
+    validate_material_sampling_mesh(mesh_sample_points, mesh_rows, mesh_columns)
+    if type(mesh_sample_points) in (tuple, list) and len(mesh_sample_points) == mesh_rows:
+        samples = [list(row) for row in mesh_sample_points]
+        if not all(len(row) == mesh_columns for row in samples):
+            samples = [
+                list(mesh_sample_points[y * mesh_columns:(y + 1) * mesh_columns])
+                for y in range(mesh_rows)
+            ]
+    else:
+        samples = [
+            list(mesh_sample_points[y * mesh_columns:(y + 1) * mesh_columns])
+            for y in range(mesh_rows)
+        ]
+    # Validation above guarantees finite normalized coordinate pairs.
+    samples = [[(float(point[0]), float(point[1])) for point in row] for row in samples]
+
+    def sample_uv(x: float, y: float) -> tuple[float, float]:
+        gx = min(max(x / (width - 1), 0.0), 1.0) * (mesh_columns - 1)
+        gy = min(max(y / (height - 1), 0.0), 1.0) * (mesh_rows - 1)
+        column = min(int(gx), mesh_columns - 2)
+        row = min(int(gy), mesh_rows - 2)
+        fx, fy = gx - column, gy - row
+        top_left = samples[row][column]
+        top_right = samples[row][column + 1]
+        bottom_left = samples[row + 1][column]
+        bottom_right = samples[row + 1][column + 1]
+        if fy <= fx:
+            weights = (1 - fx, fx - fy, fy)
+            vertices = (top_left, top_right, bottom_right)
+        else:
+            weights = (1 - fy, fx, fy - fx)
+            vertices = (top_left, bottom_right, bottom_left)
+        return tuple(
+            sum(weight * vertex[axis] for weight, vertex in zip(weights, vertices))
+            for axis in (0, 1)
+        )
+
+    raw_triangles = triangulate_region_contours(region)
+    grid_points = [
+        (
+            x * (width - 1) / (mesh_columns - 1),
+            y * (height - 1) / (mesh_rows - 1),
+        )
+        for y in range(mesh_rows)
+        for x in range(mesh_columns)
+    ]
+    mesh = _split_silhouette_boundary_vertices(raw_triangles, grid_points)
+    present = {point for triangle in mesh for point in triangle}
+    interior_points = [
+        point
+        for y in range(1, mesh_rows - 1)
+        for x in range(1, mesh_columns - 1)
+        for point in (grid_points[y * mesh_columns + x],)
+        if point not in present
+    ]
+    shape_mask = _region_shape_mask((width, height), region)
+    try:
+        if shape_mask is not None:
+            interior_points = [
+                point for point in interior_points
+                if shape_mask.getpixel((
+                    min(width - 1, max(0, round(point[0]))),
+                    min(height - 1, max(0, round(point[1]))),
+                )) > 0
+            ]
+    finally:
+        if shape_mask is not None:
+            shape_mask.close()
+
+    estimated_work = len(interior_points) * (
+        len(mesh) + len(interior_points)
+    )
+    if estimated_work > MAX_CONTOUR_OPERATIONS:
+        raise ValueError(
+            "Silhouette mesh refinement exceeds the operation budget; "
+            "reduce mesh density or simplify the contour"
+        )
+    for point in sorted(set(interior_points)):
+        try:
+            mesh = insert_interior_vertices(
+                mesh, [point],
+                max_vertices=MAX_CONTOUR_VERTICES,
+                max_triangles=MAX_CONTOUR_TRIANGLES,
+                max_operations=MAX_CONTOUR_OPERATIONS,
+            )
+        except ValueError as error:
+            if str(error).startswith((
+                "Interior point lies outside",
+                "Interior point must lie on a shared interior mesh edge",
+            )):
+                continue
+            raise
+
+    mapped = []
+    for triangle in mesh:
+        target = tuple(
+            (point[0] / (width - 1), point[1] / (height - 1))
+            for point in triangle
+        )
+        source = tuple(sample_uv(point[0], point[1]) for point in triangle)
+        a, b, c = target
+        determinant = (
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0])
+        )
+        if not math.isfinite(determinant) or determinant <= 0:
+            raise ValueError("Silhouette mesh contains a folded or degenerate triangle")
+        mapped.append((target, source, determinant))
+    if width * height * len(mapped) > MESH_MAX_PIXEL_TESTS:
+        raise ValueError(
+            "Silhouette mesh exceeds the raster work budget; "
+            "reduce region size, mesh density, or contour detail"
+        )
+    return tuple(mapped)
+
+
 def _material_map(
     size: tuple[int, int],
     tile: Image.Image,
@@ -1336,17 +1572,9 @@ def apply_material(
                 (x / (mesh_columns - 1), y / (mesh_rows - 1))
                 for y in range(mesh_rows) for x in range(mesh_columns)
             ]
-        mesh_triangles = validate_material_sampling_mesh(
-            mesh_sample_points, mesh_rows, mesh_columns,
+        mesh_triangles = build_silhouette_mapping_triangles(
+            region, mesh_sample_points, mesh_rows, mesh_columns,
         )
-        identity = tuple(
-            (x / (mesh_columns - 1), y / (mesh_rows - 1))
-            for y in range(mesh_rows) for x in range(mesh_columns)
-        )
-        if tuple(tuple(point) for point in mesh_sample_points) == identity:
-            mesh_triangles = None
-        if width * height * len(mesh_triangles or ()) > MESH_MAX_PIXEL_TESTS:
-            raise ValueError("Silhouette mesh exceeds the raster work budget; reduce region size or grid resolution")
     elif mesh_points is not None:
         raise ValueError("mesh_points are only valid for mesh mapping")
     elif mesh_sample_points is not None:

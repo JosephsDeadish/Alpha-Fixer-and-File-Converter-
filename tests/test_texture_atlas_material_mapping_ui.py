@@ -360,6 +360,25 @@ def test_silhouette_sampling_mesh_boundary_handle_preview_pin_and_persistence(
     original.close()
 
 
+def test_silhouette_preview_displays_contour_triangulation(builder):
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    QTest.qWait(150)
+    original = builder._working_image.tobytes()
+    assert builder._preview_kind == "material"
+    assert builder._canvas._silhouette_triangle_item is not None
+    assert builder._canvas._silhouette_triangle_item.path().elementCount() >= 4
+    assert builder._working_image.tobytes() == original
+
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("planar")
+    )
+    QTest.qWait(150)
+    assert builder._canvas._silhouette_triangle_item is None
+    assert builder._working_image.tobytes() == original
+
+
 def test_silhouette_sampling_mesh_resolution_preserves_mapping_and_reset(builder):
     builder._material_mapping.setCurrentIndex(
         builder._material_mapping.findData("silhouette_mesh")

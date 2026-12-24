@@ -21,14 +21,15 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, apply_material, apply_material_regions, correct_linked_edges,
+    MAX_ATLAS_PIXELS, apply_material, apply_material_regions,
+    build_silhouette_mapping_triangles, correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
-    suggest_material_direction, tiled_preview, validate_material_mesh,
-    validate_material_sampling_mesh,
+    suggest_material_direction, tiled_preview,
+    validate_material_mesh, validate_material_sampling_mesh,
 )
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_presets import (
@@ -90,6 +91,7 @@ class AtlasCanvas(QGraphicsView):
         self._dragged_material_point = None
         self._selected_material_point = -1
         self._vertex_path_item = None
+        self._silhouette_triangle_item = None
         self._vertex_handles = []
         self._vertex_points = []
         self._vertex_contours = []
@@ -120,6 +122,7 @@ class AtlasCanvas(QGraphicsView):
         self._region_items.clear()
         self._material_handles.clear()
         self._vertex_path_item = None
+        self._silhouette_triangle_item = None
         self._vertex_handles.clear()
         self._vertex_points = []
         self._vertex_contours = []
@@ -143,6 +146,30 @@ class AtlasCanvas(QGraphicsView):
             self._region_items.append(item)
         self._scene.setSceneRect(QRectF(0, 0, image.width, image.height))
         self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def set_silhouette_triangles(self, triangles, origin: tuple[int, int]) -> None:
+        """Show the active contour-constrained mapping topology over the preview."""
+        if self._silhouette_triangle_item is not None:
+            self._scene.removeItem(self._silhouette_triangle_item)
+            self._silhouette_triangle_item = None
+        if not triangles:
+            return
+        path = QPainterPath()
+        for triangle in triangles:
+            if len(triangle) != 3:
+                continue
+            first, *rest = triangle
+            path.moveTo(origin[0] + first[0], origin[1] + first[1])
+            for x, y in rest:
+                path.lineTo(origin[0] + x, origin[1] + y)
+            path.closeSubpath()
+        pen = QPen(QColor("#78e2f2"), 0)
+        pen.setCosmetic(True)
+        self._silhouette_triangle_item = self._scene.addPath(path, pen)
+        self._silhouette_triangle_item.setAcceptedMouseButtons(
+            Qt.MouseButton.NoButton
+        )
+        self._silhouette_triangle_item.setZValue(3)
 
     def set_region_vertices(
         self, region_index: int, points: list[list[int]], origin: tuple[int, int],
@@ -873,8 +900,12 @@ class TextureAtlasBuilder(QWidget):
         self._material_mapping = QComboBox()
         for label, value in (("Planar", "planar"), ("Radial / curved", "radial"),
                              ("Perspective", "perspective"), ("Mesh", "mesh"),
-                             ("Silhouette-aware sampling mesh", "silhouette_mesh")):
+                             ("Contour-constrained silhouette mesh", "silhouette_mesh")):
             self._material_mapping.addItem(label, value)
+        self._material_mapping.setAccessibleDescription(
+            "Silhouette mesh maps material through a triangulation of the selected "
+            "region contours; planar, radial, perspective, and rectangular mesh modes remain available."
+        )
         self._material_scope = QComboBox()
         self._material_scope.addItem("Selected region", "selected")
         self._material_scope.addItem("All unlocked regions (planar)", "all")
@@ -983,9 +1014,10 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("", self._material_live_preview)
         layout.addLayout(form)
         hint = QLabel(
-            "Drag yellow handles in the live preview. The fixed-boundary mesh moves "
-            "interior points; the silhouette-aware sampling mesh also lets boundary "
-            "handles slide along their edges. Atlas contours and alpha remain fixed."
+            "Drag or pin sampling-grid handles in the live preview. Contour-constrained "
+            "triangles follow the selected silhouette while keeping atlas contours and "
+            "alpha fixed. Raster fallback uses pixel-cell triangles; complex geometry "
+            "may exceed the bounded mesh budget."
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -2373,6 +2405,21 @@ class TextureAtlasBuilder(QWidget):
                      for x, y in points],
                     (region["x"], region["y"]),
                     selected_index=selected,
+                )
+                mesh_triangles = build_silhouette_mapping_triangles(
+                    region, points, self._material_mesh_rows.value(),
+                    self._material_mesh_columns.value(),
+                )
+                self._canvas.set_silhouette_triangles(
+                    [
+                        [
+                            (x * (region["width"] - 1),
+                             y * (region["height"] - 1))
+                            for x, y in triangle[0]
+                        ]
+                        for triangle in mesh_triangles
+                    ],
+                    (region["x"], region["y"]),
                 )
             self._set_status("Material preview only; choose Apply to change the atlas.")
         except Exception as error:

@@ -92,7 +92,11 @@ working feature or focused test result does not complete a stage.
   replays passed. The target alone and the first 889 predecessors plus target
   passed; the second-half selection plus target timed out after 160 seconds.
   The crash is intermittent, the timeout is unresolved, and no trigger or root
-  cause has been established.
+  cause has been established. On current base `e47ff05`, the formerly crashing
+  GIF stylesheet case passed alone (1), both implicated GIF layout modules
+  passed together (24 passed, 1 skipped), and the previously intermittent
+  unknown-page-count Converter case passed alone (1). These checks do not
+  reproduce or resolve the cumulative full-suite crash/hang.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -313,15 +317,31 @@ working feature or focused test result does not complete a stage.
   project/recovery/preset persistence are covered. Validation rejects
   out-of-range, folded, inverted, degenerate, oversized, and malformed meshes.
   The complete focused Atlas core/UI/material/contour/preset/workflow suite
-  passed (192 tests). This is still a rectangular sampling grid clipped by
-  existing masks: it does not place handles along editable contours, support
-  arbitrary triangulation/topology or localized influence, or provide
-  automatic mapping assistance.
-- [ ] Complete true contour-aware arbitrary mesh mapping with boundary handles
-  on concave/disconnected contours and holes, configurable localized influence,
-  curvature/directional alignment, and automatic editable starting mappings.
-  The current regular-grid inverse sampler is an intermediate mode, not a
-  substitute for constrained triangulation or contour-derived UV topology.
+  passed (192 tests). Contour-constrained mapping has since extended this mode.
+- [x] Add dependency-free constrained triangulation for simple contour rings:
+  robust orientation checks, even–odd nesting, deterministic hole bridging and
+  ear clipping, disconnected components/nested islands, validated budgets, and
+  a documented pixel-cell raster-mask alternative. The triangulation agent's
+  dedicated suite passed (22 tests), covering concavities, holes, nesting,
+  order/winding, exact area/parity, invalid geometry, and bounds.
+- [x] Integrate the triangulation with the Builder's silhouette mesh mapping.
+  It inserts eligible boundary and interior sampling-grid vertices, maps
+  material UVs piecewise through the constrained mesh, and shows the active
+  refined triangles in the non-destructive preview. Raster masks with
+  self-touching contour boundaries can use bounded pixel-cell triangulation.
+  Alpha, holes, placement, unrelated pixels, source geometry, and existing
+  planar/radial/perspective/regular-mesh modes remain protected. Save/reopen,
+  pin, preview, apply, undo, and malformed-shape regressions passed in the
+  broader Atlas suite (273 tests); the contour/material/UI subset passed
+  separately (95 tests). Raster fallback is staircase-shaped and limited to
+  8,192 triangles; excessive/unsupported geometry reports an error in this
+  mode while existing mapping modes remain usable.
+- [ ] Finish boundary mapping controls placed on arbitrary concave contour
+  vertices, localized influence, curved directional flow, and editable
+  automatic suggestions for branching, radial, and architectural regions.
+  Current mapping handles remain a regular grid; only grid vertices that lie
+  on contour edges are inserted. Dominant-axis orientation is still only a
+  2D starting suggestion, not curved-flow or UV-topology reconstruction.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
