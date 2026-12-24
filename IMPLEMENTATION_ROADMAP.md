@@ -84,11 +84,11 @@ release until every required gate at the end passes.
   agent later reported a CodeQL invocation after `b9d361d` returned zero
   Python/Actions alerts, but the result did not identify the scanned commit or
   say whether uncommitted changes were included. It cannot certify the current
-  code: `08a780a` and later remain unverified. Respect the no-retry restriction.
+  code: `40ecbce` and later remain unverified. Respect the no-retry restriction.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. The latest runs are
-  [Windows build 51490850060](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490850060)
-  and [fresh-machine validation 51490850014](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51490850014);
+  [Windows build 51491291993](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491291993)
+  and [fresh-machine validation 51491291959](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51491291959);
   both are `action_required` with zero jobs. The repository owner must open
   each link and choose GitHub's **Approve and run** action (if presented).
   Approval is not a passing result.
@@ -447,6 +447,17 @@ release until every required gate at the end passes.
   Focused tooltip checks passed (60 tests); the Alpha/Atlas UI/tooltip selection
   passed (130 tests). Atlas controls without existing contextual help and the
   broader app-wide tooltip audit remain open.
+- [x] Audit GIF Builder's 23 registered controls across Normal, Beginner, and
+  No Filter. Clarify per-frame versus global delay, supported source delays,
+  video-stream import confirmation, export resize bounds, preview timing,
+  shortcut customization, and GIF's binary alpha cutoff. The focused command
+  `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python -m pytest -q
+  -p no:cacheprovider tests/test_gif_builder_tooltips.py
+  tests/test_tooltip_manager_live_style.py
+  tests/test_gif_undo_redo.py::test_reorder_buttons_register_distinct_mode_aware_tooltips
+  tests/test_gif_tiff_import.py -k 'tooltip or stream'` passed (62 tests,
+  22 deselected). Some controls share broad tooltip keys; Undo/Redo and
+  diagnostics still lack dedicated registrations.
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -577,7 +588,7 @@ release until every required gate at the end passes.
 - [ ] The scan after the `7d877e3` Builder change timed out and instructed not
   to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
   output did not identify the scanned commit or inclusion of uncommitted
-  changes; `08a780a` and latest code remain unverified. Respect the no-retry
+  changes; `40ecbce` and latest code remain unverified. Respect the no-retry
   restriction. Earlier failed, timed-out, and budget-exhausted attempts remain
   incomplete.
 - [ ] Build and verify both packaged Windows variants, including
@@ -701,3 +712,11 @@ relevant code and validation scope are unchanged.
   `51490850014` are `action_required` with zero jobs. Atlas controls without
   existing contextual help, other tools' complete inventory, current CodeQL,
   Windows/package, and full release validation remain incomplete.
+- Commit `40ecbce`: clarified GIF Builder help across all three tooltip modes
+  and tested all 23 currently registered controls. The focused command in the
+  Tooltip stage above passed 62 tests with 22 deselected. Some controls reuse
+  broad tooltip identifiers, and GIF Undo/Redo and diagnostic controls remain
+  unregistered. Secret scanning found no secrets. Latest Windows runs
+  `51491291993` and `51491291959` are `action_required` with zero jobs. Current
+  CodeQL, complete all-tool tooltip inventory, full regression, Windows/package,
+  and release-gate validation remain incomplete.
