@@ -771,6 +771,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_preset_combo.clear()
         for preset in self._material_presets:
             self._material_preset_combo.addItem(preset["name"], preset)
+        if self._material_presets:
+            self._material_preset_combo.setCurrentIndex(0)
         available = bool(self._material_presets)
         self._btn_apply_material_preset.setEnabled(available)
         self._btn_delete_material_preset.setEnabled(available)
