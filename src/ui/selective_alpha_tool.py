@@ -427,6 +427,11 @@ class SelectiveAlphaCanvas(QWidget):
         self._brush_size:   int  = 10
         self._eraser_size:  int  = 10
         self._brush_stabilization: int = 0
+        self._brush_hardness = 100
+        self._brush_opacity = 100
+        self._brush_flow = 100
+        self._brush_spacing = 25
+        self._brush_feather = 0
         self._autocorrect:        bool = False
         self._show_zero_alpha:    bool = False
         self._show_alpha_labels:  bool = False
@@ -505,6 +510,18 @@ class SelectiveAlphaCanvas(QWidget):
 
     def set_brush_stabilization(self, value: int) -> None:
         self._brush_stabilization = max(0, min(10, int(value)))
+
+    def set_brush_dynamics(self, *, hardness=None, opacity=None, flow=None,
+                           spacing=None, feather=None) -> None:
+        for name, value, low, high in (
+            ("_brush_hardness", hardness, 0, 100),
+            ("_brush_opacity", opacity, 0, 100),
+            ("_brush_flow", flow, 1, 100),
+            ("_brush_spacing", spacing, 1, 100),
+            ("_brush_feather", feather, 0, 100),
+        ):
+            if value is not None:
+                setattr(self, name, max(low, min(high, int(value))))
 
     def set_autocorrect(self, v: bool) -> None:
         self._autocorrect = bool(v)
@@ -752,14 +769,16 @@ class SelectiveAlphaCanvas(QWidget):
                 or np.any(arr < 0) or np.any(arr > 255)):
             raise ValueError("Expected a non-empty two-dimensional numeric mask.")
 
-    def _prepare_mask(self, arr: np.ndarray, *, sizing: str = "stretch") -> np.ndarray:
+    def _prepare_mask(self, arr: np.ndarray, *, sizing: str = "stretch",
+                      preserve_coverage: bool = False) -> np.ndarray:
         """Validate and detach a mask before committing any editing state."""
         self._validate_mask(arr)
         if sizing not in ("stretch", "fit", "fill", "center"):
             raise ValueError("Invalid mask paste sizing.")
         h, w = self._img_h, self._img_w
         if arr.shape == (h, w):
-            return arr.astype(np.uint8)
+            prepared = arr.astype(np.uint8)
+            return prepared if preserve_coverage else self._binary_compat_mask(prepared)
         src_h, src_w = arr.shape
         if sizing == "center":
             scaled_w, scaled_h = src_w, src_h
@@ -777,7 +796,8 @@ class SelectiveAlphaCanvas(QWidget):
             y = np.arange(h, dtype=np.int64) + (scaled_h - h) // 2
             x = ((2 * x + 1) * src_w) // (2 * scaled_w)
             y = ((2 * y + 1) * src_h) // (2 * scaled_h)
-            return arr[np.ix_(y, x)].astype(np.uint8)
+            prepared = arr[np.ix_(y, x)].astype(np.uint8)
+            return prepared if preserve_coverage else self._binary_compat_mask(prepared)
         if sizing == "center":
             scaled = arr.astype(np.uint8)
         else:
@@ -785,7 +805,7 @@ class SelectiveAlphaCanvas(QWidget):
                 with src.resize((scaled_w, scaled_h), Image.Resampling.NEAREST) as resized:
                     scaled = np.array(resized, dtype=np.uint8)
         if sizing == "stretch":
-            return scaled
+            return scaled if preserve_coverage else self._binary_compat_mask(scaled)
         result = np.zeros((h, w), dtype=np.uint8)
         copy_h, copy_w = min(h, scaled_h), min(w, scaled_w)
         src_y, src_x = (scaled_h - copy_h) // 2, (scaled_w - copy_w) // 2
@@ -793,14 +813,25 @@ class SelectiveAlphaCanvas(QWidget):
         result[dst_y:dst_y + copy_h, dst_x:dst_x + copy_w] = (
             scaled[src_y:src_y + copy_h, src_x:src_x + copy_w]
         )
+        if not preserve_coverage:
+            result = self._binary_compat_mask(result)
         return result
 
-    def set_mask_from_array(self, zone_idx: int, arr: np.ndarray, *, sizing: str = "stretch") -> bool:
+    @staticmethod
+    def _binary_compat_mask(mask: np.ndarray) -> np.ndarray:
+        """Normalize legacy nonzero masks while retaining their binary encodings."""
+        return np.where(mask == 255, 255, (mask > 0).astype(np.uint8)).astype(np.uint8)
+
+    def set_mask_from_array(self, zone_idx: int, arr: np.ndarray, *,
+                            sizing: str = "stretch",
+                            preserve_coverage: bool = False) -> bool:
         if (not self.has_image() or not 0 <= zone_idx < NUM_ZONES
                 or self._zone_locked[zone_idx]):
             return False
         try:
-            mask = self._prepare_mask(arr, sizing=sizing)
+            mask = self._prepare_mask(
+                arr, sizing=sizing, preserve_coverage=preserve_coverage
+            )
         except (ValueError, TypeError):
             return False
         self._commit_prepared_mask(zone_idx, mask)
@@ -846,7 +877,9 @@ class SelectiveAlphaCanvas(QWidget):
         """Return a snapshot of all masks as a list of array copies."""
         return [m.copy() for m in self._masks]
 
-    def set_all_masks(self, snapshot: list[np.ndarray], *, alpha_zones=(), sizing: str = "stretch") -> bool:
+    def set_all_masks(self, snapshot: list[np.ndarray], *, alpha_zones=(),
+                      sizing: str = "stretch",
+                      preserve_coverage: bool = False) -> bool:
         """Restore all masks from a *snapshot* produced by get_all_masks().
 
         Different-sized masks are stretched by default; paste callers may choose
@@ -864,7 +897,10 @@ class SelectiveAlphaCanvas(QWidget):
                 else:
                     masks.append(
                         np.zeros((h, w), dtype=np.uint8) if mask is None
-                        else self._prepare_mask(mask, sizing=sizing)
+                        else self._prepare_mask(
+                            mask, sizing=sizing,
+                            preserve_coverage=preserve_coverage,
+                        )
                     )
             masks.extend(np.zeros((h, w), dtype=np.uint8)
                          for _ in range(NUM_ZONES - len(masks)))
@@ -1035,14 +1071,29 @@ class SelectiveAlphaCanvas(QWidget):
             if not mask.any():
                 continue
             r, g, b, _ = self.get_zone_color(i)
-            where = mask.astype(bool)
+            values = mask.astype(np.uint8, copy=False)
+            strength = np.where(
+                (values == 1) | (values == 255), 255, values
+            ).astype(np.float32)
+            where = strength > 0
+            blend_map = (blend * strength[where] / 255.0)[:, None]
             src_arr[where, 0] = np.clip(
-                src_arr[where, 0] * (1.0 - blend) + r * blend, 0, 255).astype(np.uint8)
+                src_arr[where, 0] * (1.0 - blend_map[:, 0]) + r * blend_map[:, 0],
+                0, 255).astype(np.uint8)
             src_arr[where, 1] = np.clip(
-                src_arr[where, 1] * (1.0 - blend) + g * blend, 0, 255).astype(np.uint8)
+                src_arr[where, 1] * (1.0 - blend_map[:, 0]) + g * blend_map[:, 0],
+                0, 255).astype(np.uint8)
             src_arr[where, 2] = np.clip(
-                src_arr[where, 2] * (1.0 - blend) + b * blend, 0, 255).astype(np.uint8)
-            src_arr[where, 3] = 255
+                src_arr[where, 2] * (1.0 - blend_map[:, 0]) + b * blend_map[:, 0],
+                0, 255).astype(np.uint8)
+            alpha_values = src_arr[where, 3]
+            transparent = alpha_values == 0
+            if transparent.any():
+                alpha_values[transparent] = np.maximum(
+                    alpha_values[transparent],
+                    np.rint(blend_map[transparent, 0] * 255).astype(np.uint8),
+                )
+                src_arr[where, 3] = alpha_values
 
         # Recompute label-point geometry (used by _draw_alpha_labels)
         self._zone_centroids    = [None] * NUM_ZONES
@@ -1285,7 +1336,7 @@ class SelectiveAlphaCanvas(QWidget):
             if self._autocorrect:
                 self._do_autocorrect(mask)
         else:
-            self._paint_circle(
+            self._stamp_brush(
                 mask, img_x, img_y,
                 self._eraser_size if is_erase else self._brush_size,
                 erase=is_erase,
@@ -1336,7 +1387,7 @@ class SelectiveAlphaCanvas(QWidget):
                 img_x = round(self._last_img_pt[0] + (img_x - self._last_img_pt[0]) * blend)
                 img_y = round(self._last_img_pt[1] + (img_y - self._last_img_pt[1]) * blend)
             if self._last_img_pt is not None:
-                self._paint_line(
+                self._paint_dynamic_line(
                     mask,
                     self._last_img_pt[0], self._last_img_pt[1],
                     img_x, img_y, sz, erase=is_erase,
@@ -1463,6 +1514,54 @@ class SelectiveAlphaCanvas(QWidget):
         yy, xx = np.ogrid[y0:y1, x0:x1]
         circle = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
         mask[y0:y1, x0:x1][circle] = 0 if erase else 1
+
+    def _stamp_brush(self, mask: np.ndarray, cx: int, cy: int,
+                     radius: int, *, erase: bool = False) -> None:
+        """Accumulate one feathered brush dab into an 8-bit coverage mask."""
+        radius = max(1, int(radius))
+        inner = radius * self._brush_hardness / 100.0
+        outer = max(inner + 1.0, radius + self._brush_feather)
+        extent = int(math.ceil(outer))
+        h, w = mask.shape
+        x0, x1 = max(0, cx - extent), min(w, cx + extent + 1)
+        y0, y1 = max(0, cy - extent), min(h, cy + extent + 1)
+        if x0 >= x1 or y0 >= y1:
+            return
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        distance = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+        shape = np.clip((outer - distance) / (outer - inner), 0.0, 1.0)
+        shape[distance <= inner] = 1.0
+        strength = shape * (self._brush_opacity / 100.0) * (self._brush_flow / 100.0)
+        if not np.any(strength):
+            return
+        region = mask[y0:y1, x0:x1]
+        current = np.where(
+            (region == 1) | (region == 255), 255, region
+        ).astype(np.float32)
+        if erase:
+            updated = current * (1.0 - strength)
+        else:
+            updated = current + (255.0 - current) * strength
+        result = np.clip(np.rint(updated), 0, 255).astype(np.uint8)
+        # Value 1 is reserved for legacy binary masks, where it means full coverage.
+        result[(result == 1) & (updated < 2)] = 2
+        region[:] = result
+
+    def _paint_dynamic_line(self, mask: np.ndarray, x0: int, y0: int,
+                            x1: int, y1: int, radius: int,
+                            *, erase: bool = False) -> None:
+        distance = math.hypot(x1 - x0, y1 - y0)
+        spacing = max(1.0, max(1, radius) * self._brush_spacing / 100.0)
+        steps = max(1, int(math.ceil(distance / spacing)))
+        for index in range(steps + 1):
+            fraction = index / steps
+            self._stamp_brush(
+                mask,
+                int(round(x0 + (x1 - x0) * fraction)),
+                int(round(y0 + (y1 - y0) * fraction)),
+                radius,
+                erase=erase,
+            )
 
     def _paint_line(self, mask: np.ndarray,
                     x0: int, y0: int, x1: int, y1: int,
@@ -2256,6 +2355,7 @@ class SelectiveAlphaTool(QWidget):
         # Zone clipboard: stores a single uint8 ndarray (the most recent
         # Copy Zone action).  Copying again silently replaces the previous entry.
         self._mask_clipboard: Optional[np.ndarray] = None
+        self._mask_clipboard_preserves_coverage = False
         # All-zones clipboard: multi-slot store that survives image changes.
         # Each slot holds a snapshot of every zone mask.
         _AZ_SLOT_INIT = self._AZ_SLOT_INIT
@@ -2632,6 +2732,55 @@ class SelectiveAlphaTool(QWidget):
             self._on_brush_stabilization_changed
         )
         sg.addWidget(self._stabilization_spin, 1, 1)
+        self._brush_dynamics_spins = {}
+        for column, (key, text, low, high, default, description) in enumerate((
+            ("hardness", "Hardness %:", 0, 100, 100,
+             "Controls the hard core versus soft edge of each brush dab."),
+            ("opacity", "Opacity %:", 0, 100, 100,
+             "Caps the coverage deposited by each brush dab."),
+            ("flow", "Flow %:", 1, 100, 100,
+             "Controls how much coverage each repeated dab accumulates."),
+            ("spacing", "Spacing %:", 1, 100, 25,
+             "Controls the distance between interpolated brush dabs."),
+            ("feather", "Feather px:", 0, 100, 0,
+             "Adds a soft falloff outside the brush's hardness radius."),
+        )):
+            row, pair = divmod(column, 2)
+            label = QLabel(text)
+            label.setAccessibleName(f"Brush {key} label")
+            label.setAccessibleDescription(f"Label for brush {key}.")
+            spin = QSpinBox()
+            spin.setRange(low, high)
+            spin.setValue(default)
+            spin.setAccessibleName(f"Brush {key}")
+            spin.setAccessibleDescription(description)
+            spin.setToolTip(description)
+            sg.addWidget(label, 2 + row, pair * 2)
+            sg.addWidget(spin, 2 + row, pair * 2 + 1)
+            self._brush_dynamics_spins[key] = spin
+            spin.valueChanged.connect(
+                lambda _value, k=key: self._on_brush_dynamics_changed(k)
+            )
+        self._brush_preset_combo = QComboBox()
+        self._brush_preset_combo.setAccessibleName("Reusable brush preset")
+        self._brush_preset_combo.setAccessibleDescription(
+            "Select a built-in or saved brush profile."
+        )
+        self._brush_preset_combo.setToolTip(
+            "Apply a reusable brush profile. Save Current stores the current settings."
+        )
+        self._brush_preset_save_btn = QPushButton("Save Current")
+        self._brush_preset_save_btn.setAccessibleName("Save brush preset")
+        self._brush_preset_save_btn.setAccessibleDescription(
+            "Save the current brush settings as a reusable named preset."
+        )
+        sg.addWidget(QLabel("Brush preset:"), 5, 0)
+        sg.addWidget(self._brush_preset_combo, 5, 1, 1, 2)
+        sg.addWidget(self._brush_preset_save_btn, 5, 3)
+        self._brush_preset_combo.currentIndexChanged.connect(
+            self._apply_selected_brush_preset
+        )
+        self._brush_preset_save_btn.clicked.connect(self._save_brush_preset)
 
         # Auto-correct sits inside the Tool Size group so it is clearly
         # associated with the drawing tools and is never hidden by the
@@ -4376,6 +4525,15 @@ class SelectiveAlphaTool(QWidget):
             self._stabilization_spin.setValue(
                 int(self._settings.get("sa_brush_stabilization", 0))
             )
+            for key in {
+                "hardness": (0, 100), "opacity": (0, 100), "flow": (1, 100),
+                "spacing": (1, 100), "feather": (0, 100),
+            }:
+                spin = self._brush_dynamics_spins[key]
+                spin.setValue(int(self._settings.get(
+                    f"sa_brush_{key}", spin.value()
+                )))
+            self._refresh_brush_presets()
             self._tool_labels_toggle.setChecked(
                 bool(self._settings.get("sa_tool_labels", False))
             )
@@ -4439,6 +4597,8 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set(
             "sa_brush_stabilization", self._stabilization_spin.value()
         )
+        for key, spin in self._brush_dynamics_spins.items():
+            self._settings.set(f"sa_brush_{key}", spin.value())
         self._settings.set("sa_autocorrect", self._autocorrect_chk.isChecked())
         self._settings.set("sa_tool_labels", self._tool_labels_toggle.isChecked())
         self._settings.set("sa_show_zero_alpha", self._history_overlay.highlight_checked())
@@ -4482,6 +4642,10 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._brush_spin,       "sa_brush_spin")
         mgr.register(self._eraser_spin,      "sa_eraser_spin")
         mgr.register(self._stabilization_spin, "sa_brush_stabilization")
+        for key, spin in self._brush_dynamics_spins.items():
+            mgr.register(spin, f"sa_brush_{key}")
+        mgr.register(self._brush_preset_combo, "sa_brush_preset")
+        mgr.register(self._brush_preset_save_btn, "sa_brush_preset_save")
         mgr.register(self._autocorrect_chk,  "sa_autocorrect")
         # Zoom buttons are in the floating overlay; register the overlay frame itself
         mgr.register(self._zoom_overlay, "sa_zoom_overlay")
@@ -4649,28 +4813,42 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         self._mask_clipboard = arr
+        self._mask_clipboard_preserves_coverage = True
         # Enable Paste button and the canvas context menu.
         self._sync_paste_actions()
         if self._sound is not None:
             self._sound.play_mask_copy()
         self._refresh_session_status()
 
-    def _paste_single_zone(self, zone_idx: int, source, source_getter, invalid_message: str) -> bool:
+    def _paste_single_zone(self, zone_idx: int, source, source_getter,
+                           invalid_message: str, *,
+                           preserve_coverage: Optional[bool] = None) -> bool:
         canvas = self._canvas
         if self._paste_preview_open:
             return False
         if not 0 <= zone_idx < NUM_ZONES or canvas.is_zone_locked(zone_idx):
             return False
         mode = self._paste_mode_combo.currentData()
+        if preserve_coverage is None:
+            preserve_coverage = (
+                source is self._mask_clipboard
+                and self._mask_clipboard_preserves_coverage
+            )
         if mode not in ("replace", "add"):
             QMessageBox.warning(self, "Invalid Zone", "Choose a valid single-zone paste mode.")
             return False
         if not self._paste_preview_check.isChecked():
             if mode == "replace":
-                success = canvas.set_mask_from_array(zone_idx, source, sizing=self._paste_sizing_combo.currentData())
+                success = canvas.set_mask_from_array(
+                    zone_idx, source, sizing=self._paste_sizing_combo.currentData(),
+                    preserve_coverage=preserve_coverage,
+                )
             elif canvas.has_image() and 0 <= zone_idx < NUM_ZONES:
                 try:
-                    prepared = canvas._prepare_mask(source, sizing=self._paste_sizing_combo.currentData())
+                    prepared = canvas._prepare_mask(
+                        source, sizing=self._paste_sizing_combo.currentData(),
+                        preserve_coverage=preserve_coverage,
+                    )
                     self._add_destination_coverage(prepared, canvas._masks[zone_idx])
                 except (ValueError, TypeError):
                     success = False
@@ -4722,7 +4900,10 @@ class SelectiveAlphaTool(QWidget):
             canvas._validate_mask(source)
             source_digest = _mask_digest(source)
             destination_digest = _mask_digest(destination)
-            prepared = canvas._prepare_mask(source, sizing=sizing)
+            prepared = canvas._prepare_mask(
+                source, sizing=sizing,
+                preserve_coverage=preserve_coverage,
+            )
             if mode == "add":
                 self._add_destination_coverage(prepared, destination)
             dialog = _MaskPastePreview(self, zone_idx, destination, prepared,
@@ -4783,7 +4964,16 @@ class SelectiveAlphaTool(QWidget):
         for out, old in np.nditer(
                 [prepared, destination], flags=["external_loop", "buffered", "zerosize_ok"],
                 op_flags=[["readwrite"], ["readonly"]], order="C", buffersize=65536):
-            np.copyto(out, old, where=old != 0)
+            source_strength = np.where(
+                (out == 1) | (out == 255), 255, out
+            ).astype(np.float32)
+            old_strength = np.where(
+                (old == 1) | (old == 255), 255, old
+            ).astype(np.float32)
+            combined = old_strength + (255.0 - old_strength) * source_strength / 255.0
+            encoded = np.clip(np.rint(combined), 0, 255).astype(np.uint8)
+            encoded[encoded == 255] = 1
+            out[:] = encoded
 
     def _on_paste_mask(self, zone_idx: int) -> None:
         """Paste the clipboard zone into *zone_idx* using the selected mode."""
@@ -4941,7 +5131,8 @@ class SelectiveAlphaTool(QWidget):
         active_zone = self._canvas.get_active_zone()
         if not self._paste_single_zone(
                 active_zone, self._mask_slots[slot_idx], lambda: self._mask_slots[slot_idx],
-                "The saved zone is not a valid two-dimensional zone."):
+                "The saved zone is not a valid two-dimensional zone.",
+                preserve_coverage=True):
             return
         if self._sound is not None:
             self._sound.play_mask_paste()
@@ -5013,8 +5204,16 @@ class SelectiveAlphaTool(QWidget):
             payload = json.loads(path.read_text(encoding="utf-8"))
             if (not isinstance(payload, dict)
                     or type(payload.get("version")) is not int
-                    or payload.get("version") != 1):
+                    or payload.get("version") not in (1, 2)):
                 raise ValueError("Unsupported saved-slot format")
+            store_version = payload["version"]
+
+            def decode_mask(record, budget):
+                decoded = self._decode_slot_mask(record, budget)
+                if decoded is not None and store_version == 1:
+                    decoded = self._binary_compat_mask(decoded)
+                return decoded
+
             single = payload.get("single")
             layouts = payload.get("layouts")
             if (not isinstance(single, list) or not single
@@ -5031,7 +5230,7 @@ class SelectiveAlphaTool(QWidget):
                 if (not isinstance(info, str) or len(info) > 160
                         or not isinstance(name, str) or len(name) > 80):
                     raise ValueError("Invalid single-zone slot metadata")
-                masks.append(self._decode_slot_mask(entry.get("mask"), budget))
+                masks.append(decode_mask(entry.get("mask"), budget))
                 infos.append(info)
                 names.append(name)
 
@@ -5054,7 +5253,7 @@ class SelectiveAlphaTool(QWidget):
                         raise ValueError("Invalid saved alpha value")
                     decoded_alphas[int(key)] = value
                 layout_masks.append([
-                    self._decode_slot_mask(mask_record, budget)
+                    decode_mask(mask_record, budget)
                     for mask_record in records
                 ])
                 layout_alphas.append(decoded_alphas)
@@ -5104,7 +5303,7 @@ class SelectiveAlphaTool(QWidget):
                                for zone, alpha in alphas.items())):
                     raise ValueError("Invalid saved alpha values")
             payload = {
-                "version": 1,
+                "version": 2,
                 "single": [
                     {
                         "name": self._mask_slot_names[index],
@@ -5316,7 +5515,9 @@ class SelectiveAlphaTool(QWidget):
             return
         alphas = self._az_slot_alphas[idx]
         if not self._canvas.set_all_masks(
-                self._az_slots[idx], alpha_zones=alphas, sizing=self._paste_sizing_combo.currentData()):
+                self._az_slots[idx], alpha_zones=alphas,
+                sizing=self._paste_sizing_combo.currentData(),
+                preserve_coverage=True):
             QMessageBox.warning(self, "Invalid Zone Layout", "The saved layout contains invalid zone data.")
             return
         for zone, alpha in alphas.items():
@@ -5611,6 +5812,7 @@ class SelectiveAlphaTool(QWidget):
         if count == 1:
             alpha_val, bool_mask = zones[0]
             self._mask_clipboard = (bool_mask.astype(np_imp.uint8) * 255)
+            self._mask_clipboard_preserves_coverage = False
             self._ze_paste_btn.setEnabled(True)
             clipboard_note = f"\n📋 α={alpha_val} copied to the zone clipboard."
         else:
@@ -5765,6 +5967,7 @@ class SelectiveAlphaTool(QWidget):
                 dialog.deleteLater()
         _alpha_val, bool_mask = self._shared_zones[zone_idx]
         self._mask_clipboard = (bool_mask.astype(np_imp.uint8) * 255)
+        self._mask_clipboard_preserves_coverage = False
         self._ze_paste_btn.setEnabled(True)
         self._import_shared_status.setText(
             f"✅ Zone {zone_idx + 1} copied to the zone clipboard."
@@ -6002,14 +6205,14 @@ class SelectiveAlphaTool(QWidget):
         if not self._canvas.has_image():
             return False
         try:
-            bool_masks = self._canvas.get_masks_as_bool()
+            coverage_masks = self._canvas.get_all_masks()
             zone_alphas = list(self._canvas._zone_alphas)
         except Exception as exc:
             QMessageBox.critical(self, "Apply Error",
                                  f"Could not read zone data:\n{exc}")
             return False
 
-        if all(m is None or not m.any() for m in bool_masks):
+        if all(m is None or not m.any() for m in coverage_masks):
             QMessageBox.information(
                 self, "No zones painted",
                 "Paint at least one zone before saving."
@@ -6018,7 +6221,7 @@ class SelectiveAlphaTool(QWidget):
 
         try:
             from main import log_action
-            zones_used = sum(1 for m in bool_masks if m is not None and m.any())
+            zones_used = sum(1 for m in coverage_masks if m is not None and m.any())
             log_action(f"Selective alpha: applied {zones_used} zone(s) to '{self._src_path}'")
         except Exception:
             pass
@@ -6028,7 +6231,7 @@ class SelectiveAlphaTool(QWidget):
             src_img = self._canvas.get_source_image()
             result = apply_selective_alpha(
                 src_img,
-                bool_masks,
+                coverage_masks,
                 zone_alphas,
                 self._canvas._zone_output_enabled,
                 self._canvas._zone_priorities,
@@ -6507,6 +6710,102 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_brush_stabilization_changed(self, value: int) -> None:
         self._canvas.set_brush_stabilization(value)
+        self._save_settings()
+
+    def _on_brush_dynamics_changed(self, _key: str) -> None:
+        values = {
+            key: spin.value() for key, spin in self._brush_dynamics_spins.items()
+        }
+        self._canvas.set_brush_dynamics(**values)
+        self._save_settings()
+
+    def _brush_profile(self) -> dict[str, int]:
+        return {
+            "size": self._brush_spin.value(),
+            "eraser_size": self._eraser_spin.value(),
+            "stabilization": self._stabilization_spin.value(),
+            **{key: spin.value() for key, spin in self._brush_dynamics_spins.items()},
+        }
+
+    def _refresh_brush_presets(self, selected: str = "Default") -> None:
+        builtins = (
+            ("Default", {"hardness": 100, "opacity": 100, "flow": 100,
+                         "spacing": 25, "feather": 0}),
+            ("Soft airbrush", {"hardness": 15, "opacity": 55, "flow": 18,
+                               "spacing": 12, "feather": 12}),
+            ("Feathered edge", {"hardness": 70, "opacity": 100, "flow": 100,
+                                "spacing": 18, "feather": 8}),
+            ("Fine detail", {"size": 2, "hardness": 100, "opacity": 100,
+                             "flow": 100, "spacing": 20, "feather": 0,
+                             "stabilization": 2}),
+        )
+        self._brush_preset_combo.blockSignals(True)
+        self._brush_preset_combo.clear()
+        for name, values in builtins:
+            self._brush_preset_combo.addItem(name, values)
+        presets = self._settings.get("sa_brush_presets", []) if self._settings else []
+        if isinstance(presets, str):
+            try:
+                presets = json.loads(presets)
+            except (TypeError, ValueError):
+                presets = []
+        if isinstance(presets, list):
+            for record in presets[:24]:
+                if (isinstance(record, dict) and isinstance(record.get("name"), str)
+                        and isinstance(record.get("values"), dict)):
+                    self._brush_preset_combo.addItem(
+                        record["name"], record["values"]
+                    )
+        index = self._brush_preset_combo.findText(selected)
+        self._brush_preset_combo.setCurrentIndex(max(0, index))
+        self._brush_preset_combo.blockSignals(False)
+
+    def _apply_selected_brush_preset(self, index: int) -> None:
+        values = self._brush_preset_combo.itemData(index)
+        if not isinstance(values, dict):
+            return
+        for key, spin in self._brush_dynamics_spins.items():
+            if key in values:
+                spin.setValue(int(values[key]))
+        if "size" in values:
+            self._brush_spin.setValue(int(values["size"]))
+        if "eraser_size" in values:
+            self._eraser_spin.setValue(int(values["eraser_size"]))
+        if "stabilization" in values:
+            self._stabilization_spin.setValue(int(values["stabilization"]))
+        self._on_brush_dynamics_changed("")
+
+    def _save_brush_preset(self) -> None:
+        if self._settings is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self, "Save Brush Preset", "Preset name:"
+        )
+        name = name.strip()
+        if not accepted or not name or len(name) > 40:
+            return
+        presets = self._settings.get("sa_brush_presets", []) if self._settings else []
+        if isinstance(presets, str):
+            try:
+                presets = json.loads(presets)
+            except (TypeError, ValueError):
+                presets = []
+        if not isinstance(presets, list):
+            presets = []
+        presets = [
+            record for record in presets
+            if isinstance(record, dict)
+            and str(record.get("name", "")).casefold() != name.casefold()
+        ]
+        if len(presets) >= 24:
+            QMessageBox.information(
+                self, "Brush Presets Full",
+                "Remove a saved brush preset before adding another."
+            )
+            return
+        presets.append({"name": name, "values": self._brush_profile()})
+        self._settings.set("sa_brush_presets", json.dumps(presets))
+        self._refresh_brush_presets(name)
         self._save_settings()
 
     def _on_ze_name_edited(self, text: str) -> None:

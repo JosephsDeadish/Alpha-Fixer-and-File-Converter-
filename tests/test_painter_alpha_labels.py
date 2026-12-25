@@ -206,6 +206,15 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     widget._alpha_label_selected_chk.setChecked(True)
     widget._tool_labels_toggle.setChecked(True)
     widget._stabilization_spin.setValue(6)
+    widget._brush_dynamics_spins["hardness"].setValue(63)
+    widget._brush_dynamics_spins["opacity"].setValue(74)
+    widget._brush_dynamics_spins["flow"].setValue(38)
+    widget._brush_dynamics_spins["spacing"].setValue(17)
+    widget._brush_dynamics_spins["feather"].setValue(4)
+    settings.set("sa_brush_presets", json.dumps([
+        {"name": "Contour", "values": widget._brush_profile()}
+    ]))
+    widget._save_settings()
     backup = tmp_path / "backup.json"
     settings.export_settings(str(backup))
     widget._history_overlay.set_labels_checked(False)
@@ -214,6 +223,8 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     widget._alpha_label_selected_chk.setChecked(False)
     widget._tool_labels_toggle.setChecked(False)
     widget._stabilization_spin.setValue(0)
+    widget._brush_dynamics_spins["hardness"].setValue(100)
+    settings.set("sa_brush_presets", "[]")
     settings.import_settings(str(backup))
     widget._restore_settings()
     c = widget._canvas
@@ -223,6 +234,12 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     assert settings.get("sa_tool_labels") is True
     assert widget._stabilization_spin.value() == 6
     assert widget._canvas._brush_stabilization == 6
+    assert widget._brush_dynamics_spins["hardness"].value() == 63
+    assert widget._brush_dynamics_spins["opacity"].value() == 74
+    assert widget._brush_dynamics_spins["flow"].value() == 38
+    assert widget._brush_dynamics_spins["spacing"].value() == 17
+    assert widget._brush_dynamics_spins["feather"].value() == 4
+    assert widget._brush_preset_combo.findText("Contour") >= 0
     reloaded_settings = SettingsManager()
     assert reloaded_settings.get("sa_tool_labels") is True
     reloaded_settings.sync()

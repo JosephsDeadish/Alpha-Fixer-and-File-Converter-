@@ -851,12 +851,22 @@ remains the home for full atlas editing.
 - [ ] Improve Selective Alpha brushes with adjustable hardness, opacity, flow,
   feathering, gradient painting, symmetry and restoration of original alpha.
   Preserve and improve the existing zone clipboard, slots, selections and
-  paste workflows instead of introducing a competing clipboard.
+  paste workflows instead of introducing a competing clipboard. Hardness,
+  opacity, flow, spacing, feathering and brush presets are now implemented;
+  gradients, symmetry, restoration and advanced refinement remain incomplete.
 - [x] Add persisted 0–10 path stabilization for freehand brush and eraser
   strokes in contextual Tool settings, defaulting to direct pointer tracking.
   Completed strokes now refresh active-zone geometric coverage immediately,
   while intermediate drag updates remain coalesced; undo/redo, persistence,
   tooltip-mode, accessibility, and exact output-alpha regressions pass.
+- [x] Add freehand/eraser brush hardness, opacity, flow, spacing and feather
+  controls with built-in and reusable named presets. Soft coverage is previewed
+  distinctly from target zone alpha and overlay opacity, and partially covered
+  pixels blend from source alpha toward the exact zone target on Apply. Preserve
+  v1 saved-slot binary masks through migration; current slots store v2 coverage.
+  Undo/redo and clipboard/layout paths retain soft coverage. Gradient painting,
+  symmetry, original-alpha restoration, refinement tools, and dynamic stable-ID
+  zones remain outstanding.
 - [ ] Add reusable multi-step Converter recipes for resizing, alpha transfer,
   edge cleanup and conversion. Extend existing metadata handling, collision
   policies, unchanged-file detection, failure reports/retry and resumable

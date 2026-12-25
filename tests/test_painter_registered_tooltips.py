@@ -22,6 +22,13 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_az_slot_rename",
     "sa_brush_spin",
     "sa_brush_stabilization",
+    "sa_brush_hardness",
+    "sa_brush_opacity",
+    "sa_brush_flow",
+    "sa_brush_spacing",
+    "sa_brush_feather",
+    "sa_brush_preset",
+    "sa_brush_preset_save",
     "sa_canvas_only",
     "sa_canvas",
     "sa_clear_all",
@@ -103,12 +110,17 @@ def test_every_registered_painter_control_has_complete_mode_help():
             len(tips[key]) == 5 and len(set(tips[key])) == 5
             for key in (
                 "sa_zone_layers", "sa_zone_group", "sa_zone_duplicate",
-                "sa_tool_labels", "sa_canvas_only",
+                    "sa_tool_labels", "sa_canvas_only", "sa_brush_hardness",
+                    "sa_brush_opacity", "sa_brush_flow", "sa_brush_spacing",
+                    "sa_brush_feather", "sa_brush_preset", "sa_brush_preset_save",
             )
         )
     for key in (
         "sa_zone_layers", "sa_zone_group", "sa_zone_duplicate",
         "sa_tool_labels", "sa_canvas_only", "sa_brush_stabilization",
+        "sa_brush_hardness", "sa_brush_opacity", "sa_brush_flow",
+        "sa_brush_spacing", "sa_brush_feather", "sa_brush_preset",
+        "sa_brush_preset_save",
     ):
         assert len({
             tuple(_MODE_TIPS[mode][0][key]) for mode in MODES
@@ -198,6 +210,12 @@ def test_new_painter_controls_have_five_independent_variants_and_off_mode(app):
             (painter._tool_labels_toggle, "sa_tool_labels"),
             (painter._canvas_only_btn, "sa_canvas_only"),
             (painter._stabilization_spin, "sa_brush_stabilization"),
+            *[
+                (spin, f"sa_brush_{key}")
+                for key, spin in painter._brush_dynamics_spins.items()
+            ],
+            (painter._brush_preset_combo, "sa_brush_preset"),
+            (painter._brush_preset_save_btn, "sa_brush_preset_save"),
         ):
             event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
             with patch.object(QToolTip, "showText") as show:

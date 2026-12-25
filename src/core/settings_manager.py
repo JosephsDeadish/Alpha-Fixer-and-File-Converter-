@@ -447,6 +447,12 @@ class SettingsManager:
         "sa_brush_size": 10,
         "sa_eraser_size": 10,
         "sa_brush_stabilization": 0,
+        "sa_brush_hardness": 100,
+        "sa_brush_opacity": 100,
+        "sa_brush_flow": 100,
+        "sa_brush_spacing": 25,
+        "sa_brush_feather": 0,
+        "sa_brush_presets": "[]",
         # Auto-correct (snap to edges) enabled
         "sa_autocorrect": False,
         # Show/hide zero-alpha highlight on canvas
@@ -882,6 +888,11 @@ class SettingsManager:
         "sa_brush_size": (1, 200),
         "sa_eraser_size": (1, 200),
         "sa_brush_stabilization": (0, 10),
+        "sa_brush_hardness": (0, 100),
+        "sa_brush_opacity": (0, 100),
+        "sa_brush_flow": (1, 100),
+        "sa_brush_spacing": (1, 100),
+        "sa_brush_feather": (0, 100),
         "sa_alpha_label_size": (8, 24),
     }
 
@@ -926,6 +937,8 @@ class SettingsManager:
         # Selective Alpha Tool
         "sa_zone_alphas", "sa_zone_colors", "sa_brush_size", "sa_eraser_size",
         "sa_brush_stabilization",
+        "sa_brush_hardness", "sa_brush_opacity", "sa_brush_flow",
+        "sa_brush_spacing", "sa_brush_feather", "sa_brush_presets",
         "sa_zone_output_enabled", "sa_zone_priorities",
         "sa_autocorrect", "sa_show_zero_alpha", "sa_show_alpha_labels",
         "sa_alpha_label_size", "sa_alpha_label_background", "sa_alpha_label_selected_only",
@@ -995,10 +1008,13 @@ class SettingsManager:
     def _validate_backup_structure(cls, key: str, value: str) -> None:
         if key not in ("custom_shortcuts", "sa_zone_alphas", "sa_zone_colors",
                        "sa_zone_output_enabled", "sa_zone_priorities",
-                       "theme_data", "saved_themes", "custom_presets"):
+                       "theme_data", "saved_themes", "custom_presets",
+                       "sa_brush_presets"):
             return
         # Empty shortcut maps, saved themes and zone colors mean "use defaults".
-        if not value and key in ("custom_shortcuts", "sa_zone_colors", "saved_themes", "custom_presets"):
+        if not value and key in (
+                "custom_shortcuts", "sa_zone_colors", "saved_themes",
+                "custom_presets", "sa_brush_presets"):
             return
         try:
             data = json.loads(value)
@@ -1006,6 +1022,34 @@ class SettingsManager:
             raise ValueError(f"Invalid JSON preference: {key}") from None
         if key == "custom_presets":
             cls._validate_backup_presets(data)
+            return
+        if key == "sa_brush_presets":
+            allowed = {
+                "size": (1, 200), "eraser_size": (1, 200),
+                "stabilization": (0, 10), "hardness": (0, 100),
+                "opacity": (0, 100), "flow": (1, 100),
+                "spacing": (1, 100), "feather": (0, 100),
+            }
+            if not isinstance(data, list) or len(data) > 24:
+                raise ValueError("Invalid brush presets (expected at most 24)")
+            names = set()
+            for record in data:
+                if (not isinstance(record, dict)
+                        or not isinstance(record.get("name"), str)
+                        or not record["name"].strip()
+                        or len(record["name"]) > 40
+                        or not isinstance(record.get("values"), dict)):
+                    raise ValueError("Invalid brush preset record")
+                folded_name = record["name"].casefold()
+                if folded_name in names:
+                    raise ValueError("Duplicate brush preset name")
+                names.add(folded_name)
+                values = record["values"]
+                if (not values or set(values) - allowed.keys()
+                        or any(type(value) is not int
+                               or not allowed[field][0] <= value <= allowed[field][1]
+                               for field, value in values.items())):
+                    raise ValueError("Invalid brush preset values")
             return
         if key == "theme_data":
             cls._validate_backup_theme(data, key)

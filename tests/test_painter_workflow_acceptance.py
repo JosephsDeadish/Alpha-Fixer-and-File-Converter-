@@ -287,6 +287,33 @@ def test_stabilization_setting_is_accessible_and_persisted(painter):
     assert painter._settings.get("sa_brush_stabilization") == 6
 
 
+def test_brush_presets_apply_and_save_reusable_dynamics(painter):
+    assert painter._brush_preset_combo.count() >= 4
+    painter._brush_preset_combo.setCurrentIndex(
+        painter._brush_preset_combo.findText("Soft airbrush")
+    )
+    assert painter._brush_dynamics_spins["hardness"].value() == 15
+    assert painter._brush_dynamics_spins["opacity"].value() == 55
+    assert painter._brush_dynamics_spins["flow"].value() == 18
+    assert painter._brush_dynamics_spins["spacing"].value() == 12
+    assert painter._brush_dynamics_spins["feather"].value() == 12
+
+    painter._brush_spin.setValue(14)
+    with patch(
+        "src.ui.selective_alpha_tool.QInputDialog.getText",
+        return_value=("Fine edge", True),
+    ):
+        painter._save_brush_preset()
+    assert painter._brush_preset_combo.findText("Fine edge") >= 0
+    stored = json.loads(painter._settings.get("sa_brush_presets"))
+    assert stored[-1]["name"] == "Fine edge"
+    painter._refresh_brush_presets()
+    painter._brush_preset_combo.setCurrentIndex(
+        painter._brush_preset_combo.findText("Fine edge")
+    )
+    assert painter._brush_spin.value() == 14
+
+
 def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path):
     open_image(painter, tmp_path)
     canvas = painter._canvas

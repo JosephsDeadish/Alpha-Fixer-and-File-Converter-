@@ -382,7 +382,24 @@ def apply_selective_alpha(
             if not enabled[index]:
                 continue
             if mask is not None and mask.any():
-                arr[mask, 3] = np.uint8(np.clip(alpha_val, 0, 255))
+                if mask.dtype == np.bool_:
+                    coverage = mask.astype(np.float32)
+                else:
+                    values = np.asarray(mask, dtype=np.uint8)
+                    # Historical masks use 1 or 255 for full coverage. New
+                    # brush masks use 2–254 for fractional coverage.
+                    strength = np.where(
+                        (values == 1) | (values == 255), 255, values
+                    )
+                    coverage = strength.astype(np.float32) / 255.0
+                covered = coverage > 0
+                source_alpha = arr[covered, 3].astype(np.float32)
+                target_alpha = float(np.clip(alpha_val, 0, 255))
+                arr[covered, 3] = np.clip(
+                    np.rint(source_alpha * (1.0 - coverage[covered])
+                            + target_alpha * coverage[covered]),
+                    0, 255,
+                ).astype(np.uint8)
         return Image.fromarray(arr, "RGBA")
     finally:
         if out is not img:

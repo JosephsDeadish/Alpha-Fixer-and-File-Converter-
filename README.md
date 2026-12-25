@@ -534,9 +534,12 @@ describes the rectangular CLUT and row palettes; [PSX-SPX](https://psx-spx.conso
 describes 16×1 and 256×1 GPU CLUTs.
 
 Alpha Painter's active-zone sidebar summary shows the zone name, alpha (0–255),
-and the number and percentage of image pixels with a nonzero mask. This is
-geometric mask coverage, not opacity, effective output, or overlap composition:
-hidden overlays and paint in a zero-alpha zone still count.
+and the number and percentage of image pixels with a nonzero mask. Feathered
+brush strokes retain fractional coverage; Apply blends those edge pixels from
+the source alpha toward the zone's exact target alpha. Brush opacity/flow and
+highlight opacity are separate controls and neither changes the target alpha.
+The summary reports geometric coverage, not effective output or overlap
+composition: hidden overlays and paint in a zero-alpha zone still count.
 
 ## Release qualification
 

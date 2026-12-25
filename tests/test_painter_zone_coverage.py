@@ -92,6 +92,37 @@ def test_zone_alpha_output_preserves_exact_values_and_uncovered_pixels():
     source.close()
 
 
+def test_fractional_brush_coverage_previews_and_blends_with_source_alpha(painter):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    canvas._brush_hardness = 0
+    canvas._brush_opacity = 50
+    canvas._brush_flow = 50
+    canvas._brush_feather = 2
+    mask = canvas._masks[0]
+    canvas._stamp_brush(mask, 6, 5, 3)
+    center = int(mask[5, 6])
+    assert 2 <= center < 255
+    assert np.count_nonzero(mask) > 1
+
+    with apply_selective_alpha(
+        canvas.get_source_image(), canvas.get_all_masks(),
+        [96] + [128] * 39,
+    ) as result:
+        source_alpha = canvas.get_source_image().getpixel((6, 5))[3]
+        expected = round(source_alpha * (1 - center / 255) + 96 * center / 255)
+        assert result.getpixel((6, 5))[3] == expected
+
+    preview = canvas._rebuild_composite()
+    source_rgb = canvas.get_source_image().getpixel((6, 5))[0]
+    preview_red = preview.pixelColor(6, 5).red()
+    assert source_rgb != preview_red
+    painted_before_erase = mask.copy()
+    canvas._stamp_brush(mask, 6, 5, 3, erase=True)
+    assert np.all(mask <= painted_before_erase)
+
+
 def test_lifecycle_and_coalesced_cache(painter, app):
     widget, path = painter
     c = widget._canvas
