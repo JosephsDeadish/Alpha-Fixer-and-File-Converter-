@@ -223,6 +223,12 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_skin_preview": ("_complexion_preview",),
         "atlas_skin_apply": ("_btn_apply_complexion",),
         "atlas_skin_workspace_match": ("_btn_workspace_skin_match",),
+        "atlas_skin_sample_region": ("_btn_skin_sample_region",),
+        "atlas_skin_sample_image": ("_btn_skin_sample_image",),
+        "atlas_skin_preset": ("_skin_preset_combo",),
+        "atlas_skin_save_preset": ("_btn_skin_save_preset",),
+        "atlas_skin_apply_preset": ("_btn_skin_apply_preset",),
+        "atlas_skin_delete_preset": ("_btn_skin_delete_preset",),
     }
     try:
         builder.register_tooltips(manager)

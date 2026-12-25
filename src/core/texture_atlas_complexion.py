@@ -10,6 +10,37 @@ from .texture_atlas import _region_shape_mask
 MAX_COMPLEXION_PIXELS = 16_777_216
 
 
+def sample_complexion_color(image: Image.Image, mask: Image.Image | None = None):
+    """Return the alpha-weighted RGB mean of an explicitly chosen reference."""
+    if not isinstance(image, Image.Image):
+        raise ValueError("Reference must be an image")
+    if (image.width < 1 or image.height < 1
+            or image.width * image.height > MAX_COMPLEXION_PIXELS):
+        raise ValueError("Reference exceeds the complexion pixel limit")
+    if mask is not None and (
+            not isinstance(mask, Image.Image) or mask.size != image.size):
+        raise ValueError("Reference mask must match the image")
+    rgba = image.convert("RGBA")
+    mask_image = None
+    try:
+        pixels = np.asarray(rgba, dtype=np.uint8)
+        weights = pixels[:, :, 3].astype(np.float64)
+        if mask is not None:
+            mask_image = mask.convert("L")
+            weights *= np.asarray(mask_image, dtype=np.uint8) / 255.0
+        total = weights.sum()
+        if total <= 0:
+            raise ValueError("Reference has no visible, unprotected pixels")
+        return tuple(
+            int(round(float(np.sum(pixels[:, :, channel] * weights) / total)))
+            for channel in range(3)
+        )
+    finally:
+        if mask_image is not None:
+            mask_image.close()
+        rgba.close()
+
+
 def apply_complexion_tone(
     image: Image.Image,
     regions,

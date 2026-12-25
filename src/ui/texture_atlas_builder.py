@@ -38,15 +38,19 @@ from ..core.texture_atlas import (
     validate_material_mesh, validate_material_sampling_mesh, _region_shape_mask,
 )
 from ..core.atlas_protection import build_locked_region_mask
-from ..core.texture_atlas_complexion import apply_complexion_tone
+from ..core.texture_atlas_complexion import (
+    MAX_COMPLEXION_PIXELS, apply_complexion_tone, sample_complexion_color,
+)
 from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
 )
 from ..core.texture_atlas_presets import (
+    COMPLEXION_PRESETS_SETTING,
     MATERIAL_PRESETS_SETTING, MAX_MATERIAL_PRESETS, MAX_PRESET_NAME_LENGTH,
     MATERIAL_PRESET_DEFAULTS,
-    load_landmark_template, normalize_material_presets,
+    load_landmark_template, normalize_complexion_presets, normalize_material_presets,
+    save_complexion_presets,
     save_landmark_template, save_material_presets,
     validate_material_settings,
 )
@@ -843,6 +847,10 @@ class TextureAtlasBuilder(QWidget):
         self._history_seam_links = []
         self._updating_region_fields = False
         self._material_presets = self._read_material_presets()
+        self._complexion_presets = normalize_complexion_presets(
+            self._settings.get(COMPLEXION_PRESETS_SETTING, "")
+            if self._settings is not None else []
+        )
         self._build_ui()
         self._setup_shortcuts()
         self._recovery_path = (
@@ -1012,6 +1020,12 @@ class TextureAtlasBuilder(QWidget):
             (self._complexion_preview, "atlas_skin_preview"),
             (self._btn_apply_complexion, "atlas_skin_apply"),
             (self._btn_workspace_skin_match, "atlas_skin_workspace_match"),
+            (self._btn_skin_sample_region, "atlas_skin_sample_region"),
+            (self._btn_skin_sample_image, "atlas_skin_sample_image"),
+            (self._skin_preset_combo, "atlas_skin_preset"),
+            (self._btn_skin_save_preset, "atlas_skin_save_preset"),
+            (self._btn_skin_apply_preset, "atlas_skin_apply_preset"),
+            (self._btn_skin_delete_preset, "atlas_skin_delete_preset"),
         ):
             mgr.register(widget, key)
         for control in self._brush_adaptation.values():
@@ -1329,6 +1343,32 @@ class TextureAtlasBuilder(QWidget):
             self._choose_complexion_color
         )
         layout.addWidget(self._complexion_color_button)
+        sample_row = QHBoxLayout()
+        self._btn_skin_sample_region = self._button(
+            "Sample selected region", self._sample_complexion_region, sample_row,
+        )
+        self._btn_skin_sample_image = self._button(
+            "Sample reference image…", self._sample_complexion_image, sample_row,
+        )
+        layout.addLayout(sample_row)
+        preset_group = QGroupBox("Complexion presets")
+        preset_layout = QVBoxLayout(preset_group)
+        self._skin_preset_combo = QComboBox()
+        self._skin_preset_combo.setAccessibleName("Complexion preset")
+        preset_layout.addWidget(self._skin_preset_combo)
+        preset_row = QHBoxLayout()
+        self._btn_skin_save_preset = self._button(
+            "Save…", self._save_complexion_preset, preset_row,
+        )
+        self._btn_skin_apply_preset = self._button(
+            "Use", self._apply_complexion_preset, preset_row,
+        )
+        self._btn_skin_delete_preset = self._button(
+            "Delete", self._delete_complexion_preset, preset_row,
+        )
+        preset_layout.addLayout(preset_row)
+        layout.addWidget(preset_group)
+        self._refresh_complexion_presets()
         self._complexion_scope = QComboBox()
         self._complexion_scope.addItem("Selected region", "selected")
         self._complexion_scope.addItem("All unlocked regions", "all")
@@ -1396,12 +1436,119 @@ class TextureAtlasBuilder(QWidget):
         )
         if not chosen.isValid():
             return
-        self._complexion_color = (chosen.red(), chosen.green(), chosen.blue())
+        self._set_complexion_color((chosen.red(), chosen.green(), chosen.blue()))
+
+    def _set_complexion_color(self, color) -> None:
+        self._complexion_color = tuple(color)
+        red, green, blue = self._complexion_color
         self._complexion_color_button.setText(
-            f"Complexion tone · #{chosen.red():02X}{chosen.green():02X}{chosen.blue():02X}"
+            f"Complexion tone · #{red:02X}{green:02X}{blue:02X}"
         )
         self._complexion_controls_changed()
         self._schedule_autosave()
+
+    def _sample_complexion_region(self) -> None:
+        if (self._working_image is None or not 0 <= self._selected < len(self._regions)
+                or self._regions[self._selected].get("locked", False)):
+            self._set_status("Select an unlocked atlas region to sample its tone.")
+            return
+        region = self._regions[self._selected]
+        x, y = region["x"], region["y"]
+        width, height = region["width"], region["height"]
+        if width * height > MAX_COMPLEXION_PIXELS:
+            self._set_status("Reference region exceeds the complexion pixel limit.")
+            return
+        try:
+            with self._working_image.crop((x, y, x + width, y + height)) as image:
+                shape = _region_shape_mask((width, height), region)
+                if shape is None:
+                    shape = Image.new("L", (width, height), 255)
+                try:
+                    with build_locked_region_mask(
+                            self._working_image.size, self._regions) as locked:
+                        with locked.crop((x, y, x + width, y + height)) as local_locked:
+                            with ImageChops.invert(local_locked) as unprotected:
+                                with ImageChops.multiply(shape, unprotected) as allowed:
+                                    color = sample_complexion_color(image, allowed)
+                finally:
+                    shape.close()
+            self._set_complexion_color(color)
+            self._set_status("Sampled the selected unprotected region's visible colors.")
+        except Exception as error:
+            self._show_error("Cannot sample complexion region", error)
+
+    def _sample_complexion_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Sample Complexion Reference Image", "",
+            "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            with Image.open(path) as image:
+                color = sample_complexion_color(image)
+            self._set_complexion_color(color)
+            self._set_status(
+                "Sampled the reference image's visible colors; source files were not changed."
+            )
+        except Exception as error:
+            self._show_error("Cannot sample complexion reference", error)
+
+    def _refresh_complexion_presets(self) -> None:
+        self._skin_preset_combo.clear()
+        for preset in self._complexion_presets:
+            self._skin_preset_combo.addItem(preset["name"], preset)
+        available = bool(self._complexion_presets)
+        self._btn_skin_apply_preset.setEnabled(available)
+        self._btn_skin_delete_preset.setEnabled(available)
+
+    def _save_complexion_preset(self) -> None:
+        name, accepted = QInputDialog.getText(self, "Save Complexion Preset", "Preset name:")
+        if not accepted:
+            return
+        name = name.strip()
+        if not name or len(name) > MAX_PRESET_NAME_LENGTH:
+            self._show_error("Invalid complexion preset name", "Choose a non-empty name of at most 80 characters.")
+            return
+        if any(item["name"].casefold() == name.casefold()
+               for item in self._complexion_presets):
+            self._show_error("Complexion preset already exists", name)
+            return
+        if len(self._complexion_presets) >= MAX_MATERIAL_PRESETS:
+            self._show_error("Complexion preset limit reached", "Delete a preset before saving another.")
+            return
+        self._complexion_presets.append({
+            "name": name, "color": list(self._complexion_color),
+            "strength": self._complexion_strength.value(),
+            "preserve_shading": self._complexion_preserve_shading.isChecked(),
+        })
+        save_complexion_presets(self._settings, self._complexion_presets)
+        self._refresh_complexion_presets()
+        self._skin_preset_combo.setCurrentIndex(self._skin_preset_combo.findText(name))
+        self._set_status(f"Saved complexion preset “{name}”.")
+
+    def _apply_complexion_preset(self) -> None:
+        preset = self._skin_preset_combo.currentData()
+        if type(preset) is not dict:
+            return
+        self._complexion_strength.setValue(preset["strength"])
+        self._complexion_preserve_shading.setChecked(preset["preserve_shading"])
+        self._set_complexion_color(preset["color"])
+        self._set_status("Loaded complexion preset controls; apply to edit the atlas.")
+
+    def _delete_complexion_preset(self) -> None:
+        index = self._skin_preset_combo.currentIndex()
+        if not 0 <= index < len(self._complexion_presets):
+            return
+        name = self._complexion_presets[index]["name"]
+        if QMessageBox.question(
+                self, "Delete Complexion Preset", f"Delete preset “{name}”?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._complexion_presets.pop(index)
+        save_complexion_presets(self._settings, self._complexion_presets)
+        self._refresh_complexion_presets()
+        self._set_status(f"Deleted complexion preset “{name}”.")
 
     def _complexion_region_indices(self) -> list[int]:
         if self._complexion_scope.currentData() == "selected":

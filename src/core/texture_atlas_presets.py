@@ -9,9 +9,59 @@ from .atomic_output import staged_output_path
 
 
 MATERIAL_PRESETS_SETTING = "texture_atlas_material_presets"
+COMPLEXION_PRESETS_SETTING = "texture_atlas_complexion_presets"
 MAX_MATERIAL_PRESETS = 100
 MAX_PRESET_NAME_LENGTH = 80
 MAX_LANDMARK_TEMPLATE_BYTES = 16 * 1024
+
+
+def normalize_complexion_presets(raw: object) -> list[dict]:
+    """Load bounded, uniquely named complexion controls from settings."""
+    if isinstance(raw, str):
+        if len(raw) > 32_000:
+            return []
+        try:
+            raw = json.loads(raw)
+        except (json.JSONDecodeError, RecursionError):
+            return []
+    if type(raw) is not list:
+        return []
+    presets = []
+    names = set()
+    for record in raw[:MAX_MATERIAL_PRESETS]:
+        if type(record) is not dict:
+            continue
+        name, color = record.get("name"), record.get("color")
+        strength = record.get("strength")
+        shading = record.get("preserve_shading")
+        if (type(name) is not str or not name.strip()
+                or len(name) > MAX_PRESET_NAME_LENGTH
+                or name.strip().casefold() in names
+                or type(color) is not list or len(color) != 3
+                or any(type(value) is not int or not 0 <= value <= 255
+                       for value in color)
+                or type(strength) is not int or not 0 <= strength <= 100
+                or type(shading) is not bool):
+            continue
+        name = name.strip()
+        names.add(name.casefold())
+        presets.append({
+            "name": name, "color": list(color), "strength": strength,
+            "preserve_shading": shading,
+        })
+    return presets
+
+
+def save_complexion_presets(settings_manager, presets: list[dict]) -> None:
+    if settings_manager is None:
+        return
+    settings_manager.set(
+        COMPLEXION_PRESETS_SETTING,
+        json.dumps(presets, allow_nan=False),
+    )
+    sync = getattr(settings_manager, "sync", None)
+    if callable(sync):
+        sync()
 
 
 def _validate_landmark_template(document):

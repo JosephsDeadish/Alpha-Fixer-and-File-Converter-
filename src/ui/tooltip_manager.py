@@ -8881,6 +8881,96 @@ _VULGAR["atlas_skin_workspace_match"] = [
     "The current mapping does the fitting; locked and unrelated pixels stay out.",
     "It's the existing workspace transaction under the hood—no duplicate history system.",
 ]
+_NORMAL["atlas_skin_sample_region"] = [
+    "Sample the alpha-weighted average color of the selected unlocked region's visible, unprotected pixels.",
+    "The region's shape and overlapping locked masks limit the sample; atlas pixels are not changed.",
+    "Sampling updates the complexion control and preview, not the underlying texture.",
+]
+_DUMBED["atlas_skin_sample_region"] = [
+    "Pick an unlocked region, then sample its visible colors.",
+    "Locked overlapping areas and transparent pixels are left out.",
+    "The sample changes your chosen tone, not your atlas pixels.",
+]
+_VULGAR["atlas_skin_sample_region"] = [
+    "Sample the selected region's visible colors; locked overlaps stay the hell out.",
+    "Transparent pixels don't contribute, and soft alpha weights the average.",
+    "This picks a tone, not a destructive paint operation.",
+]
+_NORMAL["atlas_skin_sample_image"] = [
+    "Choose an offline reference image and sample its alpha-weighted mean visible color.",
+    "The entire first image frame contributes; crop the reference beforehand if you need a specific area.",
+    "The reference file is read only and transparent pixels do not contribute.",
+]
+_DUMBED["atlas_skin_sample_image"] = [
+    "Choose an image to pick its average visible color.",
+    "The whole first frame is sampled, so crop it first to target a small area.",
+    "The source image stays unchanged.",
+]
+_VULGAR["atlas_skin_sample_image"] = [
+    "Grab an average color from an offline reference image; no file gets changed.",
+    "The whole first frame counts, so crop distracting stuff out first.",
+    "Transparent pixels contribute nothing to the damn sample.",
+]
+_NORMAL["atlas_skin_preset"] = [
+    "Choose a saved complexion preset containing color, strength and shading controls.",
+    "Use loads the selected controls without applying pixels; presets are stored locally.",
+    "Presets are independent of atlas dimensions, regions, and reference image paths.",
+]
+_DUMBED["atlas_skin_preset"] = [
+    "Choose a complexion preset saved on this computer.",
+    "Use loads its color and settings; Apply still edits the atlas.",
+    "The preset doesn't store or change your reference image.",
+]
+_VULGAR["atlas_skin_preset"] = [
+    "Choose a locally saved complexion preset.",
+    "Use loads the controls; it doesn't repaint a damn thing.",
+    "Colors and shading settings travel without saving reference image paths.",
+]
+_NORMAL["atlas_skin_save_preset"] = [
+    "Save the current complexion color, strength and shading choice as a named local preset.",
+    "Names must be unique ignoring case; the preset does not contain texture pixels or paths.",
+    "Saving a preset does not alter the current atlas.",
+]
+_DUMBED["atlas_skin_save_preset"] = [
+    "Give these complexion controls a name for later.",
+    "Choose a new name; duplicates aren't allowed.",
+    "Saving settings does not paint the image.",
+]
+_VULGAR["atlas_skin_save_preset"] = [
+    "Save the current color and shading settings under a unique name.",
+    "No atlas pixels or reference paths go into the damn preset.",
+    "This saves controls locally; it doesn't paint anything.",
+]
+_NORMAL["atlas_skin_apply_preset"] = [
+    "Load the selected preset's complexion controls without committing an atlas edit.",
+    "The live preview updates when enabled; Apply complexion remains the explicit commit.",
+    "Preset loading does not change atlas dimensions, alpha, or source files.",
+]
+_DUMBED["atlas_skin_apply_preset"] = [
+    "Load the selected saved color and controls.",
+    "Preview may update, but pixels stay unchanged until Apply.",
+    "Your atlas and reference files aren't overwritten.",
+]
+_VULGAR["atlas_skin_apply_preset"] = [
+    "Load the preset controls; it won't paint the damn atlas.",
+    "Preview updates if enabled; Apply is still your commit button.",
+    "No source files or alpha get touched by loading a preset.",
+]
+_NORMAL["atlas_skin_delete_preset"] = [
+    "Delete the selected local complexion preset after confirmation.",
+    "Removing a preset does not change atlas pixels or existing project settings.",
+    "The selected tone remains in the controls until you change it.",
+]
+_DUMBED["atlas_skin_delete_preset"] = [
+    "Remove the selected preset after you confirm.",
+    "Your atlas pixels are not changed.",
+    "The current color stays in the controls.",
+]
+_VULGAR["atlas_skin_delete_preset"] = [
+    "Delete the selected saved preset after confirmation.",
+    "The atlas and its pixels stay the hell alone.",
+    "Your current color doesn't vanish when the preset does.",
+]
 _NORMAL["atlas_workspace_mirror"] = [
     "Mirror the selected workspace source region horizontally before applying it to checked targets.",
     "The source project is not mirrored; destination alpha and locked regions remain protected.",

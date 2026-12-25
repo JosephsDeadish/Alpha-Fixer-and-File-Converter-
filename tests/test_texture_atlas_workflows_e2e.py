@@ -168,6 +168,56 @@ def test_skin_reference_action_reuses_workspace_transfer_dialog(atlas_builder):
     assert not builder._material_shading.isChecked()
 
 
+def test_complexion_sampling_and_presets_are_non_destructive_and_reusable(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((6, 6, 4), (90, 60, 30, 255), dtype=np.uint8)
+    pixels[2:4, 2:4] = (5, 245, 5, 255)
+    pixels[1, 1] = (240, 1, 1, 0)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "body", 1, 1, 4, 4,
+                [[0, 0], [3, 0], [3, 3], [0, 3]])
+    add_polygon(builder, "protected", 2, 2, 2, 2,
+                [[0, 0], [1, 0], [1, 1], [0, 1]])
+    builder._regions[1]["locked"] = True
+    builder._selected = 0
+    history_index = builder._history_index
+    builder._sample_complexion_region()
+    assert builder._complexion_color == (90, 60, 30)
+    assert builder._history_index == history_index
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+    reference = tmp_path / "reference.png"
+    Image.new("RGBA", (2, 2), (165, 120, 85, 200)).save(reference)
+    before_bytes = reference.read_bytes()
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(reference), "")):
+        builder._sample_complexion_image()
+    assert builder._complexion_color == (165, 120, 85)
+    assert reference.read_bytes() == before_bytes
+    builder._complexion_strength.setValue(73)
+    builder._complexion_preserve_shading.setChecked(False)
+    with patch("src.ui.texture_atlas_builder.QInputDialog.getText",
+               return_value=("Creature", True)):
+        builder._save_complexion_preset()
+    builder._complexion_color = (1, 2, 3)
+    builder._complexion_strength.setValue(5)
+    builder._complexion_preserve_shading.setChecked(True)
+    builder._apply_complexion_preset()
+    assert builder._complexion_color == (165, 120, 85)
+    assert builder._complexion_strength.value() == 73
+    assert not builder._complexion_preserve_shading.isChecked()
+    assert builder._history_index == history_index
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+    reopened = TextureAtlasBuilder(builder._settings)
+    try:
+        assert reopened._skin_preset_combo.currentText() == "Creature"
+        assert reopened._skin_preset_combo.currentData()["color"] == [165, 120, 85]
+    finally:
+        reopened.close()
+        sip.delete(reopened)
+
+
 @pytest.mark.parametrize(
     ("mode", "expected_alpha"),
     [

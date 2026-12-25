@@ -2,12 +2,43 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from src.core.texture_atlas_complexion import apply_complexion_tone
+from src.core.texture_atlas_complexion import apply_complexion_tone, sample_complexion_color
+from src.core.texture_atlas_presets import normalize_complexion_presets
 
 
 def _luminance(rgb):
     rgb = np.asarray(rgb, dtype=np.float32)
     return rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+
+
+def test_reference_sampling_uses_alpha_and_mask_and_does_not_change_input():
+    pixels = np.array([[
+        [100, 50, 20, 255], [220, 100, 60, 128], [255, 0, 0, 0],
+        [5, 250, 5, 255],
+    ]], dtype=np.uint8)
+    with Image.fromarray(pixels, "RGBA") as image, Image.new("L", (4, 1), 255) as mask:
+        mask.putpixel((3, 0), 0)
+        assert sample_complexion_color(image, mask) == (140, 67, 33)
+        np.testing.assert_array_equal(np.asarray(image), pixels)
+        mask.paste(0, (0, 0, 4, 1))
+        with pytest.raises(ValueError, match="no visible"):
+            sample_complexion_color(image, mask)
+    with Image.new("RGBA", (2, 2)) as image, Image.new("L", (1, 1)) as mask:
+        with pytest.raises(ValueError, match="mask"):
+            sample_complexion_color(image, mask)
+
+
+def test_complexion_presets_ignore_invalid_and_duplicate_records():
+    valid = {"name": "  Dusk ", "color": [12, 34, 56], "strength": 80,
+             "preserve_shading": True}
+    malformed = {"name": "bad", "color": [True, 1, 2], "strength": 80,
+                 "preserve_shading": True}
+    duplicate = {**valid, "name": "dUsK"}
+    assert normalize_complexion_presets([valid, malformed, duplicate]) == [{
+        "name": "Dusk", "color": [12, 34, 56], "strength": 80,
+        "preserve_shading": True,
+    }]
+    assert normalize_complexion_presets("{" * 32001) == []
 
 
 def test_complexion_replacement_preserves_luminance_alpha_masks_and_locks():
