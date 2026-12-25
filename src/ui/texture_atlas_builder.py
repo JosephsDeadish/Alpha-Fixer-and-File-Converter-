@@ -34,9 +34,12 @@ from ..core.texture_atlas import (
     save_extractions, save_project,
     silhouette_contour_vertices, suggest_curved_material_flow, suggest_material_direction,
     suggest_material_flow_handles, tiled_preview,
-    validate_material_mesh, validate_material_sampling_mesh,
+    validate_material_mesh, validate_material_sampling_mesh, _region_shape_mask,
 )
 from ..core.atlas_protection import build_locked_region_mask
+from ..core.linked_edge_correction import (
+    EdgeLink, EdgeRef, correct_linked_edges_batch,
+)
 from ..core.texture_atlas_presets import (
     MATERIAL_PRESETS_SETTING, MAX_MATERIAL_PRESETS, MAX_PRESET_NAME_LENGTH,
     MATERIAL_PRESET_DEFAULTS,
@@ -752,6 +755,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_atlas_id = None
         self._workspace_region_ids_by_token = {}
         self._workspace_project_fingerprint = None
+        self._workspace_member_dirty = False
         self._workspace_history = []
         self._workspace_history_index = 0
         self._workspace_history_path = None
@@ -919,6 +923,7 @@ class TextureAtlasBuilder(QWidget):
             (self._linked_reverse, "atlas_link_reverse"),
             (self._btn_blend_pair, "atlas_blend_pair"),
             (self._btn_linked_edge_dialog, "atlas_linked_edge_dialog"),
+            (self._btn_workspace_seams, "atlas_workspace_seams"),
             (self._btn_queue_link, "atlas_queue_link"),
             (self._seam_link_list, "atlas_seam_links"),
             (self._seam_link_list.viewport(), "atlas_seam_links"),
@@ -1639,7 +1644,8 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_workspace_material.setAccessibleDescription(
             "Select unlocked regions from multiple workspace atlases, then apply "
-            "the current planar or radial material mapping as one undoable edit."
+            "the current planar, radial, perspective, mesh, or contour-mesh "
+            "mapping as one undoable edit."
         )
         self._btn_workspace_material.setEnabled(False)
         preset_form = QFormLayout()
@@ -2150,6 +2156,18 @@ class TextureAtlasBuilder(QWidget):
             "Open a separate two-image preview and PNG-copy export. "
             "It does not edit this atlas or its undo history."
         )
+        self._btn_workspace_seams = self._button(
+            "Link seams across workspace…",
+            self._open_workspace_seam_dialog, layout,
+        )
+        self._btn_workspace_seams.setAccessibleName(
+            "Link and correct seams across workspace atlases"
+        )
+        self._btn_workspace_seams.setAccessibleDescription(
+            "Queue cross-atlas region-edge links and correct them together "
+            "with shared corner averaging and locked-region protection."
+        )
+        self._btn_workspace_seams.setEnabled(False)
         self._linked_first_region = QComboBox()
         self._linked_second_region = QComboBox()
         self._linked_first_edge = QComboBox()
@@ -2480,6 +2498,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_region_ids_by_token = {}
         self._workspace_project_fingerprint = None
         self._btn_workspace_material.setEnabled(False)
+        self._btn_workspace_seams.setEnabled(False)
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
@@ -5169,7 +5188,9 @@ class TextureAtlasBuilder(QWidget):
                 in zip(resolved, self._regions)
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
+            self._workspace_member_dirty = False
             self._btn_workspace_material.setEnabled(self._material is not None)
+            self._btn_workspace_seams.setEnabled(True)
             self._set_status(
                 f"Opened workspace member {atlas['project']} · "
                 f"{len(resolved)} stable region IDs verified."
@@ -5276,6 +5297,7 @@ class TextureAtlasBuilder(QWidget):
                     stream.write(current_manifest)
                     stream.flush()
                     os.fsync(stream.fileno())
+            self._persist_workspace_history()
             raise
 
     def _apply_material_to_workspace_dialog(self) -> None:
@@ -5297,7 +5319,8 @@ class TextureAtlasBuilder(QWidget):
             layout = QVBoxLayout(dialog)
             intro = QLabel(
                 "Select unlocked regions from one or more atlases. The current "
-                "material mapping is applied in one shared transaction; source "
+                "planar, radial, perspective, mesh, or contour-mesh mapping is "
+                "applied in one shared transaction; source "
                 "alpha, placement, locked regions, and unrelated pixels are preserved."
             )
             intro.setWordWrap(True)
@@ -5349,6 +5372,354 @@ class TextureAtlasBuilder(QWidget):
         except Exception as error:
             self._show_error("Cannot select workspace material targets", error)
 
+    def _open_workspace_seam_dialog(self) -> None:
+        if self._workspace_atlas_id is None or not self._atlas_workspace_path:
+            self._set_status("Open a multi-atlas workspace first.")
+            return
+        try:
+            workspace = read_workspace(self._atlas_workspace_path)
+            endpoints = []
+            for atlas in workspace["atlases"]:
+                for region_id, region in resolve_region_ids(
+                        self._atlas_workspace_path, atlas["id"]):
+                    if region.get("locked", False):
+                        continue
+                    endpoints.append((
+                        atlas["id"], region_id,
+                        f"{atlas['project']} · {region.get('name', 'Region')}",
+                        region,
+                    ))
+            if len(endpoints) < 2:
+                self._set_status(
+                    "At least two unlocked workspace regions are needed for seam links."
+                )
+                return
+
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Workspace Seam Links")
+            dialog.resize(620, 560)
+            layout = QVBoxLayout(dialog)
+            intro = QLabel(
+                "Queue region-edge pairs, then correct all links together from "
+                "one pixel snapshot. Alignment and color tolerance are editable; "
+                "locked pixels and source alpha remain protected."
+            )
+            intro.setWordWrap(True)
+            layout.addWidget(intro)
+            form = QFormLayout()
+            first_region = QComboBox()
+            second_region = QComboBox()
+            for atlas_id, region_id, label, _region in endpoints:
+                value = (atlas_id, region_id)
+                first_region.addItem(label, value)
+                second_region.addItem(label, value)
+            second_region.setCurrentIndex(min(1, second_region.count() - 1))
+            first_edge = QComboBox()
+            second_edge = QComboBox()
+            for edge in ("left", "right", "top", "bottom"):
+                first_edge.addItem(edge.title(), edge)
+                second_edge.addItem(edge.title(), edge)
+            first_edge.setCurrentIndex(first_edge.findData("right"))
+            second_edge.setCurrentIndex(second_edge.findData("left"))
+            form.addRow("First region", first_region)
+            form.addRow("First edge", first_edge)
+            form.addRow("Second region", second_region)
+            form.addRow("Second edge", second_edge)
+            alignment = QComboBox()
+            for label, value in (
+                    ("Normalized", "normalized"), ("Start", "start"),
+                    ("Center", "center")):
+                alignment.addItem(label, value)
+            form.addRow("Along-edge alignment", alignment)
+            offset = QSpinBox()
+            offset.setRange(-500_000, 500_000)
+            form.addRow("Second edge offset", offset)
+            width = QSpinBox()
+            width.setRange(1, 1024)
+            width.setValue(self._seam_width.value())
+            form.addRow("Blend distance (px)", width)
+            strength = QSpinBox()
+            strength.setRange(0, 100)
+            strength.setValue(self._seam_strength.value())
+            form.addRow("Strength %", strength)
+            color_limit = QCheckBox("Limit maximum RGB distance")
+            color_tolerance = QDoubleSpinBox()
+            color_tolerance.setRange(0, 441.7)
+            color_tolerance.setDecimals(1)
+            color_tolerance.setEnabled(False)
+            color_limit.toggled.connect(color_tolerance.setEnabled)
+            form.addRow(color_limit, color_tolerance)
+            reverse = QCheckBox("Reverse edge direction")
+            wrap = QCheckBox("Wrap offset along second edge")
+            corners = QCheckBox("Unify connected seam corners")
+            for label, control in (
+                    ("Reverse", reverse), ("Wrap", wrap), ("Corners", corners)):
+                form.addRow(label, control)
+            layout.addLayout(form)
+            queue = QListWidget()
+            queue.setAccessibleName("Queued cross-atlas seam links")
+            layout.addWidget(queue, 1)
+            queue_row = QHBoxLayout()
+            add = QPushButton("Queue edge pair")
+            remove = QPushButton("Remove selected pair")
+            add.clicked.connect(lambda: self._queue_workspace_seam_pair(
+                queue, first_region, first_edge, second_region, second_edge,
+                alignment, reverse, offset, wrap,
+            ))
+            remove.clicked.connect(
+                lambda: queue.takeItem(queue.currentRow())
+                if queue.currentRow() >= 0 else None
+            )
+            queue_row.addWidget(add)
+            queue_row.addWidget(remove)
+            layout.addLayout(queue_row)
+            if self._tooltip_manager is not None:
+                for widget in (
+                        first_region, second_region, first_edge, second_edge,
+                        alignment, reverse, offset, wrap, width, strength,
+                        color_limit, color_tolerance, corners, queue):
+                    self._tooltip_manager.register(widget, "atlas_workspace_seams")
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Apply
+                | QDialogButtonBox.StandardButton.Cancel
+            )
+            apply_button = buttons.button(QDialogButtonBox.StandardButton.Apply)
+            apply_button.setText("Correct queued seams")
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            links = [
+                queue.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(queue.count())
+            ]
+            if not links:
+                self._set_status("Queue at least one workspace seam link.")
+                return
+            self._apply_workspace_seams(
+                links,
+                blend_width=width.value(),
+                strength=strength.value() / 100,
+                color_tolerance=(
+                    color_tolerance.value() if color_limit.isChecked() else None
+                ),
+                unify_corners=corners.isChecked(),
+            )
+        except Exception as error:
+            self._show_error("Cannot prepare workspace seam links", error)
+
+    @staticmethod
+    def _queue_workspace_seam_pair(
+            queue, first_region, first_edge, second_region, second_edge,
+            alignment, reverse, offset, wrap) -> None:
+        first = first_region.currentData()
+        second = second_region.currentData()
+        if first is None or second is None:
+            return
+        link = {
+            "first": first, "first_edge": first_edge.currentData(),
+            "second": second, "second_edge": second_edge.currentData(),
+            "alignment": alignment.currentData(),
+            "reverse": reverse.isChecked(), "offset": offset.value(),
+            "wrap": wrap.isChecked(),
+        }
+        queue.addItem(QListWidgetItem(
+            f"{first_region.currentText()} ({link['first_edge']}) ↔ "
+            f"{second_region.currentText()} ({link['second_edge']})"
+        ))
+        queue.item(queue.count() - 1).setData(Qt.ItemDataRole.UserRole, link)
+
+    def _workspace_region_edge_mask(self, image_size, region):
+        local = _region_shape_mask(
+            (region["width"], region["height"]), region,
+        )
+        if local is None:
+            local = Image.new(
+                "L", (region["width"], region["height"]), 255,
+            )
+        full = Image.new("L", image_size, 0)
+        try:
+            full.paste(local, (region["x"], region["y"]))
+        finally:
+            local.close()
+        return full
+
+    def _apply_workspace_seams(
+            self, links, *, blend_width=8, strength=1.0,
+            color_tolerance=None, unify_corners=True) -> bool:
+        if (self._workspace_atlas_id is None or not self._atlas_workspace_path
+                or not links):
+            raise ValueError("Open a workspace and queue at least one seam link")
+        if not self._save_workspace_member():
+            return False
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        workspace = read_workspace(workspace_path)
+        atlas_entries = {entry["id"]: entry for entry in workspace["atlases"]}
+        projects = {}
+        images = {}
+        protections = {}
+        masks = []
+        outputs = {}
+        edge_links = []
+        before_manifest = workspace_path.read_bytes()
+        before_projects = {}
+        try:
+            for record in links:
+                for endpoint in ("first", "second"):
+                    atlas_id, region_id = record[endpoint]
+                    if atlas_id not in atlas_entries:
+                        raise ValueError("A selected atlas is no longer in the workspace")
+                    if atlas_id in projects:
+                        continue
+                    entry = atlas_entries[atlas_id]
+                    path = (workspace_path.parent.resolve() / entry["project"]).resolve()
+                    if not path.is_relative_to(workspace_path.parent.resolve()):
+                        raise ValueError("Workspace project resolves outside the workspace")
+                    raw = self._workspace_project_bytes(path)
+                    before_projects[path] = raw
+                    project = load_project(path)
+                    resolved = resolve_region_ids(workspace_path, atlas_id)
+                    projects[atlas_id] = path
+                    images[atlas_id] = self._workspace_project_image(project)
+                    protections[atlas_id] = build_locked_region_mask(
+                        images[atlas_id].size, project["regions"],
+                    )
+                    regions_by_id = dict(resolved)
+                    for endpoint_name in ("first", "second"):
+                        if record[endpoint_name][0] != atlas_id:
+                            continue
+                        region = regions_by_id.get(record[endpoint_name][1])
+                        if region is None:
+                            raise ValueError("A linked region ID is stale or unavailable")
+                        if region.get("locked", False):
+                            raise ValueError("Locked regions cannot be linked for editing")
+
+            for record in links:
+                refs = []
+                for endpoint in ("first", "second"):
+                    atlas_id, region_id = record[endpoint]
+                    resolved = dict(resolve_region_ids(workspace_path, atlas_id))
+                    region = resolved.get(region_id)
+                    if region is None or region.get("locked", False):
+                        raise ValueError("A linked region is locked or unavailable")
+                    mask = self._workspace_region_edge_mask(
+                        images[atlas_id].size, region,
+                    )
+                    masks.append(mask)
+                    refs.append(EdgeRef(
+                        atlas_id, region, record[endpoint + "_edge"], mask,
+                    ))
+                edge_links.append(EdgeLink(
+                    refs[0], refs[1],
+                    reverse=record["reverse"],
+                    alignment=record["alignment"],
+                    offset=record["offset"], wrap=record["wrap"],
+                ))
+            outputs = correct_linked_edges_batch(
+                images, edge_links, blend_width=blend_width,
+                strength=strength, protected=protections,
+                color_tolerance=color_tolerance,
+                unify_corners=unify_corners,
+            )
+            if workspace_path.read_bytes() != before_manifest:
+                raise ValueError("Workspace manifest changed during seam correction")
+            for atlas_id, path in projects.items():
+                if self._workspace_project_bytes(path) != before_projects[path]:
+                    raise ValueError(
+                        f"{path.name} changed during workspace seam correction"
+                    )
+            return self._commit_workspace_project_outputs(
+                workspace_path, before_manifest, before_projects,
+                {projects[atlas_id]: output for atlas_id, output in outputs.items()},
+            )
+        except Exception as error:
+            self._show_error("Workspace seam correction failed", error)
+            return False
+        finally:
+            for image in images.values():
+                image.close()
+            for mask in protections.values():
+                mask.close()
+            for mask in masks:
+                mask.close()
+            for image in outputs.values():
+                image.close()
+
+    def _commit_workspace_project_outputs(
+            self, workspace_path, before_manifest, before_projects, outputs):
+        staged = {}
+        after_projects = {}
+        replaced = []
+        old_history = list(self._workspace_history)
+        old_index = self._workspace_history_index
+        try:
+            for path, output in outputs.items():
+                project = load_project(path)
+                with tempfile.NamedTemporaryFile(
+                        prefix=".atlas_workspace_txn_", suffix=".atlas.json",
+                        dir=path.parent, delete=False) as temporary:
+                    staged_path = Path(temporary.name)
+                staged[path] = staged_path
+                save_project(
+                    staged_path, project["source"], output.size,
+                    project["regions"], project["settings"], output,
+                )
+                after_projects[path] = self._workspace_project_bytes(staged_path)
+            size = 2 * len(before_manifest) + sum(
+                len(payload) for payload in before_projects.values()
+            ) + sum(len(payload) for payload in after_projects.values())
+            if size > MAX_TRANSACTION_BYTES:
+                raise ValueError(
+                    "Workspace operation exceeds the 12 MiB durable history limit"
+                )
+            transaction = {
+                "workspace": workspace_path,
+                "before_manifest": before_manifest,
+                "after_manifest": before_manifest,
+                "before_projects": before_projects,
+                "after_projects": after_projects,
+            }
+            self._persist_workspace_history(pending=transaction)
+            for path, staged_path in staged.items():
+                os.replace(staged_path, path)
+                replaced.append(path)
+            del self._workspace_history[self._workspace_history_index:]
+            self._workspace_history.append(transaction)
+            if len(self._workspace_history) > MAX_TRANSACTIONS:
+                self._workspace_history.pop(0)
+            self._workspace_history_index = len(self._workspace_history)
+            self._persist_workspace_history()
+            active_entry = next(
+                (entry for entry in read_workspace(workspace_path)["atlases"]
+                 if entry["id"] == self._workspace_atlas_id),
+                None,
+            )
+            active_path = (
+                (workspace_path.parent.resolve() / active_entry["project"]).resolve()
+                if active_entry is not None else None
+            )
+            if active_path in outputs:
+                self._reload_active_workspace_member()
+            self._set_status(
+                "Corrected linked workspace seams as one undoable transaction."
+            )
+            return True
+        except Exception:
+            for path in replaced:
+                with staged_output_path(path, preserve_existing_mode=True) as backup:
+                    with open(backup, "wb") as stream:
+                        stream.write(before_projects[path])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+            self._workspace_history = old_history
+            self._workspace_history_index = old_index
+            self._persist_workspace_history()
+            raise
+        finally:
+            for path in staged.values():
+                path.unlink(missing_ok=True)
+
     def _apply_workspace_material(self, targets) -> bool:
         if self._material is None:
             raise ValueError("Load a material before applying it across the workspace")
@@ -5356,8 +5727,9 @@ class TextureAtlasBuilder(QWidget):
                 and not self._save_workspace_member()):
             return False
         mapping = self._material_mapping.currentData()
-        if mapping not in ("planar", "radial"):
-            raise ValueError("Workspace material mapping must be planar or radial")
+        if mapping not in (
+                "planar", "radial", "perspective", "mesh", "silhouette_mesh"):
+            raise ValueError("Unsupported workspace material mapping")
         workspace_path = Path(self._atlas_workspace_path).absolute()
         workspace = read_workspace(workspace_path)
         entries = {atlas["id"]: atlas for atlas in workspace["atlases"]}
@@ -5399,17 +5771,21 @@ class TextureAtlasBuilder(QWidget):
                 ids_to_regions = dict(resolved)
                 if any(region_id not in ids_to_regions for region_id in region_ids):
                     raise ValueError("A selected region ID is stale or unavailable")
-                selected_regions = [
-                    region for region_id, region in resolved
-                    if region_id in region_ids
-                ]
-                if any(region.get("locked", False) for region in selected_regions):
+                if any(
+                        region.get("locked", False)
+                        for region_id, region in resolved
+                        if region_id in region_ids):
                     raise ValueError("Locked regions cannot receive workspace material")
+                selected_regions = []
+                for region_id, region in resolved:
+                    selected_region = copy.deepcopy(region)
+                    if region_id not in region_ids:
+                        selected_region["locked"] = True
+                    selected_regions.append(selected_region)
                 image = self._workspace_project_image(project)
                 output = None
                 try:
-                    output = apply_material_regions(
-                        image, selected_regions, self._material,
+                    material_options = dict(
                         opacity=self._material_opacity.value() / 100,
                         scale=self._material_scale.value(),
                         rotation=self._material_rotation.value(),
@@ -5430,10 +5806,52 @@ class TextureAtlasBuilder(QWidget):
                         radial_radius=self._material_radial_radius.value() / 100,
                         radial_aspect=self._material_radial_aspect.value() / 100,
                         radial_seam_width=self._material_radial_seam_width.value(),
-                        bend=(self._material_bend_x.value() / 100,
-                              self._material_bend_y.value() / 100),
+                        bend=(
+                            (self._material_bend_x.value() / 100,
+                             self._material_bend_y.value() / 100)
+                            if mapping == "planar" else (0.0, 0.0)
+                        ),
                         mirror=(self._material_mirror_x.isChecked(),
                                 self._material_mirror_y.isChecked()),
+                    )
+                    if mapping == "perspective":
+                        material_options["perspective_normalized"] = True
+                        if self._material_custom_points.isChecked():
+                            if not 0 <= self._selected < len(self._regions):
+                                raise ValueError(
+                                    "Select an active region to define perspective landmarks"
+                                )
+                            active_region = self._regions[self._selected]
+                            active_width = max(1, active_region["width"] - 1)
+                            active_height = max(1, active_region["height"] - 1)
+                            material_options["perspective_points"] = tuple(
+                                (point[0].value() / active_width,
+                                 point[1].value() / active_height)
+                                for point in self._material_points
+                            )
+                    elif mapping == "mesh":
+                        material_options.update(
+                            mesh_points=(
+                                self._mesh_control_values()
+                                if self._material_mesh_custom.isChecked() else None
+                            ),
+                            mesh_rows=self._material_mesh_rows.value(),
+                            mesh_columns=self._material_mesh_columns.value(),
+                            mesh_resolution=self._material_mesh_resolution.value(),
+                        )
+                    elif mapping == "silhouette_mesh":
+                        material_options.update(
+                            mesh_rows=self._material_mesh_rows.value(),
+                            mesh_columns=self._material_mesh_columns.value(),
+                            mesh_resolution=self._material_mesh_resolution.value(),
+                            mesh_sample_points=(
+                                self._material_sampling_values
+                                if self._material_mesh_custom.isChecked() else None
+                            ),
+                        )
+                    output = apply_material_regions(
+                        image, selected_regions, self._material,
+                        **material_options,
                     )
                     with tempfile.NamedTemporaryFile(
                             prefix=".atlas_workspace_txn_", suffix=".atlas.json",
@@ -5486,6 +5904,16 @@ class TextureAtlasBuilder(QWidget):
             self._persist_workspace_history(pending=transaction)
             replaced = []
             try:
+                for path, original in before_projects.items():
+                    if self._workspace_project_bytes(path) != original:
+                        raise ValueError(
+                            f"{path.name} changed before workspace material commit"
+                        )
+                with open(workspace_path, "rb") as stream:
+                    if stream.read(MAX_WORKSPACE_BYTES + 1) != before_manifest:
+                        raise ValueError(
+                            "Workspace manifest changed before material commit"
+                        )
                 for project_path, staged_path in staged_projects.items():
                     os.replace(staged_path, project_path)
                     replaced.append(project_path)
@@ -5497,12 +5925,6 @@ class TextureAtlasBuilder(QWidget):
                             stream.write(before_projects[project_path])
                             stream.flush()
                             os.fsync(stream.fileno())
-                with staged_output_path(
-                        workspace_path, preserve_existing_mode=True) as staged:
-                    with open(staged, "wb") as stream:
-                        stream.write(before_manifest)
-                        stream.flush()
-                        os.fsync(stream.fileno())
                 self._persist_workspace_history()
                 raise
 
@@ -5574,6 +5996,7 @@ class TextureAtlasBuilder(QWidget):
             in zip(resolved, self._regions)
         }
         self._workspace_project_fingerprint = self._workspace_project_digest(project_path)
+        self._workspace_member_dirty = False
         self._btn_workspace_material.setEnabled(self._material is not None)
 
     @staticmethod
@@ -5664,6 +6087,7 @@ class TextureAtlasBuilder(QWidget):
                 for region, region_id in zip(self._regions, atlas["region_ids"])
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
+            self._workspace_member_dirty = False
             return True
         except Exception as error:
             self._show_error("Cannot save workspace atlas", error)
@@ -6076,6 +6500,8 @@ class TextureAtlasBuilder(QWidget):
 
     def _schedule_autosave(self) -> None:
         if self._source_image is not None and self._working_image is not None:
+            if self._workspace_atlas_id is not None:
+                self._workspace_member_dirty = True
             self._autosave_timer.start()
 
     def _autosave(self) -> None:
@@ -6278,6 +6704,11 @@ class TextureAtlasBuilder(QWidget):
             self._show_error("Workspace history restore failed", error)
             return False
         try:
+            self._persist_workspace_history(pending=transaction)
+        except Exception as error:
+            self._show_error("Workspace history save failed", error)
+            return False
+        try:
             for path, payload in target_projects.items():
                 with staged_output_path(
                         path, preserve_existing_mode=True) as staged:
@@ -6324,6 +6755,17 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_history_index - 1
         )
         if transaction is not None:
+            if self._workspace_member_dirty:
+                try:
+                    active_path = self._workspace_member_path()
+                except (OSError, ValueError):
+                    active_path = None
+                if active_path in transaction["before_projects"]:
+                    self._set_status(
+                        "Save or discard active workspace edits before undoing "
+                        "the shared transaction."
+                    )
+                    return
             if self._restore_workspace_transaction(transaction, after=False):
                 self._workspace_history_index -= 1
                 try:
@@ -6336,6 +6778,10 @@ class TextureAtlasBuilder(QWidget):
                         logger.exception(
                             "Failed to roll back an unpersisted workspace undo"
                         )
+                    try:
+                        self._persist_workspace_history()
+                    except Exception:
+                        logger.exception("Failed to persist workspace undo rollback")
                     self._show_error("Workspace history save failed", error)
             return
         if self._history_index <= 0:
@@ -6348,6 +6794,17 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_history_index
         )
         if transaction is not None:
+            if self._workspace_member_dirty:
+                try:
+                    active_path = self._workspace_member_path()
+                except (OSError, ValueError):
+                    active_path = None
+                if active_path in transaction["before_projects"]:
+                    self._set_status(
+                        "Save or discard active workspace edits before redoing "
+                        "the shared transaction."
+                    )
+                    return
             if self._restore_workspace_transaction(transaction, after=True):
                 self._workspace_history_index += 1
                 try:
@@ -6360,6 +6817,10 @@ class TextureAtlasBuilder(QWidget):
                         logger.exception(
                             "Failed to roll back an unpersisted workspace redo"
                         )
+                    try:
+                        self._persist_workspace_history()
+                    except Exception:
+                        logger.exception("Failed to persist workspace redo rollback")
                     self._show_error("Workspace history save failed", error)
             return
         if self._history_index + 1 >= len(self._history):

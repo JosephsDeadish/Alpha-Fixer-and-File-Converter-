@@ -775,19 +775,23 @@ replacements for completed mapping, region, Details, or seam work.
 - [ ] Extend named and grouped regions to linked, mirrored, coordinated edits
   across a unified multi-atlas project, with durable shared transactions,
   undo/redo, autosave and recovery. Checked-region material application now
-  provides one rollback-safe cross-file transaction with in-session shared
-  undo/redo; persistent transaction history/recovery, linked-region
-  synchronization, cross-file seams and texture transfer remain open.
+  provides one rollback-safe cross-file transaction. A bounded adjacent
+  workspace history now persists its undo/redo cursor and transaction snapshots;
+  a write-ahead pending snapshot lets reopening the workspace roll back an
+  interrupted material commit when files still match the journal. The normal
+  1.5-second autosave refreshes this history sidecar. This is not a general
+  multi-atlas working-copy checkpoint: preserving unsaved edits for every
+  member across a crash, linked-region synchronization, cross-file seams and
+  texture transfer remain open.
 - [x] Integrate checked-region material application into Atlas Builder across
   workspace members. Explicit atlas/region selections use the current planar or
   radial material mapping; locked targets are unavailable, source alpha and
-  unrelated pixels are preserved, and the stable-ID manifest is reconciled.
-  Project and manifest writes roll back together on failure, while workspace
-  undo/redo restores all participating project files in the current session.
-  The focused end-to-end and tooltip tests cover two-atlas apply, alpha and
-  locked-pixel preservation, undo/redo and manifest-write rollback. This does
-  not yet provide durable undo/recovery, synchronized previews, linked-region
-  editing, or cross-atlas seam correction.
+  unrelated pixels are preserved, and the stable-ID manifest remains valid
+  because the transaction changes pixels only. Project writes roll back
+  together on failure, while durable workspace undo/redo restores all
+  participating project files. Focused end-to-end tests cover two-atlas apply,
+  alpha/locked-pixel preservation, process-reopen undo/redo, interrupted
+  transaction recovery, external-change refusal and failure rollback.
 - [x] Integrate manifest-backed multi-atlas creation and browsing in Atlas
   Builder. Users can migrate selected legacy projects into a workspace, browse
   members, verify stable region IDs, and open a chosen project. Changed
@@ -795,9 +799,10 @@ replacements for completed mapping, region, Details, or seam work.
   references remain workspace-relative. Editing a member preserves IDs by
   editor region identity when members are saved or switched, including after
   reordering or adding regions; conflicting external member-file edits block
-  overwrite. This remains navigation and identity validation only: members
-  still edit independently, without shared material transactions, cross-file
-  seam graphs, shared undo/redo, or workspace-level recovery.
+  overwrite. Explicit multi-atlas material operations now share the durable
+  workspace transaction history; other member edits remain independent.
+  Cross-file seam graphs and workspace-wide recovery of arbitrary unsaved
+  working copies remain open.
 - [ ] Add atlas-to-atlas transfer between corresponding regions with editable
   landmarks and reusable layout templates, protecting unmatched regions,
   original placement and alpha by default.

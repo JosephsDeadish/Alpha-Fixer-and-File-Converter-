@@ -2353,17 +2353,31 @@ def apply_material_regions(
     material: Image.Image,
     **options,
 ) -> Image.Image:
-    """Apply one atlas-coordinate planar or radial material to unlocked regions.
+    """Apply one material mapping to unlocked regions in one atlas.
 
     Locked shapes take precedence over overlapping unlocked shapes. Overlapping
     unlocked shapes are sampled from the original, so they are blended once.
+    Planar and radial mapping share atlas coordinates across regions. Perspective,
+    fixed mesh, and silhouette mesh mappings are evaluated independently in each
+    selected region's local coordinates. Perspective points may be supplied as
+    normalized region coordinates with ``perspective_normalized=True``; omitted
+    points use each region's full rectangular extent.
     """
     _validate_atlas(original)
     if type(regions) is not list or len(regions) > MAX_REGIONS:
         raise ValueError("Invalid or oversized region list")
+    mapping = options.get("mapping", "planar")
     if ("coordinate_space" in options or "_tile_cache" in options
-            or options.get("mapping", "planar") not in ("planar", "radial")):
-        raise ValueError("Multiple regions require atlas-coordinate planar or radial mapping")
+            or mapping not in (
+                "planar", "radial", "perspective", "mesh", "silhouette_mesh",
+            )):
+        raise ValueError("Invalid multi-region material mapping")
+    perspective_normalized = options.get("perspective_normalized", False)
+    if (type(perspective_normalized) is not bool
+            or (perspective_normalized and mapping != "perspective")):
+        raise ValueError("Invalid normalized perspective option")
+    material_options = dict(options)
+    material_options.pop("perspective_normalized", None)
     boxes = [_region_box(region, original.size) for region in regions]
     unlocked = [(region, box) for region, box in zip(regions, boxes)
                 if not region.get("locked", False)]
@@ -2409,9 +2423,29 @@ def apply_material_regions(
                     combined = ImageChops.multiply(shape, allowed)
                 shape.close()
                 shape = combined
+                region_options = material_options
+                coordinate_space = (
+                    "atlas" if mapping in ("planar", "radial") else "region"
+                )
+                if mapping == "perspective":
+                    region_options = dict(material_options)
+                    points = material_options.get("perspective_points")
+                    if points is None:
+                        region_options["perspective_points"] = (
+                            (0, 0), (region["width"] - 1, 0),
+                            (region["width"] - 1, region["height"] - 1),
+                            (0, region["height"] - 1),
+                        )
+                    elif perspective_normalized:
+                        region_options["perspective_points"] = tuple(
+                            (float(point[0]) * max(0, region["width"] - 1),
+                             float(point[1]) * max(0, region["height"] - 1))
+                            for point in points
+                        )
                 with closing(apply_material(
                     original, region, material, mask=shape,
-                    coordinate_space="atlas", _tile_cache=tile_cache, **options,
+                    coordinate_space=coordinate_space,
+                    _tile_cache=tile_cache, **region_options,
                 )) as replacement:
                     output.paste(replacement, box[:2], shape)
             finally:

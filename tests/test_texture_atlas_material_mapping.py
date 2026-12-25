@@ -1206,8 +1206,8 @@ def test_atlas_region_scope_validates_mapping_and_total_work(monkeypatch):
     material = Image.new("RGB", (2, 2), "red")
     regions = [{"x": 0, "y": 0, "width": 6, "height": 6},
                {"x": 1, "y": 1, "width": 6, "height": 6}]
-    with pytest.raises(ValueError, match="planar or radial"):
-        texture_atlas.apply_material_regions(original, regions, material, mapping="perspective")
+    with pytest.raises(ValueError, match="Invalid multi-region"):
+        texture_atlas.apply_material_regions(original, regions, material, mapping="unknown")
     with pytest.raises(ValueError, match="No unlocked"):
         texture_atlas.apply_material_regions(original, [{**regions[0], "locked": True}], material)
     monkeypatch.setattr(texture_atlas, "MAX_ATLAS_PIXELS", 64)
@@ -1215,6 +1215,47 @@ def test_atlas_region_scope_validates_mapping_and_total_work(monkeypatch):
         texture_atlas.apply_material_regions(original, regions, material)
     original.close()
     material.close()
+
+
+@pytest.mark.parametrize("mapping", ["perspective", "mesh", "silhouette_mesh"])
+def test_multi_region_local_mapping_support_preserves_each_alpha(mapping):
+    original = Image.new("RGBA", (12, 7), (30, 60, 90, 0))
+    original.paste((30, 60, 90, 73), (1, 1, 5, 5))
+    original.paste((100, 130, 160, 191), (7, 1, 11, 5))
+    material = Image.new("RGBA", (3, 2), (220, 80, 40, 255))
+    regions = [
+        {"name": "first", "x": 1, "y": 1, "width": 4, "height": 4},
+        {"name": "second", "x": 7, "y": 1, "width": 4, "height": 4},
+    ]
+    options = {
+        "mapping": mapping,
+        "repeat": False,
+        "preserve_shading": False,
+    }
+    if mapping == "perspective":
+        options.update(
+            perspective_normalized=True,
+            perspective_points=((0.05, 0.05), (0.95, 0.05),
+                                (0.75, 0.95), (0.25, 0.95)),
+        )
+    elif mapping == "mesh":
+        options.update(mesh_rows=2, mesh_columns=2, mesh_resolution=2)
+    else:
+        options.update(mesh_rows=2, mesh_columns=2, mesh_resolution=2)
+
+    result = texture_atlas.apply_material_regions(
+        original, regions, material, **options,
+    )
+    try:
+        assert result.getpixel((2, 2))[3] == 73
+        assert result.getpixel((8, 2))[3] == 191
+        assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+        assert result.getpixel((2, 2))[:3] != original.getpixel((2, 2))[:3]
+        assert result.getpixel((8, 2))[:3] != original.getpixel((8, 2))[:3]
+    finally:
+        result.close()
+        original.close()
+        material.close()
 
 
 def test_atlas_region_scope_accepts_rgb_original():

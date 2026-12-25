@@ -8628,25 +8628,46 @@ _VULGAR["atlas_workspace_members"] = [
     "Selected-region material edits share undo while this Builder stays open.",
 ]
 _NORMAL["atlas_workspace_material"] = [
-    "Apply the current planar or radial material to checked unlocked regions across workspace members as one undoable transaction while preserving alpha.",
+    "Apply planar, radial, perspective, fixed-mesh, or contour-mesh mapping to checked unlocked regions across workspace members while preserving alpha as one undoable transaction.",
     "Locked regions are excluded; the atlas material operation preserves source alpha, UV placement, and pixels outside selected masks.",
     "Each project and the stable-ID manifest are updated together; a failed member write rolls the operation back.",
     "Select corresponding regions explicitly; names are not used to guess cross-atlas matches.",
     "Workspace undo/redo persists in a bounded adjacent history file and can be recovered after interruption.",
 ]
 _DUMBED["atlas_workspace_material"] = [
-    "Check unlocked regions from different atlases to apply the material together; undo works and alpha stays unchanged.",
+    "Check unlocked regions across atlases and apply planar, radial, perspective, or mesh mapping together; alpha stays unchanged and undo works.",
     "Locked regions are unavailable; alpha, placement, and other pixels stay the same.",
     "If saving one atlas fails, the changes are rolled back.",
     "Pick each region yourself; matching names are not guessed.",
     "Undo history is saved beside the workspace and can be restored after a crash.",
 ]
 _VULGAR["atlas_workspace_material"] = [
-    "Pick unlocked regions across atlases and slap on planar or radial material; undo works and alpha stays put.",
+    "Pick unlocked regions across atlases and apply planar, radial, perspective, or mesh mapping; alpha stays put and undo works.",
     "Locked regions stay out; alpha, UV placement, and unrelated pixels remain untouched.",
     "If one project save fails, the whole operation backs out.",
     "Choose the matching regions yourself; no name-based guessing.",
     "Undo history is durably saved beside the workspace for recovery after a crash.",
+]
+_NORMAL["atlas_workspace_seams"] = [
+    "Queue region-edge links across workspace atlases and correct them together from one shared snapshot; locked pixels and alpha are protected, and connected corners can be unified.",
+    "Choose normalized, start, or center alignment; reverse direction and wrap an offset to follow pattern orientation.",
+    "Optional RGB-distance filtering skips mismatched colors; connected corner endpoints can be unified.",
+    "Locked-region masks protect their pixels and alpha is never changed by the linked-edge engine.",
+    "Correction is written as a durable shared workspace transaction with undo and redo.",
+]
+_DUMBED["atlas_workspace_seams"] = [
+    "Join edges from different workspace atlases; locked pixels and alpha stay protected, and linked corners can be joined.",
+    "Choose how the edges line up, flip the direction, or offset/wrap a repeating pattern.",
+    "Limit color differences and average corners where linked seams meet.",
+    "Locked pixels stay unchanged and transparency is preserved.",
+    "The correction joins workspace undo/redo and the saved recovery history.",
+]
+_VULGAR["atlas_workspace_seams"] = [
+    "Queue edge pairs across atlases; locked pixels and alpha stay untouched, and connected corners can be unified.",
+    "Line them up by normalized, start, or center; reverse or offset/wrap the pattern.",
+    "Filter big color mismatches and unify connected corners.",
+    "Locked pixels stay protected; alpha doesn't get touched.",
+    "This lands in durable workspace undo/redo, not some throwaway preview.",
 ]
 _NORMAL["atlas_split_region"] = [
     "Split an editable region into a seed-connected selection and its remainder.",

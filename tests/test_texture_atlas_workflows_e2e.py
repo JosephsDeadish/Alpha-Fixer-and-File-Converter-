@@ -566,6 +566,123 @@ def test_workspace_open_recovers_interrupted_transaction_before_image_load(
     assert history["pending"] is None
 
 
+def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    projects = []
+    for name, color, alpha in (
+            ("left", (20, 40, 60), 73), ("right", (220, 140, 80), 191)):
+        path = workspace_dir / f"{name}.atlas.json"
+        pixels = np.zeros((5, 5, 4), dtype=np.uint8)
+        pixels[:, :] = (*color, alpha)
+        pixels[2, 3] = (5, 10, 15, 127)
+        regions = [{
+            "name": name, "x": 1, "y": 1, "width": 3, "height": 3,
+            "locked": False, "group": "",
+        }]
+        if name == "left":
+            regions.append({
+                "name": "guard", "x": 3, "y": 2, "width": 1, "height": 1,
+                "locked": True, "group": "",
+            })
+        image = Image.fromarray(pixels, "RGBA")
+        save_project(path, f"/assets/{name}.png", image.size, regions, {}, image)
+        image.close()
+        projects.append(path)
+    workspace_path = workspace_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(projects, workspace_path)
+    left_entry, right_entry = manifest["atlases"]
+    builder._open_workspace_member(str(workspace_path), left_entry["id"])
+    left_ids = left_entry["region_ids"]
+    right_ids = right_entry["region_ids"]
+    links = [{
+        "first": (left_entry["id"], left_ids[0]),
+        "first_edge": "right",
+        "second": (right_entry["id"], right_ids[0]),
+        "second_edge": "left",
+        "alignment": "center",
+        "reverse": False,
+        "offset": 0,
+        "wrap": False,
+    }]
+
+    assert builder._apply_workspace_seams(
+        links, blend_width=1, strength=1.0,
+        color_tolerance=None, unify_corners=True,
+    )
+    left_project = load_project(projects[0])
+    right_project = load_project(projects[1])
+    with decode_project_image(left_project) as left_image:
+        assert left_image.getpixel((3, 1))[:3] == (120, 90, 70)
+        assert left_image.getpixel((3, 1))[3] == 73
+        assert left_image.getpixel((3, 2)) == (5, 10, 15, 127)
+        assert left_image.getpixel((0, 0)) == (20, 40, 60, 73)
+    with decode_project_image(right_project) as right_image:
+        assert right_image.getpixel((1, 1))[:3] == (120, 90, 70)
+        assert right_image.getpixel((1, 1))[3] == 191
+        assert right_image.getpixel((0, 0)) == (220, 140, 80, 191)
+
+    reopened = TextureAtlasBuilder(builder._settings)
+    reopened._recovery_path = tmp_path / "seam-reopen-recovery.atlas.json"
+    try:
+        reopened._open_workspace_member(
+            str(workspace_path), left_entry["id"]
+        )
+        assert reopened._workspace_history_index == 1
+        reopened.undo()
+        with decode_project_image(load_project(projects[0])) as left_image:
+            assert left_image.getpixel((3, 1)) == (20, 40, 60, 73)
+        with decode_project_image(load_project(projects[1])) as right_image:
+            assert right_image.getpixel((1, 1)) == (220, 140, 80, 191)
+        reopened.redo()
+        with decode_project_image(load_project(projects[1])) as right_image:
+            assert right_image.getpixel((1, 1)) == (120, 90, 70, 191)
+    finally:
+        reopened.close()
+        sip.delete(reopened)
+
+
+@pytest.mark.parametrize(
+    "mapping", ["planar", "radial", "perspective", "mesh", "silhouette_mesh"],
+)
+def test_workspace_material_supports_existing_mapping_modes(
+        atlas_builder, tmp_path, mapping):
+    builder = atlas_builder
+    project_path = tmp_path / "mapped.atlas.json"
+    original = Image.new("RGBA", (8, 8), (40, 80, 120, 127))
+    save_project(
+        project_path, "/assets/mapped.png", original.size,
+        [{"name": "mapped", "x": 1, "y": 1, "width": 5, "height": 5,
+          "locked": False, "group": ""}], {}, original,
+    )
+    original.close()
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project_path], workspace_path)
+    entry = manifest["atlases"][0]
+    builder._open_workspace_member(str(workspace_path), entry["id"])
+    builder._material = Image.new("RGBA", (3, 2), (220, 30, 50, 255))
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData(mapping)
+    )
+    builder._material_shading.setChecked(False)
+    builder._material_mesh_rows.setValue(2)
+    builder._material_mesh_columns.setValue(2)
+    builder._material_mesh_resolution.setValue(2)
+
+    assert builder._apply_workspace_material([
+        (entry["id"], entry["region_ids"][0]),
+    ])
+    saved = load_project(project_path)
+    with decode_project_image(saved) as result:
+        assert result.getpixel((2, 2))[3] == 127
+        assert result.getpixel((2, 2))[:3] != (40, 80, 120)
+        assert result.getpixel((0, 0)) == (40, 80, 120, 127)
+    builder._material.close()
+    builder._material = None
+
+
 def test_workspace_material_transaction_rolls_back_all_files_on_manifest_failure(
         atlas_builder, tmp_path):
     from src.ui import texture_atlas_builder as builder_module
