@@ -23,6 +23,7 @@ boundary automatically.
 
 import logging
 import hashlib
+import json
 import math
 import os
 import time
@@ -389,6 +390,10 @@ class SelectiveAlphaCanvas(QWidget):
         # ── zone display settings ─────────────────────────────────────
         self._zone_alphas:  list[int]  = [255] * NUM_ZONES
         self._zone_visible: list[bool] = [True] * NUM_ZONES
+        self._zone_output_enabled: list[bool] = [True] * NUM_ZONES
+        self._zone_priorities: list[int] = [
+            NUM_ZONES - index for index in range(NUM_ZONES)
+        ]
         self._zone_locked: list[bool] = [False] * NUM_ZONES
         # Per-zone colour override (r, g, b) – None → use ZONE_COLORS default
         self._zone_colors: list[Optional[tuple[int, int, int]]] = [None] * NUM_ZONES
@@ -570,6 +575,14 @@ class SelectiveAlphaCanvas(QWidget):
             self._zone_visible[idx] = bool(visible)
             self._composite_dirty = True
             self.update()
+
+    def set_zone_output_enabled(self, idx: int, enabled: bool) -> None:
+        if 0 <= idx < NUM_ZONES:
+            self._zone_output_enabled[idx] = bool(enabled)
+
+    def set_zone_priority(self, idx: int, priority: int) -> None:
+        if 0 <= idx < NUM_ZONES:
+            self._zone_priorities[idx] = max(1, min(NUM_ZONES, int(priority)))
 
     def set_zone_locked(self, idx: int, locked: bool) -> None:
         if 0 <= idx < NUM_ZONES:
@@ -2641,20 +2654,19 @@ class SelectiveAlphaTool(QWidget):
         zv.addLayout(az_sel_row)
 
         self._zone_groups = ["Ungrouped"] * SELECTIVE_ALPHA_UI_ZONE_COUNT
-        self._zone_layers = QTableWidget(SELECTIVE_ALPHA_UI_ZONE_COUNT, 4)
+        self._zone_layers = QTableWidget(SELECTIVE_ALPHA_UI_ZONE_COUNT, 6)
         self._zone_layers.setHorizontalHeaderLabels(
-            ["Layer", "Visible", "Locked", "Group"]
+            ["Layer", "View", "Lock", "Group", "Output", "Priority"]
         )
         self._zone_layers.setAccessibleName("Alpha zone layers")
         self._zone_layers.setAccessibleDescription(
-            "Lists each alpha mask with a thumbnail, visibility and edit-lock state, "
-            "and a simple organizational group. Layer order remains the established "
-            "zone-number order; lower-numbered zones win where painted masks overlap."
+            "Lists each alpha mask with its alpha value, preview visibility, edit lock, "
+            "organizational group, output enablement, and overlap priority."
         )
         self._zone_layers.setToolTip(
-            "Select a layer to make its zone active. Visibility only hides the preview "
-            "overlay; it never removes the zone from Apply. Lock prevents mask edits. "
-            "Grouping is organizational and does not change overlap order."
+            "Visibility only hides the preview overlay. Output independently controls "
+            "whether a zone affects saved pixels. Lock prevents mask edits. Higher "
+            "priority values win where enabled masks overlap."
         )
         self._zone_layers.setAlternatingRowColors(True)
         self._zone_layers.setMinimumWidth(0)
@@ -2672,11 +2684,11 @@ class SelectiveAlphaTool(QWidget):
         )
         self._zone_layers.setTabKeyNavigation(False)
         self._zone_layers.verticalHeader().hide()
-        self._zone_layers.horizontalHeader().setMinimumSectionSize(20)
+        self._zone_layers.horizontalHeader().setMinimumSectionSize(18)
         self._zone_layers.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
-        for column, width in ((1, 42), (2, 42), (3, 48)):
+        for column, width in ((1, 34), (2, 34), (3, 48), (4, 38), (5, 48)):
             self._zone_layers.horizontalHeader().setSectionResizeMode(
                 column, QHeaderView.ResizeMode.Fixed
             )
@@ -2693,19 +2705,40 @@ class SelectiveAlphaTool(QWidget):
                 "Mask thumbnail: white pixels are painted; black pixels are unpainted."
             )
             self._zone_layers.setItem(zone_index, 0, name_item)
-            for column, label in ((1, "Show mask preview"), (2, "Protect mask from edits")):
+            for column, label in (
+                (1, "Show mask preview"),
+                (2, "Protect mask from edits"),
+                (4, "Include this zone when applying output"),
+            ):
                 state_item = QTableWidgetItem()
                 state_item.setFlags(
                     Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
                     | Qt.ItemFlag.ItemIsUserCheckable
                 )
+                checked = column in (1, 4)
                 state_item.setCheckState(
-                    Qt.CheckState.Checked if column == 1
-                    else Qt.CheckState.Unchecked
+                    Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
                 )
                 state_item.setText("")
                 state_item.setToolTip(label)
-                self._zone_layers.setItem(zone_index, column, state_item)
+                if column != 4:
+                    self._zone_layers.setItem(zone_index, column, state_item)
+                else:
+                    self._zone_layers.setItem(zone_index, column, state_item)
+            priority_spin = QSpinBox()
+            priority_spin.setRange(1, SELECTIVE_ALPHA_UI_ZONE_COUNT)
+            priority_spin.setValue(SELECTIVE_ALPHA_UI_ZONE_COUNT - zone_index)
+            priority_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            priority_spin.setAccessibleName(
+                f"Overlap priority for {ZONE_NAMES[zone_index]} (higher wins)"
+            )
+            priority_spin.setToolTip(
+                "Higher values win when enabled zone masks overlap; equal values favor the lower zone number."
+            )
+            priority_spin.valueChanged.connect(
+                lambda value, idx=zone_index: self._on_zone_priority_changed(idx, value)
+            )
+            self._zone_layers.setCellWidget(zone_index, 5, priority_spin)
             group_combo = QComboBox()
             group_combo.addItem("—", "Ungrouped")
             group_combo.addItem("1", "Group 1")
@@ -2735,6 +2768,10 @@ class SelectiveAlphaTool(QWidget):
             self._zone_layers.setCellWidget(zone_index, 3, group_combo)
             self._zone_layer_items.append(name_item)
             self._zone_group_combos.append(group_combo)
+        self._zone_priority_spins = [
+            self._zone_layers.cellWidget(row, 5)
+            for row in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+        ]
         self._zone_layers.itemChanged.connect(self._on_zone_layer_item_changed)
         self._zone_layers.currentCellChanged.connect(
             lambda row, _column, _prev_row, _prev_column:
@@ -3511,6 +3548,9 @@ class SelectiveAlphaTool(QWidget):
         self._canvas.mask_changed.connect(self._on_mask_changed)
         self._canvas.mask_changed.connect(self._refresh_zone_layer_thumbnail)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
+        self._canvas.zone_alpha_changed.connect(
+            lambda _idx: self._refresh_zone_layers()
+        )
         self._canvas.zone_alpha_changed.connect(self._schedule_zone_coverage)
         self._canvas.zone_color_changed.connect(self._schedule_zone_coverage)
         self._canvas.zone_color_changed.connect(
@@ -3728,8 +3768,9 @@ class SelectiveAlphaTool(QWidget):
         )
         compact_layer_headers = width < 420 or self.font().pixelSize() >= 20
         header_labels = (
-            ["Zone", "V", "L", "G"] if compact_layer_headers
-            else ["Layer", "View", "Lock", "Group"]
+            ["Zone", "View", "Lock", "Group", "Use", "Order"]
+            if compact_layer_headers
+            else ["Layer", "View", "Lock", "Group", "Output", "Priority"]
         )
         if any(
             self._zone_layers.horizontalHeaderItem(column).text() != text
@@ -3743,8 +3784,9 @@ class SelectiveAlphaTool(QWidget):
         if self._btn_zone_duplicate.text() != duplicate_text:
             self._btn_zone_duplicate.setText(duplicate_text)
         for column, section_width in (
-                ((1, 30), (2, 30), (3, 42)) if compact_layer_headers
-                else ((1, 44), (2, 44), (3, 56))):
+                ((1, 30), (2, 30), (3, 42), (4, 34), (5, 42))
+                if compact_layer_headers
+                else ((1, 42), (2, 42), (3, 54), (4, 48), (5, 54))):
             if self._zone_layers.columnWidth(column) != section_width:
                 self._zone_layers.setColumnWidth(column, section_width)
 
@@ -4028,6 +4070,38 @@ class SelectiveAlphaTool(QWidget):
                 for idx, locked in enumerate(
                         saved_locks[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
                     self._canvas.set_zone_locked(idx, bool(locked))
+            saved_output = self._settings.get(
+                "sa_zone_output_enabled",
+                json.dumps([True] * SELECTIVE_ALPHA_UI_ZONE_COUNT),
+            )
+            if isinstance(saved_output, str):
+                try:
+                    saved_output = json.loads(saved_output)
+                except ValueError:
+                    saved_output = []
+            if isinstance(saved_output, (list, tuple)):
+                for idx, enabled in enumerate(
+                        saved_output[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                    self._canvas.set_zone_output_enabled(idx, bool(enabled))
+            saved_priorities = self._settings.get(
+                "sa_zone_priorities",
+                json.dumps([
+                    SELECTIVE_ALPHA_UI_ZONE_COUNT - idx
+                    for idx in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+                ]),
+            )
+            if isinstance(saved_priorities, str):
+                try:
+                    saved_priorities = json.loads(saved_priorities)
+                except ValueError:
+                    saved_priorities = []
+            if isinstance(saved_priorities, (list, tuple)):
+                for idx, priority in enumerate(
+                        saved_priorities[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                    try:
+                        self._canvas.set_zone_priority(idx, int(priority))
+                    except (TypeError, ValueError):
+                        pass
             saved_groups = self._settings.get(
                 "sa_zone_groups", ["Ungrouped"] * SELECTIVE_ALPHA_UI_ZONE_COUNT
             )
@@ -4088,6 +4162,18 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set(
             "sa_zone_locked",
             self._canvas._zone_locked[:SELECTIVE_ALPHA_UI_ZONE_COUNT],
+        )
+        self._settings.set(
+            "sa_zone_output_enabled",
+            json.dumps(
+                self._canvas._zone_output_enabled[:SELECTIVE_ALPHA_UI_ZONE_COUNT]
+            ),
+        )
+        self._settings.set(
+            "sa_zone_priorities",
+            json.dumps(
+                self._canvas._zone_priorities[:SELECTIVE_ALPHA_UI_ZONE_COUNT]
+            ),
         )
         self._settings.set("sa_zone_groups", list(self._zone_groups))
         self._settings.set("sa_brush_size",  self._brush_spin.value())
@@ -5485,7 +5571,13 @@ class SelectiveAlphaTool(QWidget):
         result = None
         try:
             src_img = self._canvas.get_source_image()
-            result = apply_selective_alpha(src_img, bool_masks, zone_alphas)
+            result = apply_selective_alpha(
+                src_img,
+                bool_masks,
+                zone_alphas,
+                self._canvas._zone_output_enabled,
+                self._canvas._zone_priorities,
+            )
             if self._result_img is not None:
                 self._result_history.append(self._result_img)
                 if len(self._result_history) > _MAX_HISTORY:
@@ -5709,7 +5801,9 @@ class SelectiveAlphaTool(QWidget):
             mask = self._canvas._masks[index]
             if mask is None:
                 mask = np.zeros((1, 1), dtype=np.uint8)
-            item.setText(self._zone_display_names[index])
+            item.setText(
+                f"{self._zone_display_names[index]} · α {self._canvas._zone_alphas[index]}"
+            )
             item.setIcon(QIcon(_mask_preview_pixmap(
                 mask, max_size=self._zone_layers.iconSize().width()
             )))
@@ -5723,6 +5817,16 @@ class SelectiveAlphaTool(QWidget):
                 Qt.CheckState.Checked if self._canvas.is_zone_locked(index)
                 else Qt.CheckState.Unchecked
             )
+            output_item = self._zone_layers.item(index, 4)
+            output_item.setCheckState(
+                Qt.CheckState.Checked
+                if self._canvas._zone_output_enabled[index]
+                else Qt.CheckState.Unchecked
+            )
+            priority_spin = self._zone_priority_spins[index]
+            priority_spin.blockSignals(True)
+            priority_spin.setValue(self._canvas._zone_priorities[index])
+            priority_spin.blockSignals(False)
             combo = self._zone_group_combos[index]
             combo.blockSignals(True)
             combo.setCurrentIndex(combo.findData(self._zone_groups[index]))
@@ -5783,6 +5887,30 @@ class SelectiveAlphaTool(QWidget):
             if row == self._ze_cur_idx:
                 self._refresh_zone_editor(row)
             self._save_settings()
+        elif column == 4:
+            self._canvas.set_zone_output_enabled(
+                row, item.checkState() == Qt.CheckState.Checked
+            )
+            self._invalidate_result()
+            self._save_settings()
+
+    def _on_zone_priority_changed(self, zone_idx: int, priority: int) -> None:
+        if not 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            return
+        previous = self._canvas._zone_priorities[zone_idx]
+        other = next(
+            (idx for idx, value in enumerate(self._canvas._zone_priorities)
+             if idx != zone_idx and value == priority),
+            None,
+        )
+        if other is not None:
+            self._canvas.set_zone_priority(other, previous)
+            self._zone_priority_spins[other].blockSignals(True)
+            self._zone_priority_spins[other].setValue(previous)
+            self._zone_priority_spins[other].blockSignals(False)
+        self._canvas.set_zone_priority(zone_idx, priority)
+        self._invalidate_result()
+        self._save_settings()
 
     def _on_zone_group_changed(self, zone_idx: int, group: str) -> None:
         if not 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:

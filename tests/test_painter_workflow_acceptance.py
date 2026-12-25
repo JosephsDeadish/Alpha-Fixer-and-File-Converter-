@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -281,6 +282,44 @@ def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path)
     assert painter._zone_layers.rowCount() == 7
     assert painter._zone_layers.iconSize().width() >= 32
     assert painter._zone_layers.rowHeight(0) >= painter._zone_layers.fontMetrics().height()
+    assert "α 72" in painter._zone_layers.item(0, 0).text()
+    assert painter._zone_layers.item(0, 4).checkState() == Qt.CheckState.Checked
+    assert painter._zone_priority_spins[0].value() > painter._zone_priority_spins[1].value()
+
+
+def test_zone_output_and_priority_are_independent_and_persistent(painter, tmp_path):
+    open_image(painter, tmp_path)
+    canvas = painter._canvas
+    overlap = np.ones((24, 32), dtype=np.uint8)
+    assert canvas.set_mask_from_array(0, overlap)
+    assert canvas.set_mask_from_array(1, overlap)
+    canvas.set_zone_alpha_label(0, 48)
+    canvas.set_zone_alpha_label(1, 196)
+
+    assert painter._on_apply()
+    assert painter._result_img.getpixel((4, 4))[3] == 48
+
+    painter._zone_layers.item(0, 1).setCheckState(Qt.CheckState.Unchecked)
+    assert not canvas._zone_visible[0]
+    assert canvas._zone_output_enabled[0]
+    assert painter._on_apply()
+    assert painter._result_img.getpixel((4, 4))[3] == 48
+
+    painter._zone_priority_spins[1].setValue(canvas._zone_priorities[0])
+    assert canvas._zone_priorities[1] > canvas._zone_priorities[0]
+    assert canvas._zone_priorities[0] < canvas._zone_priorities[1]
+    assert painter._on_apply()
+    assert painter._result_img.getpixel((4, 4))[3] == 196
+
+    painter._zone_layers.item(1, 4).setCheckState(Qt.CheckState.Unchecked)
+    assert canvas._zone_visible[0] is False
+    assert canvas._zone_output_enabled[0] is True
+    assert canvas._zone_output_enabled[1] is False
+    assert painter._on_apply()
+    assert painter._result_img.getpixel((4, 4))[3] == 48
+
+    assert json.loads(painter._settings.get("sa_zone_output_enabled"))[1] is False
+    assert json.loads(painter._settings.get("sa_zone_priorities")) == canvas._zone_priorities
 
 
 @pytest.mark.parametrize("pixels", [13, 24, 32])

@@ -2429,7 +2429,7 @@ _NORMAL: dict[str, list[str]] = {
         "Set this zone's alpha from 0 (transparent) to 255 (opaque); Save applies the current values to painted zones.",
         "Each zone has its own alpha value. Change it without repainting; Save applies the current values.",
         "128 is approximately half opacity in the output; 0 is transparent and 255 opaque. Save applies the current value.",
-        "Where zones overlap, the lower-numbered zone wins when Save applies alpha to the overlapping pixels.",
+        "Where zones overlap, the layer priority decides which alpha Save applies; the default order gives lower-numbered zones priority.",
     ],
     "sa_zone_select": [
         "Select this zone as the active painting target.",
@@ -4716,7 +4716,7 @@ _DUMBED: dict[str, list[str]] = {
         "Set the active zone's alpha: 0 is transparent, 255 is opaque. Save applies the current values.",
         "Each zone gets its own alpha. Change it without repainting; Save uses the current values. You've got this.",
         "128 is about half opacity, 0 is transparent, and 255 is opaque. Save applies the current values.",
-        "Zones overlap? The lower-numbered zone wins when Save applies alpha there. No guessing required.",
+        "Zones overlap? The higher layer priority wins when Save applies alpha; defaults favor lower-numbered zones.",
     ],
     "sa_zone_select": [
         "Click Select to make this zone the active painting target.",
@@ -7079,7 +7079,7 @@ _VULGAR: dict[str, list[str]] = {
         "Want another zone's opacity? Select that zone first. Save applies the current values, not your wishful thinking.",
         "You can change a zone's alpha after painting. Save uses the current values, so there's no need to redo your damn strokes.",
         "Zero is transparent and 255 opaque. Set the active zone's alpha, then hit Save to apply it; simple as hell.",
-        "Where zones overlap, the lower-numbered zone wins. Save uses its alpha there, so check the damn zone numbers.",
+        "Where zones overlap, the layer with higher priority wins. Save uses its alpha there; adjust Order in the layer list if needed.",
     ],
     "sa_zone_select": [
         "Select this zone to start painting into it. Activates the zone for all drawing tools.",

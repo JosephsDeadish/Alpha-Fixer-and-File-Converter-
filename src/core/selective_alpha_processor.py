@@ -314,12 +314,16 @@ def apply_selective_alpha(
     img: Image.Image,
     zone_masks: list[Optional[np.ndarray]],
     zone_alphas: list[int],
+    zone_enabled: Optional[list[bool]] = None,
+    zone_priorities: Optional[list[int]] = None,
 ) -> Image.Image:
     """Return a new RGBA image with per-zone alpha values applied.
 
-    Zone 0 has the *highest* priority: when masks overlap, zone 0 wins over
-    zones 1-6 (it is written last).  Pixels not covered by any zone keep
-    their original alpha value.
+    By default, Zone 0 has the *highest* priority, preserving legacy output.
+    Optional ``zone_enabled`` values exclude masks from output without
+    changing their stored coverage. Optional ``zone_priorities`` values use
+    larger integers for higher priority; ties are resolved by lower zone
+    index. Pixels not covered by an enabled zone keep their original alpha.
 
     Parameters
     ----------
@@ -327,6 +331,8 @@ def apply_selective_alpha(
     zone_masks  : list of :data:`NUM_ZONES` bool ndarray (h, w), or ``None``
                   for an empty / unused zone.
     zone_alphas : list of :data:`NUM_ZONES` int values in [0, 255].
+    zone_enabled: optional list of per-zone output flags.
+    zone_priorities: optional list of integer priorities; larger values win.
 
     Returns
     -------
@@ -348,12 +354,33 @@ def apply_selective_alpha(
             f"zone_alphas must have exactly {NUM_ZONES} elements, "
             f"got {len(zone_alphas)}"
         )
+    if zone_enabled is not None and len(zone_enabled) != NUM_ZONES:
+        raise ValueError(
+            f"zone_enabled must have exactly {NUM_ZONES} elements, "
+            f"got {len(zone_enabled)}"
+        )
+    if zone_priorities is not None and len(zone_priorities) != NUM_ZONES:
+        raise ValueError(
+            f"zone_priorities must have exactly {NUM_ZONES} elements, "
+            f"got {len(zone_priorities)}"
+        )
     out = img.convert("RGBA") if img.mode != "RGBA" else img
     try:
         arr = np.array(out, dtype=np.uint8)
-        # Apply from the highest zone index down to zone 0 so that zone 0 is
-        # written last and therefore wins on overlap (zone 0 has highest priority).
-        for mask, alpha_val in zip(reversed(zone_masks), reversed(zone_alphas)):
+        enabled = zone_enabled if zone_enabled is not None else [True] * NUM_ZONES
+        priorities = (
+            zone_priorities
+            if zone_priorities is not None
+            else [NUM_ZONES - index for index in range(NUM_ZONES)]
+        )
+        order = sorted(
+            range(NUM_ZONES),
+            key=lambda index: (priorities[index], -index),
+        )
+        for index in order:
+            mask, alpha_val = zone_masks[index], zone_alphas[index]
+            if not enabled[index]:
+                continue
             if mask is not None and mask.any():
                 arr[mask, 3] = np.uint8(np.clip(alpha_val, 0, 255))
         return Image.fromarray(arr, "RGBA")

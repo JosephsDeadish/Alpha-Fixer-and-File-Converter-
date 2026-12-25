@@ -438,6 +438,11 @@ class SettingsManager:
         # Custom zone overlay colors: list of [R,G,B,overlay_alpha] per zone.
         # Empty string = use built-in ZONE_COLORS palette.
         "sa_zone_colors": "",
+        "sa_zone_output_enabled": json.dumps([True] * SELECTIVE_ALPHA_UI_ZONE_COUNT),
+        "sa_zone_priorities": json.dumps([
+            SELECTIVE_ALPHA_UI_ZONE_COUNT - index
+            for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+        ]),
         # Brush and eraser sizes in pixels
         "sa_brush_size": 10,
         "sa_eraser_size": 10,
@@ -918,6 +923,7 @@ class SettingsManager:
         "custom_presets",
         # Selective Alpha Tool
         "sa_zone_alphas", "sa_zone_colors", "sa_brush_size", "sa_eraser_size",
+        "sa_zone_output_enabled", "sa_zone_priorities",
         "sa_autocorrect", "sa_show_zero_alpha", "sa_show_alpha_labels",
         "sa_alpha_label_size", "sa_alpha_label_background", "sa_alpha_label_selected_only",
         "sa_last_tool", "sa_tool_labels",
@@ -985,6 +991,7 @@ class SettingsManager:
     @classmethod
     def _validate_backup_structure(cls, key: str, value: str) -> None:
         if key not in ("custom_shortcuts", "sa_zone_alphas", "sa_zone_colors",
+                       "sa_zone_output_enabled", "sa_zone_priorities",
                        "theme_data", "saved_themes", "custom_presets"):
             return
         # Empty shortcut maps, saved themes and zone colors mean "use defaults".
@@ -1013,6 +1020,16 @@ class SettingsManager:
                 isinstance(binding, str) for binding in data.values()
             ):
                 raise ValueError(f"Invalid shortcut map: {key} (expected text bindings)")
+            return
+        if key in ("sa_zone_output_enabled", "sa_zone_priorities"):
+            if not isinstance(data, list) or not 1 <= len(data) <= 40:
+                raise ValueError(f"Invalid zone preference: {key} (expected 1–40 zones)")
+            if key == "sa_zone_output_enabled":
+                if not all(isinstance(enabled, bool) for enabled in data):
+                    raise ValueError(f"Invalid zone preference: {key} (expected boolean flags)")
+            elif not all(type(priority) is int and 1 <= priority <= 40
+                         for priority in data):
+                raise ValueError(f"Invalid zone preference: {key} (expected priorities 1–40)")
             return
         if not isinstance(data, list) or not 1 <= len(data) <= 40:
             raise ValueError(f"Invalid zone preference: {key} (expected 1–40 zones)")
