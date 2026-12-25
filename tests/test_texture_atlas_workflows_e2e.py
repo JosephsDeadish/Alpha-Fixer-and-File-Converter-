@@ -406,8 +406,8 @@ def test_workspace_material_transaction_preserves_alpha_and_shares_undo_redo(
     }
     builder._open_workspace_member(str(workspace_path), body_entry["id"])
     builder._material = Image.new("RGBA", (2, 2), (210, 30, 50, 255))
-    before_files = {path: path.read_bytes() for path in projects}
-    before_manifest = workspace_path.read_bytes()
+    builder._regions[0]["name"] = "body front edited before workspace apply"
+    builder._working_image.putpixel((0, 0), (220, 30, 40, 127))
 
     with patch.object(builder, "_show_error") as show_error:
         assert builder._apply_workspace_material([
@@ -426,15 +426,85 @@ def test_workspace_material_transaction_preserves_alpha_and_shares_undo_redo(
     with decode_project_image(after_trim) as trim_image:
         assert trim_image.getpixel((1, 1))[3] == 127
         assert trim_image.getpixel((7, 5)) == tuple(originals[projects[1]][5, 7])
-    assert projects[0].read_bytes() != before_files[projects[0]]
-    assert projects[1].read_bytes() != before_files[projects[1]]
+    assert after_body["regions"][0]["name"] == (
+        "body front edited before workspace apply"
+    )
+    undo_expectation = {}
 
     builder.undo()
-    assert workspace_path.read_bytes() == before_manifest
-    assert all(path.read_bytes() == data for path, data in before_files.items())
+    undone_body = load_project(projects[0])
+    assert undone_body["regions"][0]["name"] == (
+        "body front edited before workspace apply"
+    )
+    with decode_project_image(undone_body) as body_image:
+        assert body_image.getpixel((0, 0)) == (220, 30, 40, 127)
+        assert body_image.getpixel((1, 1)) == tuple(originals[projects[0]][1, 1])
+    undo_expectation = [path.read_bytes() for path in projects]
     builder.redo()
-    assert all(path.read_bytes() != data for path, data in before_files.items())
+    assert [path.read_bytes() for path in projects] != undo_expectation
     assert builder._workspace_atlas_id == body_entry["id"]
+    builder._material.close()
+    builder._material = None
+
+
+def test_workspace_undo_refuses_to_overwrite_external_member_changes(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    project = projects_dir / "body.atlas.json"
+    image = Image.new("RGBA", (6, 6), (30, 60, 90, 255))
+    save_project(
+        project, "/assets/body.png", image.size,
+        [{"name": "body", "x": 1, "y": 1, "width": 3, "height": 3,
+          "locked": False, "group": ""}], {}, image,
+    )
+    image.close()
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project], workspace_path)
+    atlas = manifest["atlases"][0]
+    builder._open_workspace_member(str(workspace_path), atlas["id"])
+    builder._material = Image.new("RGBA", (2, 2), (200, 20, 30, 255))
+    assert builder._apply_workspace_material([(atlas["id"], atlas["region_ids"][0])])
+    history_index = builder._workspace_history_index
+    project.write_bytes(project.read_bytes() + b"\n")
+    external_bytes = project.read_bytes()
+
+    with patch.object(builder, "_show_error") as show_error:
+        builder.undo()
+    show_error.assert_called_once()
+    assert "changed since" in str(show_error.call_args.args[1])
+    assert project.read_bytes() == external_bytes
+    assert builder._workspace_history_index == history_index
+    builder._material.close()
+    builder._material = None
+
+
+def test_workspace_undo_rejects_oversized_project_before_reading_history(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    project = tmp_path / "member.atlas.json"
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    image = Image.new("RGBA", (6, 6), (30, 60, 90, 255))
+    save_project(
+        project, "/assets/member.png", image.size,
+        [{"name": "member", "x": 1, "y": 1, "width": 3, "height": 3,
+          "locked": False, "group": ""}], {}, image,
+    )
+    image.close()
+    manifest = builder._create_atlas_workspace([project], workspace_path)
+    atlas = manifest["atlases"][0]
+    builder._open_workspace_member(str(workspace_path), atlas["id"])
+    builder._material = Image.new("RGBA", (2, 2), (200, 20, 30, 255))
+    assert builder._apply_workspace_material([(atlas["id"], atlas["region_ids"][0])])
+    history_index = builder._workspace_history_index
+    with patch.object(
+            builder, "_workspace_project_bytes",
+            side_effect=ValueError("Workspace atlas project exceeds the 96 MiB limit")):
+        with patch.object(builder, "_show_error") as show_error:
+            builder.undo()
+    show_error.assert_called_once()
+    assert builder._workspace_history_index == history_index
     builder._material.close()
     builder._material = None
 
@@ -465,6 +535,7 @@ def test_workspace_material_transaction_rolls_back_all_files_on_manifest_failure
     ]
     builder._open_workspace_member(str(workspace_path), entries[0]["id"])
     builder._material = Image.new("RGBA", (2, 2), (200, 20, 30, 255))
+    assert builder._save_workspace_member()
     before_projects = [path.read_bytes() for path in projects]
     before_manifest = workspace_path.read_bytes()
     real_reconcile = builder_module.reconcile_atlas

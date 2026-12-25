@@ -5242,6 +5242,9 @@ class TextureAtlasBuilder(QWidget):
     def _apply_workspace_material(self, targets) -> bool:
         if self._material is None:
             raise ValueError("Load a material before applying it across the workspace")
+        if (self._workspace_atlas_id is not None
+                and not self._save_workspace_member()):
+            return False
         mapping = self._material_mapping.currentData()
         if mapping not in ("planar", "radial"):
             raise ValueError("Workspace material mapping must be planar or radial")
@@ -6124,7 +6127,7 @@ class TextureAtlasBuilder(QWidget):
             return None
         return transaction
 
-    def _restore_workspace_transaction(self, transaction, *, after: bool) -> None:
+    def _restore_workspace_transaction(self, transaction, *, after: bool) -> bool:
         target_projects = (
             transaction["after_projects"] if after
             else transaction["before_projects"]
@@ -6134,10 +6137,32 @@ class TextureAtlasBuilder(QWidget):
             else transaction["before_manifest"]
         )
         workspace_path = Path(transaction["workspace"])
-        current_projects = {
-            path: path.read_bytes() for path in target_projects
-        }
-        current_manifest = workspace_path.read_bytes()
+        expected_projects = (
+            transaction["before_projects"] if after
+            else transaction["after_projects"]
+        )
+        expected_manifest = (
+            transaction["before_manifest"] if after
+            else transaction["after_manifest"]
+        )
+        try:
+            current_projects = {
+                path: self._workspace_project_bytes(path)
+                for path in target_projects
+            }
+            with open(workspace_path, "rb") as stream:
+                current_manifest = stream.read(MAX_WORKSPACE_BYTES + 1)
+            if len(current_manifest) > MAX_WORKSPACE_BYTES:
+                raise ValueError("Atlas workspace exceeds the 1 MiB limit")
+            if (current_projects != expected_projects
+                    or current_manifest != expected_manifest):
+                raise ValueError(
+                    "Workspace files changed since this transaction; refusing "
+                    "to overwrite newer edits"
+                )
+        except Exception as error:
+            self._show_error("Workspace history restore failed", error)
+            return False
         try:
             for path, payload in target_projects.items():
                 with staged_output_path(
@@ -6178,14 +6203,15 @@ class TextureAtlasBuilder(QWidget):
             "Restored workspace-wide material transaction."
             if after else "Undid workspace-wide material transaction."
         )
+        return True
 
     def undo(self) -> None:
         transaction = self._active_workspace_transaction(
             self._workspace_history_index - 1
         )
         if transaction is not None:
-            self._restore_workspace_transaction(transaction, after=False)
-            self._workspace_history_index -= 1
+            if self._restore_workspace_transaction(transaction, after=False):
+                self._workspace_history_index -= 1
             return
         if self._history_index <= 0:
             return
@@ -6197,8 +6223,8 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_history_index
         )
         if transaction is not None:
-            self._restore_workspace_transaction(transaction, after=True)
-            self._workspace_history_index += 1
+            if self._restore_workspace_transaction(transaction, after=True):
+                self._workspace_history_index += 1
             return
         if self._history_index + 1 >= len(self._history):
             return
