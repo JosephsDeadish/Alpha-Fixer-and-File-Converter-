@@ -8687,6 +8687,21 @@ _VULGAR["atlas_workspace_linked_edit"] = [
     "Mirror is per target, not a surprise flip on the whole atlas.",
     "Stale region IDs fail closed instead of linking the wrong patch.",
 ]
+_NORMAL["atlas_workspace_linked_details"] = [
+    "Copy the selected Details layer's appearance settings to its saved linked targets in one workspace transaction.",
+    "Target pixels, masks, placement and conformation stay local; only matching layer appearance controls are synchronized.",
+    "Preview all affected linked regions before committing; shared undo restores every member.",
+]
+_DUMBED["atlas_workspace_linked_details"] = [
+    "Send this layer's look settings to its linked regions.",
+    "Each region keeps its own detail picture, mask and position.",
+    "Check the previews, then Apply; one undo reverses all linked changes.",
+]
+_VULGAR["atlas_workspace_linked_details"] = [
+    "Sync the selected layer's look controls to regions linked from the selected atlas region.",
+    "No target image or mask gets replaced; placement and mesh conformation stay put.",
+    "Preview first; shared undo backs the whole batch out.",
+]
 _NORMAL["atlas_landmark_template"] = [
     "Save or load the current target's normalized perspective landmarks as a reusable mapping template.",
     "Templates contain four corner coordinates, not image pixels or workspace region links.",

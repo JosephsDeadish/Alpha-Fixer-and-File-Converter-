@@ -1,3 +1,4 @@
+import copy
 from unittest.mock import patch
 import uuid
 
@@ -560,6 +561,83 @@ def test_persistent_workspace_links_apply_target_specific_mirroring(
     assert [path.read_bytes() for path in projects] == after_apply
     builder._material.close()
     builder._material = None
+
+
+def test_linked_details_style_sync_preserves_target_content_and_is_undoable(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "details-workspace"
+    workspace_dir.mkdir()
+    paths = []
+    for name, color in (("source", (230, 35, 25, 210)),
+                        ("target", (20, 45, 230, 190))):
+        image_path = workspace_dir / f"{name}-detail.png"
+        Image.new("RGBA", (3, 2), color).save(image_path)
+        layer = import_layer(str(image_path))
+        layer["name"] = "Fabric highlights"
+        layer["x"] = 0 if name == "source" else 3
+        layer["opacity"] = 35 if name == "source" else 90
+        layer["brightness"] = 25 if name == "source" else -10
+        layer["match_contrast"] = 70 if name == "source" else 15
+        project_path = workspace_dir / f"{name}.atlas.json"
+        base = Image.new("RGBA", (8, 6), (50, 70, 90, 173))
+        save_project(
+            project_path, f"/assets/{name}.png", base.size,
+            [{"name": "cloth", "x": 1, "y": 1, "width": 4, "height": 3,
+              "locked": False, "group": ""}],
+            {"details": [layer]}, base,
+        )
+        base.close()
+        paths.append(project_path)
+    workspace_path = workspace_dir / "project.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace(paths, workspace_path)
+    source_entry, target_entry = workspace["atlases"]
+    write_workspace_links(
+        workspace_path.with_name(workspace_path.name + ".links.json"),
+        {
+            "format": "formatomancer-texture-atlas-workspace-links",
+            "version": 1, "workspace_id": workspace["id"],
+            "links": [{
+                "id": str(uuid.uuid4()),
+                "source": [source_entry["id"], source_entry["region_ids"][0]],
+                "target": [target_entry["id"], target_entry["region_ids"][0]],
+                "mirror": False,
+            }],
+        },
+        workspace,
+    )
+    builder._open_workspace_member(str(workspace_path), source_entry["id"])
+    builder._selected = 0
+    builder._detail_list.setCurrentRow(0)
+    assert builder._save_workspace_member()
+    target_before = load_project(paths[1])
+    target_before_layer = copy.deepcopy(target_before["settings"]["details"][0])
+    before_bytes = [path.read_bytes() for path in paths]
+    previews = []
+
+    def accept_preview(items, total, **kwargs):
+        assert total == 1
+        assert kwargs["title"] == "Synchronized Linked Details Preview"
+        previews.append(items[0][1].tobytes())
+        return True
+
+    with patch.object(builder, "_confirm_workspace_material_preview",
+                      side_effect=accept_preview):
+        with patch.object(builder, "_show_error") as show_error:
+            builder._sync_detail_style_to_workspace_links()
+    show_error.assert_not_called()
+    assert previews
+    synced = load_project(paths[1])["settings"]["details"][0]
+    assert synced["opacity"] == 35
+    assert synced["brightness"] == 25
+    assert synced["match_contrast"] == 70
+    for key in ("png", "mask_png", "x", "y", "scale", "rotation", "conform"):
+        assert synced[key] == target_before_layer[key]
+    after_bytes = [path.read_bytes() for path in paths]
+    builder.undo()
+    assert [path.read_bytes() for path in paths] == before_bytes
+    builder.redo()
+    assert [path.read_bytes() for path in paths] == after_bytes
 
 
 def test_workspace_undo_refuses_to_overwrite_external_member_changes(

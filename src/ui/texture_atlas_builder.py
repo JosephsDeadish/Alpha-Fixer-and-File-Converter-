@@ -1071,9 +1071,13 @@ class TextureAtlasBuilder(QWidget):
         row = QHBoxLayout()
         for text, slot in (("Import…", self._import_detail), ("Remove", self._remove_detail),
                            ("Mirror Copy", self._mirror_detail), ("Down", lambda: self._move_detail(-1)),
-                           ("Up", lambda: self._move_detail(1))):
+                           ("Up", lambda: self._move_detail(1)),
+                           ("Sync Style to Linked Regions",
+                            self._sync_detail_style_to_workspace_links)):
             button = QPushButton(text)
             button.clicked.connect(slot)
+            if text == "Sync Style to Linked Regions" and self._tooltip_manager is not None:
+                self._tooltip_manager.register(button, "atlas_workspace_linked_details")
             row.addWidget(button)
         layout.addLayout(row)
         mask_row = QHBoxLayout()
@@ -1214,6 +1218,142 @@ class TextureAtlasBuilder(QWidget):
         self._restore_atlas_view()
         self._set_status(message)
         self._schedule_autosave()
+
+    def _sync_detail_style_to_workspace_links(self) -> None:
+        if (self._workspace_atlas_id is None or not self._atlas_workspace_path
+                or not 0 <= self._selected < len(self._regions)):
+            self._set_status("Open a workspace and select a linked region first.")
+            return
+        layer_index = self._detail_list.currentRow()
+        if not 0 <= layer_index < len(self._detail_layers):
+            self._set_status("Select a Details layer to synchronize.")
+            return
+        source_region = self._regions[self._selected]
+        source_region_id = self._workspace_region_ids_by_token.get(
+            self._region_token(source_region)
+        )
+        if source_region_id is None:
+            self._set_status("The selected region has no current stable workspace ID.")
+            return
+        try:
+            workspace_path = Path(self._atlas_workspace_path).absolute()
+            workspace = read_workspace(workspace_path)
+            links_path = workspace_path.with_name(workspace_path.name + ".links.json")
+            links = read_workspace_links(links_path, workspace)
+            targets = [
+                link["target"] for link in links
+                if link["source"] == (self._workspace_atlas_id, source_region_id)
+            ]
+            if not targets:
+                self._set_status("The selected region has no saved outgoing links.")
+                return
+            if not self._save_workspace_member():
+                return
+
+            source_layer = self._detail_layers[layer_index]
+            shared_keys = (
+                "visible", "opacity", "blend_mode", "match_strength",
+                "match_color", "feather", "match_contrast", "match_lighting",
+                "match_grain", "match_profile", "brightness", "warmth",
+            )
+            shared_values = {
+                key: copy.deepcopy(source_layer[key]) for key in shared_keys
+            }
+            atlas_entries = {
+                entry["id"]: entry for entry in workspace["atlases"]
+            }
+            outputs = {}
+            before_projects = {}
+            settings_overrides = {}
+            previews = []
+            with open(workspace_path, "rb") as stream:
+                before_manifest = stream.read(MAX_WORKSPACE_BYTES + 1)
+            if len(before_manifest) > MAX_WORKSPACE_BYTES:
+                raise ValueError("Atlas workspace exceeds the 1 MiB limit")
+            root = workspace_path.parent.resolve()
+            try:
+                for atlas_id, region_id in dict.fromkeys(targets):
+                    entry = atlas_entries.get(atlas_id)
+                    if entry is None:
+                        raise ValueError("A linked atlas is no longer in the workspace")
+                    region = dict(resolve_region_ids(workspace_path, atlas_id)).get(
+                        region_id,
+                    )
+                    if region is None or region.get("locked", False):
+                        raise ValueError("A linked region is locked or unavailable")
+                    project_path = (root / entry["project"]).resolve()
+                    if not project_path.is_relative_to(root):
+                        raise ValueError("Workspace project resolves outside the workspace")
+                    project_bytes = self._workspace_project_bytes(project_path)
+                    before_projects[project_path] = project_bytes
+                    project = load_project(project_path)
+                    layers = validate_layers(copy.deepcopy(
+                        project["settings"].get("details", [])
+                    ))
+                    matching = [
+                        index for index, layer in enumerate(layers)
+                        if layer["name"] == source_layer["name"]
+                    ]
+                    if len(matching) != 1:
+                        raise ValueError(
+                            f"{entry['project']} must contain exactly one Details "
+                            f"layer named {source_layer['name']!r}"
+                        )
+                    target_layer = layers[matching[0]]
+                    target_layer.update(copy.deepcopy(shared_values))
+                    layers = validate_layers(layers)
+                    settings = copy.deepcopy(project["settings"])
+                    settings["details"] = layers
+                    settings_overrides[project_path] = settings
+                    image = self._workspace_project_image(project)
+                    preview = None
+                    try:
+                        preview = render_details(image, project["regions"], layers)
+                        thumb = preview.copy()
+                        thumb.thumbnail((160, 160), Image.Resampling.LANCZOS)
+                        previews.append((
+                            f"{entry['project']} · {region.get('name', 'Region')}",
+                            thumb,
+                        ))
+                        outputs[project_path] = preview.copy()
+                    finally:
+                        image.close()
+                        if preview is not None:
+                            preview.close()
+                for path, original in before_projects.items():
+                    if self._workspace_project_bytes(path) != original:
+                        raise ValueError(
+                            f"{path.name} changed during the linked Details operation"
+                        )
+                with open(workspace_path, "rb") as stream:
+                    if stream.read(MAX_WORKSPACE_BYTES + 1) != before_manifest:
+                        raise ValueError(
+                            "Workspace manifest changed during the linked Details operation"
+                        )
+                if not self._confirm_workspace_material_preview(
+                        previews, len(targets),
+                        title="Synchronized Linked Details Preview",
+                        message=(
+                            "Only shared appearance settings are copied. Each "
+                            "target keeps its own detail pixels, mask, placement "
+                            "and conformation."
+                        )):
+                    return
+                self._commit_workspace_project_outputs(
+                    workspace_path, before_manifest, before_projects, outputs,
+                    settings_overrides=settings_overrides,
+                    status_message=(
+                        "Synchronized Details appearance across linked workspace "
+                        "regions as one undoable transaction."
+                    ),
+                )
+            finally:
+                for image in outputs.values():
+                    image.close()
+                for _label, image in previews:
+                    image.close()
+        except Exception as error:
+            self._show_error("Cannot synchronize linked Details", error)
 
     def _import_detail(self) -> None:
         if not self._require_image():
@@ -6120,15 +6260,18 @@ class TextureAtlasBuilder(QWidget):
                 image.close()
 
     def _commit_workspace_project_outputs(
-            self, workspace_path, before_manifest, before_projects, outputs):
+            self, workspace_path, before_manifest, before_projects, outputs,
+            *, settings_overrides=None, status_message=None):
         staged = {}
         after_projects = {}
         replaced = []
         old_history = list(self._workspace_history)
         old_index = self._workspace_history_index
+        settings_overrides = settings_overrides or {}
         try:
             for path, output in outputs.items():
                 project = load_project(path)
+                settings = settings_overrides.get(path, project["settings"])
                 with tempfile.NamedTemporaryFile(
                         prefix=".atlas_workspace_txn_", suffix=".atlas.json",
                         dir=path.parent, delete=False) as temporary:
@@ -6136,7 +6279,7 @@ class TextureAtlasBuilder(QWidget):
                 staged[path] = staged_path
                 save_project(
                     staged_path, project["source"], output.size,
-                    project["regions"], project["settings"], output,
+                    project["regions"], settings, output,
                 )
                 after_projects[path] = self._workspace_project_bytes(staged_path)
             size = 2 * len(before_manifest) + sum(
@@ -6153,8 +6296,15 @@ class TextureAtlasBuilder(QWidget):
                 "before_projects": before_projects,
                 "after_projects": after_projects,
             }
+            if self._workspace_project_bytes(workspace_path) != before_manifest:
+                raise ValueError("Workspace manifest changed during commit")
+            for path, original in before_projects.items():
+                if self._workspace_project_bytes(path) != original:
+                    raise ValueError(f"{path.name} changed during workspace commit")
             self._persist_workspace_history(pending=transaction)
             for path, staged_path in staged.items():
+                if self._workspace_project_bytes(path) != before_projects[path]:
+                    raise ValueError(f"{path.name} changed before workspace commit")
                 os.replace(staged_path, path)
                 replaced.append(path)
             del self._workspace_history[self._workspace_history_index:]
@@ -6174,7 +6324,7 @@ class TextureAtlasBuilder(QWidget):
             )
             if active_path in outputs:
                 self._reload_active_workspace_member()
-            self._set_status(
+            self._set_status(status_message or
                 "Corrected linked workspace seams as one undoable transaction."
             )
             return True
@@ -6479,15 +6629,18 @@ class TextureAtlasBuilder(QWidget):
             for _label, image in preview_tiles:
                 image.close()
 
-    def _confirm_workspace_material_preview(self, previews, total_targets) -> bool:
+    def _confirm_workspace_material_preview(
+            self, previews, total_targets, *,
+            title="Synchronized Workspace Material Preview", message=None) -> bool:
         dialog = QDialog(self)
-        dialog.setWindowTitle("Synchronized Workspace Material Preview")
+        dialog.setWindowTitle(title)
         dialog.resize(760, 540)
         layout = QVBoxLayout(dialog)
         note = QLabel(
             f"Previewing {len(previews)} of {total_targets} selected targets. "
             "All targets below are calculated together; Apply commits them "
             "as one undoable workspace transaction."
+            + (f" {message}" if message else "")
         )
         note.setWordWrap(True)
         layout.addWidget(note)

@@ -791,7 +791,10 @@ replacements for completed mapping, region, Details, or seam work.
   to stable IDs, can mirror individual targets, and expand into the same shared
   material/texture transaction. The apply dialog previews selected outputs
   together before commit (up to 24 target thumbnails). Simultaneous unsaved
-  working copies for every member and linked Details edits remain open.
+  working copies for every member remain open. The Details panel can synchronize
+  selected appearance settings to a saved link's target regions as a separate
+  shared transaction and preview; target detail pixels, masks, placement and
+  conformation remain local.
 - [x] Integrate checked-region material application into Atlas Builder across
   workspace members. Explicit atlas/region selections use planar, radial,
   perspective, fixed-mesh, or silhouette-mesh mapping; locked targets are
@@ -832,7 +835,8 @@ replacements for completed mapping, region, Details, or seam work.
   undoable workspace transaction. Existing correspondence templates remain
   limited to their originating workspace, while full reusable multi-region
   layouts and persistent landmark sets remain open. Linked operations currently
-  cover material/texture application, not Details changes.
+  support material/texture application plus shared Details appearance settings;
+  persistent per-target landmarks and full mapping/layout templates remain open.
 - [x] Add crash recovery for the active workspace-member working copy. Autosave
   records workspace/atlas identity, the base project fingerprint, current
   region-to-stable-ID mapping, settings and image. Recovery refuses changed
