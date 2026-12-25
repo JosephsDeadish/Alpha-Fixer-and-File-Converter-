@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import tempfile
 
 from PIL import Image, ImageChops
 from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
@@ -748,6 +749,8 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_atlas_id = None
         self._workspace_region_ids_by_token = {}
         self._workspace_project_fingerprint = None
+        self._workspace_history = []
+        self._workspace_history_index = 0
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
         self._regions: list[dict] = []
@@ -904,6 +907,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_auto_curved_flow, "atlas_material_auto_curved_flow"),
             (self._material_live_preview, "atlas_material_preview"),
             (self._btn_apply_material, "atlas_apply_material"),
+            (self._btn_workspace_material, "atlas_workspace_material"),
             (self._linked_first_region, "atlas_link_region"),
             (self._linked_second_region, "atlas_link_region"),
             (self._linked_first_edge, "atlas_link_edge"),
@@ -1622,6 +1626,18 @@ class TextureAtlasBuilder(QWidget):
         self._btn_apply_material = self._button(
             "Apply material to scope", self._apply_material, layout,
         )
+        self._btn_workspace_material = self._button(
+            "Apply to workspace regions…",
+            self._apply_material_to_workspace_dialog, layout,
+        )
+        self._btn_workspace_material.setAccessibleName(
+            "Apply material to selected regions across the atlas workspace"
+        )
+        self._btn_workspace_material.setAccessibleDescription(
+            "Select unlocked regions from multiple workspace atlases, then apply "
+            "the current planar or radial material mapping as one undoable edit."
+        )
+        self._btn_workspace_material.setEnabled(False)
         preset_form = QFormLayout()
         self._material_preset_combo = QComboBox()
         self._material_preset_combo.setAccessibleName("Saved material presets")
@@ -2459,6 +2475,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_atlas_id = None
         self._workspace_region_ids_by_token = {}
         self._workspace_project_fingerprint = None
+        self._btn_workspace_material.setEnabled(False)
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
@@ -5107,11 +5124,13 @@ class TextureAtlasBuilder(QWidget):
     def _open_workspace_member(self, workspace_path: str, atlas_id: str) -> None:
         try:
             if (self._workspace_atlas_id is not None
-                    and self._atlas_workspace_path
-                    and Path(self._atlas_workspace_path).resolve()
-                    == Path(workspace_path).resolve()
                     and not self._save_workspace_member()):
                 return
+            same_workspace = (
+                self._atlas_workspace_path
+                and Path(self._atlas_workspace_path).resolve()
+                == Path(workspace_path).resolve()
+            )
             document = read_workspace(workspace_path)
             atlas = next(
                 (entry for entry in document["atlases"] if entry["id"] == atlas_id),
@@ -5126,6 +5145,9 @@ class TextureAtlasBuilder(QWidget):
             resolved = resolve_region_ids(workspace_path, atlas_id)
             if not self._load_project(str(project)):
                 return
+            if not same_workspace:
+                self._workspace_history = []
+                self._workspace_history_index = 0
             self._atlas_workspace_path = str(Path(workspace_path).absolute())
             self._workspace_atlas_id = atlas_id
             self._workspace_region_ids_by_token = {
@@ -5134,12 +5156,291 @@ class TextureAtlasBuilder(QWidget):
                 in zip(resolved, self._regions)
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
+            self._btn_workspace_material.setEnabled(self._material is not None)
             self._set_status(
                 f"Opened workspace member {atlas['project']} · "
                 f"{len(resolved)} stable region IDs verified."
             )
         except Exception as error:
             self._show_error("Cannot open workspace atlas", error)
+
+    def _apply_material_to_workspace_dialog(self) -> None:
+        if (self._workspace_atlas_id is None or not self._atlas_workspace_path
+                or self._material is None):
+            self._set_status("Open a workspace and load a material first.")
+            return
+        if self._material_mapping.currentData() not in ("planar", "radial"):
+            self._set_status(
+                "Workspace material application currently supports planar and radial mapping."
+            )
+            return
+
+        try:
+            workspace = read_workspace(self._atlas_workspace_path)
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Apply Material Across Workspace")
+            dialog.resize(520, 480)
+            layout = QVBoxLayout(dialog)
+            intro = QLabel(
+                "Select unlocked regions from one or more atlases. The current "
+                "material mapping is applied in one shared transaction; source "
+                "alpha, placement, locked regions, and unrelated pixels are preserved."
+            )
+            intro.setWordWrap(True)
+            layout.addWidget(intro)
+            members = QListWidget()
+            members.setAccessibleName("Workspace material target regions")
+            for atlas in workspace["atlases"]:
+                resolved = resolve_region_ids(
+                    self._atlas_workspace_path, atlas["id"]
+                )
+                for region_id, region in resolved:
+                    item = QListWidgetItem(
+                        f"{atlas['project']}  ·  {region.get('name', 'Region')}"
+                    )
+                    item.setData(
+                        Qt.ItemDataRole.UserRole, (atlas["id"], region_id)
+                    )
+                    item.setFlags(
+                        item.flags() | Qt.ItemFlag.ItemIsUserCheckable
+                    )
+                    item.setCheckState(Qt.CheckState.Unchecked)
+                    if region.get("locked", False):
+                        item.setFlags(
+                            item.flags() & ~Qt.ItemFlag.ItemIsEnabled
+                        )
+                        item.setText(item.text() + "  ·  locked")
+                    members.addItem(item)
+            if self._tooltip_manager is not None:
+                self._tooltip_manager.register(members, "atlas_workspace_material")
+            layout.addWidget(members, 1)
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Apply
+                | QDialogButtonBox.StandardButton.Cancel
+            )
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            targets = [
+                members.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(members.count())
+                if members.item(index).checkState() == Qt.CheckState.Checked
+            ]
+            if not targets:
+                self._set_status("Select at least one unlocked workspace region.")
+                return
+            self._apply_workspace_material(targets)
+        except Exception as error:
+            self._show_error("Cannot select workspace material targets", error)
+
+    def _apply_workspace_material(self, targets) -> bool:
+        if self._material is None:
+            raise ValueError("Load a material before applying it across the workspace")
+        mapping = self._material_mapping.currentData()
+        if mapping not in ("planar", "radial"):
+            raise ValueError("Workspace material mapping must be planar or radial")
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        workspace = read_workspace(workspace_path)
+        entries = {atlas["id"]: atlas for atlas in workspace["atlases"]}
+        selected_by_atlas = {}
+        for atlas_id, region_id in targets:
+            if atlas_id not in entries:
+                raise ValueError("A selected atlas is no longer in the workspace")
+            if any(region_id == existing for existing in selected_by_atlas.get(atlas_id, [])):
+                raise ValueError("A workspace region was selected more than once")
+            selected_by_atlas.setdefault(atlas_id, []).append(region_id)
+        if not selected_by_atlas:
+            raise ValueError("Select at least one unlocked workspace region")
+
+        before_manifest = workspace_path.read_bytes()
+        before_projects = {}
+        staged_projects = {}
+        project_region_ids = {}
+        total_bytes = len(before_manifest)
+        try:
+            for atlas_id, region_ids in selected_by_atlas.items():
+                entry = entries[atlas_id]
+                project_path = (
+                    workspace_path.parent.resolve() / entry["project"]
+                ).resolve()
+                if not project_path.is_relative_to(workspace_path.parent.resolve()):
+                    raise ValueError("Workspace project resolves outside the workspace")
+                project_bytes = project_path.read_bytes()
+                total_bytes += len(project_bytes)
+                if total_bytes > 64 * 1024 * 1024:
+                    raise ValueError(
+                        "Workspace material transaction exceeds the 64 MiB undo limit"
+                    )
+                before_projects[project_path] = project_bytes
+                project = load_project(project_path)
+                resolved = resolve_region_ids(workspace_path, atlas_id)
+                ids_to_regions = dict(resolved)
+                if any(region_id not in ids_to_regions for region_id in region_ids):
+                    raise ValueError("A selected region ID is stale or unavailable")
+                selected_regions = [
+                    region for region_id, region in resolved
+                    if region_id in region_ids
+                ]
+                if any(region.get("locked", False) for region in selected_regions):
+                    raise ValueError("Locked regions cannot receive workspace material")
+                image = self._workspace_project_image(project)
+                output = None
+                try:
+                    output = apply_material_regions(
+                        image, selected_regions, self._material,
+                        opacity=self._material_opacity.value() / 100,
+                        scale=self._material_scale.value(),
+                        rotation=self._material_rotation.value(),
+                        offset=(self._material_offset_x.value(),
+                                self._material_offset_y.value()),
+                        repeat=self._material_repeat.isChecked(),
+                        repeat_x=self._material_repeat_x.value(),
+                        repeat_y=self._material_repeat_y.value(),
+                        preserve_shading=self._material_shading.isChecked(),
+                        variation=(self._material_variation.value()
+                                   if self._material_repeat.isChecked() else 0.0),
+                        mapping=mapping,
+                        direction=self._material_direction.value(),
+                        radial_center=(
+                            self._material_radial_center_x.value() / 100,
+                            self._material_radial_center_y.value() / 100,
+                        ),
+                        radial_radius=self._material_radial_radius.value() / 100,
+                        radial_aspect=self._material_radial_aspect.value() / 100,
+                        radial_seam_width=self._material_radial_seam_width.value(),
+                        bend=(self._material_bend_x.value() / 100,
+                              self._material_bend_y.value() / 100),
+                        mirror=(self._material_mirror_x.isChecked(),
+                                self._material_mirror_y.isChecked()),
+                    )
+                    with tempfile.NamedTemporaryFile(
+                            prefix=".atlas_workspace_txn_", suffix=".atlas.json",
+                            dir=project_path.parent, delete=False) as temporary:
+                        staged_path = Path(temporary.name)
+                    staged_projects[project_path] = staged_path
+                    save_project(
+                        staged_path, project["source"], output.size,
+                        project["regions"], project["settings"], output,
+                    )
+                    project_region_ids[project_path] = [
+                        region_id for region_id, _region in resolved
+                    ]
+                finally:
+                    image.close()
+                    if output is not None:
+                        output.close()
+
+            # Detect project changes that raced with the preview/calculation.
+            for project_path, original in before_projects.items():
+                if project_path.read_bytes() != original:
+                    raise ValueError(
+                        f"{project_path.name} changed during the workspace operation"
+                    )
+
+            replaced = []
+            try:
+                for project_path, staged_path in staged_projects.items():
+                    os.replace(staged_path, project_path)
+                    replaced.append(project_path)
+                for atlas_id in selected_by_atlas:
+                    entry = entries[atlas_id]
+                    project_path = (
+                        workspace_path.parent.resolve() / entry["project"]
+                    ).resolve()
+                    reconcile_atlas(
+                        workspace_path, atlas_id, project_path,
+                        entry["project"], {
+                            region_id: index
+                            for index, region_id
+                            in enumerate(project_region_ids[project_path])
+                        },
+                    )
+            except Exception:
+                for project_path in replaced:
+                    with staged_output_path(
+                            project_path, preserve_existing_mode=True) as staged:
+                        with open(staged, "wb") as stream:
+                            stream.write(before_projects[project_path])
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                with staged_output_path(
+                        workspace_path, preserve_existing_mode=True) as staged:
+                    with open(staged, "wb") as stream:
+                        stream.write(before_manifest)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                raise
+
+            after_workspace = workspace_path.read_bytes()
+            after_projects = {
+                project_path: project_path.read_bytes()
+                for project_path in before_projects
+            }
+            size = len(before_manifest) + len(after_workspace) + sum(
+                len(data) for data in before_projects.values()
+            ) + sum(len(data) for data in after_projects.values())
+            if size > 128 * 1024 * 1024:
+                raise ValueError("Workspace transaction exceeds the history size limit")
+            del self._workspace_history[self._workspace_history_index:]
+            self._workspace_history.append({
+                "workspace": workspace_path,
+                "before_manifest": before_manifest,
+                "after_manifest": after_workspace,
+                "before_projects": before_projects,
+                "after_projects": after_projects,
+            })
+            self._workspace_history_index = len(self._workspace_history)
+            self._set_status(
+                f"Applied material to {sum(map(len, selected_by_atlas.values()))} "
+                "workspace region(s) as one undoable transaction."
+            )
+            if self._workspace_atlas_id in selected_by_atlas:
+                self._reload_active_workspace_member()
+            return True
+        except Exception as error:
+            self._show_error("Workspace material transaction failed", error)
+            return False
+        finally:
+            for staged_path in staged_projects.values():
+                staged_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _workspace_project_image(project) -> Image.Image:
+        image = decode_project_image(project)
+        if image is not None:
+            if image.size != tuple(project["size"]):
+                image.close()
+                raise ValueError("Workspace atlas project image dimensions are invalid")
+            return image
+        source_path = project["source"]
+        if not source_path or not Path(source_path).is_file():
+            raise ValueError("Workspace project has no available image data")
+        with Image.open(source_path) as source:
+            source.load()
+            if source.size != tuple(project["size"]):
+                raise ValueError(
+                    "Workspace project needs its matching source image to apply material"
+                )
+            return source.convert("RGBA")
+
+    def _reload_active_workspace_member(self) -> None:
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        atlas_id = self._workspace_atlas_id
+        project_path = self._workspace_member_path()
+        if not self._load_project(str(project_path)):
+            raise ValueError("Could not refresh the active workspace atlas preview")
+        resolved = resolve_region_ids(workspace_path, atlas_id)
+        self._atlas_workspace_path = str(workspace_path)
+        self._workspace_atlas_id = atlas_id
+        self._workspace_region_ids_by_token = {
+            self._region_token(region): region_id
+            for (region_id, _saved_region), region
+            in zip(resolved, self._regions)
+        }
+        self._workspace_project_fingerprint = self._workspace_project_digest(project_path)
+        self._btn_workspace_material.setEnabled(self._material is not None)
 
     @staticmethod
     def _workspace_project_digest(path: Path) -> str:
