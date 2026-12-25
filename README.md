@@ -540,6 +540,11 @@ the source alpha toward the zone's exact target alpha. Brush opacity/flow and
 highlight opacity are separate controls and neither changes the target alpha.
 The summary reports geometric coverage, not effective output or overlap
 composition: hidden overlays and paint in a zero-alpha zone still count.
+Linear and radial coverage gradients, mirrored brush/eraser/restoration/gradient
+strokes, and an undoable Restore Alpha brush are available in the Painter
+palette. Gradient endpoints are adjusted during the live drag preview. Edge
+snapping offers persisted search-radius and strength-threshold controls; soft
+coverage, zone target alpha, and highlight opacity remain separate values.
 
 ## Release qualification
 

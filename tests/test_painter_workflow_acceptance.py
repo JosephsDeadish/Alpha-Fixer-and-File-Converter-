@@ -287,6 +287,20 @@ def test_stabilization_setting_is_accessible_and_persisted(painter):
     assert painter._settings.get("sa_brush_stabilization") == 6
 
 
+def test_symmetry_and_refinement_controls_persist(painter):
+    painter._brush_symmetry_combo.setCurrentIndex(
+        painter._brush_symmetry_combo.findData("both")
+    )
+    painter._refine_radius_spin.setValue(24)
+    painter._refine_threshold_spin.setValue(38)
+    assert painter._canvas._brush_symmetry == "both"
+    assert painter._canvas._refine_radius == 24
+    assert painter._canvas._refine_threshold == 38
+    assert painter._settings.get("sa_brush_symmetry") == "both"
+    assert painter._settings.get("sa_refine_radius") == 24
+    assert painter._settings.get("sa_refine_threshold") == 38
+
+
 def test_brush_presets_apply_and_save_reusable_dynamics(painter):
     assert painter._brush_preset_combo.count() >= 4
     painter._brush_preset_combo.setCurrentIndex(

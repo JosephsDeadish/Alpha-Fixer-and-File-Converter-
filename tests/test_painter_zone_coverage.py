@@ -92,6 +92,24 @@ def test_zone_alpha_output_preserves_exact_values_and_uncovered_pixels():
     source.close()
 
 
+def test_legacy_mask_values_remain_binary_without_soft_coverage_provenance(painter):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    legacy = np.zeros((10, 12), dtype=np.uint8)
+    legacy[0, :4] = [1, 7, 96, 255]
+    assert canvas.set_mask_from_array(0, legacy)
+    assert not canvas._soft_coverage_zones[0]
+    coverage = canvas.get_masks_for_output()[0]
+    assert coverage.dtype == np.bool_
+    assert coverage[0, :4].all()
+    with apply_selective_alpha(
+        canvas.get_source_image(), canvas.get_masks_for_output(),
+        [96] + [128] * 39,
+    ) as result:
+        assert [result.getpixel((x, 0))[3] for x in range(4)] == [96] * 4
+
+
 def test_fractional_brush_coverage_previews_and_blends_with_source_alpha(painter):
     widget, path = painter
     canvas = widget._canvas
@@ -111,7 +129,10 @@ def test_fractional_brush_coverage_previews_and_blends_with_source_alpha(painter
         [96] + [128] * 39,
     ) as result:
         source_alpha = canvas.get_source_image().getpixel((6, 5))[3]
-        expected = round(source_alpha * (1 - center / 255) + 96 * center / 255)
+        expected = round(
+            int(source_alpha) * (1 - int(center) / 255)
+            + 96 * int(center) / 255
+        )
         assert result.getpixel((6, 5))[3] == expected
 
     preview = canvas._rebuild_composite()
@@ -266,6 +287,115 @@ def test_completed_brush_stroke_refreshes_coverage_and_stabilizes_path(painter, 
     canvas.redo_mask()
     flush()
     assert f"{expected:,} / 120 pixels" in widget._zone_coverage_lbl.text()
+
+
+@pytest.mark.parametrize("radial", [False, True])
+def test_gradient_coverage_preview_apply_and_history(painter, radial):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    canvas._brush_opacity = 100
+    canvas._brush_flow = 100
+    start, end = (2, 5), (10, 5)
+    coverage = canvas._gradient_coverage(start, end, radial=radial)
+    if radial:
+        assert coverage[5, 2] == 255
+        assert coverage[5, 10] == 0
+        assert 120 <= coverage[5, 6] <= 136
+        canvas.set_tool("radial_gradient")
+    else:
+        assert coverage[5, 2] == 255
+        assert coverage[5, 6] in range(120, 136)
+        assert coverage[5, 10] == 0
+        canvas.set_tool("linear_gradient")
+    preview = canvas._build_drag_preview(start, end)
+    assert preview.pixelColor(2, 5).alpha() > preview.pixelColor(10, 5).alpha()
+    before = canvas._masks[0].copy()
+    canvas._paint_gradient(canvas._masks[0], start, end, radial=radial)
+    canvas._soft_coverage_zones[0] = True
+    assert not np.array_equal(canvas._masks[0], before)
+    center = canvas._masks[0][5, 6]
+    with apply_selective_alpha(
+        canvas.get_source_image(), canvas.get_masks_for_output(),
+        [96] + [128] * 39,
+    ) as result:
+        source_alpha = canvas.get_source_image().getpixel((6, 5))[3]
+        expected = round(
+            int(source_alpha) * (1 - int(center) / 255)
+            + 96 * int(center) / 255
+        )
+        assert result.getpixel((6, 5))[3] == expected
+    # The drag workflow snapshots before painting the gradient.
+    canvas._masks[0] = before.copy()
+    canvas._soft_coverage_zones[0] = False
+    canvas._push_history()
+    canvas._paint_gradient(canvas._masks[0], start, end, radial=radial)
+    canvas.undo_mask()
+    np.testing.assert_array_equal(canvas._masks[0], before)
+    canvas.redo_mask()
+    assert not np.array_equal(canvas._masks[0], before)
+
+
+def test_symmetry_and_restore_alpha_respect_locks_and_undo(painter, app):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    canvas.set_brush_symmetry("horizontal")
+    canvas._stamp_brush(canvas._masks[0], 2, 5, 1)
+    assert canvas._masks[0][5, 2] > 0
+    assert canvas._masks[0][5, 9] > 0
+
+    canvas._masks[1][5, 6] = 255
+    canvas._masks[2][5, 7] = 255
+    canvas._zone_locked[2] = True
+    before = [mask.copy() for mask in canvas._masks]
+    widget.resize(1100, 800)
+    widget.show()
+    app.processEvents()
+    canvas._zoom, canvas._pan_x, canvas._pan_y = 10, 0, 0
+    canvas.set_brush_size(1)
+    canvas.set_tool("restore")
+    point = QPoint(6 * 10 + 2, 5 * 10 + 2)
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point)
+    assert canvas._masks[1][5, 6] == 0
+    assert canvas._masks[2][5, 7] == before[2][5, 7]
+    with apply_selective_alpha(
+        canvas.get_source_image(), canvas.get_masks_for_output(),
+        [96] * 40,
+    ) as restored:
+        assert restored.getpixel((6, 5))[3] == canvas.get_source_image().getpixel((6, 5))[3]
+    canvas.undo_mask()
+    for before_mask, current in zip(before, canvas._masks):
+        np.testing.assert_array_equal(current, before_mask)
+
+
+def test_gradient_tool_drag_commits_one_undoable_mask(painter, app):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    widget.resize(1100, 800)
+    widget.show()
+    app.processEvents()
+    canvas._zoom, canvas._pan_x, canvas._pan_y = 10, 0, 0
+    canvas._brush_opacity = canvas._brush_flow = 100
+    widget._tool_btns["linear_gradient"].click()
+
+    def point(x, y):
+        return QPoint(x * 10 + 2, y * 10 + 2)
+
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point(2, 5))
+    QTest.mouseMove(canvas, point(10, 5))
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point(10, 5))
+    mask = canvas._masks[0]
+    assert canvas._soft_coverage_zones[0]
+    assert mask[5, 2] == 255 and mask[5, 10] == 0
+    assert 120 <= mask[5, 6] <= 136
+    assert len(canvas._undo_stack) == 1
+    canvas.undo_mask()
+    assert not canvas._masks[0].any()
+    canvas.redo_mask()
+    assert canvas._masks[0][5, 6] > 0
 
 
 @pytest.mark.parametrize("theme", ["", "QWidget { color: white; background: #222; }"])

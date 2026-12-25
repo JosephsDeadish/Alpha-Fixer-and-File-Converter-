@@ -837,12 +837,9 @@ remains the home for full atlas editing.
 - [ ] Safely support dynamic zones without changing legacy seven-zone behavior
   and make compact group selectors readable in active themes.
 - [ ] Complete simple/advanced and canvas-only workspaces, remembered panel
-  layouts, responsive scaling, and the remaining brush controls for hardness,
-  opacity, flow, spacing, stabilization, symmetry, presets, gradients, and
-  original-alpha restoration. Keep mask-coverage erasing distinct from
-  painting zero alpha, preserve clipboard/layout interoperability and
-  customizable shortcuts, and apply compatible workspace principles to
-  Atlas Builder.
+  layouts, and remembered panel layouts. Preserve clipboard/layout
+  interoperability and customizable shortcuts, and apply compatible workspace
+  principles to Atlas Builder.
 - [ ] Extend Alpha Fixer and RGBA Adjuster's existing alpha-zone clipboard
   where necessary for lossless full-channel gradients, adjusted previews and
   higher-resolution replacements. Add batch original/replacement folder
@@ -864,9 +861,21 @@ remains the home for full atlas editing.
   distinctly from target zone alpha and overlay opacity, and partially covered
   pixels blend from source alpha toward the exact zone target on Apply. Preserve
   v1 saved-slot binary masks through migration; current slots store v2 coverage.
-  Undo/redo and clipboard/layout paths retain soft coverage. Gradient painting,
-  symmetry, original-alpha restoration, refinement tools, and dynamic stable-ID
+  Undo/redo and clipboard/layout paths retain soft coverage. Dynamic stable-ID
   zones remain outstanding.
+- [x] Add linear and radial coverage gradients with live endpoint/radius
+  adjustment, coverage-strength previews, exact source-to-target alpha blending,
+  and single-step undo/redo. Add Off/Horizontal/Vertical/Both symmetry for
+  brush, eraser, restoration, and gradients; add an undoable Restore Alpha brush
+  that clears coverage across unlocked zones while respecting locks. Edge
+  refinement now exposes persisted search radius and strength threshold in the
+  contextual tool settings. New Painter controls have independent cycling
+  variants in Normal, Beginner, and No Filter modes. Validation:
+  `python -m pytest -q tests/test_painter*.py` (387 passed) and
+  `python -m pytest -q tests/test_settings_acceptance.py
+  tests/test_theme_settings_regressions.py` (645 passed). Dynamic stable-ID
+  zones, post-commit gradient handle editing, broader Atlas work, CodeQL, and
+  whole-application release validation remain incomplete.
 - [ ] Add reusable multi-step Converter recipes for resizing, alpha transfer,
   edge cleanup and conversion. Extend existing metadata handling, collision
   policies, unchanged-file detection, failure reports/retry and resumable

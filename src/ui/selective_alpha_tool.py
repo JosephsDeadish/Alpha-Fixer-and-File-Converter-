@@ -170,6 +170,18 @@ class _PainterToolIconEngine(QIconEngine):
             painter.drawLine(QPointF(12, 20), QPointF(15, 17))
             painter.drawLine(QPointF(4, 12), QPointF(7, 9))
             painter.drawLine(QPointF(4, 12), QPointF(7, 15))
+        elif self._tool in ("linear_gradient", "radial_gradient"):
+            if self._tool == "linear_gradient":
+                painter.drawLine(QPointF(4, 5), QPointF(20, 19))
+                painter.drawLine(QPointF(7, 4), QPointF(4, 7))
+                painter.drawLine(QPointF(20, 17), QPointF(17, 20))
+            else:
+                painter.drawEllipse(QRectF(4, 4, 16, 16))
+                painter.drawEllipse(QRectF(9, 9, 6, 6))
+        elif self._tool == "restore":
+            painter.drawArc(QRectF(4, 4, 16, 16), 30 * 16, 300 * 16)
+            painter.drawLine(QPointF(4, 5), QPointF(4, 11))
+            painter.drawLine(QPointF(4, 5), QPointF(10, 5))
         elif self._tool in ("zoom_in", "zoom_out"):
             painter.drawEllipse(QRectF(3.5, 3.5, 13, 13))
             painter.drawLine(QPointF(15.5, 15.5), QPointF(21, 21))
@@ -433,6 +445,9 @@ class SelectiveAlphaCanvas(QWidget):
         self._brush_flow = 100
         self._brush_spacing = 25
         self._brush_feather = 0
+        self._brush_symmetry = "none"
+        self._refine_radius = 12
+        self._refine_threshold = 25
         self._autocorrect:        bool = False
         self._show_zero_alpha:    bool = False
         self._show_alpha_labels:  bool = False
@@ -511,6 +526,10 @@ class SelectiveAlphaCanvas(QWidget):
 
     def set_brush_stabilization(self, value: int) -> None:
         self._brush_stabilization = max(0, min(10, int(value)))
+
+    def set_brush_symmetry(self, mode: str) -> None:
+        if mode in ("none", "horizontal", "vertical", "both"):
+            self._brush_symmetry = mode
 
     def set_brush_dynamics(self, *, hardness=None, opacity=None, flow=None,
                            spacing=None, feather=None) -> None:
@@ -1321,7 +1340,10 @@ class SelectiveAlphaCanvas(QWidget):
 
         if btn != Qt.MouseButton.LeftButton or not self.has_image():
             return
-        if self._zone_locked[self._active_zone]:
+        if self._tool == "restore":
+            if all(self._zone_locked):
+                return
+        elif self._zone_locked[self._active_zone]:
             return
 
         ix, iy       = self._w2i(wx, wy)
@@ -1333,7 +1355,8 @@ class SelectiveAlphaCanvas(QWidget):
             self.update()
             return
 
-        if self._tool in ("line", "rect", "ellipse"):
+        if self._tool in ("line", "rect", "ellipse", "linear_gradient",
+                          "radial_gradient"):
             self._drawing        = True
             self._drag_start_img = (img_x, img_y)
             self._drag_preview   = None
@@ -1360,6 +1383,18 @@ class SelectiveAlphaCanvas(QWidget):
             self._do_fill(mask, img_x, img_y)
             if self._autocorrect:
                 self._do_autocorrect(mask)
+        elif self._tool == "restore":
+            for index, zone_mask in enumerate(self._masks):
+                if self._zone_locked[index]:
+                    continue
+                if not self._soft_coverage_zones[index]:
+                    zone_mask[:] = np.where(zone_mask > 0, 255, 0).astype(np.uint8)
+                    self._soft_coverage_zones[index] = True
+                self._stamp_brush(
+                    zone_mask, img_x, img_y, self._brush_size, erase=True
+                )
+                self.mask_changed.emit(index)
+            self._last_img_pt = (img_x, img_y)
         else:
             if not self._soft_coverage_zones[self._active_zone]:
                 mask[:] = np.where(mask > 0, 255, 0).astype(np.uint8)
@@ -1407,7 +1442,7 @@ class SelectiveAlphaCanvas(QWidget):
         img_x, img_y = self._clamp_img(ix, iy)
         mask = self._masks[self._active_zone]
 
-        if self._tool in ("freehand", "eraser"):
+        if self._tool in ("freehand", "eraser", "restore"):
             is_erase = self._tool == "eraser"
             sz = self._eraser_size if is_erase else self._brush_size
             if self._last_img_pt is not None and self._brush_stabilization:
@@ -1415,17 +1450,27 @@ class SelectiveAlphaCanvas(QWidget):
                 img_x = round(self._last_img_pt[0] + (img_x - self._last_img_pt[0]) * blend)
                 img_y = round(self._last_img_pt[1] + (img_y - self._last_img_pt[1]) * blend)
             if self._last_img_pt is not None:
-                self._paint_dynamic_line(
-                    mask,
-                    self._last_img_pt[0], self._last_img_pt[1],
-                    img_x, img_y, sz, erase=is_erase,
-                )
+                if self._tool == "restore":
+                    for index, zone_mask in enumerate(self._masks):
+                        if not self._zone_locked[index]:
+                            self._paint_dynamic_line(
+                                zone_mask, self._last_img_pt[0],
+                                self._last_img_pt[1], img_x, img_y,
+                                self._brush_size, erase=True,
+                            )
+                            self.mask_changed.emit(index)
+                else:
+                    self._paint_dynamic_line(
+                        mask, self._last_img_pt[0], self._last_img_pt[1],
+                        img_x, img_y, sz, erase=is_erase,
+                    )
             self._last_img_pt     = (img_x, img_y)
             self._composite_dirty = True
             self.mask_changed.emit(self._active_zone)
             self._schedule_repaint()   # throttled to ~30 fps (item 86)
 
-        elif self._tool in ("line", "rect", "ellipse") and self._drag_start_img is not None:
+        elif self._tool in ("line", "rect", "ellipse", "linear_gradient",
+                            "radial_gradient") and self._drag_start_img is not None:
             self._drag_preview = self._build_drag_preview(
                 self._drag_start_img, (img_x, img_y))
             self.update()
@@ -1470,10 +1515,16 @@ class SelectiveAlphaCanvas(QWidget):
         img_x, img_y = self._clamp_img(ix, iy)
         mask = self._masks[self._active_zone]
 
-        if self._tool in ("line", "rect", "ellipse") and self._drag_start_img is not None:
+        if self._tool in ("line", "rect", "ellipse", "linear_gradient",
+                          "radial_gradient") and self._drag_start_img is not None:
             self._push_history()
             sx, sy = self._drag_start_img
-            if self._tool == "line":
+            if self._tool == "linear_gradient" or self._tool == "radial_gradient":
+                self._paint_gradient(
+                    mask, (sx, sy), (img_x, img_y),
+                    radial=self._tool == "radial_gradient",
+                )
+            elif self._tool == "line":
                 self._paint_line(mask, sx, sy, img_x, img_y, self._brush_size)
                 if self._autocorrect:
                     self._do_autocorrect(mask)
@@ -1545,6 +1596,18 @@ class SelectiveAlphaCanvas(QWidget):
 
     def _stamp_brush(self, mask: np.ndarray, cx: int, cy: int,
                      radius: int, *, erase: bool = False) -> None:
+        points = {(cx, cy)}
+        if self._brush_symmetry in ("horizontal", "both"):
+            points.add((self._img_w - 1 - cx, cy))
+        if self._brush_symmetry in ("vertical", "both"):
+            points.add((cx, self._img_h - 1 - cy))
+        if self._brush_symmetry == "both":
+            points.add((self._img_w - 1 - cx, self._img_h - 1 - cy))
+        for px, py in points:
+            self._stamp_brush_dab(mask, px, py, radius, erase=erase)
+
+    def _stamp_brush_dab(self, mask: np.ndarray, cx: int, cy: int,
+                         radius: int, *, erase: bool = False) -> None:
         """Accumulate one feathered brush dab into an 8-bit coverage mask."""
         radius = max(1, int(radius))
         inner = radius * self._brush_hardness / 100.0
@@ -1648,14 +1711,35 @@ class SelectiveAlphaCanvas(QWidget):
             return
         try:
             edges     = detect_edges(self._src_img)
-            corrected = autocorrect_mask(mask.astype(bool), edges)
-            mask[:]   = corrected.astype(np.uint8)
+            corrected = autocorrect_mask(
+                mask.astype(bool), edges,
+                search_radius=self._refine_radius,
+                edge_threshold=self._refine_threshold / 100.0,
+            )
+            added = corrected & ~mask.astype(bool)
+            if self._soft_coverage_zones[self._active_zone]:
+                mask[added] = 255
+            else:
+                mask[added] = 1
         except Exception:
             logger.warning("Selective Alpha autocorrect skipped after failure", exc_info=True)
 
     def _build_drag_preview(self, start: tuple[int, int],
                              end: tuple[int, int]) -> QImage:
         """Build a translucent preview QImage for drag-based tools."""
+        if self._tool in ("linear_gradient", "radial_gradient"):
+            coverage = self._gradient_coverage(
+                start, end, radial=self._tool == "radial_gradient"
+            )
+            r, g, b, _ = self.get_zone_color(self._active_zone)
+            rgba = np.empty((self._img_h, self._img_w, 4), dtype=np.uint8)
+            rgba[:, :, 0] = r
+            rgba[:, :, 1] = g
+            rgba[:, :, 2] = b
+            rgba[:, :, 3] = (
+                coverage.astype(np.uint16) * self._overlay_alpha // 255
+            ).astype(np.uint8)
+            return _np_to_qimage(rgba)
         preview = np.zeros((self._img_h, self._img_w), dtype=np.uint8)
         sx, sy  = start
         ex, ey  = end
@@ -1669,6 +1753,46 @@ class SelectiveAlphaCanvas(QWidget):
         rgba = np.zeros((self._img_h, self._img_w, 4), dtype=np.uint8)
         rgba[preview.astype(bool)] = (r, g, b, 100)
         return _np_to_qimage(rgba)
+
+    def _gradient_coverage(self, start: tuple[int, int], end: tuple[int, int],
+                           *, radial: bool) -> np.ndarray:
+        """Create an exact 8-bit linear or radial coverage ramp."""
+        sx, sy = start
+        ex, ey = end
+        dx, dy = ex - sx, ey - sy
+        denom = max(1.0, float(dx * dx + dy * dy))
+        result = np.zeros((self._img_h, self._img_w), dtype=np.uint8)
+        x = np.arange(self._img_w, dtype=np.float32)[None, :]
+        scale = (self._brush_opacity / 100.0) * (self._brush_flow / 100.0)
+        for y0 in range(0, self._img_h, 256):
+            y1 = min(self._img_h, y0 + 256)
+            y = np.arange(y0, y1, dtype=np.float32)[:, None]
+            if radial:
+                distance = np.sqrt((x - sx) ** 2 + (y - sy) ** 2)
+                radius = max(1.0, math.sqrt(denom))
+                ramp = np.clip(1.0 - distance / radius, 0.0, 1.0)
+            else:
+                progress = ((x - sx) * dx + (y - sy) * dy) / denom
+                ramp = np.clip(1.0 - progress, 0.0, 1.0)
+            result[y0:y1] = np.rint(ramp * scale * 255.0).astype(np.uint8)
+        if self._brush_symmetry in ("horizontal", "both"):
+            result = np.maximum(result, np.fliplr(result))
+        if self._brush_symmetry in ("vertical", "both"):
+            result = np.maximum(result, np.flipud(result))
+        return result
+
+    def _paint_gradient(self, mask: np.ndarray, start: tuple[int, int],
+                        end: tuple[int, int], *, radial: bool) -> None:
+        if not self._soft_coverage_zones[self._active_zone]:
+            mask[:] = np.where(mask > 0, 255, 0).astype(np.uint8)
+        self._soft_coverage_zones[self._active_zone] = True
+        coverage = self._gradient_coverage(start, end, radial=radial)
+        for y0 in range(0, self._img_h, 256):
+            y1 = min(self._img_h, y0 + 256)
+            current = mask[y0:y1].astype(np.float32)
+            incoming = coverage[y0:y1].astype(np.float32) / 255.0
+            combined = current + (255.0 - current) * incoming
+            mask[y0:y1] = np.clip(np.rint(combined), 0, 255).astype(np.uint8)
 
     # ── context menu ──────────────────────────────────────────────────────
 
@@ -2651,6 +2775,9 @@ class SelectiveAlphaTool(QWidget):
             ("polygon",    "Polygon",   2, 1),
             ("eraser",     "Erase",     3, 0),
             ("transform",  "Move",      3, 1),
+            ("linear_gradient", "Linear", 4, 0),
+            ("radial_gradient", "Radial", 4, 1),
+            ("restore", "Restore", 5, 0),
         ]
         self._tool_group = QButtonGroup(self)
         self._tool_group.setExclusive(True)
@@ -2665,6 +2792,12 @@ class SelectiveAlphaTool(QWidget):
             btn.setIcon(self._tool_icon_for(btn, key))
             btn.setToolTip(self._tool_tooltip(key))
             btn.setAccessibleName(f"{label} tool")
+            if key == "linear_gradient":
+                btn.setAccessibleName("Linear alpha gradient tool")
+            elif key == "radial_gradient":
+                btn.setAccessibleName("Radial alpha gradient tool")
+            elif key == "restore":
+                btn.setAccessibleName("Restore original alpha tool")
             btn.setAccessibleDescription(btn.toolTip())
             self._tool_btns[key] = btn
             tg.addWidget(btn, row, col)
@@ -2831,6 +2964,37 @@ class SelectiveAlphaTool(QWidget):
         self._autocorrect_chk.toggled.connect(
             lambda v: self._canvas.set_autocorrect(v)
         )
+        self._brush_symmetry_combo = QComboBox()
+        self._brush_symmetry_combo.setAccessibleName("Brush symmetry")
+        self._brush_symmetry_combo.setAccessibleDescription(
+            "Mirror brush and restoration strokes horizontally, vertically, or both."
+        )
+        for label, value in (
+            ("Off", "none"), ("Horizontal", "horizontal"),
+            ("Vertical", "vertical"), ("Both", "both"),
+        ):
+            self._brush_symmetry_combo.addItem(label, value)
+        self._brush_symmetry_combo.currentIndexChanged.connect(
+            self._on_brush_symmetry_changed
+        )
+        self._refine_radius_spin = QSpinBox()
+        self._refine_radius_spin.setRange(1, 64)
+        self._refine_radius_spin.setValue(12)
+        self._refine_radius_spin.setAccessibleName("Selection refinement radius")
+        self._refine_radius_spin.setAccessibleDescription(
+            "Maximum pixel distance for snapping a selection boundary to detected edges."
+        )
+        self._refine_radius_spin.valueChanged.connect(self._on_refine_options_changed)
+        self._refine_threshold_spin = QSpinBox()
+        self._refine_threshold_spin.setRange(1, 100)
+        self._refine_threshold_spin.setValue(25)
+        self._refine_threshold_spin.setAccessibleName("Selection refinement threshold")
+        self._refine_threshold_spin.setAccessibleDescription(
+            "Minimum detected edge strength, as a percentage, for selection refinement."
+        )
+        self._refine_threshold_spin.valueChanged.connect(
+            self._on_refine_options_changed
+        )
         context_settings = QWidget()
         context_settings_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         context_settings_layout.setContentsMargins(2, 0, 2, 0)
@@ -2857,6 +3021,12 @@ class SelectiveAlphaTool(QWidget):
         )
         context_settings_layout.addWidget(size_box)
         context_settings_layout.addWidget(self._autocorrect_chk)
+        context_settings_layout.addWidget(QLabel("Symmetry:"))
+        context_settings_layout.addWidget(self._brush_symmetry_combo)
+        context_settings_layout.addWidget(QLabel("Refine px:"))
+        context_settings_layout.addWidget(self._refine_radius_spin)
+        context_settings_layout.addWidget(QLabel("Edge %:"))
+        context_settings_layout.addWidget(self._refine_threshold_spin)
         tool_header.removeWidget(self._tool_labels_toggle)
         tools_layout.removeItem(tool_header)
         context_settings_layout.addWidget(self._tool_labels_toggle)
@@ -2868,7 +3038,7 @@ class SelectiveAlphaTool(QWidget):
         self._tool_settings_btn.setText("Tool settings")
         self._tool_settings_btn.setAccessibleName("Active tool settings")
         self._tool_settings_btn.setAccessibleDescription(
-            "Open brush size, eraser size, stroke stabilization, edge snapping, and tool-label controls."
+            "Open brush size, symmetry, edge refinement, stroke stabilization, and tool-label controls."
         )
         self._tool_settings_btn.setIcon(
             self._tool_icon_for(self._tool_settings_btn, "freehand")
@@ -4333,6 +4503,17 @@ class SelectiveAlphaTool(QWidget):
         self._adapt_timer.start(0)
         self._save_settings()
 
+    def _on_brush_symmetry_changed(self, _index: int) -> None:
+        self._canvas.set_brush_symmetry(
+            self._brush_symmetry_combo.currentData() or "none"
+        )
+        self._save_settings()
+
+    def _on_refine_options_changed(self, _value: int) -> None:
+        self._canvas._refine_radius = self._refine_radius_spin.value()
+        self._canvas._refine_threshold = self._refine_threshold_spin.value()
+        self._save_settings()
+
     def _update_canvas_only_button_text(self) -> None:
         large_font = self.font().pixelSize() >= 20
         compact = large_font or self.width() < 820
@@ -4555,6 +4736,17 @@ class SelectiveAlphaTool(QWidget):
             self._stabilization_spin.setValue(
                 int(self._settings.get("sa_brush_stabilization", 0))
             )
+            self._brush_symmetry_combo.setCurrentIndex(max(
+                0, self._brush_symmetry_combo.findData(
+                    self._settings.get("sa_brush_symmetry", "none")
+                )
+            ))
+            self._refine_radius_spin.setValue(int(
+                self._settings.get("sa_refine_radius", 12)
+            ))
+            self._refine_threshold_spin.setValue(int(
+                self._settings.get("sa_refine_threshold", 25)
+            ))
             for key in {
                 "hardness": (0, 100), "opacity": (0, 100), "flow": (1, 100),
                 "spacing": (1, 100), "feather": (0, 100),
@@ -4627,6 +4819,13 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set(
             "sa_brush_stabilization", self._stabilization_spin.value()
         )
+        self._settings.set(
+            "sa_brush_symmetry", self._brush_symmetry_combo.currentData()
+        )
+        self._settings.set("sa_refine_radius", self._refine_radius_spin.value())
+        self._settings.set(
+            "sa_refine_threshold", self._refine_threshold_spin.value()
+        )
         for key, spin in self._brush_dynamics_spins.items():
             self._settings.set(f"sa_brush_{key}", spin.value())
         self._settings.set("sa_autocorrect", self._autocorrect_chk.isChecked())
@@ -4668,6 +4867,9 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._tool_btns["polygon"],  "sa_tool_polygon")
         mgr.register(self._tool_btns["eraser"],     "sa_tool_eraser")
         mgr.register(self._tool_btns["transform"],  "sa_tool_transform")
+        mgr.register(self._tool_btns["linear_gradient"], "sa_tool_linear_gradient")
+        mgr.register(self._tool_btns["radial_gradient"], "sa_tool_radial_gradient")
+        mgr.register(self._tool_btns["restore"], "sa_tool_restore")
         mgr.register(self._btn_close_poly,   "sa_close_poly")
         mgr.register(self._brush_spin,       "sa_brush_spin")
         mgr.register(self._eraser_spin,      "sa_eraser_spin")
@@ -4680,6 +4882,9 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._brush_preset_combo, "sa_brush_preset")
         mgr.register(self._brush_preset_save_btn, "sa_brush_preset_save")
         mgr.register(self._autocorrect_chk,  "sa_autocorrect")
+        mgr.register(self._brush_symmetry_combo, "sa_brush_symmetry")
+        mgr.register(self._refine_radius_spin, "sa_refine_radius")
+        mgr.register(self._refine_threshold_spin, "sa_refine_threshold")
         # Zoom buttons are in the floating overlay; register the overlay frame itself
         mgr.register(self._zoom_overlay, "sa_zoom_overlay")
         mgr.register(self._ze_alpha_spin, "sa_zone_alpha_spin")
@@ -4728,6 +4933,9 @@ class SelectiveAlphaTool(QWidget):
             "transform": "Move: drag the painted zone to reposition it.\n"
                          "Shift+drag rotates.  Ctrl+drag scales.  [T]\n"
                          "One undo entry is created per drag gesture.",
+            "linear_gradient": "Linear gradient: drag to place full coverage at the first endpoint and fade toward zero at the second.",
+            "radial_gradient": "Radial gradient: drag from the center to set the radius of a soft coverage fade.",
+            "restore": "Restore alpha: drag to remove coverage from every unlocked zone, revealing the source alpha.",
         }
         return tips.get(key, "")
 

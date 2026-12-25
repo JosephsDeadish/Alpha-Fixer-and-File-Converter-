@@ -55,10 +55,16 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_tool_eraser",
     "sa_tool_fill",
     "sa_tool_freehand",
+    "sa_tool_linear_gradient",
     "sa_tool_line",
     "sa_tool_polygon",
+    "sa_tool_radial_gradient",
     "sa_tool_rect",
+    "sa_tool_restore",
     "sa_tool_transform",
+    "sa_brush_symmetry",
+    "sa_refine_radius",
+    "sa_refine_threshold",
     "sa_tool_labels",
     "sa_tool_settings",
     "sa_zone_alpha_spin",
@@ -113,6 +119,9 @@ def test_every_registered_painter_control_has_complete_mode_help():
                     "sa_tool_labels", "sa_canvas_only", "sa_brush_hardness",
                     "sa_brush_opacity", "sa_brush_flow", "sa_brush_spacing",
                     "sa_brush_feather", "sa_brush_preset", "sa_brush_preset_save",
+                    "sa_tool_linear_gradient", "sa_tool_radial_gradient",
+                    "sa_tool_restore", "sa_brush_symmetry", "sa_refine_radius",
+                    "sa_refine_threshold",
             )
         )
     for key in (
@@ -121,6 +130,8 @@ def test_every_registered_painter_control_has_complete_mode_help():
         "sa_brush_hardness", "sa_brush_opacity", "sa_brush_flow",
         "sa_brush_spacing", "sa_brush_feather", "sa_brush_preset",
         "sa_brush_preset_save",
+        "sa_tool_linear_gradient", "sa_tool_radial_gradient", "sa_tool_restore",
+        "sa_brush_symmetry", "sa_refine_radius", "sa_refine_threshold",
     ):
         assert len({
             tuple(_MODE_TIPS[mode][0][key]) for mode in MODES
