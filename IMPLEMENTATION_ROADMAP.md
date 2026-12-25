@@ -809,6 +809,12 @@ remains the home for full atlas editing.
   atlas alpha channel exactly by default, including intermediate values. The
   optional collapsed alpha controls select replacement alpha or the former
   multiplicative behavior. Locked regions override overlapping replacements.
+  Batch replacement refuses ambiguous normalized region names rather than
+  silently replacing multiple regions from one file.
+  Focused Atlas core, UI, workflow, tooltip and protection tests passed
+  (135); Painter and Alpha Fixer regressions passed (429). The broader Atlas
+  selection reported 389 passed and one failure in the unchanged curved-flow
+  suggestion test under NumPy 2.5.5.
   This does not yet add reference-alpha selection, change reconstruction
   defaults, or implement coordinated high-resolution atlas editing.
 - [x] Begin the Alpha Painter workspace redesign with a persistent central

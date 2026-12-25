@@ -4562,6 +4562,19 @@ class TextureAtlasBuilder(QWidget):
                     )
                     return
                 path_by_name[key] = path
+            matched_names = set()
+            for region in self._regions:
+                if region.get("locked", False):
+                    continue
+                key = re.sub(r"[^a-z0-9]", "", region["name"].casefold())
+                if key in path_by_name:
+                    if key in matched_names:
+                        self._set_status(
+                            "Ambiguous region names match a replacement filename. "
+                            "Rename the regions before batch replacement."
+                        )
+                        return
+                    matched_names.add(key)
             for index, region in enumerate(self._regions):
                 if region.get("locked", False):
                     continue

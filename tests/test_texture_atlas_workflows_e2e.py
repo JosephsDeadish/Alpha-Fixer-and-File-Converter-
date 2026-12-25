@@ -123,6 +123,25 @@ def test_replacement_preserves_overlapping_locked_region(atlas_builder, tmp_path
     np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
 
 
+def test_batch_replacement_rejects_ambiguous_region_names(atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((8, 8, 4), (30, 60, 90, 127), dtype=np.uint8)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "A-B", 0, 0, 4, 4,
+                [[0, 0], [3, 0], [3, 3], [0, 3]])
+    add_polygon(builder, "AB", 4, 4, 4, 4,
+                [[0, 0], [3, 0], [3, 3], [0, 3]])
+    path = tmp_path / "ab.png"
+    with Image.new("RGBA", (8, 8), (200, 80, 40, 100)) as replacement:
+        replacement.save(path)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileNames",
+               return_value=([str(path)], "")), \
+            patch.object(builder, "_set_status") as status:
+        builder._replace_batch()
+    assert "Ambiguous" in status.call_args.args[0]
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+
 def test_soft_alpha_foliage_material_undo_project_and_reconstruction(
         atlas_builder, tmp_path):
     builder = atlas_builder
