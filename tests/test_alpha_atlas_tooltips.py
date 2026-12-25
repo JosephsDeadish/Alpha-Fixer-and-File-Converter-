@@ -213,7 +213,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
 def test_atlas_help_explains_critical_limits(mode):
     tips = _MODE_TIPS[mode][0]
     for key, concepts in {
-        "atlas_material_scope": ("unlocked", "planar"),
+        "atlas_material_scope": ("unlocked", "radial"),
         "atlas_material_mesh_point": ("0", "1", "fold"),
         "atlas_material_preview": ("preview", "atlas"),
         "atlas_queue_link": ("queue", "recovery"),

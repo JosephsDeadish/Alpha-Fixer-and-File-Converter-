@@ -817,6 +817,44 @@ def test_atlas_coordinate_bend_is_continuous_across_regions(repeat):
         material.close()
 
 
+def test_atlas_coordinate_radial_mapping_is_continuous_across_regions():
+    original = Image.new("RGBA", (15, 11), (40, 70, 100, 173))
+    material = Image.new("RGB", (9, 5))
+    for y in range(material.height):
+        for x in range(material.width):
+            material.putpixel((x, y), (x * 25, y * 45, (x * 19 + y * 31) % 256))
+    regions = [
+        {"x": 1, "y": 1, "width": 5, "height": 9},
+        {"x": 9, "y": 0, "width": 5, "height": 8},
+    ]
+    options = dict(
+        mapping="radial", radial_center=(0.42, 0.57), radial_radius=0.8,
+        radial_aspect=1.4, radial_seam_width=2, repeat_x=3, repeat_y=2,
+        rotation=23, preserve_shading=False,
+    )
+    result = texture_atlas.apply_material_regions(original, regions, material, **options)
+    whole = texture_atlas.apply_material(
+        original, {"x": 0, "y": 0, "width": 15, "height": 11},
+        material, coordinate_space="atlas", **options,
+    )
+    try:
+        result_pixels = np.asarray(result)
+        whole_pixels = np.asarray(whole)
+        for region in regions:
+            x, y = region["x"], region["y"]
+            width, height = region["width"], region["height"]
+            assert np.array_equal(
+                result_pixels[y:y + height, x:x + width],
+                whole_pixels[y:y + height, x:x + width],
+            )
+        assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+        assert result.getpixel((7, 5)) == original.getpixel((7, 5))
+        assert np.array_equal(result_pixels[:, :, 3], np.asarray(original)[:, :, 3])
+    finally:
+        for image in (result, whole, original, material):
+            image.close()
+
+
 def test_variation_is_deterministic_and_changes_repeated_tile_cells():
     original = Image.new("RGBA", (8, 2), (0, 0, 0, 255))
     material = Image.new("RGB", (2, 1), (128, 128, 128))
@@ -978,8 +1016,8 @@ def test_atlas_region_scope_validates_mapping_and_total_work(monkeypatch):
     material = Image.new("RGB", (2, 2), "red")
     regions = [{"x": 0, "y": 0, "width": 6, "height": 6},
                {"x": 1, "y": 1, "width": 6, "height": 6}]
-    with pytest.raises(ValueError, match="planar"):
-        texture_atlas.apply_material_regions(original, regions, material, mapping="radial")
+    with pytest.raises(ValueError, match="planar or radial"):
+        texture_atlas.apply_material_regions(original, regions, material, mapping="perspective")
     with pytest.raises(ValueError, match="No unlocked"):
         texture_atlas.apply_material_regions(original, [{**regions[0], "locked": True}], material)
     monkeypatch.setattr(texture_atlas, "MAX_ATLAS_PIXELS", 64)

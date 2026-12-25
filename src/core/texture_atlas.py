@@ -1360,7 +1360,7 @@ def _material_map(
     cosine, sine = math.cos(radians), math.sin(radians)
     coordinate_width, coordinate_height = coordinate_size or size
     center_x, center_y = (coordinate_width - 1) / 2, (coordinate_height - 1) / 2
-    radial_scale = max(1.0, min(width, height) / 2) * radial_radius
+    radial_scale = max(1.0, min(coordinate_width, coordinate_height) / 2) * radial_radius
     quad_width = quad_height = None
     if perspective_points is not None:
         quad_width = max(1.0, max(point[0] for point in perspective_points)
@@ -1378,8 +1378,12 @@ def _material_map(
         dx, dy = x - center_x, y - center_y
 
         if mapping == "radial":
-            radial_x = (x - radial_center[0] * (width - 1)) / radial_aspect
-            radial_y = y - radial_center[1] * (height - 1)
+            radial_x = (
+                x + coordinate_origin[0] - radial_center[0] * (coordinate_width - 1)
+            ) / radial_aspect
+            radial_y = (
+                y + coordinate_origin[1] - radial_center[1] * (coordinate_height - 1)
+            )
             radius = np.hypot(radial_x, radial_y)
             angle_at_pixel = np.arctan2(radial_y, radial_x) - radians
             if repeat:
@@ -1593,7 +1597,7 @@ def apply_material(
             or type(repeat_y) is not int or not 1 <= repeat_y <= 32
             or mapping not in ("planar", "radial", "perspective", "mesh", "silhouette_mesh")
             or coordinate_space not in ("region", "atlas")
-            or (coordinate_space == "atlas" and mapping != "planar")
+            or (coordinate_space == "atlas" and mapping not in ("planar", "radial"))
             or type(bend) not in (tuple, list) or len(bend) != 2
             or any(type(value) not in (int, float) or not math.isfinite(value)
                    or not -1 <= value <= 1 for value in bend)
@@ -1807,7 +1811,7 @@ def apply_material_regions(
     material: Image.Image,
     **options,
 ) -> Image.Image:
-    """Apply one atlas-coordinate planar material to unlocked regions.
+    """Apply one atlas-coordinate planar or radial material to unlocked regions.
 
     Locked shapes take precedence over overlapping unlocked shapes. Overlapping
     unlocked shapes are sampled from the original, so they are blended once.
@@ -1816,8 +1820,8 @@ def apply_material_regions(
     if type(regions) is not list or len(regions) > MAX_REGIONS:
         raise ValueError("Invalid or oversized region list")
     if ("coordinate_space" in options or "_tile_cache" in options
-            or options.get("mapping", "planar") != "planar"):
-        raise ValueError("Multiple regions require atlas-coordinate planar mapping")
+            or options.get("mapping", "planar") not in ("planar", "radial")):
+        raise ValueError("Multiple regions require atlas-coordinate planar or radial mapping")
     boxes = [_region_box(region, original.size) for region in regions]
     unlocked = [(region, box) for region, box in zip(regions, boxes)
                 if not region.get("locked", False)]

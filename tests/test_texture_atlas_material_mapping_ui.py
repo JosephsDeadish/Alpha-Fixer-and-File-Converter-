@@ -908,7 +908,7 @@ def test_all_region_scope_preview_apply_undo_and_locked_overlap(builder):
     assert builder._working_image.tobytes() == expected
 
 
-def test_scope_persistence_defaults_and_unsupported_mapping(builder, tmp_path):
+def test_scope_persistence_defaults_and_atlas_radial_application(builder, tmp_path):
     builder._material_scope.setCurrentIndex(1)
     path = tmp_path / "scope.json"
     save_project(path, "atlas.png", builder._working_image.size, builder._regions,
@@ -920,10 +920,15 @@ def test_scope_persistence_defaults_and_unsupported_mapping(builder, tmp_path):
     builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("radial"))
     QTest.qWait(150)
     before = builder._working_image.tobytes()
-    assert builder._preview_image is None
+    history = builder._history_index
+    assert builder._material_targets_available()
+    assert builder._preview_image is not None
+    expected = builder._preview_image.tobytes()
     builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    assert builder._history_index == history + 1
+    builder.undo()
     assert builder._working_image.tobytes() == before
-    assert "requires planar" in builder._status.text()
     builder._restore_project_settings({"material_scope": "invalid"})
     assert builder._material_scope.currentData() == "selected"
     builder._material_scope.setCurrentIndex(1)

@@ -1440,7 +1440,7 @@ class TextureAtlasBuilder(QWidget):
         )
         self._material_scope = QComboBox()
         self._material_scope.addItem("Selected region", "selected")
-        self._material_scope.addItem("All unlocked regions (planar)", "all")
+        self._material_scope.addItem("All unlocked regions (shared planar/radial)", "all")
         self._material_direction = QDoubleSpinBox()
         self._material_direction.setRange(-180, 180)
         self._material_radial_center_x = QDoubleSpinBox()
@@ -3160,7 +3160,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _material_targets_available(self) -> bool:
         if self._material_scope.currentData() == "all":
-            return (self._material_mapping.currentData() == "planar"
+            return (self._material_mapping.currentData() in ("planar", "radial")
                     and any(not region.get("locked", False) for region in self._regions))
         return (0 <= self._selected < len(self._regions)
                 and not self._regions[self._selected].get("locked", False))
@@ -3199,6 +3199,13 @@ class TextureAtlasBuilder(QWidget):
                            if self._material_repeat.isChecked() else 0.0),
                 mapping=self._material_mapping.currentData(),
                 direction=self._material_direction.value(),
+                radial_center=(
+                    self._material_radial_center_x.value() / 100,
+                    self._material_radial_center_y.value() / 100,
+                ),
+                radial_radius=self._material_radial_radius.value() / 100,
+                radial_aspect=self._material_radial_aspect.value() / 100,
+                radial_seam_width=self._material_radial_seam_width.value(),
                 bend=(self._material_bend_x.value() / 100, self._material_bend_y.value() / 100),
                 mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
             )
@@ -3370,7 +3377,10 @@ class TextureAtlasBuilder(QWidget):
             return
         if not self._material_targets_available():
             if self._material_scope.currentData() == "all":
-                self._set_status("All-region application requires planar mapping and at least one unlocked region.")
+                self._set_status(
+                    "All-region application requires planar or radial mapping "
+                    "and at least one unlocked region."
+                )
             else:
                 self._set_status("Select an unlocked region before applying a material.")
             return
