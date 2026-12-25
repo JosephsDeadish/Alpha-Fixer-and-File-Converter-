@@ -133,6 +133,12 @@ working feature or focused test result does not complete a stage.
   stylesheet/font regression each passed (1 test per process). This confirms
   only that the isolated target is currently non-reproducible; no cumulative
   suite was restarted and the historical native crash remains undiagnosed.
+- 2026-12-25 targeted lifecycle follow-up: a single process ran the historical
+  predecessor UX module, the GIF drag/layout regression module containing the
+  stylesheet target, then the 15-cycle MainWindow/builder teardown regression:
+  93 passed, one platform-dependent drag test skipped. A separate lifecycle-
+  then-stylesheet sequence passed (2). These bounded sequences did not reproduce
+  the crash and are not the historical 1,780-test prefix or proof of resolution.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -544,9 +550,11 @@ working feature or focused test result does not complete a stage.
   project/recovery persistence, canvas and tiled preview, and reconstructed
   PNG output. Layers retain the underlying atlas alpha and respect locked and
   unlocked region shapes. The implementing agent reported 149 Atlas tests and
-  three Details workflow tests passing. Layer masks, blend modes, deformation,
-  editing tools, automatic matching and the remaining acceptance below are not
-  implemented; extraction and base-editing operations still use base pixels.
+  three Details workflow tests passing. Masks, blend modes, basic mean-RGB
+  matching, feathering and before/after preview were implemented in subsequent
+  items below. Direct canvas manipulation/deformation, material-aware matching,
+  editing tools and the remaining acceptance below are still outstanding;
+  extraction and base-editing operations use base pixels.
 - [x] Add persisted independent grayscale masks and Normal, Multiply, Screen,
   and Add layer blending. Mask import, clearing, project/recovery, undo/redo,
   alpha preservation and locked-region clipping are covered by the Details
@@ -557,9 +565,18 @@ working feature or focused test result does not complete a stage.
   mask, transform, opacity, visibility and blend mode. The copy is positioned
   across the atlas and remains subject to layer-count, embedded-byte,
   transformed-pixel, locked-region and alpha protections.
+- [x] Add a first smart-match workflow: sample mean RGB from nearby opaque,
+  unlocked atlas pixels or choose a manual RGB target; adjust persisted match
+  strength and 0–32 px edge feather; compare the base atlas with the live
+  composite. Tests cover sampling, color matching, feather effects, undo/redo,
+  project save/load and exact base-alpha preservation. This is a color-average
+  shift that retains detail-local pixel variation, not material-specific
+  undertone, contrast, shading or grain analysis.
 - [ ] Provide editable matching of detail color, undertones, brightness,
-  contrast, shading, grain, and transparency with live previews, plus mirrored
-  copying, feathering, healing, cloning, localized blending, and correction.
+  contrast, shading, grain, and transparency with live previews, plus
+  configurable symmetry axes/linked-region mirroring, healing, cloning,
+  localized blending and correction. The current match/feather/mirror slice
+  does not satisfy this broader requirement.
 - [ ] Support selective clothing and armor recoloring, fabric and surface
   replacement, and pattern wrapping while retaining folds and lighting.
   Supply reusable offline detail/material libraries, presets, and region

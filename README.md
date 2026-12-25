@@ -69,8 +69,13 @@ does not require a 3D model, internet access, or an external application.
   Normal, Multiply, Screen and Add. An independent grayscale mask can be
   imported, cleared, saved and recovered with the layer. These controls remain
   non-destructive, and Mirror Copy duplicates the selected layer and mask
-  across the atlas. Painting, brushes, deformation, color matching, healing
-  and cloning are not yet implemented.
+  across the atlas. **Match Nearby** samples mean RGB from nearby opaque,
+  unlocked atlas pixels; **Pick Match Color** sets a manual target. Adjust
+  match strength and a bounded 0–32 px edge feather, and toggle the original
+  view for a before/after comparison. Matching shifts average RGB while
+  retaining the detail's relative pixel variation; it does not yet infer
+  material-specific undertones, contrast, shading or grain. Direct canvas
+  dragging, deformation, healing and cloning are not yet implemented.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.
