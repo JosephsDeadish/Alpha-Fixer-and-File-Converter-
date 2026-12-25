@@ -4963,7 +4963,9 @@ class SelectiveAlphaTool(QWidget):
             if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
                 return
             payload = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or payload.get("version") != 1:
+            if (not isinstance(payload, dict)
+                    or type(payload.get("version")) is not int
+                    or payload.get("version") != 1):
                 raise ValueError("Unsupported saved-slot format")
             single = payload.get("single")
             layouts = payload.get("layouts")
@@ -5011,7 +5013,7 @@ class SelectiveAlphaTool(QWidget):
                 layout_infos.append(info)
                 layout_names.append(name)
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError,
-                zlib.error, MemoryError, OverflowError) as exc:
+                zlib.error, MemoryError, OverflowError, RecursionError) as exc:
             logger.warning("Ignoring invalid Alpha Painter saved slots at %s: %s", path, exc)
             return
 
@@ -5036,6 +5038,23 @@ class SelectiveAlphaTool(QWidget):
     def _persist_slot_store(self) -> None:
         budget = [0]
         try:
+            if (not 1 <= len(self._mask_slots) <= self._MASK_SLOT_COUNT
+                    or len(self._mask_slots) != len(self._mask_slot_info)
+                    or len(self._mask_slots) != len(self._mask_slot_names)
+                    or not 1 <= len(self._az_slots) <= self._AZ_SLOT_COUNT
+                    or len(self._az_slots) != len(self._az_slot_alphas)
+                    or len(self._az_slots) != len(self._az_slot_info)
+                    or len(self._az_slots) != len(self._az_slot_names)):
+                raise ValueError("Saved-slot collections are inconsistent")
+            for snapshot, alphas in zip(self._az_slots, self._az_slot_alphas):
+                if snapshot is not None and (
+                        not isinstance(snapshot, list) or len(snapshot) != NUM_ZONES):
+                    raise ValueError("Invalid full-layout slot")
+                if (not isinstance(alphas, dict)
+                        or any(type(zone) is not int or not 0 <= zone < NUM_ZONES
+                               or type(alpha) is not int or not 0 <= alpha <= 255
+                               for zone, alpha in alphas.items())):
+                    raise ValueError("Invalid saved alpha values")
             payload = {
                 "version": 1,
                 "single": [
@@ -5069,7 +5088,8 @@ class SelectiveAlphaTool(QWidget):
             path.parent.mkdir(parents=True, exist_ok=True)
             with staged_output_path(path) as staged:
                 Path(staged).write_bytes(encoded)
-        except (OSError, ValueError, TypeError, MemoryError, OverflowError) as exc:
+        except (OSError, ValueError, TypeError, MemoryError, OverflowError,
+                RecursionError, IndexError) as exc:
             logger.warning("Could not persist Alpha Painter saved slots: %s", exc)
 
     def _on_slot_selected(self, idx: int) -> None:

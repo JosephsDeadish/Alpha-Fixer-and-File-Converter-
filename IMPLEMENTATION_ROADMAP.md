@@ -814,11 +814,21 @@ remains the home for full atlas editing.
   selection (9 tests). An existing public DDS texture was opened and painted
   in the active [Panda Dark theme at 1280×720](https://github.com/user-attachments/assets/0db9dc62-9bb5-4182-8a1e-ab511fd6cfda)
   and [Panda Light at 1920×1080](https://github.com/user-attachments/assets/d2a0b161-5ca6-4e8f-806e-32e3a7f6c845);
-  both offscreen screenshots were inspected. Full contextual tool settings,
-  consolidated canvas controls, and a complete inspector redesign remain open.
-- [ ] Consolidate shared zones, clipboard, saved masks, full-layout slots, and
-  paste controls into an organized collapsible panel. Mask and layout slots are
-  currently session-only.
+  both offscreen screenshots were inspected. The updated 1280×720 inspector
+  and open contextual settings menu were captured and visually inspected at
+  [inspector](https://github.com/user-attachments/assets/d3d056af-eec9-4289-8e1c-ad2de3fed34a)
+  and [tool settings](https://github.com/user-attachments/assets/1b58b590-f46d-4ba2-b4be-48c86d680049).
+- [x] Organize the Alpha Painter inspector into Zones, Clipboard, Saved
+  Masks/Layouts, and View tabs, with active-zone alpha controls pinned above
+  the tabs. Move brush/eraser sizing, edge snapping, and tool labels to the
+  contextual top-toolbar menu. Replace unsupported zoom glyphs with scalable
+  theme-aware icons; preserve separate cycling tooltip variants across the
+  supported modes. The full Painter regression selection passes (375 tests).
+- [x] Persist single-zone masks and complete layouts, including slot names,
+  per-zone alpha values, and slot ordering, in a versioned per-user store.
+  Reads validate metadata, dimensions, compressed data, collection bounds, and
+  aggregate storage limits before replacing initialized slot state; writes are
+  atomic. Malformed stores are ignored without partial restoration.
 - [x] Separate per-zone output enablement and explicit overlap priority from
   preview visibility and edit locks. Legacy output remains unchanged by
   default; disabled zones are omitted from Apply, and priority is persisted
