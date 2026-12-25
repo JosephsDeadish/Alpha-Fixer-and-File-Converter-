@@ -4572,7 +4572,7 @@ class TextureAtlasBuilder(QWidget):
                 try:
                     with render_details(
                             source, project["regions"],
-                            project["settings"].get("detail_layers", [])) as atlas:
+                            project["settings"].get("details", [])) as atlas:
                         variants = generate_texture_lod_variants(atlas, levels)
                     try:
                         expected = plans_by_atlas.get(atlas_id, [])
