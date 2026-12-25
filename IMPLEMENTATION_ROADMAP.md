@@ -143,6 +143,16 @@ working feature or focused test result does not complete a stage.
   again completed together (93 passed, one platform-dependent skip). This
   repeated bounded result still does not identify or rule out the cumulative
   native crash.
+- 2026-12-25 cumulative diagnostic on `70afbe8`: after installing the declared
+  test dependencies, `QT_QPA_PLATFORM=offscreen PYTHONFAULTHANDLER=1 python
+  -m pytest -q` passed the former GIF crash point around 36%, emitted multiple
+  failures (including the known intermittent TIFF page-count case), and
+  stalled at 98% for over 20 minutes without a summary. The process remained
+  unresponsive while waiting on a futex and was terminated; the active test and
+  native stack were not captured. The TIFF case then passed alone, and
+  `tests/test_converter.py` passed (210 passed, 3 skipped, 2,653 subtests).
+  These results do not resolve the cumulative failure or establish a full-suite
+  pass.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -201,6 +211,12 @@ working feature or focused test result does not complete a stage.
   [51610690545](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51610690545)
   at `e86a731` also require action; the latter had zero jobs. Neither validates
   the later Details changes.
+  Current radial-preview commits `959e576` and `70afbe8` have Windows build
+  run [51714258021](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51714258021)
+  and fresh-machine run
+  [51714257981](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51714257981)
+  in `action_required` with zero jobs; no workflow logs or validation results
+  are available.
   Approval is not a passing result; the previous `51493960912` and
   `51493960854` runs were also action-required.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
@@ -538,7 +554,10 @@ working feature or focused test result does not complete a stage.
   relationships, batch work, project persistence/recovery, and undo/redo.
   A bounded, project-persisted radial-symmetry preview is available in the
   Atlas Tiling panel; it is preview-only and does not implement radial seam
-  correction or material wrapping.
+  correction or material wrapping. Focused validation passed:
+  `tests/test_texture_atlas_core.py` (50), `tests/test_texture_atlas_ui.py`
+  (32), and `tests/test_alpha_atlas_tooltips.py
+  tests/test_tooltip_manager_live_style.py` (67).
 - [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
   seam correction without making core use depend on 3D packages, external
   applications, or online services. The current Atlas workflow is 2D only and
