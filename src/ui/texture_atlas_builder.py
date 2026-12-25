@@ -72,7 +72,8 @@ from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
-    MAX_LAYERS, import_layer, import_layer_mask, mirror_layer,
+    MAX_LAYERS, _decode, _decode_mask, _encode_png, import_layer,
+    import_layer_mask, map_atlas_points_to_detail, mirror_layer,
     reframe_layer_to_region,
     render_details, resize_layers, region_signature, sample_surrounding_profile,
     validate_layers,
@@ -1007,6 +1008,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_save_reconstruction, "atlas_save_reconstruction"),
             (self._btn_save_template, "atlas_save_template"),
             (self._brush_mode, "atlas_brush_mode"),
+            (self._brush_target, "atlas_brush_target"),
             (self._brush_size, "atlas_brush_size"),
             (self._brush_hardness, "atlas_brush_hardness"),
             (self._brush_opacity, "atlas_brush_opacity"),
@@ -1280,8 +1282,14 @@ class TextureAtlasBuilder(QWidget):
         page, layout = self._page(
             "Paint directly on the atlas with protected, undoable clone, healing, "
             "seam-paint, and adaptive detail-stamp strokes. Alt-click the canvas "
-            "to choose a source point; brush strokes only affect unlocked regions."
+            "to choose a source point. Select the atlas or the selected Details "
+            "layer as the painting target."
         )
+        self._brush_target = QComboBox()
+        self._brush_target.addItem("Base atlas", "atlas")
+        self._brush_target.addItem("Selected Details layer", "details")
+        self._brush_target.setAccessibleName("Brush painting target")
+        layout.addWidget(self._brush_target)
         self._brush_mode = QComboBox()
         for label, value in (
             ("Clone", "clone"), ("Heal", "heal"), ("Seam paint", "seam"),
@@ -1332,7 +1340,7 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_clear_brush_source.setEnabled(False)
         for control in (
-            self._brush_mode, self._brush_size, self._brush_hardness,
+            self._brush_target, self._brush_mode, self._brush_size, self._brush_hardness,
             self._brush_opacity, self._brush_feather,
             *self._brush_adaptation.values(),
         ):
@@ -1681,6 +1689,41 @@ class TextureAtlasBuilder(QWidget):
             min(max(round(x), 0), self._working_image.width - 1),
             min(max(round(y), 0), self._working_image.height - 1),
         )
+        if self._brush_target.currentData() == "details":
+            index = self._detail_list.currentRow()
+            if not 0 <= index < len(self._detail_layers):
+                self._set_status("Select a Details layer before choosing its brush source.")
+                return
+            layer = self._detail_layers[index]
+            if layer["conform"] is not None:
+                self._set_status(
+                    "Clear this layer's mesh conformation before painting directly on it."
+                )
+                return
+            try:
+                local = map_atlas_points_to_detail([source], layer)[0]
+                px, py = round(local[0]), round(local[1])
+                with _decode(layer) as image, _decode_mask(
+                        layer, image.size) as mask:
+                    if (not 0 <= px < image.width or not 0 <= py < image.height
+                            or not image.getchannel("A").getpixel((px, py))
+                            or not mask.getpixel((px, py))):
+                        self._set_status(
+                            "Choose a visible, unmasked pixel on the selected Details layer."
+                        )
+                        return
+            except Exception as error:
+                self._show_error("Cannot choose Details brush source", error)
+                return
+            self._brush_source_point = source
+            self._brush_source_label.setText(
+                f"Details source: ({source[0]}, {source[1]})"
+            )
+            self._btn_clear_brush_source.setEnabled(True)
+            self._set_status(
+                f"Details brush source set to ({source[0]}, {source[1]}). Paint on the canvas."
+            )
+            return
         protected = build_locked_region_mask(
             self._working_image.size, self._regions
         )
@@ -1746,6 +1789,9 @@ class TextureAtlasBuilder(QWidget):
     def _apply_brush_stroke(self, points) -> None:
         if self._working_image is None or not points:
             return
+        if self._brush_target.currentData() == "details":
+            self._apply_detail_brush_stroke(points)
+            return
         if self._brush_source_point is None:
             self._set_status("Alt-click an unlocked atlas area to set the brush source.")
             return
@@ -1795,6 +1841,76 @@ class TextureAtlasBuilder(QWidget):
                 permitted.close()
             if painted is not None:
                 painted.close()
+
+    def _apply_detail_brush_stroke(self, points) -> None:
+        index = self._detail_list.currentRow()
+        if not 0 <= index < len(self._detail_layers):
+            self._set_status("Select a Details layer before painting.")
+            return
+        layer = self._detail_layers[index]
+        if layer["conform"] is not None:
+            self._set_status(
+                "Clear this layer's mesh conformation before painting directly on it."
+            )
+            return
+        if self._brush_source_point is None:
+            self._set_status("Alt-click a visible Details pixel to set the brush source.")
+            return
+        image = permitted = painted = difference = rgb_difference = None
+        try:
+            mapped_points = map_atlas_points_to_detail(
+                [(round(x), round(y)) for x, y in points], layer,
+            )
+            mapped_source = map_atlas_points_to_detail(
+                [self._brush_source_point], layer,
+            )[0]
+            source_offset = (
+                round(mapped_source[0] - mapped_points[0][0]),
+                round(mapped_source[1] - mapped_points[0][1]),
+            )
+            image = _decode(layer)
+            mask = _decode_mask(layer, image.size)
+            try:
+                alpha = image.getchannel("A")
+                try:
+                    permitted = ImageChops.multiply(mask, alpha)
+                finally:
+                    alpha.close()
+            finally:
+                mask.close()
+            brush_scale = 100 / layer["scale"]
+            painted = paint_texture_brush(
+                image, mapped_points,
+                mode=self._brush_mode.currentData(),
+                source_offset=source_offset,
+                size=min(512, max(1, round(self._brush_size.value() * brush_scale))),
+                hardness=self._brush_hardness.value(),
+                opacity=self._brush_opacity.value(),
+                feather=min(128, round(self._brush_feather.value() * brush_scale)),
+                permitted_mask=permitted,
+                adaptive={
+                    key: control.value()
+                    for key, control in self._brush_adaptation.items()
+                },
+            )
+            difference = ImageChops.difference(painted, image)
+            rgb_difference = difference.convert("RGB")
+            if rgb_difference.getbbox() is None:
+                return
+            updated = copy.deepcopy(self._detail_layers)
+            updated[index]["png"] = _encode_png(painted)
+            validate_layers(updated)
+            self._detail_layers = updated
+            mode = self._brush_mode.currentText().lower()
+            self._detail_commit(
+                index, f"Applied {mode} brush stroke to the selected Details layer."
+            )
+        except Exception as error:
+            self._show_error("Cannot paint selected Details layer", error)
+        finally:
+            for resource in (image, permitted, painted, difference, rgb_difference):
+                if resource is not None:
+                    resource.close()
 
     def _preview_detail_transform(self, index: int, values: dict) -> None:
         if not 0 <= index < len(self._detail_layers):

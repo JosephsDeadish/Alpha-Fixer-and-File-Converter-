@@ -310,6 +310,36 @@ def _transformed_size(size, layer):
     return width, height
 
 
+def map_atlas_points_to_detail(points, layer):
+    """Map atlas-canvas points into an un-conformed layer's embedded image."""
+    with _decode(layer) as image:
+        scaled_width, scaled_height = _transformed_size(image.size, layer)
+        angle = math.radians(layer["rotation"])
+        cosine, sine = math.cos(angle), math.sin(angle)
+        rotated_width = math.ceil(
+            abs(scaled_width * cosine) + abs(scaled_height * sine)
+        )
+        rotated_height = math.ceil(
+            abs(scaled_height * cosine) + abs(scaled_width * sine)
+        )
+        source_width, source_height = image.size
+    mapped = []
+    for point in points:
+        if (type(point) not in (tuple, list) or len(point) != 2
+                or any(type(value) not in (int, float) or isinstance(value, bool)
+                       or not math.isfinite(value) for value in point)):
+            raise ValueError("Invalid atlas brush point")
+        dx = point[0] - layer["x"] - (rotated_width - 1) / 2
+        dy = point[1] - layer["y"] - (rotated_height - 1) / 2
+        scaled_x = cosine * dx + sine * dy + (scaled_width - 1) / 2
+        scaled_y = -sine * dx + cosine * dy + (scaled_height - 1) / 2
+        mapped.append((
+            (scaled_x + 0.5) * source_width / scaled_width - 0.5,
+            (scaled_y + 0.5) * source_height / scaled_height - 0.5,
+        ))
+    return mapped
+
+
 def import_layer(path):
     with Image.open(path) as probe:
         if (probe.width < 1 or probe.height < 1
