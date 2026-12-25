@@ -740,6 +740,20 @@ def test_tiled_preview_bounds_radial_render_work(monkeypatch):
         original.close()
 
 
+def test_radial_preview_ignores_unused_grid_output_bound(monkeypatch):
+    original = Image.new("RGBA", (2, 2), (10, 20, 30, 40))
+    try:
+        monkeypatch.setattr("src.core.texture_atlas._validate_atlas", lambda _image: None)
+        monkeypatch.setattr("src.core.texture_atlas.MAX_ATLAS_PIXELS", 16)
+        preview = tiled_preview(original, 3, 3, radial_segments=2)
+        try:
+            assert preview.size == original.size
+        finally:
+            preview.close()
+    finally:
+        original.close()
+
+
 @pytest.mark.parametrize("mirror_x,mirror_y", [(1, False), (False, None)])
 def test_tiled_preview_requires_boolean_mirror_modes(mirror_x, mirror_y):
     original = Image.new("RGBA", (2, 2), (10, 20, 30, 40))

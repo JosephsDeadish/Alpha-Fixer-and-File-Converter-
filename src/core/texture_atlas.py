@@ -2289,7 +2289,8 @@ def tiled_preview(
     if (type(columns) is not int or type(rows) is not int
             or not 1 <= columns <= 8 or not 1 <= rows <= 8
             or type(mirror_x) is not bool or type(mirror_y) is not bool
-            or image.width * columns * image.height * rows > MAX_ATLAS_PIXELS):
+            or (radial_segments is None
+                and image.width * columns * image.height * rows > MAX_ATLAS_PIXELS)):
         raise ValueError("Tile preview exceeds supported dimensions")
     if radial_segments is not None and (
         type(radial_segments) is not int or not 2 <= radial_segments <= 32

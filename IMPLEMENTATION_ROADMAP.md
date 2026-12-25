@@ -555,7 +555,7 @@ working feature or focused test result does not complete a stage.
   A bounded, project-persisted radial-symmetry preview is available in the
   Atlas Tiling panel; it is preview-only and does not implement radial seam
   correction or material wrapping. Focused validation passed:
-  `tests/test_texture_atlas_core.py` (50), `tests/test_texture_atlas_ui.py`
+  `tests/test_texture_atlas_core.py` (51), `tests/test_texture_atlas_ui.py`
   (32), and `tests/test_alpha_atlas_tooltips.py
   tests/test_tooltip_manager_live_style.py` (67).
 - [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
