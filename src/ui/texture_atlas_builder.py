@@ -1879,7 +1879,7 @@ class TextureAtlasBuilder(QWidget):
         image = permitted = painted = difference = rgb_difference = None
         try:
             mapped_points = map_atlas_points_to_detail(
-                [(round(x), round(y)) for x, y in points], layer,
+                points, layer,
             )
             mapped_source = map_atlas_points_to_detail(
                 [self._brush_source_point], layer,

@@ -291,6 +291,30 @@ def test_details_brush_source_is_cleared_when_target_or_layer_changes(
     assert builder._brush_source_detail_index is None
 
 
+def test_one_pixel_details_brush_uses_subpixel_canvas_center(builder, tmp_path):
+    builder._load_atlas(
+        str(tmp_path / "base.png"), Image.new("RGBA", (8, 8), (1, 2, 3, 255))
+    )
+    source = np.full((8, 8, 4), (20, 40, 60, 255), dtype=np.uint8)
+    source[1, 1] = (220, 20, 10, 255)
+    detail_path = tmp_path / "detail.png"
+    Image.fromarray(source).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path)]
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("details")
+    )
+    builder._brush_size.setValue(1)
+    builder._brush_hardness.setValue(100)
+    builder._set_brush_source(1, 1)
+
+    builder._apply_brush_stroke([(5.5, 5.5)])
+
+    with _decode(builder._detail_layers[0]) as edited:
+        assert edited.getpixel((5, 5)) == (220, 20, 10, 255)
+
+
 def test_history_budget_counts_embedded_details(builder, tmp_path, monkeypatch):
     builder._load_atlas(
         str(tmp_path / "base.png"), Image.new("RGBA", (8, 8), (1, 2, 3, 255))
