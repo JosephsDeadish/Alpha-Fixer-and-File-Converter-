@@ -729,13 +729,21 @@ working feature or focused test result does not complete a stage.
   configurable symmetry axes/linked-region mirroring, healing, cloning,
   localized blending and correction. Material-aware statistics and independent
   brightness and warm/cool undertone adjustments are available in the existing
-  Details layer controls, with live preview, project persistence and undo;
-  separate transparency matching and the remaining tools are still outstanding.
+  Details layer controls, with live preview, project persistence and undo. The
+  new Brushes tab also adds size/hardness/opacity/feather-adjustable clone,
+  healing, seam-paint and adaptive-stamp strokes on the base atlas, with local
+  color/brightness/shading/contrast/grain matching, protected-region clipping,
+  alpha preservation and undo. Brush settings persist with project/recovery;
+  direct editing of Details layers, separate transparency matching, symmetry
+  controls and remaining localized correction tools are still outstanding.
 - [ ] Support selective clothing and armor recoloring, fabric and surface
   replacement, and pattern wrapping while retaining folds and lighting.
   Supply reusable offline detail/material libraries, presets, and region
   templates; integrate layers with mapping, seams, project/recovery and
-  undo/redo. Preserve original atlas extent, UV placement and alpha by default.
+  undo/redo. Existing irregular-region material mappings and the new adaptive
+  brush can preserve local texture statistics, but do not classify clothing or
+  synthesize/conform replacement patterns to folds. Preserve original atlas
+  extent, UV placement and alpha by default.
 - **Acceptance:** tests cover exact reconstruction, irregular regions,
   perspective/shape warping, transparency, multi-edge seams, wrapping,
   persistence/recovery, undo/redo, batch failures, and operation without
@@ -859,10 +867,19 @@ replacements for completed mapping, region, Details, or seam work.
   non-active member drafts.
 - [ ] Complete healing, cloning, seam painting, adaptive detail stamps,
   configurable symmetry and clothing/fabric replacement while retaining folds
-  and shading. Reuse Details layers, masks and material matching.
+  and shading. The Builder now has undoable clone, heal, seam-paint and adaptive
+  stamp brushes over the base atlas, with adjustable size, hardness, opacity,
+  feathering and local color/brightness/shading/contrast/grain adaptation.
+  Brush strokes preserve alpha, source images, UV placement, locked regions
+  and pixels outside the stroke; brush parameters persist with project/recovery.
+  They do not yet paint directly into Details layers, provide symmetry,
+  recognize clothing/material boundaries, or deform replacement textures to
+  folds.
 - [ ] Extend reusable material, detail, brush, mask and preset libraries with
-  categories, favorites, thumbnails and offline user imports; retain existing
-  material presets and their project compatibility.
+  categories, favorites, thumbnails and offline user imports. Current material
+  presets, imported Details layers/masks, and sampled atlas brush sources remain
+  separate workflows rather than a unified reusable asset library; retain
+  existing material presets and their project compatibility.
 - [ ] Add texture-variant generation, LOD synchronization and game-texture
   export protections without silently changing source files or dimensions.
 

@@ -210,6 +210,12 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_restore_atlas": ("_btn_restore_atlas",), "atlas_upscale": ("_upscale",),
         "atlas_save_reconstruction": ("_btn_save_reconstruction",),
         "atlas_save_template": ("_btn_save_template",),
+        "atlas_brush_mode": ("_brush_mode",),
+        "atlas_brush_size": ("_brush_size",),
+        "atlas_brush_hardness": ("_brush_hardness",),
+        "atlas_brush_opacity": ("_brush_opacity",),
+        "atlas_brush_feather": ("_brush_feather",),
+        "atlas_brush_source": ("_brush_source_label", "_btn_clear_brush_source"),
     }
     try:
         builder.register_tooltips(manager)
@@ -229,10 +235,14 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
                         for point in builder._material_mesh_points for widget in point)
         expected.extend(("atlas_material_mesh_point", widget)
                         for point in builder._material_sampling_points for widget in point)
+        expected.extend(("atlas_brush_adaptation", widget)
+                        for widget in builder._brush_adaptation.values())
         assert manager._widget_keys == {id(widget): key for key, widget in expected}
         for key, widget in expected:
             variants = _MODE_TIPS[mode][0][key]
             assert variants and all(text.strip() for text in variants)
+            if key.startswith("atlas_brush_"):
+                assert len(variants) >= 2
             event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
             with patch.object(QToolTip, "showText") as show:
                 assert manager.eventFilter(widget, event)

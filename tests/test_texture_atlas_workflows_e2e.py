@@ -67,6 +67,51 @@ def add_polygon(builder, name, x, y, width, height, points):
     })
 
 
+def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((8, 8, 4), (35, 60, 95, 180), dtype=np.uint8)
+    pixels[1, 1] = (230, 45, 20, 180)
+    original = pixels.copy()
+    load_pixels(builder, pixels, tmp_path / "brush-atlas.png")
+    add_polygon(builder, "coat", 1, 1, 6, 6,
+                [[0, 0], [5, 0], [5, 5], [0, 5]])
+    add_polygon(builder, "protected", 3, 3, 2, 2,
+                [[0, 0], [1, 0], [1, 1], [0, 1]])
+    builder._regions[1]["locked"] = True
+    builder._selected = 0
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("clone"))
+    builder._brush_size.setValue(6)
+    builder._brush_hardness.setValue(100)
+    builder._brush_opacity.setValue(100)
+    builder._set_brush_source(3, 3)
+    assert builder._brush_source_point is None
+    builder._brush_source_point = (1, 1)
+
+    builder._apply_brush_stroke([(5.0, 2.0)])
+    result = np.asarray(builder._working_image)
+    assert result[2, 5, :3].tolist() == [230, 45, 20]
+    assert result[2, 5, 3] == original[2, 5, 3]
+    np.testing.assert_array_equal(result[3, 3], original[3, 3])
+    np.testing.assert_array_equal(result[0, 0], original[0, 0])
+
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+    builder.redo()
+    assert np.asarray(builder._working_image)[2, 5, 0] == 230
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("stamp"))
+    builder._brush_size.setValue(17)
+    builder._brush_adaptation["grain"].setValue(42)
+    settings = builder._project_settings()
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("clone"))
+    builder._brush_size.setValue(2)
+    builder._brush_adaptation["grain"].setValue(0)
+    builder._restore_project_settings(settings)
+    assert builder._brush_mode.currentData() == "stamp"
+    assert builder._brush_size.value() == 17
+    assert builder._brush_adaptation["grain"].value() == 42
+
+
 @pytest.mark.parametrize(
     ("mode", "expected_alpha"),
     [

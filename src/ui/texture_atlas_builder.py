@@ -38,6 +38,7 @@ from ..core.texture_atlas import (
     validate_material_mesh, validate_material_sampling_mesh, _region_shape_mask,
 )
 from ..core.atlas_protection import build_locked_region_mask
+from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
 )
@@ -107,6 +108,8 @@ class AtlasCanvas(QGraphicsView):
     region_vertex_drag_finished = pyqtSignal(bool)
     detail_transform_preview = pyqtSignal(int, object)
     detail_transform_finished = pyqtSignal(int, object)
+    brush_stroke_finished = pyqtSignal(object)
+    brush_source_selected = pyqtSignal(float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -124,6 +127,8 @@ class AtlasCanvas(QGraphicsView):
         self._rubber_band = None
         self._selection_points: list[QPointF] = []
         self._selection_path_item = None
+        self._brush_enabled = False
+        self._brush_points = None
         self._region_items = []
         self._material_handles = []
         self._free_material_handle_start = 0
@@ -469,7 +474,23 @@ class AtlasCanvas(QGraphicsView):
         if self._pixmap_item is not None:
             self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
+    def set_brush_enabled(self, enabled: bool) -> None:
+        self._brush_enabled = bool(enabled)
+        if not self._brush_enabled:
+            self._brush_points = None
+
     def mousePressEvent(self, event):
+        if (self._brush_enabled and event.button() == Qt.MouseButton.LeftButton
+                and self._pixmap_item is not None):
+            point = self.mapToScene(event.position().toPoint())
+            bounds = self._scene.sceneRect()
+            if bounds.contains(point):
+                if event.modifiers() & Qt.KeyboardModifier.AltModifier:
+                    self.brush_source_selected.emit(point.x(), point.y())
+                else:
+                    self._brush_points = [(point.x(), point.y())]
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton:
             if self._detail_layer is not None:
                 for kind, handle in self._detail_handles:
@@ -552,6 +573,15 @@ class AtlasCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._brush_points is not None:
+            point = self.mapToScene(event.position().toPoint())
+            bounds = self._scene.sceneRect()
+            if bounds.contains(point):
+                previous = self._brush_points[-1]
+                if math.hypot(point.x() - previous[0], point.y() - previous[1]) >= 0.5:
+                    self._brush_points.append((point.x(), point.y()))
+            event.accept()
+            return
         if self._detail_drag is not None:
             self._update_detail_drag(self.mapToScene(event.position().toPoint()))
             event.accept()
@@ -617,6 +647,15 @@ class AtlasCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._brush_points is not None and event.button() == Qt.MouseButton.LeftButton:
+            points = self._brush_points
+            self._brush_points = None
+            point = self.mapToScene(event.position().toPoint())
+            if self._scene.sceneRect().contains(point):
+                points.append((point.x(), point.y()))
+            self.brush_stroke_finished.emit(points)
+            event.accept()
+            return
         if self._detail_drag is not None and event.button() == Qt.MouseButton.LeftButton:
             drag = self._detail_drag
             self._detail_drag = None
@@ -782,6 +821,7 @@ class TextureAtlasBuilder(QWidget):
         self._next_region_token = 0
         self._history_region_tokens = []
         self._detail_layers = []
+        self._brush_source_point = None
         self._history_details = []
         self._history_contour_sampling = []
         self._history_interior_sampling = []
@@ -956,8 +996,17 @@ class TextureAtlasBuilder(QWidget):
             (self._upscale, "atlas_upscale"),
             (self._btn_save_reconstruction, "atlas_save_reconstruction"),
             (self._btn_save_template, "atlas_save_template"),
+            (self._brush_mode, "atlas_brush_mode"),
+            (self._brush_size, "atlas_brush_size"),
+            (self._brush_hardness, "atlas_brush_hardness"),
+            (self._brush_opacity, "atlas_brush_opacity"),
+            (self._brush_feather, "atlas_brush_feather"),
+            (self._brush_source_label, "atlas_brush_source"),
+            (self._btn_clear_brush_source, "atlas_brush_source"),
         ):
             mgr.register(widget, key)
+        for control in self._brush_adaptation.values():
+            mgr.register(control, "atlas_brush_adaptation")
         for widget in self._region_spins.values():
             mgr.register(widget, "atlas_region_geometry")
         for key in ("brightness", "warmth"):
@@ -1017,6 +1066,8 @@ class TextureAtlasBuilder(QWidget):
         self._workspace = QSplitter(Qt.Orientation.Horizontal)
         self._workspace.setChildrenCollapsible(False)
         self._canvas = AtlasCanvas()
+        self._canvas.brush_stroke_finished.connect(self._apply_brush_stroke)
+        self._canvas.brush_source_selected.connect(self._set_brush_source)
         self._canvas.selection_finished.connect(self._add_region_from_selection)
         self._canvas.polygon_finished.connect(self._add_region_from_polygon)
         self._canvas.material_point_moved.connect(self._move_material_point)
@@ -1039,7 +1090,12 @@ class TextureAtlasBuilder(QWidget):
         self._inspector.addTab(self._build_seam_panel(), "Seams")
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
         self._inspector.addTab(self._build_reconstruction_panel(), "Rebuild")
-        self._inspector.addTab(self._build_details_panel(), "Details")
+        self._brush_tab_index = self._inspector.addTab(
+            self._build_brush_panel(), "Brushes"
+        )
+        self._details_tab_index = self._inspector.addTab(
+            self._build_details_panel(), "Details"
+        )
         self._inspector.currentChanged.connect(self._material_tab_changed)
         self._workspace.addWidget(self._inspector)
         self._workspace.setStretchFactor(0, 1)
@@ -1175,6 +1231,195 @@ class TextureAtlasBuilder(QWidget):
         self._refresh_details()
         return page
 
+    def _build_brush_panel(self) -> QWidget:
+        page, layout = self._page(
+            "Paint directly on the atlas with protected, undoable clone, healing, "
+            "seam-paint, and adaptive detail-stamp strokes. Alt-click the canvas "
+            "to choose a source point; brush strokes only affect unlocked regions."
+        )
+        self._brush_mode = QComboBox()
+        for label, value in (
+            ("Clone", "clone"), ("Heal", "heal"), ("Seam paint", "seam"),
+            ("Adaptive stamp", "stamp"),
+        ):
+            self._brush_mode.addItem(label, value)
+        self._brush_mode.setAccessibleName("Atlas brush mode")
+        layout.addWidget(self._brush_mode)
+        self._brush_size = QSpinBox()
+        self._brush_size.setRange(1, 512)
+        self._brush_size.setValue(24)
+        self._brush_hardness = QSpinBox()
+        self._brush_hardness.setRange(0, 100)
+        self._brush_hardness.setValue(75)
+        self._brush_opacity = QSpinBox()
+        self._brush_opacity.setRange(0, 100)
+        self._brush_opacity.setValue(100)
+        self._brush_feather = QSpinBox()
+        self._brush_feather.setRange(0, 128)
+        form = QFormLayout()
+        form.addRow("Size (px)", self._brush_size)
+        form.addRow("Hardness %", self._brush_hardness)
+        form.addRow("Opacity %", self._brush_opacity)
+        form.addRow("Feather (px)", self._brush_feather)
+        layout.addLayout(form)
+        match_group = QGroupBox("Adaptive detail matching")
+        match_form = QFormLayout(match_group)
+        self._brush_adaptation = {}
+        for key, label, default in (
+            ("color", "Surrounding color", 100),
+            ("brightness", "Brightness", 100),
+            ("shading", "Shading", 75),
+            ("contrast", "Contrast", 50),
+            ("grain", "Source grain", 75),
+        ):
+            control = QSpinBox()
+            control.setRange(0, 100)
+            control.setValue(default)
+            control.setAccessibleName(f"Adaptive brush {label.lower()}")
+            self._brush_adaptation[key] = control
+            match_form.addRow(label + " %", control)
+        layout.addWidget(match_group)
+        self._brush_source_label = QLabel("Source: not set (Alt-click the canvas)")
+        self._brush_source_label.setWordWrap(True)
+        layout.addWidget(self._brush_source_label)
+        self._btn_clear_brush_source = self._button(
+            "Clear brush source", self._clear_brush_source, layout,
+        )
+        self._btn_clear_brush_source.setEnabled(False)
+        for control in (
+            self._brush_mode, self._brush_size, self._brush_hardness,
+            self._brush_opacity, self._brush_feather,
+            *self._brush_adaptation.values(),
+        ):
+            if isinstance(control, QComboBox):
+                control.currentIndexChanged.connect(self._schedule_autosave)
+            else:
+                control.valueChanged.connect(self._schedule_autosave)
+        return page
+
+    def _set_brush_source(self, x: float, y: float) -> None:
+        if self._working_image is None:
+            self._set_status("Open an atlas before choosing a brush source.")
+            return
+        source = (
+            min(max(round(x), 0), self._working_image.width - 1),
+            min(max(round(y), 0), self._working_image.height - 1),
+        )
+        protected = build_locked_region_mask(
+            self._working_image.size, self._regions
+        )
+        try:
+            if protected.getpixel(source):
+                self._set_status("Choose an unlocked pixel as the brush source.")
+                return
+        finally:
+            protected.close()
+        self._brush_source_point = source
+        self._brush_source_label.setText(f"Source: ({source[0]}, {source[1]})")
+        self._btn_clear_brush_source.setEnabled(True)
+        self._set_status(
+            f"Brush source set to ({source[0]}, {source[1]}). Paint on the canvas."
+        )
+
+    def _clear_brush_source(self) -> None:
+        self._brush_source_point = None
+        self._brush_source_label.setText("Source: not set (Alt-click the canvas)")
+        self._btn_clear_brush_source.setEnabled(False)
+
+    def _brush_allowed_mask(self) -> Image.Image | None:
+        if self._working_image is None:
+            return None
+        if not self._regions:
+            return None
+        width, height = self._working_image.size
+        allowed = Image.new("L", (width, height), 0)
+        try:
+            selected = (
+                [self._regions[self._selected]]
+                if 0 <= self._selected < len(self._regions) else self._regions
+            )
+            for region in selected:
+                if region.get("locked", False):
+                    continue
+                x, y = int(region["x"]), int(region["y"])
+                region_width, region_height = int(region["width"]), int(region["height"])
+                if region_width <= 0 or region_height <= 0:
+                    continue
+                shape = _region_shape_mask((region_width, region_height), region)
+                if shape is None:
+                    shape = Image.new("L", (region_width, region_height), 255)
+                try:
+                    allowed.paste(shape, (x, y))
+                finally:
+                    shape.close()
+            protected = build_locked_region_mask(self._working_image.size, self._regions)
+            try:
+                unprotected = ImageChops.invert(protected)
+                try:
+                    combined = ImageChops.multiply(allowed, unprotected)
+                finally:
+                    unprotected.close()
+            finally:
+                protected.close()
+            allowed.close()
+            return combined
+        except Exception:
+            allowed.close()
+            raise
+
+    def _apply_brush_stroke(self, points) -> None:
+        if self._working_image is None or not points:
+            return
+        if self._brush_source_point is None:
+            self._set_status("Alt-click an unlocked atlas area to set the brush source.")
+            return
+        first_x, first_y = round(points[0][0]), round(points[0][1])
+        source_x, source_y = self._brush_source_point
+        permitted = None
+        painted = None
+        try:
+            permitted = self._brush_allowed_mask()
+            painted = paint_texture_brush(
+                self._working_image,
+                [(round(x), round(y)) for x, y in points],
+                mode=self._brush_mode.currentData(),
+                source_offset=(source_x - first_x, source_y - first_y),
+                size=self._brush_size.value(),
+                hardness=self._brush_hardness.value(),
+                opacity=self._brush_opacity.value(),
+                feather=self._brush_feather.value(),
+                permitted_mask=permitted,
+                adaptive={
+                    key: control.value()
+                    for key, control in self._brush_adaptation.items()
+                },
+            )
+            difference = ImageChops.difference(painted, self._working_image)
+            try:
+                rgb_difference = difference.convert("RGB")
+                try:
+                    changed = rgb_difference.getbbox() is not None
+                finally:
+                    rgb_difference.close()
+            finally:
+                difference.close()
+            if not changed:
+                painted.close()
+                return
+            previous = self._working_image
+            self._working_image = painted
+            painted = None
+            previous.close()
+            mode = self._brush_mode.currentText().lower()
+            self._after_image_change(f"Applied {mode} brush stroke.")
+        except Exception as error:
+            self._show_error("Cannot apply atlas brush stroke", error)
+        finally:
+            if permitted is not None:
+                permitted.close()
+            if painted is not None:
+                painted.close()
+
     def _preview_detail_transform(self, index: int, values: dict) -> None:
         if not 0 <= index < len(self._detail_layers):
             return
@@ -1185,7 +1430,7 @@ class TextureAtlasBuilder(QWidget):
                 self._canvas.set_image(composite, self._regions, self._selected)
                 self._canvas.set_detail_handles(
                     layers, index,
-                    enabled=self._inspector.currentIndex() == self._inspector.count() - 1,
+                    enabled=self._inspector.currentIndex() == self._details_tab_index,
                     regions=self._regions, snap=self._detail_snap.isChecked(),
                 )
         except Exception as error:
@@ -2678,6 +2923,7 @@ class TextureAtlasBuilder(QWidget):
             source_image.close()
             raise
         self._clear_queued_seam_links(record_history=False)
+        self._clear_brush_source()
         self._clear_history()
         if self._source_image is not None:
             self._source_image.close()
@@ -4444,6 +4690,9 @@ class TextureAtlasBuilder(QWidget):
                 for x in range(1, columns - 1)]
 
     def _material_tab_changed(self, *_args) -> None:
+        self._canvas.set_brush_enabled(
+            self._inspector.currentIndex() == self._brush_tab_index
+        )
         if self._inspector.currentIndex() == 1:
             self._schedule_material_preview()
         elif self._preview_kind == "material":
@@ -7292,6 +7541,15 @@ class TextureAtlasBuilder(QWidget):
             "blend_width": self._seam_width.value(),
             "blend_strength": self._seam_strength.value(),
             "seam_links": [list(link) for link in self._validated_seam_links(self._seam_links)],
+            "brush_mode": self._brush_mode.currentData(),
+            "brush_size": self._brush_size.value(),
+            "brush_hardness": self._brush_hardness.value(),
+            "brush_opacity": self._brush_opacity.value(),
+            "brush_feather": self._brush_feather.value(),
+            "brush_adaptation": {
+                key: control.value()
+                for key, control in self._brush_adaptation.items()
+            },
             "upscale": self._upscale.value(),
             "material_opacity": self._material_opacity.value(),
             "material_scale": self._material_scale.value(),
@@ -7585,6 +7843,25 @@ class TextureAtlasBuilder(QWidget):
             if type(radial_segments) is int and 2 <= radial_segments <= 32
             else 8
         )
+        brush_mode = self._brush_mode.findData(settings.get("brush_mode"))
+        self._brush_mode.setCurrentIndex(brush_mode if brush_mode >= 0 else 0)
+        for key, control, default in (
+            ("brush_size", self._brush_size, 24),
+            ("brush_hardness", self._brush_hardness, 75),
+            ("brush_opacity", self._brush_opacity, 100),
+            ("brush_feather", self._brush_feather, 0),
+        ):
+            value = settings.get(key)
+            control.setValue(
+                value if type(value) is int
+                and control.minimum() <= value <= control.maximum() else default
+            )
+        adaptation = settings.get("brush_adaptation")
+        if type(adaptation) is dict:
+            for key, control in self._brush_adaptation.items():
+                value = adaptation.get(key)
+                if type(value) is int and 0 <= value <= 100:
+                    control.setValue(value)
         self._update_radial_tiling_controls()
 
     def _schedule_autosave(self) -> None:
@@ -8124,7 +8401,7 @@ class TextureAtlasBuilder(QWidget):
             self._canvas.set_detail_handles(
                 self._detail_layers, self._detail_list.currentRow(),
                 enabled=(
-                    self._inspector.currentIndex() == self._inspector.count() - 1
+                    self._inspector.currentIndex() == self._details_tab_index
                     and not self._detail_before_after.isChecked()
                 ),
                 regions=self._regions, snap=self._detail_snap.isChecked(),

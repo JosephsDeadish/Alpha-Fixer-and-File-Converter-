@@ -8313,6 +8313,13 @@ _REGISTERED_CONTROL_TIPS.update({
     "atlas_upscale": ("Set the proportional integer upscale factor for the reconstructed PNG.", "Choose how many times larger to save the reconstructed PNG.", "Set the integer upscale factor for the reconstructed PNG."),
     "atlas_save_reconstruction": ("Save the working atlas as a reconstructed PNG at the chosen upscale, keeping region placement proportional and without repacking.", "Save a PNG of the working atlas, optionally enlarged, without rearranging regions.", "Save a reconstructed PNG at the chosen scale; no damn repacking."),
     "atlas_save_template": ("Save regions, settings, and valid queued seam links as a template without embedding the working image.", "Save the regions, settings, and queued links as a template without the working image.", "Save regions, settings, and valid queued links as a template; no working image is embedded."),
+    "atlas_brush_mode": ("Choose clone, healing, seam-paint, or adaptive-stamp behavior. Alt-click the canvas to sample a source point.", "Pick how the brush uses its sampled source: copy it, adapt it, blend it, or stamp it.", "Choose clone, heal, seam paint, or adaptive stamp; Alt-click to grab a source."),
+    "atlas_brush_size": ("Set the brush diameter in atlas pixels.", "Make the brush larger or smaller in atlas pixels.", "Set the brush diameter in atlas pixels; size is measured on the texture."),
+    "atlas_brush_hardness": ("Set the solid center's proportion of the brush; lower values soften the radial edge.", "Choose how much of the brush stays solid before its edge fades.", "Set the hard center versus soft outer edge."),
+    "atlas_brush_opacity": ("Set the brush stroke's maximum blend strength; source alpha is never copied.", "Choose how strongly the sampled pixels paint; atlas alpha stays unchanged.", "Set brush strength without changing atlas transparency."),
+    "atlas_brush_feather": ("Apply additional Gaussian feathering to the brush mask, in atlas pixels.", "Soften the brush edge by this many pixels.", "Add extra pixel feathering around the stroke."),
+    "atlas_brush_source": ("Alt-click an unlocked canvas area to sample; the source remains fixed while painting and is cleared when a different atlas loads.", "Alt-click to pick the source. It stays put while you paint and clears when you load another atlas.", "Alt-click an unlocked pixel to sample; loading another atlas clears the source."),
+    "atlas_brush_adaptation": ("Tune local color, brightness, shading, contrast, and grain matching for healing, seam-paint, and stamp strokes.", "Adjust how adaptive strokes match nearby color, light, shading, contrast, and texture grain.", "Tune local color, light, shading, contrast, and grain matching for adaptive strokes."),
 })
 
 for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTROL_TIPS.items():
@@ -8656,6 +8663,111 @@ _VULGAR["atlas_detail_tone"] = [
     "Tune detail brightness and warmth without messing with the atlas alpha.",
     "Watch the live result while locked areas stay out of it.",
     "Tone settings travel with the saved layer and undo history.",
+]
+_NORMAL["atlas_brush_mode"] = [
+    "Choose clone, healing, seam-paint, or adaptive-stamp behavior; Alt-click the canvas to sample a source.",
+    "Clone copies sampled pixels directly; the other modes adapt the source to nearby texture.",
+    "Every stroke is undoable, preserves atlas alpha, and is clipped to unlocked regions.",
+]
+_DUMBED["atlas_brush_mode"] = [
+    "Pick how the brush uses the Alt-clicked source: copy, adapt, blend, or stamp.",
+    "Clone copies; healing and stamps adjust to the nearby texture.",
+    "Paint strokes can be undone and do not change transparency or locked regions.",
+]
+_VULGAR["atlas_brush_mode"] = [
+    "Clone, heal, seam-paint, or adaptively stamp; Alt-click first to grab your source.",
+    "Clone copies pixels. The other modes try to make the sampled texture fit its new home.",
+    "Strokes are undoable and leave alpha and locked areas the hell alone.",
+]
+_NORMAL["atlas_brush_size"] = [
+    "Set the circular brush diameter in atlas pixels.",
+    "Small sizes handle fine seams; larger sizes cover broader texture defects.",
+    "The brush size is measured in original atlas pixels.",
+]
+_DUMBED["atlas_brush_size"] = [
+    "Set how wide the brush is, in atlas pixels.",
+    "Use a small brush for tiny fixes and a bigger one for broad areas.",
+    "The number is pixels on the atlas.",
+]
+_VULGAR["atlas_brush_size"] = [
+    "Set the brush diameter in actual atlas pixels.",
+    "Small for detail; big for a wider damn repair.",
+    "This size is on the texture, not the scaled screen preview.",
+]
+_NORMAL["atlas_brush_hardness"] = [
+    "Hardness controls the solid center; lower values fade across more of the circular edge.",
+    "A softer brush blends farther toward its boundary, while a hard brush keeps a sharper edge.",
+    "Hardness and feather are combined to shape the stroke mask.",
+]
+_DUMBED["atlas_brush_hardness"] = [
+    "Lower hardness makes more of the brush edge fade.",
+    "Higher hardness keeps a bigger solid center.",
+    "Feather can soften the edge even more.",
+]
+_VULGAR["atlas_brush_hardness"] = [
+    "Lower hardness makes the edge fade; higher hardness keeps it crisp.",
+    "The center stays solid and the outside fades based on this setting.",
+    "Use feather too if that edge still looks too damn sharp.",
+]
+_NORMAL["atlas_brush_opacity"] = [
+    "Set maximum stroke strength without transferring source alpha.",
+    "Lower opacity lets more of the existing atlas color show through.",
+    "The original atlas alpha remains unchanged at every brush strength.",
+]
+_DUMBED["atlas_brush_opacity"] = [
+    "Lower opacity makes each brush stroke lighter.",
+    "The brush changes color, not transparency.",
+    "Original atlas alpha stays exactly as it was.",
+]
+_VULGAR["atlas_brush_opacity"] = [
+    "Lower opacity means less source texture per stroke.",
+    "Brush strength changes color only; alpha stays put.",
+    "No transparency surprises—the original alpha is preserved.",
+]
+_NORMAL["atlas_brush_feather"] = [
+    "Blur the circular brush mask by an additional pixel radius.",
+    "Feather softens the edge beyond the hardness profile.",
+    "A zero feather value keeps only the hardness-defined edge falloff.",
+]
+_DUMBED["atlas_brush_feather"] = [
+    "Add more softness to the brush edge in pixels.",
+    "Use zero for no extra blur.",
+    "Feather works together with hardness.",
+]
+_VULGAR["atlas_brush_feather"] = [
+    "Add extra pixel blur around the brush edge.",
+    "Zero means no added feather; hardness still shapes the edge.",
+    "Soften that edge more if the damn seam is showing.",
+]
+_NORMAL["atlas_brush_source"] = [
+    "Alt-click an unlocked point on the canvas to set the clone/heal source.",
+    "The sampled point stays fixed across strokes and clears when a different atlas loads.",
+    "Source coordinates and all strokes use original atlas pixels, not screen-scaled positions.",
+]
+_DUMBED["atlas_brush_source"] = [
+    "Hold Alt and click an unlocked spot to sample it.",
+    "Paint from that spot; it stays your source until you clear it or load another atlas.",
+    "The source uses atlas pixels, even when the canvas is zoomed.",
+]
+_VULGAR["atlas_brush_source"] = [
+    "Alt-click an unlocked pixel to set the damn source.",
+    "That source stays fixed while you paint; another atlas clears it.",
+    "Zoom doesn't change the source coordinates. The atlas stays in charge.",
+]
+_NORMAL["atlas_brush_adaptation"] = [
+    "Tune color, brightness, shading, contrast, and source-grain matching for adaptive modes.",
+    "Adaptive modes adjust the sampled patch toward the local texture's color and tonal profile.",
+    "Grain controls how much source fine texture is retained instead of borrowing target grain.",
+]
+_DUMBED["atlas_brush_adaptation"] = [
+    "Adjust how a sampled patch matches nearby color and lighting.",
+    "Shading and contrast help the patch fit the surrounding surface.",
+    "Grain decides how much tiny source texture stays in the stamp.",
+]
+_VULGAR["atlas_brush_adaptation"] = [
+    "Tune how the sampled patch matches nearby color, light, shading, and contrast.",
+    "Keep more source grain or borrow more of the target's local texture.",
+    "Make the stamp fit the material instead of looking pasted on, damn it.",
 ]
 _NORMAL["atlas_workspace_mirror"] = [
     "Mirror the selected workspace source region horizontally before applying it to checked targets.",
