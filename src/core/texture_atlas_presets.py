@@ -18,7 +18,7 @@ MAX_LANDMARK_TEMPLATE_BYTES = 16 * 1024
 def normalize_complexion_presets(raw: object) -> list[dict]:
     """Load bounded, uniquely named complexion controls from settings."""
     if isinstance(raw, str):
-        if len(raw) > 32_000:
+        if len(raw) > 128_000:
             return []
         try:
             raw = json.loads(raw)

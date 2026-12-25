@@ -346,7 +346,15 @@ def import_layer_mask(path, layer):
     return encoded
 
 
-def mirror_layer(layer, canvas_width):
+def mirror_layer(layer, canvas_width, *, axis_x=None):
+    if (type(canvas_width) is not int or canvas_width < 1
+            or (axis_x is not None
+                and (type(axis_x) not in (int, float)
+                     or not math.isfinite(axis_x)
+                     or not 0 <= axis_x <= canvas_width))):
+        raise ValueError("Invalid detail mirror axis")
+    if axis_x is None:
+        axis_x = canvas_width / 2
     mirrored = dict(layer)
     with _decode(layer) as image:
         source_size = image.size
@@ -369,7 +377,7 @@ def mirror_layer(layer, canvas_width):
     width, height = _transformed_size(source_size, layer)
     angle = math.radians(layer["rotation"])
     rotated_width = math.ceil(abs(width * math.cos(angle)) + abs(height * math.sin(angle)))
-    mirrored["x"] = canvas_width - layer["x"] - rotated_width
+    mirrored["x"] = round(2 * axis_x - layer["x"] - rotated_width)
     mirrored["rotation"] = -layer["rotation"]
     mirrored["name"] = layer["name"][:248] + " (mirror)"
     return mirrored

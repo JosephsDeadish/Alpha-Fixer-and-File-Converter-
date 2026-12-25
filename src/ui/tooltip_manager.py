@@ -8971,6 +8971,21 @@ _VULGAR["atlas_skin_delete_preset"] = [
     "The atlas and its pixels stay the hell alone.",
     "Your current color doesn't vanish when the preset does.",
 ]
+_NORMAL["atlas_detail_mirror_axis"] = [
+    "Set an optional vertical mirror axis in atlas pixels for Details Mirror Copy.",
+    "When disabled, Mirror Copy uses the atlas center; the custom axis can be placed between pixels.",
+    "Clear mesh conformation before using a custom axis, then reconform the new layer to its target region.",
+]
+_DUMBED["atlas_detail_mirror_axis"] = [
+    "Choose where the vertical mirror line sits across the atlas.",
+    "Turn this off to mirror around the atlas center.",
+    "Clear conformation first and fit the copy to its destination afterward.",
+]
+_VULGAR["atlas_detail_mirror_axis"] = [
+    "Put the vertical mirror line where you want it, in atlas pixels.",
+    "Turn it off and the atlas center becomes the damn axis again.",
+    "Clear mesh conformation first; fit the mirrored copy to its target afterward.",
+]
 _NORMAL["atlas_workspace_mirror"] = [
     "Mirror the selected workspace source region horizontally before applying it to checked targets.",
     "The source project is not mirrored; destination alpha and locked regions remain protected.",

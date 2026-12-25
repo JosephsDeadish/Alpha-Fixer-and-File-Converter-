@@ -38,7 +38,7 @@ def test_complexion_presets_ignore_invalid_and_duplicate_records():
         "name": "Dusk", "color": [12, 34, 56], "strength": 80,
         "preserve_shading": True,
     }]
-    assert normalize_complexion_presets("{" * 32001) == []
+    assert normalize_complexion_presets("{" * 128001) == []
 
 
 def test_complexion_replacement_preserves_luminance_alpha_masks_and_locks():

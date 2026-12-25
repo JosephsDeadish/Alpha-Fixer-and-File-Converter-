@@ -622,6 +622,30 @@ def test_mirrored_detail_copy_is_opposite_side_and_undoable(builder, tmp_path):
     np.testing.assert_array_equal(pixels(builder), result)
 
 
+def test_detail_custom_mirror_axis_is_undoable_and_restored(builder, tmp_path):
+    builder._load_atlas(
+        str(tmp_path / "base.png"), Image.new("RGBA", (12, 4), (0, 0, 0, 181))
+    )
+    detail = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 1), (255, 0, 0, 255)).save(detail)
+    import_image(builder, detail)
+    builder._detail_mirror_custom_axis.setChecked(True)
+    builder._detail_mirror_axis.setValue(4.5)
+    settings = builder._project_settings()
+    click(builder, "Mirror Copy")
+    assert builder._detail_layers[1]["x"] == 7
+    builder.undo()
+    assert len(builder._detail_layers) == 1
+    builder.redo()
+    assert builder._detail_layers[1]["x"] == 7
+    assert np.asarray(builder._working_image)[0, 0, 3] == 181
+    builder._detail_mirror_custom_axis.setChecked(False)
+    builder._detail_mirror_axis.setValue(0)
+    builder._restore_project_settings(settings)
+    assert builder._detail_mirror_custom_axis.isChecked()
+    assert builder._detail_mirror_axis.value() == 4.5
+
+
 def test_detail_conforms_to_contour_mesh_and_roundtrips(builder, tmp_path):
     base_array = np.full((16, 16, 4), (50, 70, 90, 177), dtype=np.uint8)
     builder._load_atlas(str(tmp_path / "mesh-atlas.png"), Image.fromarray(base_array))

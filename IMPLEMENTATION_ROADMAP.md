@@ -887,9 +887,16 @@ replacements for completed mapping, region, Details, or seam work.
   in project/recovery; alpha, source images, region placement, locked overlaps
   and unrelated pixels are protected. For cross-atlas reference matching, its
   guided action reuses workspace source/target/link selection, existing mapping
-  and shared durable undo. Editable anatomical landmarks, reusable human/
-  stylized/nonhuman body layouts, reference-color sampling, symmetry and
-  semantic anatomy remain open.
+  and shared durable undo. The panel now samples an alpha-weighted color from
+  an unlocked selected region (excluding locked overlaps) or an offline
+  reference image, and saves named local presets for color, strength and
+  shading. The entire first frame of an external reference is sampled; this
+  does not infer a skin mask. Details Mirror Copy supports an optional editable
+  vertical atlas-space symmetry axis, project/recovery persistence, and
+  undo/redo; mesh-conformed layers must be unconformed before using this axis
+  and may be reconformed afterward. Editable anatomical landmarks, reusable
+  human/stylized/nonhuman body layouts, full symmetry tools and semantic anatomy
+  remain open.
 - [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
   and direction-aware preservation. Existing material mapping, shading
   preservation, Details masks, mesh conformation, and adaptive brushes remain
@@ -899,8 +906,8 @@ replacements for completed mapping, region, Details, or seam work.
   categories, favorites, thumbnails and offline user imports. Current material
   presets, imported Details layers/masks, and sampled atlas brush sources remain
   separate workflows rather than a unified reusable asset library; the
-  complexion tone and reference action are project controls, not a categorized
-  skin asset library. Retain existing material presets and their project
+  complexion presets are named local controls, not a categorized skin asset
+  library. Retain existing material presets and their project
   compatibility. Advanced patterned/material-aware segmentation and manual
   correction beyond connected-color masks also remain open.
 - [ ] Add texture-variant generation, LOD synchronization and game-texture

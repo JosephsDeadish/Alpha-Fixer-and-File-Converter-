@@ -229,6 +229,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_skin_save_preset": ("_btn_skin_save_preset",),
         "atlas_skin_apply_preset": ("_btn_skin_apply_preset",),
         "atlas_skin_delete_preset": ("_btn_skin_delete_preset",),
+        "atlas_detail_mirror_axis": ("_detail_mirror_custom_axis", "_detail_mirror_axis"),
     }
     try:
         builder.register_tooltips(manager)

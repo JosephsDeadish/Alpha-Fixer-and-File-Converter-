@@ -1026,6 +1026,8 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_skin_save_preset, "atlas_skin_save_preset"),
             (self._btn_skin_apply_preset, "atlas_skin_apply_preset"),
             (self._btn_skin_delete_preset, "atlas_skin_delete_preset"),
+            (self._detail_mirror_custom_axis, "atlas_detail_mirror_axis"),
+            (self._detail_mirror_axis, "atlas_detail_mirror_axis"),
         ):
             mgr.register(widget, key)
         for control in self._brush_adaptation.values():
@@ -1168,6 +1170,21 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             row.addWidget(button)
         layout.addLayout(row)
+        mirror_axis_row = QHBoxLayout()
+        self._detail_mirror_custom_axis = QCheckBox("Custom mirror axis")
+        self._detail_mirror_custom_axis.setAccessibleName("Use custom detail mirror axis")
+        self._detail_mirror_axis = QDoubleSpinBox()
+        self._detail_mirror_axis.setRange(0, 32768)
+        self._detail_mirror_axis.setDecimals(1)
+        self._detail_mirror_axis.setSuffix(" px")
+        self._detail_mirror_axis.setAccessibleName("Detail mirror axis horizontal position")
+        self._detail_mirror_axis.setEnabled(False)
+        self._detail_mirror_custom_axis.toggled.connect(self._detail_mirror_axis.setEnabled)
+        self._detail_mirror_custom_axis.toggled.connect(self._schedule_autosave)
+        self._detail_mirror_axis.valueChanged.connect(self._schedule_autosave)
+        mirror_axis_row.addWidget(self._detail_mirror_custom_axis)
+        mirror_axis_row.addWidget(self._detail_mirror_axis)
+        layout.addLayout(mirror_axis_row)
         linked_style_row = QHBoxLayout()
         linked_style = QPushButton("Sync Linked Style")
         linked_style.setAccessibleName(
@@ -2156,7 +2173,18 @@ class TextureAtlasBuilder(QWidget):
             return
         try:
             layers = copy.deepcopy(self._detail_layers)
-            layers.append(mirror_layer(layers[index], self._working_image.width))
+            axis = (
+                self._detail_mirror_axis.value()
+                if self._detail_mirror_custom_axis.isChecked() else None
+            )
+            if axis is not None and layers[index].get("conform") is not None:
+                raise ValueError(
+                    "Clear conformation before using a custom mirror axis; "
+                    "reconform the copied detail to its destination region."
+                )
+            layers.append(mirror_layer(
+                layers[index], self._working_image.width, axis_x=axis,
+            ))
             validate_layers(layers)
         except Exception as error:
             self._show_error("Cannot mirror detail", error)
@@ -7932,6 +7960,8 @@ class TextureAtlasBuilder(QWidget):
             "complexion_preserve_shading": (
                 self._complexion_preserve_shading.isChecked()
             ),
+            "detail_mirror_custom_axis": self._detail_mirror_custom_axis.isChecked(),
+            "detail_mirror_axis": self._detail_mirror_axis.value(),
             "upscale": self._upscale.value(),
             "material_opacity": self._material_opacity.value(),
             "material_scale": self._material_scale.value(),
@@ -8268,6 +8298,14 @@ class TextureAtlasBuilder(QWidget):
             self._complexion_preserve_shading.setChecked(
                 settings["complexion_preserve_shading"]
             )
+        axis = settings.get("detail_mirror_axis")
+        self._detail_mirror_axis.setValue(
+            axis if type(axis) in (int, float) and _is_finite_number(axis)
+            and 0 <= axis <= self._detail_mirror_axis.maximum() else 0
+        )
+        self._detail_mirror_custom_axis.setChecked(
+            settings.get("detail_mirror_custom_axis") is True
+        )
         self._update_radial_tiling_controls()
 
     def _schedule_autosave(self) -> None:
