@@ -13,6 +13,7 @@ from src.core.texture_atlas import decode_project_image, load_project, save_proj
 from src.core.texture_atlas_workspace import (
     read_workspace, resolve_region_ids,
 )
+from src.core.texture_atlas_workspace_history import read_history, write_history
 from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
@@ -429,20 +430,29 @@ def test_workspace_material_transaction_preserves_alpha_and_shares_undo_redo(
     assert after_body["regions"][0]["name"] == (
         "body front edited before workspace apply"
     )
-    undo_expectation = {}
+    reopened_builder = TextureAtlasBuilder(builder._settings)
+    reopened_builder._recovery_path = tmp_path / "restart-recovery.atlas.json"
+    try:
+        reopened_builder._open_workspace_member(
+            str(workspace_path), body_entry["id"]
+        )
+        assert reopened_builder._workspace_history_index == 1
+        reopened_builder.undo()
+        undone_body = load_project(projects[0])
+        assert undone_body["regions"][0]["name"] == (
+            "body front edited before workspace apply"
+        )
+        with decode_project_image(undone_body) as body_image:
+            assert body_image.getpixel((0, 0)) == (220, 30, 40, 127)
+            assert body_image.getpixel((1, 1)) == tuple(originals[projects[0]][1, 1])
+        undo_expectation = [path.read_bytes() for path in projects]
+        reopened_builder.redo()
+        assert [path.read_bytes() for path in projects] != undo_expectation
+        assert reopened_builder._workspace_atlas_id == body_entry["id"]
+    finally:
+        reopened_builder.close()
+        sip.delete(reopened_builder)
 
-    builder.undo()
-    undone_body = load_project(projects[0])
-    assert undone_body["regions"][0]["name"] == (
-        "body front edited before workspace apply"
-    )
-    with decode_project_image(undone_body) as body_image:
-        assert body_image.getpixel((0, 0)) == (220, 30, 40, 127)
-        assert body_image.getpixel((1, 1)) == tuple(originals[projects[0]][1, 1])
-    undo_expectation = [path.read_bytes() for path in projects]
-    builder.redo()
-    assert [path.read_bytes() for path in projects] != undo_expectation
-    assert builder._workspace_atlas_id == body_entry["id"]
     builder._material.close()
     builder._material = None
 
@@ -507,6 +517,53 @@ def test_workspace_undo_rejects_oversized_project_before_reading_history(
     assert builder._workspace_history_index == history_index
     builder._material.close()
     builder._material = None
+
+
+def test_workspace_open_recovers_interrupted_transaction_before_image_load(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    project_path = projects_dir / "body.atlas.json"
+    image = Image.new("RGBA", (6, 6), (30, 60, 90, 127))
+    save_project(
+        project_path, "/assets/body.png", image.size,
+        [{"name": "body", "x": 1, "y": 1, "width": 3, "height": 3,
+          "locked": False, "group": ""}], {}, image,
+    )
+    image.close()
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project_path], workspace_path)
+    before_project = project_path.read_bytes()
+    before_manifest = workspace_path.read_bytes()
+    changed = Image.new("RGBA", (6, 6), (200, 20, 30, 127))
+    save_project(
+        project_path, "/assets/body.png", changed.size,
+        [{"name": "body", "x": 1, "y": 1, "width": 3, "height": 3,
+          "locked": False, "group": ""}], {}, changed,
+    )
+    changed.close()
+    after_project = project_path.read_bytes()
+    transaction = {
+        "before_manifest": before_manifest,
+        "after_manifest": before_manifest,
+        "before_projects": {project_path: before_project},
+        "after_projects": {project_path: after_project},
+    }
+    history_path = workspace_path.with_name(
+        workspace_path.name + ".history.json"
+    )
+    write_history(
+        history_path, manifest["id"], [], 0, pending=transaction,
+    )
+
+    builder._open_workspace_member(
+        str(workspace_path), manifest["atlases"][0]["id"]
+    )
+
+    assert project_path.read_bytes() == before_project
+    history = read_history(history_path, projects_dir, manifest["id"])
+    assert history["pending"] is None
 
 
 def test_workspace_material_transaction_rolls_back_all_files_on_manifest_failure(

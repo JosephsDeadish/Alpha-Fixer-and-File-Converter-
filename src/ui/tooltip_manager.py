@@ -8632,21 +8632,21 @@ _NORMAL["atlas_workspace_material"] = [
     "Locked regions are excluded; the atlas material operation preserves source alpha, UV placement, and pixels outside selected masks.",
     "Each project and the stable-ID manifest are updated together; a failed member write rolls the operation back.",
     "Select corresponding regions explicitly; names are not used to guess cross-atlas matches.",
-    "Workspace undo/redo covers this cross-atlas operation in the current Builder session.",
+    "Workspace undo/redo persists in a bounded adjacent history file and can be recovered after interruption.",
 ]
 _DUMBED["atlas_workspace_material"] = [
     "Check unlocked regions from different atlases to apply the material together; undo works and alpha stays unchanged.",
     "Locked regions are unavailable; alpha, placement, and other pixels stay the same.",
     "If saving one atlas fails, the changes are rolled back.",
     "Pick each region yourself; matching names are not guessed.",
-    "Undo or redo this group of atlas edits in this Builder session.",
+    "Undo history is saved beside the workspace and can be restored after a crash.",
 ]
 _VULGAR["atlas_workspace_material"] = [
     "Pick unlocked regions across atlases and slap on planar or radial material; undo works and alpha stays put.",
     "Locked regions stay out; alpha, UV placement, and unrelated pixels remain untouched.",
     "If one project save fails, the whole operation backs out.",
     "Choose the matching regions yourself; no name-based guessing.",
-    "Workspace undo/redo tracks this edit until you close the Builder.",
+    "Undo history is durably saved beside the workspace for recovery after a crash.",
 ]
 _NORMAL["atlas_split_region"] = [
     "Split an editable region into a seed-connected selection and its remainder.",

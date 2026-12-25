@@ -47,6 +47,9 @@ from ..core.texture_atlas_workspace import (
     MAX_WORKSPACE_BYTES, migrate_legacy_projects, read_workspace, reconcile_atlas,
     resolve_region_ids, write_workspace,
 )
+from ..core.texture_atlas_workspace_history import (
+    MAX_TRANSACTION_BYTES, MAX_TRANSACTIONS, read_history, write_history,
+)
 from ..core.alpha_processor import load_image, prepare_reference_alpha
 from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
@@ -751,6 +754,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_project_fingerprint = None
         self._workspace_history = []
         self._workspace_history_index = 0
+        self._workspace_history_path = None
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
         self._regions: list[dict] = []
@@ -5136,6 +5140,10 @@ class TextureAtlasBuilder(QWidget):
                 == Path(workspace_path).resolve()
             )
             document = read_workspace(workspace_path)
+            if not same_workspace:
+                self._load_workspace_history(workspace_path, document["id"])
+            elif not self._workspace_history_path:
+                self._load_workspace_history(workspace_path, document["id"])
             atlas = next(
                 (entry for entry in document["atlases"] if entry["id"] == atlas_id),
                 None,
@@ -5150,8 +5158,9 @@ class TextureAtlasBuilder(QWidget):
             if not self._load_project(str(project)):
                 return
             if not same_workspace:
-                self._workspace_history = []
-                self._workspace_history_index = 0
+                self._workspace_history_path = self._workspace_history_file(
+                    workspace_path
+                )
             self._atlas_workspace_path = str(Path(workspace_path).absolute())
             self._workspace_atlas_id = atlas_id
             self._workspace_region_ids_by_token = {
@@ -5167,6 +5176,107 @@ class TextureAtlasBuilder(QWidget):
             )
         except Exception as error:
             self._show_error("Cannot open workspace atlas", error)
+
+    @staticmethod
+    def _workspace_history_file(workspace_path: str | Path) -> Path:
+        path = Path(workspace_path).absolute()
+        return path.with_name(path.name + ".history.json")
+
+    def _load_workspace_history(self, workspace_path, workspace_id) -> None:
+        history_path = self._workspace_history_file(workspace_path)
+        self._workspace_history_path = history_path
+        self._workspace_history = []
+        self._workspace_history_index = 0
+        if not history_path.is_file():
+            return
+        document = read_history(
+            history_path, Path(workspace_path).absolute().parent, workspace_id,
+        )
+        transactions = document["transactions"]
+        for transaction in transactions:
+            transaction["workspace"] = Path(workspace_path).absolute()
+        pending = document["pending"]
+        if pending is not None:
+            pending["workspace"] = Path(workspace_path).absolute()
+            self._recover_pending_workspace_transaction(pending)
+        self._workspace_history = transactions
+        self._workspace_history_index = document["index"]
+        if pending is not None:
+            write_history(
+                history_path, workspace_id, transactions,
+                document["index"],
+            )
+
+    def _persist_workspace_history(self, pending=None) -> None:
+        if not self._atlas_workspace_path:
+            return
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        workspace = read_workspace(workspace_path)
+        write_history(
+            self._workspace_history_file(workspace_path),
+            workspace["id"],
+            self._workspace_history,
+            self._workspace_history_index,
+            pending=pending,
+        )
+
+    def _recover_pending_workspace_transaction(self, transaction) -> None:
+        workspace_path = Path(transaction["workspace"])
+        before_projects = transaction["before_projects"]
+        after_projects = transaction["after_projects"]
+        expected = {
+            path: (before_projects[path], after_projects[path])
+            for path in before_projects
+        }
+        with open(workspace_path, "rb") as stream:
+            current_manifest = stream.read(MAX_WORKSPACE_BYTES + 1)
+        if len(current_manifest) > MAX_WORKSPACE_BYTES:
+            raise ValueError("Workspace manifest exceeds its recovery size limit")
+        before_manifest = transaction["before_manifest"]
+        after_manifest = transaction["after_manifest"]
+        if current_manifest not in (before_manifest, after_manifest):
+            raise ValueError(
+                "Workspace manifest changed during an interrupted transaction; "
+                "recovery will not overwrite external changes"
+            )
+        current_projects = {}
+        for path, (before, after) in expected.items():
+            current = self._workspace_project_bytes(path)
+            if current not in (before, after):
+                raise ValueError(
+                    f"{path.name} changed during an interrupted transaction; "
+                    "recovery will not overwrite external changes"
+                )
+            current_projects[path] = current
+        try:
+            for path, (before, _after) in expected.items():
+                with staged_output_path(
+                        path, preserve_existing_mode=True) as staged:
+                    with open(staged, "wb") as stream:
+                        stream.write(before)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+            with staged_output_path(
+                    workspace_path, preserve_existing_mode=True) as staged:
+                with open(staged, "wb") as stream:
+                    stream.write(before_manifest)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+        except Exception:
+            for path, current in current_projects.items():
+                with staged_output_path(
+                        path, preserve_existing_mode=True) as staged:
+                    with open(staged, "wb") as stream:
+                        stream.write(current)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+            with staged_output_path(
+                    workspace_path, preserve_existing_mode=True) as staged:
+                with open(staged, "wb") as stream:
+                    stream.write(current_manifest)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            raise
 
     def _apply_material_to_workspace_dialog(self) -> None:
         if (self._workspace_atlas_id is None or not self._atlas_workspace_path
@@ -5267,7 +5377,6 @@ class TextureAtlasBuilder(QWidget):
             raise ValueError("Atlas workspace exceeds the 1 MiB limit")
         before_projects = {}
         staged_projects = {}
-        project_region_ids = {}
         total_bytes = len(before_manifest)
         try:
             for atlas_id, region_ids in selected_by_atlas.items():
@@ -5279,9 +5388,10 @@ class TextureAtlasBuilder(QWidget):
                     raise ValueError("Workspace project resolves outside the workspace")
                 project_bytes = self._workspace_project_bytes(project_path)
                 total_bytes += len(project_bytes)
-                if total_bytes > 64 * 1024 * 1024:
+                if total_bytes > MAX_TRANSACTION_BYTES:
                     raise ValueError(
-                        "Workspace material transaction exceeds the 64 MiB undo limit"
+                        "Workspace material transaction exceeds the 12 MiB durable "
+                        "history limit"
                     )
                 before_projects[project_path] = project_bytes
                 project = load_project(project_path)
@@ -5334,9 +5444,6 @@ class TextureAtlasBuilder(QWidget):
                         staged_path, project["source"], output.size,
                         project["regions"], project["settings"], output,
                     )
-                    project_region_ids[project_path] = [
-                        region_id for region_id, _region in resolved
-                    ]
                 finally:
                     image.close()
                     if output is not None:
@@ -5354,36 +5461,34 @@ class TextureAtlasBuilder(QWidget):
                         "Workspace manifest changed during the material operation"
                     )
 
+            after_projects = {
+                project_path: self._workspace_project_bytes(staged_path)
+                for project_path, staged_path in staged_projects.items()
+            }
             transaction_bytes = (
-                2 * len(before_manifest) + sum(
-                    len(original) * 2 + staged_path.stat().st_size
-                    for original, staged_path
-                    in ((before_projects[path], staged)
-                        for path, staged in staged_projects.items())
-                )
+                2 * len(before_manifest)
+                + sum(len(data) for data in before_projects.values())
+                + sum(len(data) for data in after_projects.values())
             )
-            if transaction_bytes > 128 * 1024 * 1024:
+            if transaction_bytes > MAX_TRANSACTION_BYTES:
                 raise ValueError(
-                    "Workspace transaction exceeds the history size limit"
+                    "Workspace transaction exceeds the 12 MiB durable history limit"
                 )
+            transaction = {
+                "workspace": workspace_path,
+                "before_manifest": before_manifest,
+                "after_manifest": before_manifest,
+                "before_projects": before_projects,
+                "after_projects": after_projects,
+            }
+            old_history = list(self._workspace_history)
+            old_history_index = self._workspace_history_index
+            self._persist_workspace_history(pending=transaction)
             replaced = []
             try:
                 for project_path, staged_path in staged_projects.items():
                     os.replace(staged_path, project_path)
                     replaced.append(project_path)
-                for atlas_id in selected_by_atlas:
-                    entry = entries[atlas_id]
-                    project_path = (
-                        workspace_path.parent.resolve() / entry["project"]
-                    ).resolve()
-                    reconcile_atlas(
-                        workspace_path, atlas_id, project_path,
-                        entry["project"], {
-                            region_id: index
-                            for index, region_id
-                            in enumerate(project_region_ids[project_path])
-                        },
-                    )
             except Exception:
                 for project_path in replaced:
                     with staged_output_path(
@@ -5398,22 +5503,29 @@ class TextureAtlasBuilder(QWidget):
                         stream.write(before_manifest)
                         stream.flush()
                         os.fsync(stream.fileno())
+                self._persist_workspace_history()
                 raise
 
-            after_workspace = workspace_path.read_bytes()
-            after_projects = {
-                project_path: self._workspace_project_bytes(project_path)
-                for project_path in before_projects
-            }
             del self._workspace_history[self._workspace_history_index:]
-            self._workspace_history.append({
-                "workspace": workspace_path,
-                "before_manifest": before_manifest,
-                "after_manifest": after_workspace,
-                "before_projects": before_projects,
-                "after_projects": after_projects,
-            })
+            transaction["after_projects"] = after_projects
+            self._workspace_history.append(transaction)
+            if len(self._workspace_history) > MAX_TRANSACTIONS:
+                self._workspace_history.pop(0)
             self._workspace_history_index = len(self._workspace_history)
+            try:
+                self._persist_workspace_history()
+            except Exception:
+                for project_path, payload in before_projects.items():
+                    with staged_output_path(
+                            project_path, preserve_existing_mode=True) as staged:
+                        with open(staged, "wb") as stream:
+                            stream.write(payload)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                self._workspace_history = old_history
+                self._workspace_history_index = old_history_index
+                self._persist_workspace_history()
+                raise
             self._set_status(
                 f"Applied material to {sum(map(len, selected_by_atlas.values()))} "
                 "workspace region(s) as one undoable transaction."
@@ -5976,6 +6088,8 @@ class TextureAtlasBuilder(QWidget):
                 self._regions, self._project_settings(), self._working_image,
             )
             self._btn_recover.setVisible(True)
+            if self._workspace_atlas_id is not None:
+                self._persist_workspace_history()
         except Exception as error:
             logger.warning("Texture atlas recovery save failed: %s", error)
 
@@ -6212,6 +6326,17 @@ class TextureAtlasBuilder(QWidget):
         if transaction is not None:
             if self._restore_workspace_transaction(transaction, after=False):
                 self._workspace_history_index -= 1
+                try:
+                    self._persist_workspace_history()
+                except Exception as error:
+                    self._workspace_history_index += 1
+                    try:
+                        self._restore_workspace_transaction(transaction, after=True)
+                    except Exception:
+                        logger.exception(
+                            "Failed to roll back an unpersisted workspace undo"
+                        )
+                    self._show_error("Workspace history save failed", error)
             return
         if self._history_index <= 0:
             return
@@ -6225,6 +6350,17 @@ class TextureAtlasBuilder(QWidget):
         if transaction is not None:
             if self._restore_workspace_transaction(transaction, after=True):
                 self._workspace_history_index += 1
+                try:
+                    self._persist_workspace_history()
+                except Exception as error:
+                    self._workspace_history_index -= 1
+                    try:
+                        self._restore_workspace_transaction(transaction, after=False)
+                    except Exception:
+                        logger.exception(
+                            "Failed to roll back an unpersisted workspace redo"
+                        )
+                    self._show_error("Workspace history save failed", error)
             return
         if self._history_index + 1 >= len(self._history):
             return

@@ -15,6 +15,7 @@ from src.core.texture_atlas_workspace import (
     validate_workspace,
     write_workspace,
 )
+from src.core.texture_atlas_workspace_history import read_history, write_history
 
 
 def _legacy_project(path, source, regions):
@@ -284,3 +285,55 @@ def test_workspace_reader_rejects_ambiguous_json(tmp_path):
     )
     with pytest.raises(ValueError, match="Duplicate workspace field"):
         read_workspace(manifest)
+
+
+def test_workspace_history_round_trips_transactions_and_pending_recovery(tmp_path):
+    workspace = tmp_path / "workspace.atlas-workspace.json"
+    first = tmp_path / "first.atlas.json"
+    second = tmp_path / "second.atlas.json"
+    transaction = {
+        "before_manifest": b"manifest-before",
+        "after_manifest": b"manifest-after",
+        "before_projects": {first: b"first-before", second: b"second-before"},
+        "after_projects": {first: b"first-after", second: b"second-after"},
+    }
+    history_path = tmp_path / "workspace.history.json"
+    write_history(history_path, str(uuid.uuid4()), [transaction], 1, transaction)
+    # The matching workspace ID is intentionally read from the stored document.
+    document = json.loads(history_path.read_text())
+    loaded = read_history(
+        history_path, tmp_path, document["workspace_id"],
+    )
+    assert loaded["index"] == 1
+    assert loaded["transactions"] == [transaction]
+    assert loaded["pending"] == transaction
+
+
+@pytest.mark.parametrize("reference", ["", "../outside.json", "/outside.json", "a/../b"])
+def test_workspace_history_rejects_unsafe_project_references(tmp_path, reference):
+    history_path = tmp_path / "workspace.history.json"
+    document = {
+        "format": "formatomancer-texture-atlas-workspace-history",
+        "version": 1,
+        "workspace_id": str(uuid.uuid4()),
+        "index": 1,
+        "transactions": [{
+            "before_manifest": "bWFuaWZlc3Q=",
+            "after_manifest": "bWFuaWZlc3Q=",
+            "projects": {
+                reference: {"before": "cHJvamVjdA==", "after": "cHJvamVjdA=="}
+            },
+        }],
+        "pending": None,
+    }
+    history_path.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="reference|escapes"):
+        read_history(history_path, tmp_path, document["workspace_id"])
+
+
+def test_workspace_history_rejects_mismatched_workspace_identity(tmp_path):
+    history_path = tmp_path / "workspace.history.json"
+    workspace_id = str(uuid.uuid4())
+    write_history(history_path, workspace_id, [], 0)
+    with pytest.raises(ValueError, match="does not match"):
+        read_history(history_path, tmp_path, str(uuid.uuid4()))
