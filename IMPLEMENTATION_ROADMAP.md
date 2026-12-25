@@ -814,10 +814,11 @@ replacements for completed mapping, region, Details, or seam work.
   Cross-file seam graphs and workspace-wide recovery of arbitrary unsaved
   working copies remain open.
 - [ ] Extend workspace region texture transfer with persistent correspondence
-  links, per-target editable landmarks and reusable layout templates. The
-  current basic transfer uses an unlocked source region and the active mapping
-  controls for checked targets; unmatched regions, original placement, locked
-  pixels and destination alpha are preserved.
+  links, persistent per-target landmark sets and reusable layout templates.
+  Perspective transfers now provide a focused editor for four normalized
+  landmarks per checked target; other mappings still use the shared controls.
+  The current transfer uses an unlocked source region, and unmatched regions,
+  original placement, locked pixels and destination alpha are preserved.
 - [x] Add crash recovery for the active workspace-member working copy. Autosave
   records workspace/atlas identity, the base project fingerprint, current
   region-to-stable-ID mapping, settings and image. Recovery refuses changed

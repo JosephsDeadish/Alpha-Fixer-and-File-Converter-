@@ -6,7 +6,9 @@ import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog, QListWidget
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QListWidget, QDoubleSpinBox,
+)
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import decode_project_image, load_project, save_project
@@ -874,6 +876,74 @@ def test_workspace_transfer_dialog_works_without_loaded_material(
     with decode_project_image(saved) as result:
         assert result.getpixel((2, 2))[:3] != (25, 65, 105)
         assert result.getpixel((2, 2))[3] == 83
+
+
+def test_workspace_perspective_transfer_edits_landmarks_per_target(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    project_path = tmp_path / "landmarks.atlas.json"
+    original = Image.new("RGBA", (12, 7), (35, 55, 75, 151))
+    regions = [
+        {"name": "first", "x": 1, "y": 1, "width": 4, "height": 4,
+         "locked": False, "group": ""},
+        {"name": "second", "x": 7, "y": 1, "width": 4, "height": 4,
+         "locked": False, "group": ""},
+    ]
+    save_project(
+        project_path, "/assets/landmarks.png", original.size, regions, {}, original,
+    )
+    original.close()
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project_path], workspace_path)
+    atlas = manifest["atlases"][0]
+    builder._open_workspace_member(str(workspace_path), atlas["id"])
+    references = [
+        (atlas["id"], region_id) for region_id in atlas["region_ids"]
+    ]
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("perspective")
+    )
+    material = Image.new("RGBA", (8, 8))
+    for y in range(material.height):
+        for x in range(material.width):
+            material.putpixel((x, y), (x * 25, y * 25, (x + y) * 12, 255))
+    builder._material = material
+
+    def edit_landmarks(dialog):
+        combo = next(
+            widget for widget in dialog.findChildren(QComboBox)
+            if widget.accessibleName() == "Perspective landmark target region"
+        )
+        controls = {
+            widget.accessibleName(): widget
+            for widget in dialog.findChildren(QDoubleSpinBox)
+        }
+        controls["Top left landmark x"].setValue(0.1)
+        combo.setCurrentIndex(1)
+        controls["Top left landmark x"].setValue(0.35)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(QDialog, "exec", new=edit_landmarks):
+        landmarks = builder._edit_workspace_perspective_landmarks(references)
+    assert landmarks[references[0]][0][0] == pytest.approx(0.1)
+    assert landmarks[references[1]][0][0] == pytest.approx(0.35)
+    assert builder._apply_workspace_material(
+        references, perspective_landmarks=landmarks,
+    )
+    saved = load_project(project_path)
+    with decode_project_image(saved) as result:
+        first = result.crop((1, 1, 5, 5))
+        second = result.crop((7, 1, 11, 5))
+        try:
+            assert np.asarray(first).shape == np.asarray(second).shape
+            assert not np.array_equal(np.asarray(first), np.asarray(second))
+            assert result.getpixel((2, 2))[3] == 151
+            assert result.getpixel((0, 0)) == (35, 55, 75, 151)
+        finally:
+            first.close()
+            second.close()
+    builder._material.close()
+    builder._material = None
 
 
 def test_workspace_material_transaction_rolls_back_all_files_on_history_failure(

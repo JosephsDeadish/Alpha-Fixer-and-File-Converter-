@@ -1258,6 +1258,54 @@ def test_multi_region_local_mapping_support_preserves_each_alpha(mapping):
         material.close()
 
 
+def test_multi_region_perspective_uses_distinct_normalized_target_landmarks():
+    original = Image.new("RGBA", (12, 7), (35, 55, 75, 255))
+    material = Image.new("RGBA", (8, 8))
+    for y in range(material.height):
+        for x in range(material.width):
+            material.putpixel((x, y), (x * 25, y * 25, (x + y) * 12, 255))
+    regions = [
+        {"x": 1, "y": 1, "width": 4, "height": 4},
+        {"x": 7, "y": 1, "width": 4, "height": 4},
+    ]
+    result = texture_atlas.apply_material_regions(
+        original, regions, material, mapping="perspective", repeat=False,
+        preserve_shading=False, perspective_normalized=True,
+        perspective_points_by_region={
+            0: ((0, 0), (1, 0), (1, 1), (0, 1)),
+            1: ((0.2, 0.1), (0.8, 0.2), (0.75, 0.9), (0.15, 0.8)),
+        },
+    )
+    try:
+        first_crop = result.crop((1, 1, 5, 5))
+        second_crop = result.crop((7, 1, 11, 5))
+        first = np.asarray(first_crop).copy()
+        second = np.asarray(second_crop).copy()
+        first_crop.close()
+        second_crop.close()
+        assert not np.array_equal(first, second)
+        assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+    finally:
+        result.close()
+        material.close()
+        original.close()
+
+
+def test_multi_region_perspective_rejects_invalid_per_target_landmarks():
+    original = Image.new("RGBA", (6, 6), "white")
+    material = Image.new("RGBA", (2, 2), "red")
+    with pytest.raises(ValueError, match="per-region perspective landmarks"):
+        texture_atlas.apply_material_regions(
+            original, [{"x": 0, "y": 0, "width": 4, "height": 4}], material,
+            mapping="perspective", perspective_normalized=True,
+            perspective_points_by_region={
+                0: ((0, 0), (1.2, 0), (1, 1), (0, 1)),
+            },
+        )
+    original.close()
+    material.close()
+
+
 def test_atlas_region_scope_accepts_rgb_original():
     original = Image.new("RGB", (3, 2), "white")
     material = Image.new("RGB", (1, 1), "red")

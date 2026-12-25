@@ -8629,6 +8629,7 @@ _VULGAR["atlas_workspace_members"] = [
 ]
 _NORMAL["atlas_workspace_material"] = [
     "Apply a material or transfer a region texture to checked targets; locked regions stay out, alpha is preserved, and the edit is undoable.",
+    "Perspective transfers let you adjust four normalized corner landmarks independently for each checked target.",
     "Locked regions are excluded; the atlas material operation preserves source alpha, UV placement, and pixels outside selected masks.",
     "Project changes commit together without changing stable region IDs; a failed member write rolls back.",
     "Select corresponding regions explicitly; names are not used to guess cross-atlas matches.",
@@ -8636,6 +8637,7 @@ _NORMAL["atlas_workspace_material"] = [
 ]
 _DUMBED["atlas_workspace_material"] = [
     "Apply a material or transfer a region texture; locked regions stay out, alpha stays, and undo works.",
+    "For perspective mapping, set the four corners separately for each target region.",
     "Locked regions are unavailable; alpha, placement, and other pixels stay the same.",
     "The stable region IDs do not change; a failed atlas write rolls back the batch.",
     "Pick each region yourself; matching names are not guessed.",
@@ -8643,6 +8645,7 @@ _DUMBED["atlas_workspace_material"] = [
 ]
 _VULGAR["atlas_workspace_material"] = [
     "Apply a material or transfer a region's texture; locked ones stay out, alpha stays, and undo works.",
+    "Perspective mode lets you set four destination corners per target.",
     "Locked regions stay out; alpha, UV placement, and unrelated pixels remain untouched.",
     "Stable region IDs stay the same; a failed project write backs out the batch.",
     "Choose the matching regions yourself; no name-based guessing.",

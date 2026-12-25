@@ -2376,10 +2376,29 @@ def apply_material_regions(
     if (type(perspective_normalized) is not bool
             or (perspective_normalized and mapping != "perspective")):
         raise ValueError("Invalid normalized perspective option")
+    perspective_points_by_region = options.get(
+        "perspective_points_by_region", {},
+    )
+    if type(perspective_points_by_region) is not dict:
+        raise ValueError("Invalid per-region perspective landmarks")
+    for index, points in perspective_points_by_region.items():
+        if (type(index) is not int or not 0 <= index < len(regions)
+                or mapping != "perspective" or not perspective_normalized
+                or type(points) not in (tuple, list) or len(points) != 4
+                or any(
+                    type(point) not in (tuple, list) or len(point) != 2
+                    or any(type(value) not in (int, float)
+                           or not math.isfinite(value) or not 0 <= value <= 1
+                           for value in point)
+                    for point in points
+                )):
+            raise ValueError("Invalid per-region perspective landmarks")
     material_options = dict(options)
     material_options.pop("perspective_normalized", None)
+    material_options.pop("perspective_points_by_region", None)
     boxes = [_region_box(region, original.size) for region in regions]
-    unlocked = [(region, box) for region, box in zip(regions, boxes)
+    unlocked = [(index, region, box)
+                for index, (region, box) in enumerate(zip(regions, boxes))
                 if not region.get("locked", False)]
     if not unlocked:
         raise ValueError("No unlocked regions")
@@ -2407,7 +2426,7 @@ def apply_material_regions(
                     (box[0], box[1], box[2] - 1, box[3] - 1), fill=255
                 )
         output = original.convert("RGBA")
-        for region, box in unlocked:
+        for index, region, box in unlocked:
             with closing(original.crop(box).convert("RGBA")) as crop, closing(crop.getchannel("A")) as alpha:
                 shape = alpha.point(lambda value: 255 if value else 0)
             try:
@@ -2429,7 +2448,9 @@ def apply_material_regions(
                 )
                 if mapping == "perspective":
                     region_options = dict(material_options)
-                    points = material_options.get("perspective_points")
+                    points = perspective_points_by_region.get(
+                        index, material_options.get("perspective_points"),
+                    )
                     if points is None:
                         region_options["perspective_points"] = (
                             (0, 0), (region["width"] - 1, 0),

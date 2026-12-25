@@ -5410,7 +5410,16 @@ class TextureAtlasBuilder(QWidget):
                         "Load a material or select a workspace source region."
                     )
                     return
-                self._apply_workspace_material(targets)
+                landmarks = (
+                    self._edit_workspace_perspective_landmarks(targets)
+                    if self._material_mapping.currentData() == "perspective"
+                    else {}
+                )
+                if landmarks is None:
+                    return
+                self._apply_workspace_material(
+                    targets, perspective_landmarks=landmarks,
+                )
             finally:
                 self._material = previous_material
                 if source_material is not None:
@@ -5467,6 +5476,110 @@ class TextureAtlasBuilder(QWidget):
                 mask.close()
         finally:
             image.close()
+
+    def _edit_workspace_perspective_landmarks(self, targets):
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        workspace = read_workspace(workspace_path)
+        region_labels = {}
+        for atlas in workspace["atlases"]:
+            for region_id, region in resolve_region_ids(
+                    workspace_path, atlas["id"]):
+                region_labels[(atlas["id"], region_id)] = (
+                    f"{atlas['project']} · {region.get('name', 'Region')}"
+                )
+        references = [tuple(target) for target in targets]
+        if not references or any(reference not in region_labels
+                                 for reference in references):
+            raise ValueError("A perspective target is no longer available")
+
+        defaults = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+        if (self._material_custom_points.isChecked()
+                and 0 <= self._selected < len(self._regions)):
+            active = self._regions[self._selected]
+            width = max(1, active["width"] - 1)
+            height = max(1, active["height"] - 1)
+            defaults = tuple(
+                (point[0].value() / width, point[1].value() / height)
+                for point in self._material_points
+            )
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Perspective Landmarks per Target")
+        dialog.resize(460, 300)
+        layout = QVBoxLayout(dialog)
+        intro = QLabel(
+            "Set normalized destination corners for each selected region. "
+            "Values range from 0 to 1; defaults follow the current material mapping."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        target_combo = QComboBox()
+        target_combo.setAccessibleName("Perspective landmark target region")
+        for reference in references:
+            target_combo.addItem(region_labels[reference], reference)
+        if self._tooltip_manager is not None:
+            self._tooltip_manager.register(
+                target_combo, "atlas_workspace_material",
+            )
+        layout.addWidget(target_combo)
+        form = QFormLayout()
+        controls = []
+        for corner in ("Top left", "Top right", "Bottom right", "Bottom left"):
+            pair = []
+            for axis in ("X", "Y"):
+                control = QDoubleSpinBox()
+                control.setRange(0.0, 1.0)
+                control.setSingleStep(0.01)
+                control.setDecimals(3)
+                control.setAccessibleName(f"{corner} landmark {axis.lower()}")
+                if self._tooltip_manager is not None:
+                    self._tooltip_manager.register(
+                        control, "atlas_workspace_material",
+                    )
+                pair.append(control)
+            row = QHBoxLayout()
+            row.addWidget(QLabel("X"))
+            row.addWidget(pair[0])
+            row.addWidget(QLabel("Y"))
+            row.addWidget(pair[1])
+            form.addRow(corner, row)
+            controls.append(pair)
+        layout.addLayout(form)
+        points_by_target = {}
+
+        def capture_current(reference):
+            if reference is not None:
+                points_by_target[reference] = tuple(
+                    (pair[0].value(), pair[1].value())
+                    for pair in controls
+                )
+
+        current_index = [target_combo.currentIndex()]
+
+        def show_target(index):
+            previous = current_index[0]
+            if previous >= 0 and index != previous:
+                capture_current(target_combo.itemData(previous))
+            current_index[0] = index
+            values = points_by_target.get(
+                target_combo.itemData(index), defaults,
+            )
+            for pair, point in zip(controls, values):
+                pair[0].setValue(point[0])
+                pair[1].setValue(point[1])
+
+        target_combo.currentIndexChanged.connect(show_target)
+        show_target(target_combo.currentIndex())
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Apply
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        capture_current(target_combo.currentData())
+        return points_by_target
 
     def _open_workspace_seam_dialog(self) -> None:
         if self._workspace_atlas_id is None or not self._atlas_workspace_path:
@@ -5816,7 +5929,8 @@ class TextureAtlasBuilder(QWidget):
             for path in staged.values():
                 path.unlink(missing_ok=True)
 
-    def _apply_workspace_material(self, targets) -> bool:
+    def _apply_workspace_material(
+            self, targets, *, perspective_landmarks=None) -> bool:
         if self._material is None:
             raise ValueError("Load a material before applying it across the workspace")
         if (self._workspace_atlas_id is not None
@@ -5878,6 +5992,14 @@ class TextureAtlasBuilder(QWidget):
                     if region_id not in region_ids:
                         selected_region["locked"] = True
                     selected_regions.append(selected_region)
+                region_landmarks = {}
+                if mapping == "perspective" and perspective_landmarks is not None:
+                    for index, (region_id, _region) in enumerate(resolved):
+                        points = perspective_landmarks.get(
+                            (atlas_id, region_id),
+                        )
+                        if points is not None:
+                            region_landmarks[index] = points
                 image = self._workspace_project_image(project)
                 output = None
                 try:
@@ -5912,6 +6034,10 @@ class TextureAtlasBuilder(QWidget):
                     )
                     if mapping == "perspective":
                         material_options["perspective_normalized"] = True
+                        if region_landmarks:
+                            material_options[
+                                "perspective_points_by_region"
+                            ] = region_landmarks
                         if self._material_custom_points.isChecked():
                             if not 0 <= self._selected < len(self._regions):
                                 raise ValueError(
