@@ -68,8 +68,9 @@ does not require a 3D model, internet access, or an external application.
   data and four million transformed pixels per layer. Blend modes include
   Normal, Multiply, Screen and Add. An independent grayscale mask can be
   imported, cleared, saved and recovered with the layer. These controls remain
-  non-destructive; painting, brushes, deformation, color matching, healing and
-  cloning are not yet implemented.
+  non-destructive, and Mirror Copy duplicates the selected layer and mask
+  across the atlas. Painting, brushes, deformation, color matching, healing
+  and cloning are not yet implemented.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.

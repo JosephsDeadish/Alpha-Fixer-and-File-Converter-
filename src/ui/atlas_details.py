@@ -131,6 +131,29 @@ def import_layer_mask(path, layer):
     return encoded
 
 
+def mirror_layer(layer, canvas_width):
+    mirrored = dict(layer)
+    with _decode(layer) as image:
+        source_size = image.size
+        with ImageOps.mirror(image) as flipped:
+            with io.BytesIO() as buffer:
+                flipped.save(buffer, format="PNG")
+                mirrored["png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    if layer["mask_png"]:
+        with _decode_mask(layer, source_size) as mask:
+            with ImageOps.mirror(mask) as flipped_mask:
+                with io.BytesIO() as buffer:
+                    flipped_mask.save(buffer, format="PNG")
+                    mirrored["mask_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    width, height = _transformed_size(source_size, layer)
+    angle = math.radians(layer["rotation"])
+    rotated_width = math.ceil(abs(width * math.cos(angle)) + abs(height * math.sin(angle)))
+    mirrored["x"] = canvas_width - layer["x"] - rotated_width
+    mirrored["rotation"] = -layer["rotation"]
+    mirrored["name"] = layer["name"][:248] + " (mirror)"
+    return mirrored
+
+
 def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
     with ExitStack() as stack:
         left, top, right, bottom = box

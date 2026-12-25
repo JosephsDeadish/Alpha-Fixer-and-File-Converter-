@@ -43,7 +43,7 @@ from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
-from .atlas_details import import_layer, import_layer_mask, render_details, validate_layers
+from .atlas_details import import_layer, import_layer_mask, mirror_layer, render_details, validate_layers
 
 logger = logging.getLogger(__name__)
 
@@ -755,7 +755,7 @@ class TextureAtlasBuilder(QWidget):
         layout.addWidget(self._detail_list)
         row = QHBoxLayout()
         for text, slot in (("Import…", self._import_detail), ("Remove", self._remove_detail),
-                           ("Down", lambda: self._move_detail(-1)),
+                           ("Mirror Copy", self._mirror_detail), ("Down", lambda: self._move_detail(-1)),
                            ("Up", lambda: self._move_detail(1))):
             button = QPushButton(text)
             button.clicked.connect(slot)
@@ -890,6 +890,20 @@ class TextureAtlasBuilder(QWidget):
             return
         self._detail_layers = layers
         self._detail_commit(index, "Detail mask imported.")
+
+    def _mirror_detail(self) -> None:
+        index = self._detail_list.currentRow()
+        if not 0 <= index < len(self._detail_layers) or self._working_image is None:
+            return
+        try:
+            layers = copy.deepcopy(self._detail_layers)
+            layers.append(mirror_layer(layers[index], self._working_image.width))
+            validate_layers(layers)
+        except Exception as error:
+            self._show_error("Cannot mirror detail", error)
+            return
+        self._detail_layers = layers
+        self._detail_commit(len(layers) - 1, "Mirrored detail copied to the opposite side of the atlas.")
 
     def _clear_detail_mask(self) -> None:
         index = self._detail_list.currentRow()

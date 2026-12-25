@@ -226,3 +226,27 @@ def test_detail_masks_are_validated_and_legacy_layers_migrate(tmp_path):
     malformed["mask_png"] = "not base64"
     with pytest.raises(ValueError, match="mask"):
         validate_layers([malformed])
+
+
+def test_mirrored_detail_copy_is_opposite_side_and_undoable(builder, tmp_path):
+    builder._load_atlas(str(tmp_path / "base.png"), Image.new("RGBA", (6, 1), (0, 0, 0, 255)))
+    detail = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 1), (255, 0, 0, 255)).save(detail)
+    with Image.open(detail) as image:
+        image.putpixel((1, 0), (0, 0, 255, 255))
+        image.save(detail)
+    import_image(builder, detail)
+    click(builder, "Mirror Copy")
+
+    assert len(builder._detail_layers) == 2
+    assert builder._detail_layers[1]["x"] == 4
+    assert builder._detail_layers[1]["name"].endswith("(mirror)")
+    result = pixels(builder)
+    np.testing.assert_array_equal(result[0, 0], (255, 0, 0, 255))
+    np.testing.assert_array_equal(result[0, 1], (0, 0, 255, 255))
+    np.testing.assert_array_equal(result[0, 4], (0, 0, 255, 255))
+    np.testing.assert_array_equal(result[0, 5], (255, 0, 0, 255))
+    builder.undo()
+    assert len(builder._detail_layers) == 1
+    builder.redo()
+    np.testing.assert_array_equal(pixels(builder), result)

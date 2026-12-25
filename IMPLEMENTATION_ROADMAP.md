@@ -553,6 +553,10 @@ working feature or focused test result does not complete a stage.
   workflow tests; legacy layers without these settings default to an empty
   (fully enabled) mask and Normal blending. Focused Details, workspace and
   Atlas core suites passed (63 tests).
+- [x] Add undoable Mirror Copy for a selected layer, including its independent
+  mask, transform, opacity, visibility and blend mode. The copy is positioned
+  across the atlas and remains subject to layer-count, embedded-byte,
+  transformed-pixel, locked-region and alpha protections.
 - [ ] Provide editable matching of detail color, undertones, brightness,
   contrast, shading, grain, and transparency with live previews, plus mirrored
   copying, feathering, healing, cloning, localized blending, and correction.
