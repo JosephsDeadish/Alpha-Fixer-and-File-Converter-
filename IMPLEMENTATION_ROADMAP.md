@@ -776,6 +776,26 @@ replacements for completed mapping, region, Details, or seam work.
 Extend and verify existing workflows rather than replacing them. Atlas Builder
 remains the home for full atlas editing.
 
+- [x] Begin the Alpha Painter workspace redesign with a persistent central
+  canvas, compact left tool palette, contextual top actions/tool information,
+  right-hand inspector, and bottom status bar. Existing widgets, editing
+  handlers, shortcuts, and registered tooltip variants are retained; palette
+  labels adapt for compact widths and large fonts while accessible names stay
+  descriptive. The Painter workflow acceptance suite passed (67 tests), and
+  the focused Painter workflow/tooltip/zone/layout selection passed (366
+  tests). Offscreen UI screenshots at 1280×720 and 1920×1080 were captured and
+  visually inspected under `/tmp/painter-workspace-shots/`.
+- [ ] Complete layer-style zone management (names, thumbnails, visibility,
+  locking, grouping, duplication, and defined overlap behavior); consolidate
+  shared zones, clipboard, masks, layouts, and paste controls into an
+  organized collapsible panel.
+- [ ] Complete simple/advanced and canvas-only workspaces, remembered panel
+  layouts, responsive scaling, and the remaining brush controls for hardness,
+  opacity, flow, spacing, stabilization, symmetry, presets, gradients, and
+  original-alpha restoration. Keep mask-coverage erasing distinct from
+  painting zero alpha, preserve clipboard/layout interoperability and
+  customizable shortcuts, and apply compatible workspace principles to
+  Atlas Builder.
 - [ ] Extend Alpha Fixer and RGBA Adjuster's existing alpha-zone clipboard
   where necessary for lossless full-channel gradients, adjusted previews and
   higher-resolution replacements. Add batch original/replacement folder
@@ -1258,6 +1278,23 @@ relevant code and validation scope are unchanged.
   Windows runs `51492465848` and `51492465859` are `action_required` with zero
   jobs. Legacy tooltips, full Settings acceptance, CodeQL, Windows/package, and
   release-gate validation remain incomplete.
+- Commits `089f2de` and `7932e01`: began the Alpha Painter workspace redesign,
+  retaining its existing canvas/editor controls while moving them into a
+  top context/action bar, left drawing palette, central canvas, right
+  inspector, and persistent bottom status bar. Compact palette controls use
+  short visible labels at constrained widths and large fonts while retaining
+  registered tooltip variants and accessible names. `QT_QPA_PLATFORM=offscreen
+  python -m pytest tests/test_painter_workflow_acceptance.py -q` passed
+  (67 tests); the combined Painter workflow, registered-tooltip, zone-alpha,
+  full-layout, paste-sizing, shared-zone, alpha-label, preview, and coverage
+  selection passed (366 tests). Offscreen screenshots at 1280×720 and
+  1920×1080 were visually inspected and saved under
+  `/tmp/painter-workspace-shots/`. The earlier whole-suite outcome remains
+  incomplete: the `70afbe8` run stalled at 98% for over 20 minutes without a
+  summary and was terminated; no full-suite pass is established, and the full
+  suite was not rerun for this workspace change. Layer-style zone management,
+  advanced brushes/workspaces, full regression, current CodeQL, Windows/package,
+  and release validation remain open.
 - Commit `09827c2`: corrected Painter Save, zone-alpha, erase, edge-snap, and
   Line brush-size guidance across Normal, Beginner, and No Filter. Registry
   completeness/runtime tests passed (9); changed modules/tests compiled and
