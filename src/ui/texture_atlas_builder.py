@@ -13,7 +13,7 @@ from PyQt6.QtGui import (
     QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
@@ -43,7 +43,10 @@ from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
-from .atlas_details import import_layer, import_layer_mask, mirror_layer, render_details, validate_layers
+from .atlas_details import (
+    import_layer, import_layer_mask, mirror_layer, render_details,
+    sample_surrounding_color, validate_layers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -768,6 +771,17 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             mask_row.addWidget(button)
         layout.addLayout(mask_row)
+        match_row = QHBoxLayout()
+        for text, slot in (("Match Nearby", self._sample_detail_color),
+                           ("Pick Match Color…", self._pick_detail_color)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            match_row.addWidget(button)
+        layout.addLayout(match_row)
+        self._detail_before_after = QCheckBox("Show original (before)")
+        self._detail_before_after.setAccessibleName("Show original atlas before detail layers")
+        self._detail_before_after.toggled.connect(self._show_details_original)
+        layout.addWidget(self._detail_before_after)
         form = QFormLayout()
         self._detail_visible = QCheckBox("Visible")
         self._detail_visible.toggled.connect(self._detail_changed)
@@ -781,6 +795,8 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Blend mode", self._detail_blend)
         self._detail_controls = {}
         for key, label, low, high, suffix in (
+            ("match_strength", "Color match strength", 0, 100, "%"),
+            ("feather", "Edge feather", 0, 32, " px"),
             ("opacity", "Opacity", 0, 100, "%"),
             ("x", "X", -32768, 32768, " px"),
             ("y", "Y", -32768, 32768, " px"),
@@ -871,6 +887,44 @@ class TextureAtlasBuilder(QWidget):
         if layers != self._detail_layers:
             self._detail_layers = layers
             self._detail_commit(index, "Detail updated; the base atlas is unchanged.")
+
+    def _sample_detail_color(self) -> None:
+        index = self._detail_list.currentRow()
+        if not 0 <= index < len(self._detail_layers) or self._working_image is None:
+            return
+        try:
+            layers = copy.deepcopy(self._detail_layers)
+            layers[index]["match_color"] = sample_surrounding_color(
+                self._working_image, self._regions, layers[index]
+            )
+            if not layers[index]["match_strength"]:
+                layers[index]["match_strength"] = 75
+            validate_layers(layers)
+        except Exception as error:
+            self._show_error("Cannot sample nearby color", error)
+            return
+        self._detail_layers = layers
+        self._detail_commit(index, "Nearby opaque, unlocked material color sampled for live matching.")
+
+    def _pick_detail_color(self) -> None:
+        index = self._detail_list.currentRow()
+        if not 0 <= index < len(self._detail_layers):
+            return
+        current = self._detail_layers[index].get("match_color") or [255, 255, 255]
+        color = QColorDialog.getColor(QColor(*current), self, "Choose Detail Match Color")
+        if not color.isValid():
+            return
+        layers = copy.deepcopy(self._detail_layers)
+        layers[index]["match_color"] = [color.red(), color.green(), color.blue()]
+        if not layers[index]["match_strength"]:
+            layers[index]["match_strength"] = 75
+        self._detail_layers = layers
+        self._detail_commit(index, "Manual color target applied to the live detail preview.")
+
+    def _show_details_original(self, checked: bool) -> None:
+        self._refresh_canvas()
+        self._set_status("Showing original atlas before detail layers." if checked
+                         else "Showing detail-layer result preview.")
 
     def _import_detail_mask(self) -> None:
         index = self._detail_list.currentRow()
@@ -3660,7 +3714,10 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._working_image is not None:
             try:
-                with render_details(self._working_image, self._regions, self._detail_layers) as composite:
+                with render_details(
+                    self._working_image, self._regions, self._detail_layers,
+                    include_details=not self._detail_before_after.isChecked(),
+                ) as composite:
                     self._canvas.set_image(composite, self._regions, self._selected)
             except Exception as error:
                 self._canvas.set_image(self._working_image, self._regions, self._selected)

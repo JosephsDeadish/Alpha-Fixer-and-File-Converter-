@@ -8,7 +8,8 @@ import io
 import math
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageOps
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from ..core.alpha_processor import load_image
 from ..core.atlas_protection import build_locked_region_mask
@@ -59,12 +60,18 @@ def validate_layers(layers):
         raise ValueError("Invalid or oversized detail layer list")
     total = 0
     legacy = {"name", "png", "visible", "opacity", "x", "y", "scale", "rotation"}
-    expected = legacy | {"mask_png", "blend_mode"}
+    expected = legacy | {
+        "mask_png", "blend_mode", "match_strength", "match_color", "feather",
+    }
+    intermediate = legacy | {"mask_png", "blend_mode"}
     for layer in layers:
-        if type(layer) is not dict or set(layer) not in (legacy, expected):
+        if type(layer) is not dict or set(layer) not in (legacy, intermediate, expected):
             raise ValueError("Invalid detail layer fields")
         layer.setdefault("mask_png", "")
         layer.setdefault("blend_mode", "normal")
+        layer.setdefault("match_strength", 0)
+        layer.setdefault("match_color", None)
+        layer.setdefault("feather", 0)
         if (type(layer["name"]) is not str or not 1 <= len(layer["name"]) <= 256
                 or type(layer["png"]) is not str or type(layer["mask_png"]) is not str
                 or type(layer["blend_mode"]) is not str or layer["blend_mode"] not in BLEND_MODES
@@ -72,9 +79,16 @@ def validate_layers(layers):
             raise ValueError("Invalid detail layer properties")
         for key, lower, upper in (("opacity", 0, 100), ("x", -32768, 32768),
                                   ("y", -32768, 32768), ("scale", 1, 400),
-                                  ("rotation", -180, 180)):
+                                  ("rotation", -180, 180), ("match_strength", 0, 100),
+                                  ("feather", 0, 32)):
             if type(layer[key]) is not int or not lower <= layer[key] <= upper:
                 raise ValueError(f"Invalid detail {key}")
+        target = layer["match_color"]
+        if target is not None and (
+            type(target) is not list or len(target) != 3
+            or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target)
+        ):
+            raise ValueError("Invalid detail match color")
         total += len(layer["png"]) + len(layer["mask_png"])
         if total > (MAX_EMBEDDED_BYTES * 4 // 3 + 4):
             raise ValueError("Detail images exceed the embedded size limit")
@@ -111,7 +125,8 @@ def import_layer(path):
             raw = buffer.getvalue()
     layer = {"name": Path(path).name[:256] or "Detail", "png": base64.b64encode(raw).decode("ascii"),
              "mask_png": "", "blend_mode": "normal", "visible": True, "opacity": 100,
-             "x": 0, "y": 0, "scale": 100, "rotation": 0}
+             "x": 0, "y": 0, "scale": 100, "rotation": 0,
+             "match_strength": 0, "match_color": None, "feather": 0}
     validate_layers([layer])
     return layer
 
@@ -154,6 +169,63 @@ def mirror_layer(layer, canvas_width):
     return mirrored
 
 
+def sample_surrounding_color(base, regions, layer):
+    """Return the mean nearby opaque, unlocked RGB color for a placed detail."""
+    with _decode(layer) as image:
+        width, height = _transformed_size(image.size, layer)
+    angle = math.radians(layer["rotation"])
+    bounds_width = math.ceil(abs(width * math.cos(angle)) + abs(height * math.sin(angle))) + 2
+    bounds_height = math.ceil(abs(height * math.cos(angle)) + abs(width * math.sin(angle))) + 2
+    x, y = layer["x"], layer["y"]
+    pad = 8
+    left, top = max(0, x - pad), max(0, y - pad)
+    right, bottom = min(base.width, x + bounds_width + pad), min(base.height, y + bounds_height + pad)
+    if right <= left or bottom <= top:
+        raise ValueError("No nearby atlas pixels are available for color sampling")
+    with base.crop((left, top, right, bottom)) as sample:
+        with sample.convert("RGBA") as sample_rgba:
+            rgba = np.asarray(sample_rgba).copy()
+    valid = rgba[:, :, 3] > 0
+    ring = Image.new("L", (right - left, bottom - top), 255)
+    ImageDraw.Draw(ring).rectangle(
+        (x - left, y - top, x + bounds_width - 1 - left, y + bounds_height - 1 - top),
+        fill=0,
+    )
+    ring_pixels = np.asarray(ring) > 0
+    ring.close()
+    if regions:
+        unlocked = [dict(region, locked=True) for region in regions if not region.get("locked", False)]
+        with build_locked_region_mask(base.size, unlocked) as allowed:
+            with allowed.crop((left, top, right, bottom)) as allowed_crop:
+                valid &= np.asarray(allowed_crop) > 0
+        with build_locked_region_mask(base.size, regions) as protected:
+            with protected.crop((left, top, right, bottom)) as protected_crop:
+                valid &= np.asarray(protected_crop) == 0
+    valid &= ring_pixels
+    if not np.any(valid):
+        raise ValueError("No opaque, unlocked pixels surround this detail")
+    color = np.rint(rgba[:, :, :3][valid].mean(axis=0)).astype(np.uint8)
+    return [int(channel) for channel in color]
+
+
+def _match_detail_color(image, target, strength):
+    if target is None or strength <= 0:
+        return image.copy()
+    with image.getchannel("A") as alpha:
+        with image.convert("RGB") as rgb:
+            pixels = np.asarray(rgb, dtype=np.float32).copy()
+        valid = np.asarray(alpha) > 0
+        if not np.any(valid):
+            return image.copy()
+        mean = pixels[valid].mean(axis=0)
+        target_rgb = np.asarray(target, dtype=np.float32)
+        adjusted = pixels + (target_rgb - mean)
+        output = pixels + (adjusted - pixels) * (strength / 100)
+        with Image.fromarray(np.clip(output, 0, 255).astype(np.uint8)) as matched:
+            matched.putalpha(alpha)
+            return matched.copy()
+
+
 def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
     with ExitStack() as stack:
         left, top, right, bottom = box
@@ -169,6 +241,8 @@ def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
         detail_mask = stack.enter_context(mask_rotated.crop(crop_box))
         strength = stack.enter_context(alpha.point(lambda a: a * layer["opacity"] // 100))
         strength = stack.enter_context(ImageChops.multiply(strength, detail_mask))
+        if layer["feather"]:
+            strength = stack.enter_context(strength.filter(ImageFilter.GaussianBlur(layer["feather"])))
         permit = stack.enter_context(allowed.crop(box))
         strength = stack.enter_context(ImageChops.multiply(strength, permit))
         old_rgba = stack.enter_context(result.crop(box))
@@ -186,10 +260,10 @@ def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
         result.paste(composite, box)
 
 
-def render_details(base, regions, layers):
+def render_details(base, regions, layers, *, include_details=True):
     """Composite layers within unlocked shapes, without changing atlas alpha."""
     result = base.copy()
-    if not any(layer["visible"] and layer["opacity"] for layer in layers):
+    if not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers):
         return result
     try:
         with build_locked_region_mask(base.size, regions) as protected:
@@ -208,17 +282,18 @@ def render_details(base, regions, layers):
                         if not layer["visible"] or not layer["opacity"]:
                             continue
                         with _decode(layer) as image:
-                            size = _transformed_size(image.size, layer)
-                            with image.resize(size, Image.Resampling.LANCZOS) as scaled:
-                                with scaled.rotate(-layer["rotation"], resample=Image.Resampling.BICUBIC,
-                                                   expand=True) as rotated:
-                                    x, y = layer["x"], layer["y"]
-                                    left, top = max(x, 0), max(y, 0)
-                                    right, bottom = min(x + rotated.width, base.width), min(y + rotated.height, base.height)
-                                    if right <= left or bottom <= top:
-                                        continue
-                                    box = (left, top, right, bottom)
-                                    _composite_detail(result, allowed, layer, image, rotated, box, x, y)
+                            with _match_detail_color(image, layer["match_color"], layer["match_strength"]) as matched:
+                                size = _transformed_size(matched.size, layer)
+                                with matched.resize(size, Image.Resampling.LANCZOS) as scaled:
+                                    with scaled.rotate(-layer["rotation"], resample=Image.Resampling.BICUBIC,
+                                                       expand=True) as rotated:
+                                        x, y = layer["x"], layer["y"]
+                                        left, top = max(x, 0), max(y, 0)
+                                        right, bottom = min(x + rotated.width, base.width), min(y + rotated.height, base.height)
+                                        if right <= left or bottom <= top:
+                                            continue
+                                        box = (left, top, right, bottom)
+                                        _composite_detail(result, allowed, layer, matched, rotated, box, x, y)
                     result.putalpha(original_alpha)
         return result
     except Exception:

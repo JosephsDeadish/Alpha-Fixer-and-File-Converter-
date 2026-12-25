@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from src.core.settings_manager import SettingsManager
@@ -218,6 +219,9 @@ def test_detail_masks_are_validated_and_legacy_layers_migrate(tmp_path):
     legacy = import_layer(image_path)
     legacy.pop("mask_png")
     legacy.pop("blend_mode")
+    legacy.pop("match_strength")
+    legacy.pop("match_color")
+    legacy.pop("feather")
     validate_layers([legacy])
     assert legacy["mask_png"] == ""
     assert legacy["blend_mode"] == "normal"
@@ -226,6 +230,75 @@ def test_detail_masks_are_validated_and_legacy_layers_migrate(tmp_path):
     malformed["mask_png"] = "not base64"
     with pytest.raises(ValueError, match="mask"):
         validate_layers([malformed])
+
+
+def test_nearby_color_match_and_feather_preserve_alpha_and_locked_pixels(tmp_path):
+    from src.ui.atlas_details import import_layer, sample_surrounding_color, validate_layers
+
+    base = Image.new("RGBA", (8, 8), (20, 40, 60, 255))
+    detail_path = tmp_path / "detail.png"
+    detail_image = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
+    for y in range(1, 3):
+        for x in range(1, 3):
+            detail_image.putpixel((x, y), (220, 100, 30, 180))
+    detail_image.save(detail_path)
+    layer = import_layer(detail_path)
+    layer.update(x=3, y=3, match_strength=100, feather=0)
+    layer["match_color"] = sample_surrounding_color(base, [], layer)
+    assert layer["match_color"] == [20, 40, 60]
+    with render_details(base, [], [layer]) as matched:
+        np.testing.assert_array_equal(np.array(matched), np.array(base))
+    assert np.all(np.array(base)[:, :, 3] == 255)
+
+    layer["match_strength"] = 0
+    with render_details(base, [], [layer]) as sharp:
+        sharp_pixels = np.array(sharp)
+    layer["feather"] = 2
+    with render_details(base, [], [layer]) as feathered:
+        feathered_pixels = np.array(feathered)
+    assert not np.array_equal(feathered_pixels[4:6, 4:6, :3], sharp_pixels[4:6, 4:6, :3])
+    np.testing.assert_array_equal(feathered_pixels[:, :, 3], np.array(base)[:, :, 3])
+
+    invalid = layer.copy()
+    invalid["feather"] = 33
+    with pytest.raises(ValueError, match="feather"):
+        validate_layers([invalid])
+
+
+def test_detail_sample_actions_and_before_after_preview(builder, tmp_path):
+    builder._load_atlas(str(tmp_path / "base.png"), Image.new("RGBA", (6, 6), (40, 80, 120, 255)))
+    detail = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 2), (255, 0, 0, 255)).save(detail)
+    import_image(builder, detail)
+    builder._detail_controls["x"].setValue(2)
+    builder._detail_controls["y"].setValue(2)
+    click(builder, "Match Nearby")
+    assert builder._detail_layers[0]["match_color"] == [40, 80, 120]
+    assert builder._detail_layers[0]["match_strength"] == 75
+    assert not np.array_equal(pixels(builder), np.array(builder._working_image))
+    builder.undo()
+    assert builder._detail_layers[0]["match_color"] is None
+    builder.redo()
+    assert builder._detail_layers[0]["match_color"] == [40, 80, 120]
+
+    builder._detail_before_after.setChecked(True)
+    canvas = builder._canvas._pixmap_item.pixmap().toImage()
+    assert canvas.pixelColor(2, 2).getRgb() == (40, 80, 120, 255)
+    builder._detail_before_after.setChecked(False)
+    canvas = builder._canvas._pixmap_item.pixmap().toImage()
+    assert canvas.pixelColor(2, 2).getRgb() != (40, 80, 120, 255)
+
+    with patch("src.ui.texture_atlas_builder.QColorDialog.getColor",
+               return_value=QColor(12, 34, 56)):
+        click(builder, "Pick Match Color…")
+    assert builder._detail_layers[0]["match_color"] == [12, 34, 56]
+    project = tmp_path / "matched.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog()
+    builder._load_project(str(project))
+    assert builder._detail_layers[0]["match_color"] == [12, 34, 56]
+    assert builder._detail_layers[0]["match_strength"] == 75
 
 
 def test_mirrored_detail_copy_is_opposite_side_and_undoable(builder, tmp_path):
