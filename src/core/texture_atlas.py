@@ -1145,6 +1145,7 @@ def build_silhouette_mapping_triangles(
     mesh_rows: int,
     mesh_columns: int,
     contour_sample_points=None,
+    interior_sample_points=None,
 ) -> tuple:
     """Build a contour-constrained output mesh sampled through the editable grid.
 
@@ -1153,6 +1154,8 @@ def build_silhouette_mapping_triangles(
     drive deterministic piecewise-linear material sampling. Optional contour
     handles are (local x, local y, normalized u, normalized v) quadruples.
     A handle must identify an explicit contour vertex; at most 256 may be set.
+    Interior handles use the same coordinates, but their positions are free
+    strictly inside the triangulated silhouette and may not duplicate vertices.
     Existing pixel-cell-edge degeneracies are permitted but cannot worsen.
     """
     width, height = region.get("width"), region.get("height")
@@ -1221,6 +1224,22 @@ def build_silhouette_mapping_triangles(
         if point not in allowed or point in overrides:
             raise ValueError("Contour sampling handle must identify a unique contour vertex")
         overrides[point] = tuple(float(v) for v in entry[2:])
+    if interior_sample_points is None:
+        interior_sample_points = []
+    if type(interior_sample_points) not in (list, tuple) or len(interior_sample_points) > 256:
+        raise ValueError("Invalid or oversized interior sampling handles")
+    interior_overrides = {}
+    for entry in interior_sample_points:
+        if (type(entry) not in (list, tuple) or len(entry) != 4
+                or any(type(v) not in (int, float) for v in entry)
+                or not 0 < entry[0] < width - 1
+                or not 0 < entry[1] < height - 1
+                or not 0 <= entry[2] <= 1 or not 0 <= entry[3] <= 1):
+            raise ValueError("Interior sampling handles require finite in-region positions and normalized UV coordinates")
+        point = (float(entry[0]), float(entry[1]))
+        if point in interior_overrides:
+            raise ValueError("Interior sampling handle positions must be unique")
+        interior_overrides[point] = (float(entry[2]), float(entry[3]))
     overrides = {point: uv for point, uv in overrides.items()
                  if uv != sample_uv(*point)}
     mesh = _split_silhouette_boundary_vertices(
@@ -1248,8 +1267,9 @@ def build_silhouette_mapping_triangles(
         if shape_mask is not None:
             shape_mask.close()
 
-    estimated_work = len(interior_points) * (
-        len(mesh) + len(interior_points)
+    insertion_count = len(interior_points) + len(interior_overrides)
+    estimated_work = insertion_count * (
+        len(mesh) + insertion_count
     )
     if estimated_work > MAX_CONTOUR_OPERATIONS:
         raise ValueError(
@@ -1271,6 +1291,15 @@ def build_silhouette_mapping_triangles(
             )):
                 continue
             raise
+
+    if interior_overrides:
+        mesh = insert_interior_vertices(
+            mesh, interior_overrides,
+            max_vertices=MAX_CONTOUR_VERTICES,
+            max_triangles=MAX_CONTOUR_TRIANGLES,
+            max_operations=MAX_CONTOUR_OPERATIONS,
+        )
+        overrides.update(interior_overrides)
 
     present = {point for triangle in mesh for point in triangle}
     if not overrides.keys() <= present:
@@ -1535,6 +1564,7 @@ def apply_material(
     mesh_points: tuple[tuple[float, float], ...] | None = None,
     mesh_sample_points: tuple[tuple[float, float], ...] | None = None,
     contour_sample_points=None,
+    interior_sample_points=None,
     mesh_rows: int | None = None,
     mesh_columns: int | None = None,
     mesh_resolution: int | None = None,
@@ -1578,6 +1608,8 @@ def apply_material(
     a non-repeating material is fitted to the atlas instead of the region.
     ``contour_sample_points`` optionally overrides material coordinates at
     silhouette vertices without changing the region geometry or source alpha.
+    ``interior_sample_points`` places local interior silhouette sampling
+    handles with normalized material coordinates.
     """
     _validate_atlas(original)
     _validate_atlas(material)
@@ -1639,6 +1671,8 @@ def apply_material(
     mesh_triangles = None
     if mapping != "silhouette_mesh" and contour_sample_points is not None:
         raise ValueError("contour_sample_points are only valid for silhouette mesh mapping")
+    if mapping != "silhouette_mesh" and interior_sample_points is not None:
+        raise ValueError("interior_sample_points are only valid for silhouette mesh mapping")
     if mapping == "mesh":
         if mesh_sample_points is not None:
             raise ValueError("mesh_sample_points are only valid for silhouette mesh mapping")
@@ -1670,7 +1704,7 @@ def apply_material(
             ]
         mesh_triangles = build_silhouette_mapping_triangles(
             region, mesh_sample_points, mesh_rows, mesh_columns,
-            contour_sample_points,
+            contour_sample_points, interior_sample_points,
         )
     elif mesh_points is not None:
         raise ValueError("mesh_points are only valid for mesh mapping")

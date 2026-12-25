@@ -285,6 +285,93 @@ def test_silhouette_sampling_mesh_deforms_material_without_deforming_region():
         material.close()
 
 
+def test_free_interior_sampling_handle_is_local_and_preserves_shape_and_alpha():
+    region = {
+        "x": 1, "y": 1, "width": 21, "height": 21,
+        "contours": [
+            [[0, 0], [20, 0], [20, 20], [0, 20]],
+            [[14, 14], [18, 14], [18, 18], [14, 18]],
+        ],
+    }
+    original = Image.new("RGBA", (23, 23), (20, 40, 60, 127))
+    material = Image.new("RGB", (21, 21))
+    for y in range(21):
+        for x in range(21):
+            material.putpixel((x, y), (x * 11, y * 11, (x * 7 + y * 5) % 256))
+    baseline = [[4, 6, .2, .3]]
+    moved = [[4, 6, .25, .32]]
+    options = dict(mapping="silhouette_mesh", mesh_rows=2, mesh_columns=2,
+                   repeat=False, preserve_shading=False)
+    identity = texture_atlas.build_silhouette_mapping_triangles(
+        region, [[0, 0], [1, 0], [0, 1], [1, 1]], 2, 2,
+        interior_sample_points=baseline,
+    )
+    deformed = texture_atlas.build_silhouette_mapping_triangles(
+        region, [[0, 0], [1, 0], [0, 1], [1, 1]], 2, 2,
+        interior_sample_points=moved,
+    )
+    assert len(identity) == len(deformed)
+    assert any(first[1] != second[1] for first, second in zip(identity, deformed))
+    for first, second in zip(identity, deformed):
+        assert first[0] == second[0]
+        if (0.2, 0.3) not in first[0]:
+            assert first == second
+    before = texture_atlas.apply_material(
+        original, region, material, interior_sample_points=baseline, **options,
+    )
+    after = texture_atlas.apply_material(
+        original, region, material, interior_sample_points=moved, **options,
+    )
+    try:
+        assert before.tobytes() != after.tobytes()
+        assert after.getpixel((16, 16)) == original.getpixel((17, 17))
+        assert np.all(np.asarray(after)[:, :, 3] == 127)
+        assert original.getpixel((1, 1)) == (20, 40, 60, 127)
+    finally:
+        for image in (before, after, original, material):
+            image.close()
+
+
+@pytest.mark.parametrize("handles", [
+    [[0, 2, .2, .2]], [[2, 2, True, .2]], [[float("nan"), 2, .2, .2]],
+    [[10**1000, 2, .2, .2]], [[2, 2, 1.1, .2]],
+    [[2, 2, .2, .2], [2, 2, .3, .3]], [[5, 5, .5, .5]],
+    [[4, 5, .4, .5]], [[2, 2, .9, .9]], [[2, 2, .2, .2]] * 257,
+])
+def test_free_interior_sampling_rejects_invalid_hole_and_folded_handles(handles):
+    region = {
+        "x": 0, "y": 0, "width": 11, "height": 11,
+        "contours": [
+            [[0, 0], [10, 0], [10, 10], [0, 10]],
+            [[4, 4], [6, 4], [6, 6], [4, 6]],
+        ],
+    }
+    with pytest.raises(ValueError):
+        texture_atlas.build_silhouette_mapping_triangles(
+            region, [[0, 0], [1, 0], [0, 1], [1, 1]], 2, 2,
+            interior_sample_points=handles,
+        )
+
+
+def test_free_interior_sampling_enforces_work_budget_and_mapping_mode(monkeypatch):
+    region = {"x": 0, "y": 0, "width": 11, "height": 11}
+    grid = [[0, 0], [1, 0], [0, 1], [1, 1]]
+    monkeypatch.setattr(texture_atlas, "MAX_CONTOUR_OPERATIONS", 1)
+    with pytest.raises(ValueError, match="operation budget"):
+        texture_atlas.build_silhouette_mapping_triangles(
+            region, grid, 2, 2, interior_sample_points=[[2, 3, .2, .3]],
+        )
+    image = Image.new("RGBA", (11, 11), "white")
+    try:
+        with pytest.raises(ValueError, match="only valid for silhouette"):
+            texture_atlas.apply_material(
+                image, region, image, mapping="planar",
+                interior_sample_points=[[2, 3, .2, .3]],
+            )
+    finally:
+        image.close()
+
+
 def test_silhouette_mesh_triangulates_concavity_holes_and_nested_islands():
     image = Image.new("RGBA", (18, 14), (80, 90, 100, 0))
     for y in range(2, 12):

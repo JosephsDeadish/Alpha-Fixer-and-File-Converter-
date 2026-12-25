@@ -464,9 +464,16 @@ working feature or focused test result does not complete a stage.
   the oldest stale contour-history record may be discarded.
 - [ ] Finish arbitrary interior handle placement/removal, localized influence,
   curved directional flow, and editable automatic suggestions for branching,
-  radial, and architectural regions. Existing interior handles remain a
-  regular grid. Dominant-axis orientation is still only a 2D starting
-  suggestion, not curved-flow or UV-topology reconstruction.
+  radial, and architectural regions. The core silhouette sampler now accepts
+  bounded, freely positioned interior handles, inserting them into the existing
+  contour-constrained mesh and rejecting duplicate, outside, boundary, folded,
+  and over-budget geometry. Moving a handle changes only its incident
+  triangles; alpha and the silhouette mask remain unchanged. Core/material/UI/
+  contour/preset/tooltip regressions passed (258 tests). These handles are not
+  yet exposed in Builder, saved in projects or presets, or individually
+  undoable; existing Builder interior handles remain a regular grid.
+  Dominant-axis orientation is still only a 2D starting suggestion, not
+  curved-flow or UV-topology reconstruction.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
