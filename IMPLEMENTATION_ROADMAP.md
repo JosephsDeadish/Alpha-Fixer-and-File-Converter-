@@ -905,9 +905,16 @@ replacements for completed mapping, region, Details, or seam work.
   does not infer a skin mask. Details Mirror Copy supports an optional editable
   vertical atlas-space symmetry axis, project/recovery persistence, and
   undo/redo; mesh-conformed layers must be unconformed before using this axis
-  and may be reconformed afterward. Editable anatomical landmarks, reusable
-  human/stylized/nonhuman body layouts, full symmetry tools and semantic anatomy
-  remain open.
+  and may be reconformed afterward. The Character & Skin panel now provides
+  editable named, normalized anatomical landmarks and realistic-human,
+  stylized, and nonhuman starter layouts. Layouts persist in project/recovery
+  and bounded JSON templates can be saved or loaded offline. A selected
+  un-conformed Details layer can be placed at a landmark as one undoable edit,
+  then use existing matching, adaptive stamps, mirror copy and mesh-conformation
+  controls; placement refuses conformed layers rather than changing mesh
+  sampling. These are user-edited 2D guides, not semantic anatomy detection.
+  Automatic landmark inference, positioning directly on a conformed layer,
+  full symmetry tools and semantic anatomy remain open.
 - [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
   and direction-aware preservation. Existing material mapping, shading
   preservation, Details masks, mesh conformation, and adaptive brushes remain

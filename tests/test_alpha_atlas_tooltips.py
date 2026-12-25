@@ -230,6 +230,16 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_skin_save_preset": ("_btn_skin_save_preset",),
         "atlas_skin_apply_preset": ("_btn_skin_apply_preset",),
         "atlas_skin_delete_preset": ("_btn_skin_delete_preset",),
+        "atlas_body_layout": (
+            "_body_layout_kind", "_body_layout_name", "_btn_apply_body_starter",
+        ),
+        "atlas_body_landmark": (
+            "_body_landmark_list", "_body_landmark_name",
+            "_body_landmark_x", "_body_landmark_y",
+            "_btn_add_body_landmark", "_btn_remove_body_landmark",
+        ),
+        "atlas_body_template": ("_btn_save_body_layout", "_btn_load_body_layout"),
+        "atlas_body_place": ("_btn_place_detail_at_landmark",),
         "atlas_detail_mirror_axis": ("_detail_mirror_custom_axis", "_detail_mirror_axis"),
     }
     try:

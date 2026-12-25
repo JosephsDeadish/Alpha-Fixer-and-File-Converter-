@@ -41,6 +41,10 @@ from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_complexion import (
     MAX_COMPLEXION_PIXELS, apply_complexion_tone, sample_complexion_color,
 )
+from ..core.texture_atlas_anatomy import (
+    BODY_LAYOUT_KINDS, default_body_layout, load_body_layout_template,
+    save_body_layout_template, validate_body_layout,
+)
 from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
@@ -72,7 +76,7 @@ from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
-    MAX_LAYERS, _decode, _decode_mask, _encode_png, import_layer,
+    MAX_LAYERS, _decode, _decode_mask, _encode_png, _transformed_size, import_layer,
     import_layer_mask, map_atlas_points_to_detail, mirror_layer,
     reframe_layer_to_region,
     render_details, resize_layers, region_signature, sample_surrounding_profile,
@@ -853,6 +857,8 @@ class TextureAtlasBuilder(QWidget):
             self._settings.get(COMPLEXION_PRESETS_SETTING, "")
             if self._settings is not None else []
         )
+        self._body_layout = default_body_layout("realistic")
+        self._body_layout_updating = False
         self._build_ui()
         self._setup_shortcuts()
         self._recovery_path = (
@@ -1029,6 +1035,18 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_skin_save_preset, "atlas_skin_save_preset"),
             (self._btn_skin_apply_preset, "atlas_skin_apply_preset"),
             (self._btn_skin_delete_preset, "atlas_skin_delete_preset"),
+            (self._body_layout_kind, "atlas_body_layout"),
+            (self._body_layout_name, "atlas_body_layout"),
+            (self._btn_apply_body_starter, "atlas_body_layout"),
+            (self._body_landmark_list, "atlas_body_landmark"),
+            (self._body_landmark_name, "atlas_body_landmark"),
+            (self._body_landmark_x, "atlas_body_landmark"),
+            (self._body_landmark_y, "atlas_body_landmark"),
+            (self._btn_add_body_landmark, "atlas_body_landmark"),
+            (self._btn_remove_body_landmark, "atlas_body_landmark"),
+            (self._btn_save_body_layout, "atlas_body_template"),
+            (self._btn_load_body_layout, "atlas_body_template"),
+            (self._btn_place_detail_at_landmark, "atlas_body_place"),
             (self._detail_mirror_custom_axis, "atlas_detail_mirror_axis"),
             (self._detail_mirror_axis, "atlas_detail_mirror_axis"),
         ):
@@ -1437,6 +1455,74 @@ class TextureAtlasBuilder(QWidget):
         self._btn_workspace_skin_match.setAccessibleName(
             "Match complexion from a linked workspace reference region"
         )
+        body_group = QGroupBox("Anatomical landmarks & body layouts")
+        body_layout = QVBoxLayout(body_group)
+        body_hint = QLabel(
+            "Landmarks are editable normalized points within the selected region's "
+            "bounds; starter layouts are guides, not anatomy detection. Save and "
+            "load templates offline, then place an un-conformed Details layer at "
+            "the selected landmark before using mesh conformation if needed."
+        )
+        body_hint.setWordWrap(True)
+        body_layout.addWidget(body_hint)
+        self._body_layout_kind = QComboBox()
+        self._body_layout_kind.addItem("Realistic human", "realistic")
+        self._body_layout_kind.addItem("Stylized character", "stylized")
+        self._body_layout_kind.addItem("Nonhuman character", "nonhuman")
+        self._body_layout_kind.addItem("Custom layout", "custom")
+        self._body_layout_kind.setAccessibleName("Anatomical body-layout template kind")
+        body_layout.addWidget(self._body_layout_kind)
+        body_layout_row = QHBoxLayout()
+        self._body_layout_name = QLineEdit(self._body_layout["name"])
+        self._body_layout_name.setAccessibleName("Anatomical body-layout template name")
+        body_layout_row.addWidget(self._body_layout_name, 1)
+        self._btn_apply_body_starter = self._button(
+            "Use starter", self._apply_body_layout_starter, body_layout_row,
+        )
+        body_layout.addLayout(body_layout_row)
+        self._body_landmark_list = QListWidget()
+        self._body_landmark_list.setAccessibleName("Editable anatomical landmarks")
+        self._body_landmark_list.currentRowChanged.connect(
+            self._body_landmark_selection_changed
+        )
+        body_layout.addWidget(self._body_landmark_list)
+        landmark_form = QFormLayout()
+        self._body_landmark_name = QLineEdit()
+        self._body_landmark_name.setAccessibleName("Anatomical landmark name")
+        self._body_landmark_x = QDoubleSpinBox()
+        self._body_landmark_y = QDoubleSpinBox()
+        for axis, control in (("X", self._body_landmark_x),
+                              ("Y", self._body_landmark_y)):
+            control.setRange(0, 100)
+            control.setDecimals(2)
+            control.setSuffix(" %")
+            control.setAccessibleName(f"Anatomical landmark {axis} position")
+        landmark_form.addRow("Landmark", self._body_landmark_name)
+        landmark_form.addRow("Region-relative X", self._body_landmark_x)
+        landmark_form.addRow("Region-relative Y", self._body_landmark_y)
+        body_layout.addLayout(landmark_form)
+        landmark_buttons = QHBoxLayout()
+        self._btn_add_body_landmark = self._button(
+            "Add", self._add_body_landmark, landmark_buttons,
+        )
+        self._btn_remove_body_landmark = self._button(
+            "Remove", self._remove_body_landmark, landmark_buttons,
+        )
+        body_layout.addLayout(landmark_buttons)
+        template_buttons = QHBoxLayout()
+        self._btn_save_body_layout = self._button(
+            "Save template…", self._save_body_layout_dialog, template_buttons,
+        )
+        self._btn_load_body_layout = self._button(
+            "Load template…", self._load_body_layout_dialog, template_buttons,
+        )
+        body_layout.addLayout(template_buttons)
+        self._btn_place_detail_at_landmark = self._button(
+            "Place selected Details at landmark",
+            self._place_detail_at_landmark, body_layout,
+        )
+        layout.addWidget(body_group)
+        self._refresh_body_layout()
         hint = QLabel(
             "Reference matching opens the existing workspace texture transfer: "
             "choose a reference region and checked/link-connected target regions. "
@@ -1457,7 +1543,210 @@ class TextureAtlasBuilder(QWidget):
         self._complexion_preview.toggled.connect(
             self._complexion_preview_toggled
         )
+        self._body_layout_name.textEdited.connect(self._body_layout_edited)
+        self._body_landmark_name.textEdited.connect(self._body_landmark_edited)
+        self._body_landmark_x.valueChanged.connect(self._body_landmark_edited)
+        self._body_landmark_y.valueChanged.connect(self._body_landmark_edited)
         return page
+
+    def _refresh_body_layout(self, selected: int = -1) -> None:
+        self._body_layout_updating = True
+        try:
+            self._body_layout_name.setText(self._body_layout["name"])
+            kind_index = self._body_layout_kind.findData(self._body_layout["kind"])
+            self._body_layout_kind.setCurrentIndex(
+                kind_index if kind_index >= 0 else 0
+            )
+            self._body_landmark_list.blockSignals(True)
+            self._body_landmark_list.clear()
+            for landmark in self._body_layout["landmarks"]:
+                self._body_landmark_list.addItem(
+                    f"{landmark['name']}  ·  {landmark['x']:.1%}, {landmark['y']:.1%}"
+                )
+            selected = (
+                selected if 0 <= selected < len(self._body_layout["landmarks"])
+                else -1
+            )
+            self._body_landmark_list.setCurrentRow(selected)
+            self._body_landmark_list.blockSignals(False)
+        finally:
+            self._body_layout_updating = False
+        self._body_landmark_selection_changed(selected)
+
+    def _body_landmark_selection_changed(self, index: int) -> None:
+        selected = 0 <= index < len(self._body_layout["landmarks"])
+        self._body_layout_updating = True
+        try:
+            self._body_landmark_name.setEnabled(selected)
+            self._body_landmark_x.setEnabled(selected)
+            self._body_landmark_y.setEnabled(selected)
+            self._btn_remove_body_landmark.setEnabled(selected)
+            if selected:
+                landmark = self._body_layout["landmarks"][index]
+                self._body_landmark_name.setText(landmark["name"])
+                self._body_landmark_x.setValue(landmark["x"] * 100)
+                self._body_landmark_y.setValue(landmark["y"] * 100)
+            else:
+                self._body_landmark_name.clear()
+                self._body_landmark_x.setValue(50)
+                self._body_landmark_y.setValue(50)
+        finally:
+            self._body_layout_updating = False
+
+    def _body_layout_edited(self, *_args) -> None:
+        if self._body_layout_updating:
+            return
+        document = copy.deepcopy(self._body_layout)
+        document["name"] = self._body_layout_name.text()
+        try:
+            document = validate_body_layout(document)
+        except ValueError as error:
+            self._set_status(str(error))
+            return
+        self._body_layout = document
+        self._schedule_autosave()
+
+    def _body_landmark_edited(self, *_args) -> None:
+        if self._body_layout_updating:
+            return
+        index = self._body_landmark_list.currentRow()
+        if not 0 <= index < len(self._body_layout["landmarks"]):
+            return
+        document = copy.deepcopy(self._body_layout)
+        document["landmarks"][index] = {
+            "name": self._body_landmark_name.text(),
+            "x": self._body_landmark_x.value() / 100,
+            "y": self._body_landmark_y.value() / 100,
+        }
+        try:
+            document = validate_body_layout(document)
+        except ValueError as error:
+            self._set_status(str(error))
+            return
+        self._body_layout = document
+        self._refresh_body_layout(index)
+        self._schedule_autosave()
+
+    def _apply_body_layout_starter(self) -> None:
+        kind = self._body_layout_kind.currentData()
+        if kind == "custom":
+            self._set_status("Choose a built-in body-layout style first.")
+            return
+        self._body_layout = default_body_layout(kind)
+        self._refresh_body_layout(0 if self._body_layout["landmarks"] else -1)
+        self._schedule_autosave()
+        self._set_status(
+            f"Loaded editable {self._body_layout['name']} landmark starter. "
+            "Coordinates are relative to the selected region bounds."
+        )
+
+    def _add_body_landmark(self) -> None:
+        landmarks = self._body_layout["landmarks"]
+        if len(landmarks) >= 32:
+            self._set_status("A body layout can contain at most 32 landmarks.")
+            return
+        used = {item["name"].casefold() for item in landmarks}
+        number = len(landmarks) + 1
+        name = f"Landmark {number}"
+        while name.casefold() in used:
+            number += 1
+            name = f"Landmark {number}"
+        document = copy.deepcopy(self._body_layout)
+        document["kind"] = "custom"
+        document["landmarks"].append({"name": name, "x": 0.5, "y": 0.5})
+        self._body_layout = validate_body_layout(document)
+        index = len(self._body_layout["landmarks"]) - 1
+        self._refresh_body_layout(index)
+        self._schedule_autosave()
+
+    def _remove_body_landmark(self) -> None:
+        index = self._body_landmark_list.currentRow()
+        if not 0 <= index < len(self._body_layout["landmarks"]):
+            return
+        document = copy.deepcopy(self._body_layout)
+        document["landmarks"].pop(index)
+        self._body_layout = validate_body_layout(document)
+        self._refresh_body_layout(min(index, len(document["landmarks"]) - 1))
+        self._schedule_autosave()
+
+    def _save_body_layout_dialog(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Anatomical Body Layout", "",
+            "Atlas body-layout templates (*.atlas-body-layout.json)",
+        )
+        if not path:
+            return
+        if not path.endswith(".atlas-body-layout.json"):
+            path += ".atlas-body-layout.json"
+        try:
+            save_body_layout_template(path, self._body_layout)
+        except Exception as error:
+            self._show_error("Cannot save body-layout template", error)
+            return
+        self._set_status("Saved reusable body-layout template for offline use.")
+
+    def _load_body_layout_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Anatomical Body Layout", "",
+            "Atlas body-layout templates (*.atlas-body-layout.json);;JSON files (*.json)",
+        )
+        if not path:
+            return
+        try:
+            document = load_body_layout_template(path)
+        except Exception as error:
+            self._show_error("Cannot load body-layout template", error)
+            return
+        self._body_layout = document
+        self._refresh_body_layout(0 if document["landmarks"] else -1)
+        self._schedule_autosave()
+        self._set_status(
+            f"Loaded {document['name']} with {len(document['landmarks'])} editable landmarks."
+        )
+
+    def _place_detail_at_landmark(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            self._set_status("Select the body region that uses this landmark layout.")
+            return
+        layer_index = self._detail_list.currentRow()
+        landmark_index = self._body_landmark_list.currentRow()
+        if (not 0 <= layer_index < len(self._detail_layers)
+                or not 0 <= landmark_index < len(self._body_layout["landmarks"])):
+            self._set_status("Select both a Details layer and an anatomical landmark.")
+            return
+        layer = self._detail_layers[layer_index]
+        if layer["conform"] is not None:
+            self._set_status(
+                "Clear conformation before landmark placement; place the detail, "
+                "then reconform it to preserve the desired deformation."
+            )
+            return
+        region = self._regions[self._selected]
+        landmark = self._body_layout["landmarks"][landmark_index]
+        center_x = region["x"] + round(landmark["x"] * max(0, region["width"] - 1))
+        center_y = region["y"] + round(landmark["y"] * max(0, region["height"] - 1))
+        with _decode(layer) as image:
+            width, height = _transformed_size(image.size, layer)
+        angle = math.radians(layer["rotation"])
+        bounds_width = math.ceil(
+            abs(width * math.cos(angle)) + abs(height * math.sin(angle)) - 1e-10
+        )
+        bounds_height = math.ceil(
+            abs(height * math.cos(angle)) + abs(width * math.sin(angle)) - 1e-10
+        )
+        updated = copy.deepcopy(self._detail_layers)
+        updated[layer_index]["x"] = round(center_x - bounds_width / 2)
+        updated[layer_index]["y"] = round(center_y - bounds_height / 2)
+        try:
+            validate_layers(updated)
+        except ValueError as error:
+            self._set_status(str(error))
+            return
+        self._detail_layers = updated
+        self._detail_commit(
+            layer_index,
+            f"Placed selected Details at {landmark['name']} in the selected region.",
+        )
 
     def _choose_complexion_color(self) -> None:
         chosen = QColorDialog.getColor(
@@ -8111,6 +8400,7 @@ class TextureAtlasBuilder(QWidget):
         return {
             "source_dimensions": list(source_dimensions) if source_dimensions else None,
             "details": copy.deepcopy(self._detail_layers),
+            "body_layout": copy.deepcopy(self._body_layout),
             "detection_min": self._detect_min.value(),
             "alpha_threshold": self._detect_alpha.value(),
             "seam_tolerance": int(tolerance) if tolerance.is_integer() else tolerance,
@@ -8193,6 +8483,16 @@ class TextureAtlasBuilder(QWidget):
                 and all(type(value) is int and value > 0 for value in source_dimensions)
                 and source_dimensions[0] * source_dimensions[1] <= MAX_ATLAS_PIXELS):
             self._source_dimensions = tuple(source_dimensions)
+        saved_body_layout = settings.get("body_layout")
+        if type(saved_body_layout) is dict:
+            try:
+                self._body_layout = validate_body_layout(saved_body_layout)
+                self._refresh_body_layout(
+                    0 if self._body_layout["landmarks"] else -1
+                )
+            except ValueError:
+                self._body_layout = default_body_layout("realistic")
+                self._refresh_body_layout(0)
         self._contour_sampling_records = []
         self._interior_sampling_records = []
         saved_records = settings.get("material_contour_sampling", [])

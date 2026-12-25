@@ -8806,6 +8806,66 @@ _VULGAR["atlas_skin_color"] = [
     "Human, stylized, creature—choose the color yourself. No anatomy guessing.",
     "Shading can stay on top of the color instead of being painted flat.",
 ]
+_NORMAL["atlas_body_layout"] = [
+    "Choose a realistic, stylized, or nonhuman starter layout; coordinates stay normalized to the selected region bounds.",
+    "Starter anatomy guides are editable points, not pose inference, rig data, or model detection.",
+    "Layout definitions persist in the project and can be exported as offline JSON templates.",
+]
+_DUMBED["atlas_body_layout"] = [
+    "Pick a starter body layout, then edit its points for your character and region.",
+    "These are editable 2D guides; the app does not guess where body parts are.",
+    "Save a layout file to reuse it offline or reload it in another project.",
+]
+_VULGAR["atlas_body_layout"] = [
+    "Choose a realistic, stylized, or nonhuman layout and tweak the damn landmarks.",
+    "These 2D guide points don't detect anatomy or need a 3D model.",
+    "Save/load the layout as an offline template; your project keeps its current copy too.",
+]
+_NORMAL["atlas_body_landmark"] = [
+    "Edit the selected named landmark within normalized 0–100% bounds of the active region.",
+    "Add or remove points and adjust their region-relative coordinates; coordinates do not repack UVs.",
+    "Select a Details layer and use a landmark to place its un-conformed bounds center.",
+]
+_DUMBED["atlas_body_landmark"] = [
+    "Pick a landmark, then edit its name and position inside the selected region.",
+    "Positions use percentages of the region; they do not move or repack atlas regions.",
+    "Add/remove landmarks as needed; use one to position a selected Details layer.",
+]
+_VULGAR["atlas_body_landmark"] = [
+    "Edit the selected anatomical point as a percentage inside the selected region.",
+    "Names and X/Y are yours to change; no pixels or UVs move until you place a detail.",
+    "Add, remove, and position the landmarks; the app doesn't invent anatomy for you.",
+]
+_NORMAL["atlas_body_template"] = [
+    "Save or load a bounded JSON body-layout template for offline reuse; no image pixels are embedded.",
+    "Templates retain named normalized coordinates and a broad style label.",
+    "Loading updates the editable layout and project/recovery state without changing atlas pixels.",
+]
+_DUMBED["atlas_body_template"] = [
+    "Save or load your named landmark layout as an offline JSON file.",
+    "The template has positions and names, not any texture images.",
+    "Loading changes the guide points, not the atlas pixels.",
+]
+_VULGAR["atlas_body_template"] = [
+    "Save/load the damn landmark layout as a small offline JSON template.",
+    "It's just names and normalized positions—no texture data gets copied.",
+    "Loading updates the guides and project settings, not your atlas pixels.",
+]
+_NORMAL["atlas_body_place"] = [
+    "Center the selected un-conformed Details layer on the selected landmark in the active region.",
+    "Placement is one undoable project edit and preserves source image, alpha, region geometry, and UV layout.",
+    "Conformed layers are refused because their X/Y values define mesh sampling; clear and reapply conformation deliberately.",
+]
+_DUMBED["atlas_body_place"] = [
+    "Move the selected Details layer so its center lands on the chosen region landmark.",
+    "Undo reverses placement; the source texture and atlas UVs stay put.",
+    "A conformed layer must be cleared first so its saved mesh mapping isn't changed by accident.",
+]
+_VULGAR["atlas_body_place"] = [
+    "Center the selected Details layer on the chosen landmark in the selected region.",
+    "One undoable move; source art and atlas UV placement stay untouched.",
+    "Conformed layers are blocked—clear the mesh before moving, then reconform on purpose.",
+]
 _NORMAL["atlas_skin_scope"] = [
     "Use a selected unlocked region for localized complexion editing.",
     "All unlocked regions applies one tone to each region mask; locked overlaps remain protected.",

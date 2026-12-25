@@ -14,6 +14,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from src.core.settings_manager import SettingsManager
+from src.core.texture_atlas_anatomy import default_body_layout
 from src.ui.atlas_details import (
     _decode, _decode_mask, import_layer, map_atlas_points_to_detail,
     region_signature, render_details, reframe_layer_to_region,
@@ -456,6 +457,53 @@ def test_conformed_details_mapping_follows_saved_sampling_mesh(builder, tmp_path
     region["width"] = 9
     with pytest.raises(ValueError, match="region changed"):
         map_atlas_points_to_detail([(5.5, 5.5)], layer, [region])
+
+
+def test_body_layout_landmarks_persist_and_place_details_with_undo(
+        builder, tmp_path):
+    base_pixels = np.full((16, 16, 4), (40, 60, 80, 149), dtype=np.uint8)
+    builder._load_atlas(str(tmp_path / "body-atlas.png"), Image.fromarray(base_pixels))
+    builder._regions = [{
+        "name": "character body", "x": 2, "y": 3,
+        "width": 8, "height": 10, "locked": False,
+    }]
+    builder._selected = 0
+    detail_path = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 2), (220, 30, 15, 127)).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path)]
+    builder._refresh_details(0)
+    builder._push_history()
+
+    builder._body_layout_kind.setCurrentIndex(
+        builder._body_layout_kind.findData("nonhuman")
+    )
+    builder._apply_body_layout_starter()
+    assert builder._body_layout["kind"] == "nonhuman"
+    assert builder._body_layout["landmarks"]
+    builder._body_landmark_list.setCurrentRow(0)
+    builder._body_landmark_name.setText("Snout tip")
+    builder._body_landmark_x.setValue(25)
+    builder._body_landmark_y.setValue(75)
+    builder._body_landmark_edited()
+    assert builder._body_layout["landmarks"][0] == {
+        "name": "Snout tip", "x": 0.25, "y": 0.75,
+    }
+    settings = builder._project_settings()
+    builder._body_layout = default_body_layout("realistic")
+    builder._restore_project_settings(settings)
+    assert builder._body_layout["landmarks"][0]["name"] == "Snout tip"
+
+    builder._body_landmark_list.setCurrentRow(0)
+    builder._place_detail_at_landmark()
+    assert builder._detail_layers[0]["x"] == 3
+    assert builder._detail_layers[0]["y"] == 9
+    np.testing.assert_array_equal(np.asarray(builder._working_image), base_pixels)
+    builder.undo()
+    assert builder._detail_layers[0]["x"] == 0
+    assert builder._detail_layers[0]["y"] == 0
+    builder.redo()
+    assert builder._detail_layers[0]["x"] == 3
+    assert builder._detail_layers[0]["y"] == 9
 
 
 def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_path):
