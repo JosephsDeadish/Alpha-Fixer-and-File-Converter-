@@ -40,11 +40,13 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_import_to_az_slot",
     "sa_import_zone_clipboard",
     "sa_reference_alpha_apply",
+    "sa_reference_alpha_brush",
     "sa_reference_alpha_options",
     "sa_reference_alpha_placement",
     "sa_reference_alpha_offset",
     "sa_reference_alpha_resampling",
     "sa_reference_alpha_difference",
+    "sa_reference_alpha_load",
     "sa_open_btn",
     "sa_paste_all_zones",
     "sa_save_btn",
@@ -127,7 +129,8 @@ def test_every_registered_painter_control_has_complete_mode_help():
                     "sa_brush_feather", "sa_brush_preset", "sa_brush_preset_save",
                     "sa_tool_linear_gradient", "sa_tool_radial_gradient",
                     "sa_tool_restore", "sa_brush_symmetry", "sa_refine_radius",
-                    "sa_refine_threshold",
+                    "sa_refine_threshold", "sa_reference_alpha_load",
+                    "sa_reference_alpha_brush",
             )
         )
     for key in (
@@ -138,6 +141,7 @@ def test_every_registered_painter_control_has_complete_mode_help():
         "sa_brush_preset_save",
         "sa_tool_linear_gradient", "sa_tool_radial_gradient", "sa_tool_restore",
         "sa_brush_symmetry", "sa_refine_radius", "sa_refine_threshold",
+        "sa_reference_alpha_load", "sa_reference_alpha_brush",
     ):
         assert len({
             tuple(_MODE_TIPS[mode][0][key]) for mode in MODES
@@ -209,7 +213,10 @@ def test_new_painter_controls_have_independent_variants_and_off_mode(app):
     from PyQt6.QtGui import QHelpEvent
     from PyQt6.QtWidgets import QToolTip
 
-    for key in ("sa_tool_labels", "sa_canvas_only"):
+    for key in (
+        "sa_tool_labels", "sa_canvas_only", "sa_reference_alpha_load",
+        "sa_reference_alpha_brush",
+    ):
         variants_by_mode = [
             _MODE_TIPS[mode][0][key] for mode in MODES
         ]
@@ -233,6 +240,8 @@ def test_new_painter_controls_have_independent_variants_and_off_mode(app):
             ],
             (painter._brush_preset_combo, "sa_brush_preset"),
             (painter._brush_preset_save_btn, "sa_brush_preset_save"),
+            (painter._btn_load_reference_alpha, "sa_reference_alpha_load"),
+            (painter._reference_brush_check, "sa_reference_alpha_brush"),
         ):
             event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
             with patch.object(QToolTip, "showText") as show:

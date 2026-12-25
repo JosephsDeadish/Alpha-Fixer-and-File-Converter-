@@ -9,6 +9,8 @@ Writable formats: PNG, JPEG, BMP, TIFF, GIF, WEBP, TGA, ICO, DDS, PBM, PGM,
 import os
 import io
 import logging
+import shutil
+import tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -111,6 +113,121 @@ def prepare_reference_alpha(
             fitted.close()
     finally:
         alpha.close()
+
+
+def plan_alpha_folder_transfer(
+    original_root: str | os.PathLike,
+    replacement_root: str | os.PathLike,
+):
+    """Plan exact-stem original/replacement pairs, reporting unresolved ambiguity."""
+    original_root = Path(original_root).resolve()
+    replacement_root = Path(replacement_root).resolve()
+    if not original_root.is_dir() or not replacement_root.is_dir():
+        raise ValueError("Choose existing original and replacement folders.")
+    if (
+        original_root == replacement_root
+        or original_root in replacement_root.parents
+        or replacement_root in original_root.parents
+    ):
+        raise ValueError("Original and replacement folders must be separate and non-overlapping.")
+
+    def images(root):
+        result = []
+        for path in root.rglob("*"):
+            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in SUPPORTED_READ:
+                continue
+            result.append(path)
+            if len(result) > 20_000:
+                raise ValueError("Folder transfer is limited to 20,000 images per folder.")
+        return sorted(result)
+
+    originals = images(original_root)
+    replacements = images(replacement_root)
+    by_relative = {}
+    by_name = {}
+    for path in originals:
+        relative_stem = path.relative_to(original_root).with_suffix("").as_posix()
+        by_relative.setdefault(relative_stem, []).append(path)
+        by_name.setdefault(path.stem, []).append(path)
+
+    pairs = []
+    ambiguous = []
+    unmatched = []
+    output_keys = set()
+    for replacement in replacements:
+        relative = replacement.relative_to(replacement_root)
+        key = relative.with_suffix("").as_posix()
+        candidates = by_relative.get(key) or by_name.get(replacement.stem, [])
+        candidates = sorted(candidates)
+        if len(candidates) > 1:
+            ambiguous.append((replacement, candidates))
+            continue
+        if not candidates:
+            unmatched.append(replacement)
+            continue
+        output_relative = relative.with_suffix(".png")
+        output_key = output_relative.as_posix().casefold()
+        if output_key in output_keys:
+            ambiguous.append((replacement, [p for _r, p in pairs]))
+            continue
+        output_keys.add(output_key)
+        pairs.append((candidates[0], replacement, output_relative))
+    return original_root, replacement_root, pairs, ambiguous, unmatched
+
+
+def transfer_alpha_folders(
+    original_root: str | os.PathLike,
+    replacement_root: str | os.PathLike,
+    output_root: str | os.PathLike,
+) -> list[Path]:
+    """Copy exact original alpha channels onto replacement RGB in a new PNG tree."""
+    original_root, replacement_root, pairs, ambiguous, unmatched = (
+        plan_alpha_folder_transfer(original_root, replacement_root)
+    )
+    if ambiguous:
+        raise ValueError("Ambiguous exact-filename matches must be reviewed before transfer.")
+    if not pairs:
+        raise ValueError("No exact filename matches were found.")
+    output_root = Path(output_root).absolute()
+    if output_root.exists():
+        raise ValueError("Output folder must not already exist; choose a new folder.")
+    for source_root in (original_root, replacement_root):
+        try:
+            output_root.resolve().relative_to(source_root)
+        except ValueError:
+            continue
+        raise ValueError("Output folder cannot be inside an input folder.")
+    output_root.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(
+        prefix=f".{output_root.name}.alpha-transfer-", dir=output_root.parent
+    ))
+    try:
+        staged_paths = []
+        for original_path, replacement_path, relative_output in pairs:
+            with load_image(str(original_path), pixel_limit=64_000_000) as original:
+                with load_image(str(replacement_path), pixel_limit=64_000_000) as replacement:
+                    original_alpha = original.getchannel("A")
+                    try:
+                        with prepare_reference_alpha(
+                            original_alpha, replacement.size, resampling="nearest",
+                            placement="fit",
+                        ) as fitted_alpha:
+                            transferred = replacement.convert("RGBA")
+                            try:
+                                transferred.putalpha(fitted_alpha)
+                                destination = staging / relative_output
+                                destination.parent.mkdir(parents=True, exist_ok=True)
+                                transferred.save(destination, format="PNG")
+                            finally:
+                                transferred.close()
+                    finally:
+                        original_alpha.close()
+            staged_paths.append(output_root / relative_output)
+        os.replace(staging, output_root)
+        return staged_paths
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
 
 @lru_cache(maxsize=1)

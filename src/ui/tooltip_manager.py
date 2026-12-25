@@ -8693,6 +8693,70 @@ _VULGAR["sa_reference_alpha_difference"] = [
     "Zero difference means exact channel equality, no bullshit.",
 ]
 
+_NORMAL["sa_reference_alpha_load"] = [
+    "Load a reference texture and use its alpha channel for restoration.",
+    "Images without alpha use their grayscale values as the reference channel.",
+    "The reference is aligned with the shared placement and resampling controls.",
+    "Loading a new reference does not alter the current canvas image.",
+    "Use the Restore brush to select local areas or enable full painted-zone restoration.",
+]
+_DUMBED["sa_reference_alpha_load"] = [
+    "Choose an image whose transparency you want to reuse.",
+    "If it has no transparency, its gray brightness becomes the reference.",
+    "The alignment settings decide how it fits the canvas.",
+    "Loading it does not change your open image.",
+    "Use the Restore brush to choose where its transparency goes.",
+]
+_VULGAR["sa_reference_alpha_load"] = [
+    "Load a texture and borrow its alpha channel.",
+    "No alpha channel? Its grayscale gets used instead. Make sure that's what you want.",
+    "Placement and sampling settings decide where the channel lands.",
+    "Loading the reference doesn't touch the current canvas.",
+    "Paint with Restore to put the reference transparency only where you damn well want it.",
+]
+_NORMAL["sa_reference_alpha_brush"] = [
+    "When enabled, Restore brush strokes mark where reference alpha is restored.",
+    "The localized reference mask is separate from zone coverage and has its own undo history.",
+    "Soft brush coverage blends source and reference alpha; full coverage restores the exact reference value.",
+    "The coverage readout reports touched pixels, not the alpha value being restored.",
+    "Disable this mode to use Restore brush for its ordinary zone-erasing behavior.",
+]
+_DUMBED["sa_reference_alpha_brush"] = [
+    "Use Restore to paint where the reference transparency should go.",
+    "This makes a separate mask and does not erase your zone masks.",
+    "Soft edges blend alpha; a fully covered pixel gets the exact reference value.",
+    "The number below shows covered pixels, not their alpha setting.",
+    "Turn this off to make Restore erase zones again.",
+]
+_VULGAR["sa_reference_alpha_brush"] = [
+    "Enable this and Restore paints a separate reference-alpha mask.",
+    "Your zone coverage stays the hell where it is.",
+    "Soft coverage blends; full coverage restores the exact 8-bit value.",
+    "Coverage stats count selected pixels, not their target alpha.",
+    "Switch it off and Restore goes back to erasing zone coverage.",
+]
+_NORMAL["alpha_folder_transfer"] = [
+    "Compare original and replacement folders using exact relative paths and filenames.",
+    "Unique exact filename matches are listed for review before any output is written.",
+    "Ambiguous matches stop the transfer; unmatched replacements are skipped.",
+    "Output is a new lossless PNG tree that mirrors replacement-folder paths.",
+    "Original alpha is resampled with nearest-neighbor; neither input folder is changed.",
+]
+_DUMBED["alpha_folder_transfer"] = [
+    "Choose an original folder and a replacement folder to match textures.",
+    "Check the filename pairs before confirming the transfer.",
+    "If a name matches more than one original, nothing is written until you fix it.",
+    "Unmatched replacements are skipped; outputs go into a new PNG folder.",
+    "The source alpha is copied with nearest-neighbor sampling, and inputs stay untouched.",
+]
+_VULGAR["alpha_folder_transfer"] = [
+    "Match the original and replacement texture folders by exact names.",
+    "Review the pairs before the app writes anything.",
+    "Ambiguous filenames halt the whole damn transfer instead of guessing.",
+    "Unmatched replacements get skipped; matched outputs mirror the replacement tree as PNGs.",
+    "Nearest sampling preserves source alpha values; both input folders stay untouched.",
+]
+
 _NORMAL["atlas_smart_apply"] = [
     "Choose an unlocked region and a material image to prepare a fitted preview.",
     "Smart Apply suggests a direction from the region shape; review it before applying.",

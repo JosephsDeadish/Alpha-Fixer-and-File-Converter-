@@ -422,8 +422,18 @@ def apply_selective_alpha(
                     0, 255,
                 ).astype(np.uint8)
         if reference_alpha is not None:
-            target = reference_mask if reference_mask.dtype == np.bool_ else reference_mask > 0
-            arr[target, 3] = reference_alpha[target]
+            coverage = (
+                np.asarray(reference_mask, dtype=np.float32)
+                if reference_mask.dtype == np.bool_
+                else np.asarray(reference_mask, dtype=np.float32) / 255.0
+            )
+            target = coverage > 0
+            weights = coverage[target]
+            source_values = arr[target, 3].astype(np.float32)
+            reference_values = reference_alpha[target].astype(np.float32)
+            arr[target, 3] = np.clip(np.rint(
+                source_values * (1.0 - weights) + reference_values * weights
+            ), 0, 255).astype(np.uint8)
         return Image.fromarray(arr, "RGBA")
     finally:
         if out is not img:

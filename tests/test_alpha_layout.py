@@ -10,7 +10,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox, QWidget
 
 from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
@@ -78,6 +78,7 @@ def visible(widget, control):
 def controls(widget):
     return [
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
+        widget._btn_transfer_folder_alpha,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._alpha_vis_check,
         widget._atlas_detect_check, widget._btn_open_atlas_builder,
@@ -367,6 +368,46 @@ def test_basic_default_and_keyboard_skips_collapsed_controls(app, alpha):
     assert app.focusWidget() is alpha._log
     QTest.keyClick(alpha._log, Qt.Key.Key_Backtab)
     assert app.focusWidget() is alpha._advanced_toggle
+
+
+def test_folder_alpha_transfer_reviews_and_writes_lossless_png_tree(
+        alpha, tmp_path):
+    originals = tmp_path / "originals"
+    replacements = tmp_path / "replacements"
+    original_alpha = np.array([[0, 64], [128, 255]], dtype=np.uint8)
+    original_pixels = np.empty((2, 2, 4), dtype=np.uint8)
+    original_pixels[:, :, :3] = (1, 2, 3)
+    original_pixels[:, :, 3] = original_alpha
+    originals.mkdir()
+    replacements.mkdir()
+    with Image.fromarray(original_pixels, "RGBA") as image:
+        image.save(originals / "hero.png")
+    replacement_pixels = np.full((4, 4, 3), (90, 120, 150), dtype=np.uint8)
+    with Image.fromarray(replacement_pixels, "RGB") as image:
+        image.save(replacements / "hero.png")
+
+    with patch(
+        "src.ui.alpha_tool.QFileDialog.getExistingDirectory",
+        side_effect=[str(originals), str(replacements), str(tmp_path)],
+    ), patch.object(
+        QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes
+    ), patch.object(
+        QMessageBox, "information", return_value=QMessageBox.StandardButton.Ok
+    ):
+        alpha._transfer_folder_alpha()
+
+    output = tmp_path / "alpha_transfer_output" / "hero.png"
+    assert output.is_file()
+    assert "Transferred original alpha" in alpha._status_lbl.text()
+    with Image.open(output) as result:
+        result.load()
+        pixels = np.asarray(result)
+    np.testing.assert_array_equal(
+        pixels[:, :, :3], np.full((4, 4, 3), (90, 120, 150), dtype=np.uint8)
+    )
+    np.testing.assert_array_equal(
+        pixels[:, :, 3], np.repeat(np.repeat(original_alpha, 2, 0), 2, 1)
+    )
 
 
 @pytest.mark.parametrize("binary,expected", [

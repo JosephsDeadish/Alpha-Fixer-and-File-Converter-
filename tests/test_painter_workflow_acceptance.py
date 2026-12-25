@@ -160,6 +160,76 @@ def test_invalid_shared_full_alpha_does_not_replace_previous_reference(
     np.testing.assert_array_equal(painter._shared_alpha_channel, before)
 
 
+def test_external_reference_brush_restores_only_undoable_coverage(
+        painter, app, tmp_path):
+    _, source_pixels = open_image(painter, tmp_path, size=(32, 24))
+    reference_alpha = np.arange(32 * 24, dtype=np.uint8).reshape(24, 32)
+    reference_pixels = np.empty((24, 32, 4), dtype=np.uint8)
+    reference_pixels[:, :, :3] = (210, 90, 35)
+    reference_pixels[:, :, 3] = reference_alpha
+    reference_path = tmp_path / "external-reference.png"
+    with Image.fromarray(reference_pixels, "RGBA") as image:
+        image.save(reference_path)
+
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getOpenFileName",
+               return_value=(str(reference_path), "")):
+        painter._load_reference_alpha_file()
+    assert painter._reference_brush_check.isChecked()
+    assert painter._reference_alpha_source_lbl.text().endswith(reference_path.name)
+
+    original_masks = [mask.copy() for mask in painter._canvas._masks]
+    draw(painter, app, "restore", (8, 10), (14, 10))
+    coverage = painter._canvas._reference_restore_mask.copy()
+    assert np.any(coverage)
+    assert "px (" in painter._reference_restore_status.text()
+    assert int(painter._reference_restore_status.text().split()[3].replace(",", "")) > 0
+    assert_masks_equal(original_masks, painter._canvas._masks)
+    y, x = np.argwhere(coverage == 255)[0]
+    preview = painter._canvas._rebuild_composite()
+    assert preview.pixelColor(int(x), int(y)).getRgb()[:3] != tuple(
+        source_pixels[y, x, :3]
+    )
+
+    assert painter._on_apply()
+    output_alpha = np.asarray(painter._result_img)[:, :, 3]
+    expected = source_pixels[:, :, 3].copy()
+    weights = coverage.astype(np.float32) / 255.0
+    target = coverage > 0
+    expected[target] = np.rint(
+        source_pixels[:, :, 3][target] * (1.0 - weights[target])
+        + reference_alpha[target] * weights[target]
+    ).astype(np.uint8)
+    np.testing.assert_array_equal(output_alpha, expected)
+    full_coverage = coverage == 255
+    np.testing.assert_array_equal(
+        output_alpha[full_coverage], reference_alpha[full_coverage]
+    )
+    np.testing.assert_array_equal(
+        output_alpha[~target], source_pixels[:, :, 3][~target]
+    )
+
+    painter._canvas.undo_mask()
+    assert not np.any(painter._canvas._reference_restore_mask)
+    painter._canvas.redo_mask()
+    np.testing.assert_array_equal(painter._canvas._reference_restore_mask, coverage)
+
+    zone = np.zeros((24, 32), dtype=bool)
+    zone[0, 0] = True
+    assert painter._canvas.set_mask_from_array(0, zone)
+    painter._reference_brush_check.setChecked(False)
+    preview = painter._canvas._rebuild_composite()
+    np.testing.assert_array_equal(
+        preview.pixelColor(int(x), int(y)).getRgb()[:3],
+        source_pixels[y, x, :3],
+    )
+    assert painter._on_apply()
+    expected_without_reference = source_pixels[:, :, 3].copy()
+    expected_without_reference[0, 0] = painter._canvas._zone_alphas[0]
+    np.testing.assert_array_equal(
+        np.asarray(painter._result_img)[:, :, 3], expected_without_reference
+    )
+
+
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
 def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
         painter, app, tmp_path, size):

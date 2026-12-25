@@ -41,6 +41,7 @@ def test_alpha_adjuster_registered_controls_keep_complete_mode_variants():
     registered = _registered_keys(root / "src/ui/alpha_tool.py", "register_tooltips")
     expected = {
         "add_files", "add_folder", "clear_list", "process_btn", "stop_btn",
+        "alpha_folder_transfer",
         "threshold_spin", "finetune_params_lbl", "clamp_min_spin",
         "clamp_max_spin", "invert_check", "binary_cut_check", "out_dir",
         "out_dir_browse", "suffix_edit", "recursive_check", "file_list",

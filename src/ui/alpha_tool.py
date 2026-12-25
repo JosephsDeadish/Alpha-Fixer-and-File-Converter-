@@ -26,7 +26,10 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.presets import PresetManager
-from ..core.alpha_processor import collect_files, SUPPORTED_READ, _has_wand
+from ..core.alpha_processor import (
+    collect_files, plan_alpha_folder_transfer, transfer_alpha_folders,
+    SUPPORTED_READ, _has_wand,
+)
 from ..core.worker import AlphaWorker
 from .drop_list import DropFileList
 from .preview_pane import BeforeAfterWidget
@@ -486,6 +489,20 @@ class AlphaFixerTab(QWidget):
         btn_row.addWidget(self._btn_add_folder)
         btn_row.addWidget(self._btn_clear)
         lv.addLayout(btn_row)
+        self._btn_transfer_folder_alpha = QPushButton(
+            "Transfer alpha…"
+        )
+        self._btn_transfer_folder_alpha.setAccessibleName(
+            "Transfer alpha from original texture folder"
+        )
+        self._btn_transfer_folder_alpha.setAccessibleDescription(
+            "Review exact filename matches between original and replacement texture folders, "
+            "then write a lossless PNG output tree without changing either source folder."
+        )
+        self._btn_transfer_folder_alpha.clicked.connect(
+            self._transfer_folder_alpha
+        )
+        lv.addWidget(self._btn_transfer_folder_alpha)
 
         self._recursive_check = QCheckBox("Include subfolders")
         self._recursive_check.setChecked(
@@ -1452,6 +1469,7 @@ class AlphaFixerTab(QWidget):
         mgr.register(self._btn_add_folder, "add_folder")
         mgr.register(self._btn_clear, "clear_list")
         mgr.register(self._btn_run, "process_btn")
+        mgr.register(self._btn_transfer_folder_alpha, "alpha_folder_transfer")
         mgr.register(self._btn_stop, "stop_btn")
         mgr.register(self._threshold_spin, "threshold_spin")
         mgr.register(self._finetune_params_lbl, "finetune_params_lbl")
@@ -2640,6 +2658,98 @@ class AlphaFixerTab(QWidget):
         self._out_dir_edit.blockSignals(True)
         self._out_dir_edit.setText(path)
         self._out_dir_edit.blockSignals(False)
+
+    def _transfer_folder_alpha(self) -> None:
+        original_root = QFileDialog.getExistingDirectory(
+            self, "Select Original Texture Folder"
+        )
+        if not original_root:
+            return
+        replacement_root = QFileDialog.getExistingDirectory(
+            self, "Select Replacement Texture Folder"
+        )
+        if not replacement_root:
+            return
+        try:
+            original_root, replacement_root, pairs, ambiguous, unmatched = (
+                plan_alpha_folder_transfer(original_root, replacement_root)
+            )
+        except Exception as error:
+            QMessageBox.warning(self, "Cannot Match Texture Folders", str(error))
+            return
+        if ambiguous:
+            details = []
+            for replacement, candidates in ambiguous[:30]:
+                details.append(
+                    f"{replacement.relative_to(replacement_root)}:\n  "
+                    + "\n  ".join(str(path.relative_to(original_root)) for path in candidates[:8])
+                )
+            if len(ambiguous) > 30:
+                details.append(f"… and {len(ambiguous) - 30} more ambiguous replacements.")
+            warning = QMessageBox(self)
+            warning.setWindowTitle("Review Ambiguous Texture Matches")
+            warning.setIcon(QMessageBox.Icon.Warning)
+            warning.setText(
+                f"{len(ambiguous)} exact-filename match(es) have multiple original candidates."
+            )
+            warning.setInformativeText(
+                "Nothing was written. Rename or reorganize the originals, then review the matches again."
+            )
+            warning.setDetailedText("\n\n".join(details))
+            warning.setStandardButtons(QMessageBox.StandardButton.Ok)
+            warning.exec()
+            return
+        if not pairs:
+            QMessageBox.information(
+                self, "No Matching Textures",
+                "No exact filename matches were found. Nothing was written.",
+            )
+            return
+        lines = [
+            f"{replacement.relative_to(replacement_root)}  ←  "
+            f"{original.relative_to(original_root)}"
+            for original, replacement, _output in pairs[:40]
+        ]
+        if len(pairs) > 40:
+            lines.append(f"… and {len(pairs) - 40} more reviewed pairs.")
+        if unmatched:
+            lines.append(f"\n{len(unmatched)} replacement file(s) have no exact original match and will be skipped.")
+        confirmation = QMessageBox(self)
+        confirmation.setWindowTitle("Review Alpha Transfer Matches")
+        confirmation.setIcon(QMessageBox.Icon.Question)
+        confirmation.setText(
+            f"Transfer original alpha for {len(pairs)} exact filename match(es)?"
+        )
+        confirmation.setInformativeText(
+            "A new lossless PNG folder will mirror the replacement folder. "
+            "Nearest-neighbor alpha sampling preserves source values; neither input folder is changed."
+        )
+        confirmation.setDetailedText("\n".join(lines))
+        confirmation.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        confirmation.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if confirmation.exec() != QMessageBox.StandardButton.Yes:
+            return
+        output_parent = QFileDialog.getExistingDirectory(
+            self, "Select Parent Folder for New Alpha Transfer Output"
+        )
+        if not output_parent:
+            return
+        output_root = Path(output_parent) / "alpha_transfer_output"
+        try:
+            outputs = transfer_alpha_folders(
+                original_root, replacement_root, output_root
+            )
+            self._status_lbl.setText(
+                f"Transferred original alpha to {len(outputs)} replacement texture(s): {output_root}"
+            )
+            QMessageBox.information(
+                self, "Alpha Transfer Complete",
+                f"Wrote {len(outputs)} lossless PNG file(s) to:\n{output_root}",
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Alpha Transfer Failed", str(error))
 
     # ------------------------------------------------------------------
     # Processing

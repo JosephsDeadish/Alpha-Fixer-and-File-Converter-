@@ -793,13 +793,21 @@ remains the home for full atlas editing.
   uses the same alignment. Target output alpha, mask coverage, and highlight
   opacity remain separate concepts. Focused Painter workflow and tooltip tests
   pass (151 tests), including exact-value restoration.
-- [ ] Add external reference-texture loading, saved-alpha restoration brushes,
-  and live synchronized comparison workflows. Keep whole-image and batch
-  transfer in Alpha Fixer and selective restoration in Alpha Painter.
-- [ ] Add reviewed batch original-dump/replacement-folder matching by exact
-  identifier and filename, preserve directory structure, and never silently
-  choose an ambiguous match. Keep whole-image/batch operations in Alpha Fixer
-  and selective editing in Alpha Painter.
+- [x] Add external reference-texture loading and selective reference-alpha
+  restoration in Alpha Painter. Restore-brush strokes use a separate,
+  undoable coverage mask, show a coverage readout and tinted overlay, blend
+  soft coverage, and restore exact reference values at full coverage. Existing
+  aligned comparison uses the same placement/resampling controls as Apply;
+  whole-image and batch transfer remain in Alpha Fixer. Focused Painter,
+  Alpha Fixer layout, core-alpha, tooltip, and folder-transfer regressions
+  passed (498 targeted UI/workflow tests plus 181 core-alpha tests).
+- [x] Add reviewed batch original/replacement-folder alpha transfer in Alpha
+  Fixer. Pair exact relative-path stems first, then permit only a unique exact
+  basename-stem match; ambiguous pairs block output and unmatched replacements
+  are skipped. Review pairs before confirmation, retain replacement paths in a
+  new lossless PNG output tree, and nearest-resample original alpha. Input
+  folders are unchanged. Focused folder-transfer tests cover HD resampling,
+  path priority, ambiguity, and existing-output refusal.
 - [ ] Complete coordinated atlas resizing to custom and proportional
   dimensions. Consistently map regions, contours, masks, mesh handles, seam
   links, detail layers and material coordinates while preserving aspect,
@@ -901,15 +909,16 @@ remains the home for full atlas editing.
   principles to Atlas Builder.
 - [ ] Extend Alpha Fixer and RGBA Adjuster's existing alpha-zone clipboard
   where necessary for lossless full-channel gradients, adjusted previews and
-  higher-resolution replacements. Add batch original/replacement folder
-  matching, alpha-difference preview, transparent-edge cleanup and channel
-  import/export/swapping; preserve existing batch and Painter handoffs.
-- [ ] Improve Selective Alpha brushes with adjustable hardness, opacity, flow,
+  higher-resolution replacements. Alpha difference preview and reviewed
+  original/replacement folder transfer are now implemented; transparent-edge
+  cleanup and channel import/export/swapping remain outstanding. Preserve
+  existing batch and Painter handoffs.
+- [x] Improve Selective Alpha brushes with adjustable hardness, opacity, flow,
   feathering, gradient painting, symmetry and restoration of original alpha.
   Preserve and improve the existing zone clipboard, slots, selections and
-  paste workflows instead of introducing a competing clipboard. Hardness,
-  opacity, flow, spacing, feathering and brush presets are now implemented;
-  gradients, symmetry, restoration and advanced refinement remain incomplete.
+  paste workflows instead of introducing a competing clipboard. Brush
+  dynamics/presets, gradients, symmetry, restoration and advanced refinement
+  are implemented; the external reference-alpha workflow is documented above.
 - [x] Add persisted 0–10 path stabilization for freehand brush and eraser
   strokes in contextual Tool settings, defaulting to direct pointer tracking.
   Completed strokes now refresh active-zone geometric coverage immediately,

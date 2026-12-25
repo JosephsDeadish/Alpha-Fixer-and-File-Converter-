@@ -44,7 +44,7 @@ from PIL import Image, ImageDraw
 from ..core.settings_manager import SELECTIVE_ALPHA_UI_ZONE_COUNT
 from ..core.app_paths import user_data_directory
 from ..core.atomic_output import staged_output_path
-from ..core.alpha_processor import prepare_reference_alpha
+from ..core.alpha_processor import prepare_reference_alpha, load_image
 
 from PyQt6.QtCore import (
     Qt, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QTimer, pyqtSignal,
@@ -386,6 +386,7 @@ class SelectiveAlphaCanvas(QWidget):
     zone_color_changed  = pyqtSignal(int)
     active_zone_changed = pyqtSignal(int)
     image_changed       = pyqtSignal()
+    reference_restore_changed = pyqtSignal()
     history_alphas_restored = pyqtSignal()
     undo_available      = pyqtSignal(bool)  # whether Ctrl+Z is available
     redo_available      = pyqtSignal(bool)  # whether Ctrl+Y is available
@@ -418,6 +419,9 @@ class SelectiveAlphaCanvas(QWidget):
         self._masks: list[np.ndarray] = [
             np.zeros((1, 1), dtype=np.uint8) for _ in range(NUM_ZONES)
         ]
+        self._reference_restore_mask: np.ndarray | None = None
+        self._reference_restore_brush_enabled = False
+        self._reference_alpha_stroke = False
         self._soft_coverage_zones = [False] * NUM_ZONES
         self._src_qimage: Optional[QImage] = None   # source cached as QImage
         self._src_arr: Optional[np.ndarray] = None
@@ -712,6 +716,7 @@ class SelectiveAlphaCanvas(QWidget):
                 np.zeros((rgba.height, rgba.width), dtype=np.uint8)
                 for _ in range(NUM_ZONES)
             ]
+            new_reference_mask = np.zeros((rgba.height, rgba.width), dtype=np.uint8)
         except MemoryError:
             if rgba is not None and rgba is not img:
                 rgba.close()
@@ -731,6 +736,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._src_arr = new_arr
         self._img_w, self._img_h = self._src_img.size
         self._masks = new_masks
+        self._reference_restore_mask = new_reference_mask
         self._soft_coverage_zones = [False] * NUM_ZONES
         self._src_qimage = src_qimage
         self._undo_stack.clear()
@@ -748,6 +754,7 @@ class SelectiveAlphaCanvas(QWidget):
             self._src_img.close()
             self._src_img = None
         self._src_arr = None
+        self._reference_restore_mask = None
         self._soft_coverage_zones = [False] * NUM_ZONES
         for i, mask in enumerate(self._masks):
             if mask is not None and hasattr(mask, "close"):
@@ -965,14 +972,18 @@ class SelectiveAlphaCanvas(QWidget):
 
     # ── undo / redo ───────────────────────────────────────────────────────
 
-    def _history_snapshot(self, alpha_zones=()):
+    def _history_snapshot(self, alpha_zones=(), include_reference=False):
         return ([m.copy() for m in self._masks],
                 {i: self._zone_alphas[i] for i in alpha_zones},
-                list(self._soft_coverage_zones))
+                list(self._soft_coverage_zones),
+                None if not include_reference or self._reference_restore_mask is None
+                else self._reference_restore_mask.copy())
 
-    def _push_history(self, alpha_zones=()) -> None:
+    def _push_history(self, alpha_zones=(), include_reference=False) -> None:
         """Snapshot current masks and any alpha values changed by the edit."""
-        self._undo_stack.append(self._history_snapshot(alpha_zones))
+        self._undo_stack.append(self._history_snapshot(
+            alpha_zones, include_reference=include_reference
+        ))
         if len(self._undo_stack) > _MAX_HISTORY:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
@@ -987,11 +998,16 @@ class SelectiveAlphaCanvas(QWidget):
     def _restore_history(self, source, destination) -> None:
         if not source:
             return
-        snapshot, alphas, soft_coverage = source.pop()
-        destination.append(self._history_snapshot(alphas))
+        snapshot, alphas, soft_coverage, reference_restore_mask = source.pop()
+        destination.append(self._history_snapshot(
+            alphas, include_reference=reference_restore_mask is not None
+        ))
         for i, m in enumerate(snapshot):
             self._masks[i] = m.copy()
         self._soft_coverage_zones = list(soft_coverage)
+        if reference_restore_mask is not None:
+            self._reference_restore_mask = reference_restore_mask.copy()
+            self.reference_restore_changed.emit()
         for i, alpha in alphas.items():
             self.set_zone_alpha_label(i, alpha)
         self._composite_dirty = True
@@ -1139,6 +1155,21 @@ class SelectiveAlphaCanvas(QWidget):
                     np.rint(blend_map[transparent, 0] * 255).astype(np.uint8),
                 )
                 src_arr[where, 3] = alpha_values
+
+        if (self._reference_restore_brush_enabled
+                and self._reference_restore_mask is not None
+                and self._reference_restore_mask.any()):
+            reference_coverage = self._reference_restore_mask
+            where = reference_coverage > 0
+            blend_map = (
+                0.35 * reference_coverage[where].astype(np.float32) / 255.0
+            )[:, None]
+            reference_color = np.array((40, 230, 210), dtype=np.float32)
+            src_arr[where, :3] = np.clip(
+                src_arr[where, :3].astype(np.float32) * (1.0 - blend_map)
+                + reference_color * blend_map,
+                0, 255,
+            ).astype(np.uint8)
 
         # Recompute label-point geometry (used by _draw_alpha_labels)
         self._zone_centroids    = [None] * NUM_ZONES
@@ -1342,11 +1373,14 @@ class SelectiveAlphaCanvas(QWidget):
         if btn != Qt.MouseButton.LeftButton or not self.has_image():
             return
         if self._tool == "restore":
-            if all(self._zone_locked):
+            if (all(self._zone_locked)
+                    and not (self._reference_restore_brush_enabled
+                             and getattr(self, "_reference_alpha_available", False))):
                 return
         elif self._zone_locked[self._active_zone]:
             return
 
+        self._reference_alpha_stroke = False
         ix, iy       = self._w2i(wx, wy)
         img_x, img_y = self._clamp_img(ix, iy)
         mask = self._masks[self._active_zone]
@@ -1376,7 +1410,13 @@ class SelectiveAlphaCanvas(QWidget):
             return
 
         # freehand / eraser / fill
-        self._push_history()
+        self._push_history(
+            include_reference=(
+                self._tool == "restore"
+                and self._reference_restore_brush_enabled
+                and getattr(self, "_reference_alpha_available", False)
+            )
+        )
         self._drawing = True
         is_erase = self._tool == "eraser"
 
@@ -1385,16 +1425,25 @@ class SelectiveAlphaCanvas(QWidget):
             if self._autocorrect:
                 self._do_autocorrect(mask)
         elif self._tool == "restore":
-            for index, zone_mask in enumerate(self._masks):
-                if self._zone_locked[index]:
-                    continue
-                if not self._soft_coverage_zones[index]:
-                    zone_mask[:] = np.where(zone_mask > 0, 255, 0).astype(np.uint8)
-                    self._soft_coverage_zones[index] = True
+            if (self._reference_restore_brush_enabled
+                    and getattr(self, "_reference_alpha_available", False)
+                    and self._reference_restore_mask is not None):
                 self._stamp_brush(
-                    zone_mask, img_x, img_y, self._brush_size, erase=True
+                    self._reference_restore_mask, img_x, img_y,
+                    self._brush_size, erase=False,
                 )
-                self.mask_changed.emit(index)
+                self._reference_alpha_stroke = True
+            else:
+                for index, zone_mask in enumerate(self._masks):
+                    if self._zone_locked[index]:
+                        continue
+                    if not self._soft_coverage_zones[index]:
+                        zone_mask[:] = np.where(zone_mask > 0, 255, 0).astype(np.uint8)
+                        self._soft_coverage_zones[index] = True
+                    self._stamp_brush(
+                        zone_mask, img_x, img_y, self._brush_size, erase=True
+                    )
+                    self.mask_changed.emit(index)
             self._last_img_pt = (img_x, img_y)
         else:
             if not self._soft_coverage_zones[self._active_zone]:
@@ -1452,14 +1501,24 @@ class SelectiveAlphaCanvas(QWidget):
                 img_y = round(self._last_img_pt[1] + (img_y - self._last_img_pt[1]) * blend)
             if self._last_img_pt is not None:
                 if self._tool == "restore":
-                    for index, zone_mask in enumerate(self._masks):
-                        if not self._zone_locked[index]:
-                            self._paint_dynamic_line(
-                                zone_mask, self._last_img_pt[0],
-                                self._last_img_pt[1], img_x, img_y,
-                                self._brush_size, erase=True,
-                            )
-                            self.mask_changed.emit(index)
+                    if (self._reference_restore_brush_enabled
+                            and getattr(self, "_reference_alpha_available", False)
+                            and self._reference_restore_mask is not None):
+                        self._paint_dynamic_line(
+                            self._reference_restore_mask,
+                            self._last_img_pt[0], self._last_img_pt[1],
+                            img_x, img_y, self._brush_size,
+                        )
+                        self._reference_alpha_stroke = True
+                    else:
+                        for index, zone_mask in enumerate(self._masks):
+                            if not self._zone_locked[index]:
+                                self._paint_dynamic_line(
+                                    zone_mask, self._last_img_pt[0],
+                                    self._last_img_pt[1], img_x, img_y,
+                                    self._brush_size, erase=True,
+                                )
+                                self.mask_changed.emit(index)
                 else:
                     self._paint_dynamic_line(
                         mask, self._last_img_pt[0], self._last_img_pt[1],
@@ -1551,6 +1610,9 @@ class SelectiveAlphaCanvas(QWidget):
 
         self._drawing     = False
         self._last_img_pt = None
+        if self._reference_alpha_stroke:
+            self.reference_restore_changed.emit()
+        self._reference_alpha_stroke = False
         # Flush any pending throttled repaint so the final stroke is shown
         # immediately (item 86).
         self._repaint_timer.stop()
@@ -3896,6 +3958,48 @@ class SelectiveAlphaTool(QWidget):
         )
         self._use_shared_alpha.setEnabled(False)
         iv.addWidget(self._use_shared_alpha)
+        self._btn_load_reference_alpha = QPushButton("Load ref…")
+        self._btn_load_reference_alpha.setAccessibleName("Load external reference texture")
+        self._btn_load_reference_alpha.setAccessibleDescription(
+            "Loads a texture alpha channel, or grayscale values when the image "
+            "has no alpha channel, as the reference for comparison and restoration."
+        )
+        self._btn_load_reference_alpha.clicked.connect(self._load_reference_alpha_file)
+        iv.addWidget(self._btn_load_reference_alpha)
+        self._reference_alpha_source_lbl = QLabel("No external reference loaded")
+        self._reference_alpha_source_lbl.setWordWrap(True)
+        self._reference_alpha_source_lbl.setAccessibleName("Reference alpha source")
+        iv.addWidget(self._reference_alpha_source_lbl)
+        self._reference_brush_check = QCheckBox(
+            "Restore alpha with Restore brush"
+        )
+        self._reference_brush_check.setAccessibleName(
+            "Restore reference alpha with brush"
+        )
+        self._reference_brush_check.setAccessibleDescription(
+            "Uses Restore brush strokes as a separate localized reference-alpha mask, "
+            "without erasing zone coverage."
+        )
+        self._reference_brush_check.setToolTip(
+            "When the Restore brush is selected, paint a localized reference-alpha restoration area. "
+            "This does not erase zone coverage."
+        )
+        self._reference_brush_check.setEnabled(False)
+        self._reference_brush_check.toggled.connect(
+            self._set_reference_restore_brush_enabled
+        )
+        iv.addWidget(self._reference_brush_check)
+        self._reference_restore_status = QLabel(
+            "Reference restore coverage: 0 px (0.0%)"
+        )
+        self._reference_restore_status.setAccessibleName(
+            "Reference restore mask coverage"
+        )
+        self._reference_restore_status.setAccessibleDescription(
+            "Reports pixels covered by the localized reference restoration mask; "
+            "this is mask coverage, not the target alpha value or preview highlight opacity."
+        )
+        iv.addWidget(self._reference_restore_status)
         self._reference_alpha_advanced_toggle = QPushButton(
             "Ref. alpha"
         )
@@ -4190,6 +4294,9 @@ class SelectiveAlphaTool(QWidget):
         )
         self._canvas.mask_changed.connect(self._on_mask_changed)
         self._canvas.mask_changed.connect(self._refresh_zone_layer_thumbnail)
+        self._canvas.reference_restore_changed.connect(
+            self._update_reference_restore_coverage
+        )
         self._canvas.mask_edit_finished.connect(self._on_mask_edit_finished)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
         self._canvas.zone_alpha_changed.connect(
@@ -4990,6 +5097,8 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_import_to_az_slot,        "sa_import_to_az_slot")
         mgr.register(self._btn_import_zone_to_clipboard, "sa_import_zone_clipboard")
         mgr.register(self._use_shared_alpha, "sa_reference_alpha_apply")
+        mgr.register(self._btn_load_reference_alpha, "sa_reference_alpha_load")
+        mgr.register(self._reference_brush_check, "sa_reference_alpha_brush")
         mgr.register(self._reference_alpha_advanced_toggle, "sa_reference_alpha_options")
         mgr.register(self._reference_alpha_placement, "sa_reference_alpha_placement")
         mgr.register(self._reference_alpha_offset_x, "sa_reference_alpha_offset")
@@ -6225,7 +6334,10 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         self._shared_alpha_channel = np.array(alpha_channel, dtype=np.uint8, copy=True)
+        self._canvas._reference_alpha_available = True
         self._use_shared_alpha.setEnabled(True)
+        self._reference_brush_check.setEnabled(True)
+        self._reference_alpha_source_lbl.setText("Reference alpha source: Alpha Fixer")
         self._btn_preview_alpha_difference.setEnabled(self._canvas.has_image())
         self._import_shared_status.setText(
             "Full alpha channel received "
@@ -6235,6 +6347,46 @@ class SelectiveAlphaTool(QWidget):
         self._import_shared_status.show()
         self._reference_alpha_advanced_toggle.setChecked(True)
         self._refresh_session_status()
+
+    def _load_reference_alpha_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Reference Texture", "",
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.gif *.ico *.pcx *.avif *.qoi *.jp2 *.xnb *.tim)",
+        )
+        if not path:
+            return
+        source = None
+        channel = None
+        try:
+            source = load_image(path, pixel_limit=64_000_000)
+            if "A" in source.getbands():
+                channel = source.getchannel("A")
+            else:
+                channel = source.convert("L")
+            self.receive_shared_alpha_channel(
+                np.asarray(channel, dtype=np.uint8).copy()
+            )
+            if self._shared_alpha_channel is not None:
+                self._reference_alpha_source_lbl.setText(
+                    f"Reference alpha source: {Path(path).name}"
+                )
+                self._reference_brush_check.setChecked(True)
+        except Exception as error:
+            QMessageBox.warning(self, "Cannot Load Reference Texture", str(error))
+        finally:
+            if channel is not None:
+                channel.close()
+            if source is not None:
+                source.close()
+
+    def _set_reference_restore_brush_enabled(self, enabled: bool) -> None:
+        self._canvas._reference_restore_brush_enabled = bool(enabled)
+        if enabled:
+            self._canvas.set_tool("restore")
+        self._canvas._composite_dirty = True
+        self._canvas.update()
+        self._update_reference_restore_coverage()
+        self._update_status()
 
     def _prepare_shared_alpha_for_canvas(self) -> np.ndarray:
         if self._shared_alpha_channel is None or not self._canvas.has_image():
@@ -6683,10 +6835,15 @@ class SelectiveAlphaTool(QWidget):
                                  f"Could not read zone data:\n{exc}")
             return False
 
-        if all(m is None or not m.any() for m in coverage_masks):
+        has_reference_brush = (
+            self._reference_brush_check.isChecked()
+            and self._canvas._reference_restore_mask is not None
+            and bool(np.any(self._canvas._reference_restore_mask))
+        )
+        if all(m is None or not m.any() for m in coverage_masks) and not has_reference_brush:
             QMessageBox.information(
                 self, "No zones painted",
-                "Paint at least one zone before saving."
+                "Paint a zone or use the reference Restore brush before saving."
             )
             return False
 
@@ -6702,18 +6859,31 @@ class SelectiveAlphaTool(QWidget):
         try:
             src_img = self._canvas.get_source_image()
             reference_mask = None
-            if self._use_shared_alpha.isChecked():
+            if self._use_shared_alpha.isChecked() or has_reference_brush:
                 if self._shared_alpha_channel is None:
                     raise ValueError("No reference alpha channel has been received.")
                 reference_alpha = self._prepare_shared_alpha_for_canvas()
-                reference_mask = np.zeros(
-                    (self._canvas._img_h, self._canvas._img_w), dtype=bool
+                reference_mask = (
+                    np.asarray(self._canvas._reference_restore_mask, dtype=np.uint8).copy()
+                    if has_reference_brush else np.zeros(
+                        (self._canvas._img_h, self._canvas._img_w), dtype=np.uint8
+                    )
                 )
-                for index, mask in enumerate(coverage_masks):
-                    if (mask is None or self._canvas._zone_locked[index]
-                            or not self._canvas._zone_output_enabled[index]):
-                        continue
-                    reference_mask |= np.asarray(mask) > 0
+                if self._use_shared_alpha.isChecked():
+                    locked_coverage = np.zeros_like(reference_mask, dtype=bool)
+                    for index, mask in enumerate(coverage_masks):
+                        if (mask is None
+                                or not self._canvas._zone_output_enabled[index]):
+                            continue
+                        values = np.asarray(mask, dtype=np.uint8)
+                        strength = np.where(
+                            (values == 1) | (values == 255), 255, values
+                        ).astype(np.uint8)
+                        if self._canvas._zone_locked[index]:
+                            locked_coverage |= strength > 0
+                            continue
+                        reference_mask = np.maximum(reference_mask, strength)
+                    reference_mask[locked_coverage] = 0
             result = apply_selective_alpha(
                 src_img,
                 coverage_masks,
@@ -6801,8 +6971,24 @@ class SelectiveAlphaTool(QWidget):
         self._zone_coverage_counts = [None] * NUM_ZONES
         self._zone_coverage_timer.stop()
         self._update_zone_coverage()
+        self._update_reference_restore_coverage()
         self._btn_preview_alpha_difference.setEnabled(
             self._canvas.has_image() and self._shared_alpha_channel is not None
+        )
+
+    def _update_reference_restore_coverage(self) -> None:
+        canvas = self._canvas
+        mask = canvas._reference_restore_mask
+        if not canvas.has_image() or mask is None:
+            self._reference_restore_status.setText(
+                "Reference restore coverage: 0 px (0.0%)"
+            )
+            return
+        covered = int(np.count_nonzero(mask))
+        total = max(1, canvas._img_w * canvas._img_h)
+        percentage = covered * 100.0 / total
+        self._reference_restore_status.setText(
+            f"Reference restore coverage: {covered:,} px ({percentage:.1f}%)"
         )
 
     def _update_zone_coverage(self) -> None:
