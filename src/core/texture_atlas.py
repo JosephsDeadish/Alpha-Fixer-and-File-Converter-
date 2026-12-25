@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from bisect import bisect_right
 from contextlib import closing
+import copy
 import io
 import json
 import math
@@ -527,10 +528,14 @@ def replace_region(
     replacement: Image.Image,
     *,
     alpha_mode: str = "original",
+    reference_alpha: Image.Image | None = None,
 ) -> Image.Image:
     """Fit a replacement to one region, preserving source alpha by default."""
     _validate_atlas(original)
-    fitted = _fit_replacement(original, region, replacement, alpha_mode=alpha_mode)
+    fitted = _fit_replacement(
+        original, region, replacement, alpha_mode=alpha_mode,
+        reference_alpha=reference_alpha,
+    )
     try:
         return reconstruct_atlas(original, [region], {0: fitted})
     finally:
@@ -543,7 +548,15 @@ def _fit_replacement(
     replacement: Image.Image,
     *,
     alpha_mode: str = "original",
+    reference_alpha: Image.Image | None = None,
 ) -> Image.Image:
+    if alpha_mode not in ("original", "replacement", "combined", "reference"):
+        raise ValueError("Invalid replacement alpha mode")
+    if alpha_mode == "reference" and (
+        not isinstance(reference_alpha, Image.Image)
+        or reference_alpha.mode != "L" or reference_alpha.size != original.size
+    ):
+        raise ValueError("Reference alpha must match the atlas dimensions")
     if not isinstance(replacement, Image.Image):
         raise ValueError("Region replacements must be images")
     _validate_atlas(replacement)
@@ -561,9 +574,11 @@ def _fit_replacement(
         try:
             replacement_alpha = fitted.getchannel("A")
             source_alpha = source.getchannel("A")
+            reference = reference_alpha.crop(box) if alpha_mode == "reference" else None
             try:
                 alpha = compose_alpha_channels(
-                    source_alpha, replacement_alpha, mode=alpha_mode
+                    source_alpha, replacement_alpha, mode=alpha_mode,
+                    reference=reference,
                 )
                 channels = fitted.split()
                 try:
@@ -573,6 +588,8 @@ def _fit_replacement(
                         channel.close()
                     alpha.close()
             finally:
+                if reference is not None:
+                    reference.close()
                 replacement_alpha.close()
                 source_alpha.close()
         finally:
@@ -587,13 +604,19 @@ def replace_regions(
     replacements: dict[int | str, Image.Image],
     *,
     alpha_mode: str = "original",
+    reference_alpha: Image.Image | None = None,
 ) -> Image.Image:
     """Reconstruct multiple region replacements in one atlas pass."""
     _validate_atlas(original)
     if type(regions) is not list or len(regions) > MAX_REGIONS or type(replacements) is not dict:
         raise ValueError("Invalid or oversized replacement request")
-    if alpha_mode not in ("original", "replacement", "combined"):
+    if alpha_mode not in ("original", "replacement", "combined", "reference"):
         raise ValueError("Invalid replacement alpha mode")
+    if alpha_mode == "reference" and (
+        not isinstance(reference_alpha, Image.Image)
+        or reference_alpha.mode != "L" or reference_alpha.size != original.size
+    ):
+        raise ValueError("Reference alpha must match the atlas dimensions")
     prepared = {}
     total_pixels = 0
     try:
@@ -608,7 +631,8 @@ def replace_regions(
                 if total_pixels > MAX_ATLAS_PIXELS:
                     raise ValueError("Combined replacements exceed the pixel working limit")
                 prepared[index] = _fit_replacement(
-                    original, region, replacement, alpha_mode=alpha_mode
+                    original, region, replacement, alpha_mode=alpha_mode,
+                    reference_alpha=reference_alpha,
                 )
         return reconstruct_atlas(original, regions, prepared)
     finally:
@@ -783,6 +807,36 @@ def suggest_material_flow_handles(
         primary_axis = 0 if abs(axis[0]) >= abs(axis[1]) else 1
         if axis[primary_axis] < 0:
             axis = -axis
+        if abs(axis[1 - primary_axis]) < 0.2:
+            line_pixels = ys if primary_axis == 1 else xs
+            cross_pixels = xs if primary_axis == 1 else ys
+            centers = []
+            for line in np.unique(line_pixels):
+                selected = cross_pixels[line_pixels == line]
+                centers.append((
+                    float(np.median(selected)),
+                    float(line),
+                ))
+            centers = np.asarray(centers, dtype=np.float64)
+            if len(centers) >= count + 1:
+                line_extent = centers[:, 1]
+                cross_extent = centers[:, 0]
+                line_scale = height / shape.height if primary_axis == 1 else width / shape.width
+                cross_scale = width / shape.width if primary_axis == 1 else height / shape.height
+                targets = np.linspace(
+                    line_extent.min(), line_extent.max(), count + 2,
+                )[1:-1]
+                points = []
+                for target in targets:
+                    index = int(np.argmin(np.abs(line_extent - target)))
+                    cross = (cross_extent[index] + 0.5) * cross_scale
+                    line = (line_extent[index] + 0.5) * line_scale
+                    point = (cross, line) if primary_axis == 1 else (line, cross)
+                    point = tuple(round(float(value), 3) for value in point)
+                    if all(math.dist(point, previous) >= 1.5 for previous in points):
+                        points.append(point)
+                if len(points) >= 3:
+                    return points
         cross_axis = np.array((-axis[1], axis[0]))
         along = coordinates @ axis
         across = coordinates @ cross_axis
@@ -1002,6 +1056,122 @@ def resize_region_contours(region: dict, size: tuple[int, int]) -> list[list[lis
         ]
         for contour in region["contours"]
     ]
+
+
+def resize_atlas(
+    image: Image.Image,
+    regions: list[dict],
+    size: tuple[int, int],
+    *,
+    resampling: str = "smooth",
+) -> tuple[Image.Image, list[dict]]:
+    """Resize an atlas and its region geometry without interpolating alpha."""
+    _validate_atlas(image)
+    width, height = size
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or type(regions) is not list or len(regions) > MAX_REGIONS
+            or resampling not in ("nearest", "smooth")):
+        raise ValueError("Invalid atlas resize request")
+    if width * height > MAX_ATLAS_PIXELS:
+        raise ValueError(f"Resized atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+    sx, sy = width / image.width, height / image.height
+    method = Image.Resampling.NEAREST if resampling == "nearest" else Image.Resampling.LANCZOS
+    rgba = image.convert("RGBA")
+    resized = None
+    try:
+        rgb = rgba.convert("RGB")
+        alpha = rgba.getchannel("A")
+        try:
+            resized_rgb = rgb.resize((width, height), method)
+            resized_alpha = alpha.resize((width, height), Image.Resampling.NEAREST)
+            try:
+                channels = resized_rgb.split()
+                try:
+                    resized = Image.merge("RGBA", (*channels, resized_alpha))
+                finally:
+                    for channel in channels:
+                        channel.close()
+            finally:
+                resized_rgb.close()
+                resized_alpha.close()
+        finally:
+            rgb.close()
+            alpha.close()
+    finally:
+        rgba.close()
+
+    try:
+        mapped_regions = []
+        for source in regions:
+            _region_box(source, image.size)
+            region = copy.deepcopy(source)
+            old_x, old_y = source["x"], source["y"]
+            old_width, old_height = source["width"], source["height"]
+            left = min(width - 1, max(0, round(old_x * sx)))
+            top = min(height - 1, max(0, round(old_y * sy)))
+            right = round((old_x + old_width) * sx)
+            bottom = round((old_y + old_height) * sy)
+            right = min(width, max(left + 1, right))
+            bottom = min(height, max(top + 1, bottom))
+            new_width, new_height = right - left, bottom - top
+            region.update(x=left, y=top, width=new_width, height=new_height)
+            if "points" in source:
+                region["points"] = [
+                    [
+                        min(new_width - 1, round(
+                            point[0] * max(0, new_width - 1) / max(1, old_width - 1)
+                        )),
+                        min(new_height - 1, round(
+                            point[1] * max(0, new_height - 1) / max(1, old_height - 1)
+                        )),
+                    ]
+                    for point in source["points"]
+                ]
+                distinct = set(map(tuple, region["points"]))
+                area = sum(
+                    first[0] * second[1] - second[0] * first[1]
+                    for first, second in zip(
+                        region["points"], region["points"][1:] + region["points"][:1]
+                    )
+                )
+                if len(distinct) < 3 or area == 0:
+                    raise ValueError("Atlas resize collapsed a polygon region")
+            if "mask_runs" in source:
+                region["mask_runs"] = resize_region_mask_runs(
+                    source, (new_width, new_height)
+                )
+                if source["mask_runs"] and not region["mask_runs"]:
+                    raise ValueError("Atlas resize collapsed a region mask")
+                before_rings = mask_runs_to_contours(
+                    source["mask_runs"], (old_width, old_height)
+                )
+                after_rings = mask_runs_to_contours(
+                    region["mask_runs"], (new_width, new_height)
+                )
+                if len(before_rings) != len(after_rings):
+                    raise ValueError(
+                        "Atlas resize would collapse a disconnected component or mask hole"
+                    )
+            if "contours" in source:
+                region["contours"] = resize_region_contours(
+                    source, (new_width, new_height)
+                )
+                for contour in region["contours"]:
+                    distinct = set(map(tuple, contour))
+                    area = sum(
+                        first[0] * second[1] - second[0] * first[1]
+                        for first, second in zip(contour, contour[1:] + contour[:1])
+                    )
+                    if len(distinct) < 3 or area == 0:
+                        raise ValueError("Atlas resize collapsed a region contour")
+            _validate_region_shape(region)
+            mapped_regions.append(region)
+        return resized, mapped_regions
+    except Exception:
+        if resized is not None:
+            resized.close()
+        raise
 
 
 def _material_perspective_transform(

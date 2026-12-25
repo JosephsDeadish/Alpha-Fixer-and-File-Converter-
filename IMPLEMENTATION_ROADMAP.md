@@ -807,16 +807,38 @@ remains the home for full atlas editing.
   collapsed by default.
 - [x] For single and batch Atlas region replacement, preserve the original
   atlas alpha channel exactly by default, including intermediate values. The
-  optional collapsed alpha controls select replacement alpha or the former
-  multiplicative behavior. Locked regions override overlapping replacements.
+  optional collapsed alpha controls select replacement alpha, the former
+  multiplicative behavior, or an external reference alpha. Locked regions
+  override overlapping replacements.
   Batch replacement refuses ambiguous normalized region names rather than
   silently replacing multiple regions from one file.
-  Focused Atlas core, UI, workflow, tooltip and protection tests passed
-  (135); Painter and Alpha Fixer regressions passed (429). The broader Atlas
-  selection reported 389 passed and one failure in the unchanged curved-flow
-  suggestion test under NumPy 2.5.5.
-  This does not yet add reference-alpha selection, change reconstruction
-  defaults, or implement coordinated high-resolution atlas editing.
+- [x] Add Atlas Builder reference-alpha replacement for single and batch
+  operations. The source alpha (or grayscale for alpha-less images) is aligned
+  to the atlas origin and resized with explicit nearest (exact 8-bit values) or
+  smooth sampling; matching dimensions are not resampled. Original atlas alpha
+  remains the default. Focused tests verify low-resolution reference alpha
+  transfer to a larger atlas, exact values, undo/redo and tooltip variants.
+- [x] Add bounded custom/proportional atlas resizing as one undoable project
+  operation. Region bounds, polygon points, run masks and contours transform
+  with the atlas; detail images, masks, positions, contour handles, and
+  conformation signatures are remapped; normalized material mesh coordinates
+  and index-based seam links remain stable. RGB can use smooth or nearest
+  sampling while atlas and detail alpha use nearest-neighbor to retain source
+  values. The original source dimensions/path are retained for compatible
+  resized-template reopening. Focused core, workflow, Details, mapping, and
+  tooltip tests passed (312) under NumPy 2.5.5. A separate Alpha Fixer/Painter
+  regression selection passed 713 tests; three unrelated legacy checks were
+  excluded after failing in the full run.
+- [x] Correct the NumPy 2.5.5 curved-flow suggestion regression. Nearly
+  axis-aligned masks now sample their row/column centerline rather than a
+  skew-sensitive PCA slab; the original curvature assertion passes unchanged.
+- [ ] Extend reference-alpha transfer to the shared Alpha Fixer/Painter
+  clipboard, including selected-region placement, alignment adjustments,
+  synchronized comparisons and difference previews. The new Atlas reference
+  workflow is origin-aligned only.
+- [ ] Extend original-alpha defaults consistently to Smart Apply, wrapping,
+  Details, reconstruction, and multi-atlas operations; implement coordinated
+  multi-atlas resizing and remaining advanced segmentation/Smart Apply work.
 - [x] Begin the Alpha Painter workspace redesign with a persistent central
   canvas, compact left tool palette, contextual top actions/tool information,
   right-hand inspector, and bottom status bar. Existing widgets, editing

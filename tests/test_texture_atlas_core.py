@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 from src.core.texture_atlas import (
+    MAX_ATLAS_PIXELS,
     MAX_ISLAND_PIXELS,
     apply_material,
     correct_wrapping,
@@ -16,10 +17,12 @@ from src.core.texture_atlas import (
     extract_region,
     extract_regions,
     load_project,
+    mask_runs_to_contours,
     polygon_mask,
     reconstruct_atlas,
     replace_region,
     replace_regions,
+    resize_atlas,
     resize_region_mask_runs,
     save_extractions,
     save_project,
@@ -687,6 +690,125 @@ def test_shared_alpha_composition_supports_reference_without_mutation():
         original.close()
         replacement.close()
         reference.close()
+
+
+def test_batch_region_replacement_can_use_exact_full_atlas_reference_alpha():
+    original = Image.new("RGBA", (6, 4), (20, 40, 60, 180))
+    replacement = Image.new("RGBA", (2, 2), (200, 30, 50, 255))
+    reference = Image.frombytes("L", (6, 4), bytes(range(24)))
+    invalid_reference = Image.new("L", (1, 1))
+    region = {"name": "island", "x": 2, "y": 1, "width": 2, "height": 2}
+    try:
+        with replace_regions(
+                original, [region], {0: replacement},
+                alpha_mode="reference", reference_alpha=reference) as result:
+            assert [result.getpixel((x, y))[3]
+                    for y in range(1, 3) for x in range(2, 4)] == [
+                        reference.getpixel((x, y))
+                        for y in range(1, 3) for x in range(2, 4)
+                    ]
+            assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+        with pytest.raises(ValueError, match="atlas dimensions"):
+            replace_regions(
+                original, [region], {0: replacement}, alpha_mode="reference",
+                reference_alpha=invalid_reference,
+            )
+    finally:
+        original.close()
+        replacement.close()
+        reference.close()
+        invalid_reference.close()
+
+
+@pytest.mark.parametrize("resampling", ["nearest", "smooth"])
+def test_prepare_reference_alpha_resizes_channel_with_explicit_sampling(resampling):
+    from src.core.alpha_processor import prepare_reference_alpha
+
+    reference = Image.frombytes("RGBA", (2, 2), bytes([
+        20, 30, 40, 0, 20, 30, 40, 64,
+        20, 30, 40, 128, 20, 30, 40, 255,
+    ]))
+    try:
+        with prepare_reference_alpha(reference, (4, 4), resampling=resampling) as alpha:
+            assert alpha.mode == "L"
+            assert alpha.size == (4, 4)
+            if resampling == "nearest":
+                assert alpha.getpixel((0, 0)) == 0
+                assert alpha.getpixel((3, 0)) == 64
+                assert alpha.getpixel((0, 3)) == 128
+                assert alpha.getpixel((3, 3)) == 255
+            else:
+                assert set(alpha.getdata()) - {0, 64, 128, 255}
+        with pytest.raises(ValueError):
+            prepare_reference_alpha(reference, (4, 4), resampling="invalid")
+    finally:
+        reference.close()
+
+
+def test_prepare_reference_alpha_preserves_aspect_ratio_and_origin_placement():
+    from src.core.alpha_processor import prepare_reference_alpha
+
+    reference = Image.frombytes("L", (2, 1), bytes([64, 128]))
+    try:
+        with prepare_reference_alpha(reference, (4, 4)) as alpha:
+            assert alpha.size == (4, 4)
+            with alpha.crop((0, 0, 4, 2)) as top:
+                assert list(top.getdata()) == [64, 64, 128, 128] * 2
+            with alpha.crop((0, 2, 4, 4)) as bottom:
+                assert list(bottom.getdata()) == [0] * 8
+    finally:
+        reference.close()
+
+
+def test_resize_atlas_remaps_shapes_and_preserves_exact_alpha_values():
+    image = Image.new("RGBA", (8, 6), (30, 50, 70, 0))
+    for y in range(6):
+        for x in range(8):
+            image.putpixel((x, y), (30, 50, 70, (0, 64, 128, 255)[(x + y) % 4]))
+    regions = [
+        {
+            "name": "polygon", "x": 1, "y": 1, "width": 3, "height": 3,
+            "points": [[0, 0], [2, 0], [2, 2], [0, 2]],
+        },
+        {
+            "name": "masked", "x": 4, "y": 1, "width": 3, "height": 3,
+            "mask_runs": [[0, 0, 3], [1, 0, 1], [1, 2, 3], [2, 0, 3]],
+        },
+    ]
+    resized = nearest = None
+    try:
+        resized, mapped = resize_atlas(image, regions, (16, 12))
+        nearest, _ = resize_atlas(image, regions, (16, 12), resampling="nearest")
+        with resized.getchannel("A") as resized_alpha, \
+                nearest.getchannel("A") as nearest_alpha:
+            assert resized.size == (16, 12)
+            assert set(resized_alpha.getdata()) == {0, 64, 128, 255}
+            assert np.asarray(resized_alpha).tolist() == np.asarray(nearest_alpha).tolist()
+            assert [(item["x"], item["y"], item["width"], item["height"])
+                    for item in mapped] == [(2, 2, 6, 6), (8, 2, 6, 6)]
+            assert mapped[0]["points"] == [[0, 0], [5, 0], [5, 5], [0, 5]]
+            assert mapped[1]["mask_runs"]
+            assert len(mask_runs_to_contours(
+                mapped[1]["mask_runs"], (mapped[1]["width"], mapped[1]["height"])
+            )) == 2
+            assert [item["name"] for item in mapped] == ["polygon", "masked"]
+        custom, custom_regions = resize_atlas(image, regions, (12, 12))
+        try:
+            assert custom.size == (12, 12)
+            assert (custom_regions[0]["x"], custom_regions[0]["y"],
+                    custom_regions[0]["width"], custom_regions[0]["height"]) == (
+                        2, 2, 4, 6
+                    )
+        finally:
+            custom.close()
+        with pytest.raises(ValueError, match="pixel working limit"):
+            resize_atlas(image, regions, (MAX_ATLAS_PIXELS + 1, 1))
+    finally:
+        if resized is not None:
+            resized.close()
+        if nearest is not None:
+            nearest.close()
+        image.close()
 
 
 def test_batch_replace_regions_preserves_positions_alpha_and_unmatched_regions():

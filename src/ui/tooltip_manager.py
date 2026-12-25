@@ -8351,6 +8351,153 @@ _VULGAR["atlas_replacement_alpha_mode"] = [
     "Combined multiplies both channels, so transparency can increase.",
     "The same mode applies to single and batch replacements.",
 ]
+_NORMAL["atlas_reference_alpha"] = [
+    "Choose a reference image whose alpha or grayscale channel will be placed at the atlas origin.",
+    "Reference alpha must be intentionally aligned to the full atlas before region replacement.",
+    "A smaller reference is resized to atlas dimensions using the selected resampling mode.",
+    "Nearest resampling preserves the reference's original 8-bit values; smooth resampling interpolates them.",
+    "Reference alpha affects single and batch replacement only when that mode is selected.",
+]
+_DUMBED["atlas_reference_alpha"] = [
+    "Pick an image to provide the transparency for replacement regions.",
+    "The image is lined up from its top-left corner with the atlas.",
+    "Small images are enlarged to fit the atlas.",
+    "Nearest keeps the old alpha values; smooth can create new values between them.",
+    "This image is used only when Reference alpha is selected.",
+]
+_VULGAR["atlas_reference_alpha"] = [
+    "Choose the alpha reference; it is laid over the atlas from the top-left.",
+    "Get the alignment right before replacing or the damn alpha lands in the wrong place.",
+    "Smaller reference images get resized to the atlas.",
+    "Nearest keeps its exact values; smooth interpolation can invent in-between values.",
+    "This source does nothing unless you pick Reference alpha.",
+]
+_NORMAL["atlas_reference_alpha_resampling"] = [
+    "Choose how the reference alpha is resized to the atlas dimensions.",
+    "Nearest-neighbor resampling preserves source alpha values exactly.",
+    "Smooth resampling interpolates alpha and may create new values.",
+    "Matching-size images are copied without resampling.",
+    "Placement is anchored at the upper-left; alignment offsets are not applied.",
+]
+_DUMBED["atlas_reference_alpha_resampling"] = [
+    "Choose how to resize reference transparency.",
+    "Nearest keeps the old numbers exactly.",
+    "Smooth blends nearby values and can make new numbers.",
+    "Images already the right size are not resized.",
+    "The image starts at the atlas's top-left corner.",
+]
+_VULGAR["atlas_reference_alpha_resampling"] = [
+    "Choose how reference alpha gets resized.",
+    "Nearest preserves its exact 8-bit values.",
+    "Smooth interpolates and can make fresh values.",
+    "A matching image skips resampling.",
+    "It's pinned to the upper-left; no alignment nudge is implemented.",
+]
+_NORMAL["atlas_resize"] = [
+    "Resize the atlas and remap its region bounds and local shapes in one undoable edit.",
+    "Keep aspect ratio for proportional resizing, or disable it for custom dimensions.",
+    "Alpha uses nearest-neighbor sampling so existing transparency values remain exact.",
+    "Smooth affects color channels; nearest-neighbor is available for pixel art.",
+    "Region placement, details, seams and material sampling handles are remapped together.",
+]
+_DUMBED["atlas_resize"] = [
+    "Change the atlas size and move its regions with it.",
+    "Keep the picture's shape or turn that option off for custom width and height.",
+    "Transparency keeps its original values.",
+    "Smooth makes colors softer; nearest keeps hard pixel edges.",
+    "The resize can be undone as one edit.",
+]
+_VULGAR["atlas_resize"] = [
+    "Resize the atlas without leaving its regions behind.",
+    "Keep the ratio, or turn it off and set both dimensions yourself.",
+    "Alpha values stay exact; smooth applies to color only.",
+    "Use nearest for pixel art, unless you want to soften it.",
+    "Regions, details, seams and handles move together; one undo backs it out.",
+]
+_NORMAL["atlas_resize_width"] = [
+    "Set the resized atlas width in pixels.",
+    "With Keep aspect ratio on, changing width derives the matching height.",
+    "Dimensions are bounded by the atlas working-pixel limit.",
+    "No image changes occur until you confirm the resize.",
+    "The same width remaps all region coordinates and detail positions.",
+]
+_DUMBED["atlas_resize_width"] = [
+    "Set the new width in pixels.",
+    "Keep aspect ratio on to update height automatically.",
+    "There is a maximum size for the atlas.",
+    "Nothing changes until you press OK.",
+    "Regions and details move with the image.",
+]
+_VULGAR["atlas_resize_width"] = [
+    "Set the new atlas width in pixels.",
+    "Ratio lock updates height when width changes.",
+    "The atlas has a maximum work size.",
+    "No pixels move until you hit OK.",
+    "Regions and details get scaled along with it.",
+]
+_NORMAL["atlas_resize_height"] = [
+    "Set the resized atlas height in pixels.",
+    "This field is derived from width while Keep aspect ratio is enabled.",
+    "Disable proportional sizing to enter an independent custom height.",
+    "Dimensions are bounded by the atlas working-pixel limit.",
+    "Confirm the dialog to apply one undoable resize.",
+]
+_DUMBED["atlas_resize_height"] = [
+    "Set the new height.",
+    "It follows width when Keep aspect ratio is on.",
+    "Turn that off to type a custom height.",
+    "The atlas has a maximum work size.",
+    "Press OK to resize; Undo can reverse it.",
+]
+_VULGAR["atlas_resize_height"] = [
+    "Set the atlas height.",
+    "Ratio lock drives this from width.",
+    "Unlock the ratio to type a different height.",
+    "The working pixel cap still applies.",
+    "OK resizes; Undo puts it back.",
+]
+_NORMAL["atlas_resize_proportional"] = [
+    "Keep the original width-to-height ratio during resizing.",
+    "When enabled, the height follows the width.",
+    "Disable this option to specify unrelated custom dimensions.",
+    "Proportional scaling avoids distorting atlas geometry.",
+    "Pixel and embedded-detail size limits still apply.",
+]
+_DUMBED["atlas_resize_proportional"] = [
+    "Keep the image's shape the same.",
+    "Height follows width while this is checked.",
+    "Uncheck it to choose both dimensions separately.",
+    "Keeping the ratio avoids stretching regions.",
+    "Very large images can still exceed the work limit.",
+]
+_VULGAR["atlas_resize_proportional"] = [
+    "Keep the atlas's aspect ratio.",
+    "Width drives height while this stays checked.",
+    "Uncheck it for custom, possibly stretched dimensions.",
+    "Proportional sizing avoids distortion.",
+    "The pixel and detail caps still apply.",
+]
+_NORMAL["atlas_resize_resampling"] = [
+    "Choose the color-channel resampling used during resize.",
+    "Smooth uses Lanczos filtering for enlarged color detail.",
+    "Nearest-neighbor keeps crisp pixel-art edges.",
+    "Alpha always uses nearest-neighbor to preserve exact channel values.",
+    "Invalid geometry or project size limits reject the entire resize.",
+]
+_DUMBED["atlas_resize_resampling"] = [
+    "Choose how image colors are enlarged.",
+    "Smooth blends colors.",
+    "Nearest keeps pixel edges sharp.",
+    "Transparency always keeps its original values.",
+    "If a region cannot be kept valid, the resize is cancelled.",
+]
+_VULGAR["atlas_resize_resampling"] = [
+    "Pick how to sample color pixels while resizing.",
+    "Smooth softens color transitions.",
+    "Nearest keeps pixel art sharp.",
+    "Alpha stays exact either way.",
+    "If the new size breaks a region, the operation bails without changing anything.",
+]
 
 _NORMAL["atlas_smart_apply"] = [
     "Choose an unlocked region and a material image to prepare a fitted preview.",

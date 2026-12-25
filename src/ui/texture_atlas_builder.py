@@ -13,7 +13,7 @@ from PyQt6.QtGui import (
     QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
@@ -26,7 +26,7 @@ from ..core.texture_atlas import (
     correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
-    resize_region_contours, resize_region_mask_runs,
+    resize_atlas, resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
     silhouette_contour_vertices, suggest_curved_material_flow, suggest_material_direction,
     suggest_material_flow_handles, tiled_preview,
@@ -39,13 +39,13 @@ from ..core.texture_atlas_presets import (
     normalize_material_presets, save_material_presets,
     validate_material_settings,
 )
-from ..core.alpha_processor import load_image
+from ..core.alpha_processor import load_image, prepare_reference_alpha
 from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
-    import_layer, import_layer_mask, mirror_layer, render_details,
+    import_layer, import_layer_mask, mirror_layer, render_details, resize_layers,
     region_signature, sample_surrounding_profile, validate_layers,
 )
 
@@ -734,7 +734,9 @@ class TextureAtlasBuilder(QWidget):
     def __init__(self, settings=None, parent=None):
         super().__init__(parent)
         self._settings = settings
+        self._tooltip_manager = None
         self._source_path = ""
+        self._source_dimensions = None
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
         self._regions: list[dict] = []
@@ -750,6 +752,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_region_tokens = []
         self._detail_layers = []
         self._history_details = []
+        self._history_contour_sampling = []
         self._history_interior_sampling = []
         self._updating_details = False
         self._material: Image.Image | None = None
@@ -799,6 +802,7 @@ class TextureAtlasBuilder(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register Atlas controls that provide contextual help."""
+        self._tooltip_manager = mgr
         for widget, key in (
             (self._btn_open_atlas, "atlas_open"),
             (self._btn_detect, "atlas_detect"),
@@ -808,6 +812,10 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_redo, "atlas_redo"),
             (self._btn_open_project, "atlas_open_project"),
             (self._btn_save_project, "atlas_save_project"),
+            (self._btn_resize_atlas, "atlas_resize"),
+            (self._replacement_reference_path, "atlas_reference_alpha"),
+            (self._btn_reference_alpha, "atlas_reference_alpha"),
+            (self._replacement_reference_resampling, "atlas_reference_alpha_resampling"),
             (self._btn_recover, "atlas_recover"),
             (self._canvas, "atlas_canvas"),
             (self._canvas.viewport(), "atlas_canvas"),
@@ -943,6 +951,7 @@ class TextureAtlasBuilder(QWidget):
             (
                 ("open_project", "Open Project…", self._open_project),
                 ("save_project", "Save Project…", self._save_project_dialog),
+                ("resize_atlas", "Resize Atlas…", self._resize_atlas_dialog),
                 ("recover", "Recovery", self._recover),
             ),
         )
@@ -1410,14 +1419,38 @@ class TextureAtlasBuilder(QWidget):
         self._replacement_alpha_mode.addItem("Preserve original alpha", "original")
         self._replacement_alpha_mode.addItem("Use replacement alpha", "replacement")
         self._replacement_alpha_mode.addItem("Combine both alphas", "combined")
+        self._replacement_alpha_mode.addItem("Use reference alpha", "reference")
         self._replacement_alpha_mode.setAccessibleName("Replacement alpha mode")
         self._replacement_alpha_mode.setAccessibleDescription(
-            "Choose whether replacement uses the atlas alpha, replacement alpha, or their product."
+            "Choose original, replacement, combined, or external reference alpha."
         )
         self._replacement_alpha_mode.currentTextChanged.connect(
             lambda text: self._replacement_options_btn.setText(f"Alpha: {text}")
         )
         replacement_options_layout.addRow("Alpha:", self._replacement_alpha_mode)
+        reference_row = QHBoxLayout()
+        self._replacement_reference_path = QLineEdit()
+        self._replacement_reference_path.setReadOnly(True)
+        self._replacement_reference_path.setAccessibleName("Reference alpha image")
+        self._btn_reference_alpha = QPushButton("Choose reference…")
+        self._btn_reference_alpha.setAccessibleName("Choose reference alpha image")
+        self._btn_reference_alpha.clicked.connect(self._choose_reference_alpha)
+        reference_row.addWidget(self._replacement_reference_path, 1)
+        reference_row.addWidget(self._btn_reference_alpha)
+        replacement_options_layout.addRow("Reference:", reference_row)
+        self._replacement_reference_resampling = QComboBox()
+        self._replacement_reference_resampling.addItem("Nearest (preserve values)", "nearest")
+        self._replacement_reference_resampling.addItem("Smooth", "smooth")
+        self._replacement_reference_resampling.setAccessibleName(
+            "Reference alpha resampling"
+        )
+        replacement_options_layout.addRow(
+            "Resize reference alpha:", self._replacement_reference_resampling
+        )
+        self._replacement_alpha_mode.currentIndexChanged.connect(
+            self._update_reference_alpha_controls
+        )
+        self._update_reference_alpha_controls()
         self._replacement_options.hide()
         self._replacement_options_btn.toggled.connect(
             self._replacement_options.setVisible
@@ -2374,6 +2407,7 @@ class TextureAtlasBuilder(QWidget):
         self._preview_kind = None
         self._material_preview_timer.stop()
         self._source_path = path
+        self._source_dimensions = source_image.size
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
@@ -4506,12 +4540,15 @@ class TextureAtlasBuilder(QWidget):
         if not path:
             return
         replacement = None
+        reference_alpha = None
         output = None
         try:
             replacement = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
             alpha_mode = self._replacement_alpha_mode.currentData()
+            reference_alpha = self._load_reference_alpha(alpha_mode)
             output = replace_region(
-                self._working_image, region, replacement, alpha_mode=alpha_mode
+                self._working_image, region, replacement, alpha_mode=alpha_mode,
+                reference_alpha=reference_alpha,
             )
             with build_locked_region_mask(self._working_image.size, self._regions) as protected:
                 output.paste(self._working_image, (0, 0), protected)
@@ -4526,6 +4563,8 @@ class TextureAtlasBuilder(QWidget):
         finally:
             if replacement is not None:
                 replacement.close()
+            if reference_alpha is not None:
+                reference_alpha.close()
             if output is not None:
                 output.close()
 
@@ -4543,6 +4582,7 @@ class TextureAtlasBuilder(QWidget):
             return
         loaded = []
         replacements = {}
+        reference_alpha = None
         output = None
         try:
             path_by_name = {}
@@ -4588,8 +4628,10 @@ class TextureAtlasBuilder(QWidget):
                 self._set_status("No selected files matched unlocked region names.")
                 return
             alpha_mode = self._replacement_alpha_mode.currentData()
+            reference_alpha = self._load_reference_alpha(alpha_mode)
             output = replace_regions(
-                self._working_image, self._regions, replacements, alpha_mode=alpha_mode
+                self._working_image, self._regions, replacements, alpha_mode=alpha_mode,
+                reference_alpha=reference_alpha,
             )
             with build_locked_region_mask(self._working_image.size, self._regions) as protected:
                 output.paste(self._working_image, (0, 0), protected)
@@ -4604,8 +4646,41 @@ class TextureAtlasBuilder(QWidget):
         finally:
             for image in loaded:
                 image.close()
+            if reference_alpha is not None:
+                reference_alpha.close()
             if output is not None:
                 output.close()
+
+    def _choose_reference_alpha(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose Reference Alpha Image", "",
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb)",
+        )
+        if path:
+            self._replacement_reference_path.setText(path)
+
+    def _update_reference_alpha_controls(self, *_args) -> None:
+        visible = self._replacement_alpha_mode.currentData() == "reference"
+        self._replacement_reference_path.setVisible(visible)
+        self._btn_reference_alpha.setVisible(visible)
+        self._replacement_reference_resampling.setVisible(visible)
+
+    def _load_reference_alpha(self, mode: str) -> Image.Image | None:
+        if mode != "reference":
+            return None
+        path = self._replacement_reference_path.text().strip()
+        if not path:
+            raise ValueError("Choose a reference-alpha image before replacing.")
+        with Image.open(path) as source:
+            if (getattr(source, "n_frames", 1) != 1
+                    or source.width < 1 or source.height < 1
+                    or source.width * source.height > MAX_ATLAS_PIXELS):
+                raise ValueError("Reference-alpha image exceeds its working limit.")
+            source.load()
+            return prepare_reference_alpha(
+                source, self._working_image.size,
+                resampling=self._replacement_reference_resampling.currentData(),
+            )
 
     def _save_reconstruction(self) -> None:
         if not self._require_image():
@@ -4632,6 +4707,174 @@ class TextureAtlasBuilder(QWidget):
             if atlas is not None:
                 atlas.close()
 
+    def _resize_atlas_dialog(self) -> None:
+        if not self._require_image():
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Resize Atlas")
+        layout = QFormLayout(dialog)
+        width = QSpinBox()
+        height = QSpinBox()
+        width.setRange(1, MAX_ATLAS_PIXELS)
+        height.setRange(1, MAX_ATLAS_PIXELS)
+        width.setAccessibleName("Resized atlas width")
+        height.setAccessibleName("Resized atlas height")
+        width.setValue(self._working_image.width)
+        height.setValue(self._working_image.height)
+        proportional = QCheckBox("Keep aspect ratio")
+        proportional.setChecked(True)
+        proportional.setAccessibleName("Keep atlas aspect ratio")
+        height.setEnabled(False)
+        aspect = self._working_image.height / self._working_image.width
+
+        def update_height(value):
+            if proportional.isChecked():
+                previous = height.blockSignals(True)
+                height.setValue(max(1, round(value * aspect)))
+                height.blockSignals(previous)
+
+        width.valueChanged.connect(update_height)
+        proportional.toggled.connect(height.setDisabled)
+        proportional.toggled.connect(lambda checked: update_height(width.value()) if checked else None)
+        resampling = QComboBox()
+        resampling.addItem("Smooth color; preserve alpha values", "smooth")
+        resampling.addItem("Nearest neighbor", "nearest")
+        resampling.setAccessibleName("Atlas color resampling")
+        if self._tooltip_manager is not None:
+            for control, key in (
+                (width, "atlas_resize_width"),
+                (height, "atlas_resize_height"),
+                (proportional, "atlas_resize_proportional"),
+                (resampling, "atlas_resize_resampling"),
+            ):
+                self._tooltip_manager.register(control, key)
+        layout.addRow("Width", width)
+        layout.addRow("Height", height)
+        layout.addRow("", proportional)
+        layout.addRow("Resampling", resampling)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._resize_atlas_to_size(
+                (width.value(), height.value()),
+                resampling=resampling.currentData(),
+            )
+
+    def _resize_atlas_to_size(self, size, *, resampling="smooth") -> None:
+        if not self._require_image():
+            return
+        self._restore_atlas_view()
+        resized_image = None
+        try:
+            old_image = self._working_image
+            old_regions = self._regions
+            old_tokens = [self._region_token(region) for region in old_regions]
+            if (0 <= self._history_index < len(self._history_material_settings)
+                    and self._history_material_settings[self._history_index] is None):
+                self._history_material_settings[self._history_index] = (
+                    self._material_history_snapshot()
+                )
+            resized_image, resized_regions = resize_atlas(
+                old_image, old_regions, size, resampling=resampling,
+            )
+            sx, sy = (
+                resized_image.width / old_image.width,
+                resized_image.height / old_image.height,
+            )
+            resized_details = resize_layers(
+                self._detail_layers, sx, sy, resized_regions, old_regions,
+            )
+            token_indexes = {token: index for index, token in enumerate(old_tokens)}
+
+            def remap_sampling_records(records, *, contour):
+                retained = []
+                for record in records:
+                    index = token_indexes.get(record.get("_token"))
+                    if index is None:
+                        continue
+                    old_region = old_regions[index]
+                    new_region = resized_regions[index]
+                    allowed = (
+                        set(silhouette_contour_vertices(new_region))
+                        if contour else None
+                    )
+                    handles = []
+                    seen = set()
+                    for handle in record["handles"]:
+                        x, y = handle["point"]
+                        if contour:
+                            point = (
+                                round(x * new_region["width"] / old_region["width"]),
+                                round(y * new_region["height"] / old_region["height"]),
+                            )
+                            if allowed:
+                                point = min(
+                                    allowed,
+                                    key=lambda candidate: (
+                                        (candidate[0] - point[0]) ** 2
+                                        + (candidate[1] - point[1]) ** 2
+                                    ),
+                                )
+                        else:
+                            point = (
+                                x * max(0, new_region["width"] - 1)
+                                / max(1, old_region["width"] - 1),
+                                y * max(0, new_region["height"] - 1)
+                                / max(1, old_region["height"] - 1),
+                            )
+                        key = tuple(point)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        updated = copy.deepcopy(handle)
+                        updated["point"] = list(point)
+                        handles.append(updated)
+                    record = copy.deepcopy(record)
+                    record["region"] = self._contour_region_identity(new_region)
+                    record["handles"] = handles
+                    if handles:
+                        retained.append(record)
+                return retained
+
+            contours = remap_sampling_records(
+                self._contour_sampling_records, contour=True,
+            )
+            interiors = remap_sampling_records(
+                self._interior_sampling_records, contour=False,
+            )
+            resized_details = validate_layers(resized_details)
+            self._working_image = resized_image
+            resized_image = None
+            self._regions = resized_regions
+            self._region_tokens = list(zip(self._regions, old_tokens))
+            self._contour_sampling_records = contours
+            self._interior_sampling_records = interiors
+            self._detail_layers = resized_details
+            self._contour_vertices_region = None
+            self._contour_vertices_identity = None
+            self._seam_width.setValue(max(
+                1, round(self._seam_width.value() * math.sqrt(sx * sy))
+            ))
+            self._refresh_details(
+                min(self._detail_list.currentRow(), len(self._detail_layers) - 1)
+            )
+            self._after_region_change(
+                f"Resized atlas to {size[0]} × {size[1]}; alpha values and region placement preserved.",
+                clear_links=False,
+            )
+            self._history_material_settings[self._history_index] = (
+                self._material_history_snapshot()
+            )
+        except Exception as error:
+            self._show_error("Atlas resize failed", error)
+        finally:
+            if resized_image is not None:
+                resized_image.close()
+
     def _save_project_dialog(self) -> None:
         self._save_project_dialog_impl(template=False)
 
@@ -4649,7 +4892,7 @@ class TextureAtlasBuilder(QWidget):
             path += ".atlas.json"
         try:
             save_project(
-                path, self._source_path, self._source_image.size, self._regions,
+                path, self._source_path, self._working_image.size, self._regions,
                 self._project_settings(), None if template else self._working_image,
             )
             self._set_status(f"{'Template' if template else 'Project'} saved to {path}")
@@ -4683,10 +4926,25 @@ class TextureAtlasBuilder(QWidget):
                     image = self._working_image.copy()
                 elif document["source"] and Path(document["source"]).is_file():
                     with Image.open(document["source"]) as source:
-                        if source.size != tuple(document["size"]):
-                            raise ValueError("Project atlas dimensions do not match its saved region coordinates")
                         source.load()
-                        image = source.convert("RGBA")
+                        source_dimensions = document["settings"].get("source_dimensions")
+                        if source.size == tuple(document["size"]):
+                            image = source.convert("RGBA")
+                        elif (type(source_dimensions) is list and len(source_dimensions) == 2
+                              and all(type(value) is int and value > 0
+                                      for value in source_dimensions)
+                              and source.size == tuple(source_dimensions)):
+                            source_rgba = source.convert("RGBA")
+                            try:
+                                image, _ = resize_atlas(
+                                    source_rgba, [], tuple(document["size"]),
+                                )
+                            finally:
+                                source_rgba.close()
+                        else:
+                            raise ValueError(
+                                "Project atlas dimensions do not match its saved region coordinates"
+                            )
                 else:
                     raise ValueError("This region template needs an open atlas of matching dimensions")
             if image.size != tuple(document["size"]):
@@ -4709,6 +4967,7 @@ class TextureAtlasBuilder(QWidget):
     def _project_settings(self) -> dict:
         tolerance = self._detect_tolerance.value()
         return {
+            "source_dimensions": list(self._source_dimensions or self._working_image.size),
             "details": copy.deepcopy(self._detail_layers),
             "detection_min": self._detect_min.value(),
             "alpha_threshold": self._detect_alpha.value(),
@@ -4769,6 +5028,11 @@ class TextureAtlasBuilder(QWidget):
         }
 
     def _restore_project_settings(self, settings: dict) -> None:
+        source_dimensions = settings.get("source_dimensions")
+        if (type(source_dimensions) is list and len(source_dimensions) == 2
+                and all(type(value) is int and value > 0 for value in source_dimensions)
+                and source_dimensions[0] * source_dimensions[1] <= MAX_ATLAS_PIXELS):
+            self._source_dimensions = tuple(source_dimensions)
         self._contour_sampling_records = []
         self._interior_sampling_records = []
         saved_records = settings.get("material_contour_sampling", [])
@@ -5023,7 +5287,7 @@ class TextureAtlasBuilder(QWidget):
         try:
             self._recovery_path.parent.mkdir(parents=True, exist_ok=True)
             save_project(
-                self._recovery_path, self._source_path, self._source_image.size,
+                self._recovery_path, self._source_path, self._working_image.size,
                 self._regions, self._project_settings(), self._working_image,
             )
             self._btn_recover.setVisible(True)
@@ -5047,12 +5311,16 @@ class TextureAtlasBuilder(QWidget):
 
     def _material_history_snapshot(self) -> dict:
         settings = self._project_settings()
-        return {
+        snapshot = {
             key: copy.deepcopy(settings[key])
             for key in MATERIAL_PRESET_DEFAULTS if key in settings
         }
+        snapshot["blend_width"] = settings["blend_width"]
+        return snapshot
 
     def _restore_material_history_snapshot(self, settings: dict) -> None:
+        if "blend_width" in settings:
+            self._seam_width.setValue(settings["blend_width"])
         for key, control in (
             ("material_opacity", self._material_opacity),
             ("material_scale", self._material_scale),
@@ -5106,6 +5374,7 @@ class TextureAtlasBuilder(QWidget):
         self._history = []
         self._history_region_tokens = []
         self._history_details = []
+        self._history_contour_sampling = []
         self._history_interior_sampling = []
         self._history_material_settings = []
         self._history_seam_links = []
@@ -5120,6 +5389,9 @@ class TextureAtlasBuilder(QWidget):
         self._history = self._history[:self._history_index + 1]
         self._history_region_tokens = self._history_region_tokens[:self._history_index + 1]
         self._history_details = self._history_details[:self._history_index + 1]
+        self._history_contour_sampling = self._history_contour_sampling[
+            :self._history_index + 1
+        ]
         self._history_interior_sampling = self._history_interior_sampling[
             :self._history_index + 1
         ]
@@ -5134,6 +5406,9 @@ class TextureAtlasBuilder(QWidget):
         self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
         self._history_region_tokens.append(tokens)
         self._history_details.append(copy.deepcopy(self._detail_layers))
+        self._history_contour_sampling.append(
+            copy.deepcopy(self._contour_sampling_records)
+        )
         self._history_interior_sampling.append(
             copy.deepcopy(self._interior_sampling_records)
         )
@@ -5149,6 +5424,7 @@ class TextureAtlasBuilder(QWidget):
             image, _regions = self._history.pop(0)
             self._history_region_tokens.pop(0)
             self._history_details.pop(0)
+            self._history_contour_sampling.pop(0)
             self._history_interior_sampling.pop(0)
             self._history_material_settings.pop(0)
             self._history_seam_links.pop(0)
@@ -5176,6 +5452,9 @@ class TextureAtlasBuilder(QWidget):
         if material_settings is not None:
             self._restore_material_history_snapshot(material_settings)
         self._detail_layers = copy.deepcopy(self._history_details[self._history_index])
+        self._contour_sampling_records = copy.deepcopy(
+            self._history_contour_sampling[self._history_index]
+        )
         self._interior_sampling_records = copy.deepcopy(
             self._history_interior_sampling[self._history_index]
         )

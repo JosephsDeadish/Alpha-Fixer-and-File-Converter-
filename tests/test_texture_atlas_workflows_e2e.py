@@ -9,7 +9,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from src.core.settings_manager import SettingsManager
-from src.core.texture_atlas import load_project
+from src.core.texture_atlas import load_project, save_project
+from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
 
@@ -121,6 +122,110 @@ def test_replacement_preserves_overlapping_locked_region(atlas_builder, tmp_path
     assert result[2, 2, 0] > 180
     builder.undo()
     np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+
+def test_reference_alpha_transfer_from_low_resolution_texture_is_exact(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((8, 8, 4), (30, 60, 90, 211), dtype=np.uint8)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "foliage", 2, 2, 4, 4,
+                [[0, 0], [3, 0], [3, 3], [0, 3]])
+    builder._selected = 0
+    replacement_path = tmp_path / "foliage.png"
+    reference_path = tmp_path / "reference.png"
+    Image.new("RGBA", (16, 16), (190, 90, 30, 255)).save(replacement_path)
+    reference = Image.new("RGBA", (2, 2), (0, 0, 0, 0))
+    reference.putpixel((1, 0), (0, 0, 0, 64))
+    reference.putpixel((0, 1), (0, 0, 0, 128))
+    reference.putpixel((1, 1), (0, 0, 0, 255))
+    reference.save(reference_path)
+    reference.close()
+    builder._replacement_alpha_mode.setCurrentIndex(
+        builder._replacement_alpha_mode.findData("reference")
+    )
+    builder._replacement_reference_path.setText(str(reference_path))
+    builder._replacement_reference_resampling.setCurrentIndex(
+        builder._replacement_reference_resampling.findData("nearest")
+    )
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(replacement_path), "")):
+        builder._replace_selected()
+    result = np.asarray(builder._working_image)
+    assert result[2:6, 2:6, 3].tolist() == [
+        [0, 0, 64, 64],
+        [0, 0, 64, 64],
+        [128, 128, 255, 255],
+        [128, 128, 255, 255],
+    ]
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+    builder.redo()
+    assert np.asarray(builder._working_image)[2, 4, 3] == 64
+
+
+def test_atlas_resize_remaps_details_shapes_alpha_and_project_undo_redo(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((6, 8, 4), (50, 80, 110, 0), dtype=np.uint8)
+    pixels[1:5, 1:4] = (50, 80, 110, 127)
+    pixels[2, 2, 3] = 0
+    source_path = tmp_path / "source.png"
+    Image.fromarray(pixels, "RGBA").save(source_path)
+    load_pixels(builder, pixels, source_path)
+    add_polygon(builder, "leaves", 1, 1, 3, 3,
+                [[0, 0], [2, 0], [2, 2], [0, 2]])
+    builder._selected = 0
+    detail_path = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 2), (200, 100, 40, 128)).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path)]
+    mask_path = tmp_path / "detail-mask.png"
+    Image.frombytes("L", (2, 2), bytes([255, 0, 0, 255])).save(mask_path)
+    builder._detail_layers[0]["mask_png"] = import_layer_mask(
+        mask_path, builder._detail_layers[0]
+    )
+    builder._detail_layers[0]["x"] = 2
+    builder._detail_layers[0]["y"] = 1
+    builder._push_history()
+    builder._resize_atlas_to_size((16, 12), resampling="smooth")
+    assert builder._working_image.size == (16, 12)
+    assert (builder._regions[0]["x"], builder._regions[0]["y"],
+            builder._regions[0]["width"], builder._regions[0]["height"]) == (2, 2, 6, 6)
+    assert builder._regions[0]["points"] == [[0, 0], [5, 0], [5, 5], [0, 5]]
+    assert set(builder._working_image.getchannel("A").getdata()) <= {0, 127}
+    assert (builder._detail_layers[0]["x"], builder._detail_layers[0]["y"]) == (4, 2)
+    with _decode(builder._detail_layers[0]) as detail:
+        assert detail.size == (4, 4)
+        assert set(detail.getchannel("A").getdata()) == {128}
+        with _decode_mask(builder._detail_layers[0], detail.size) as mask:
+            assert mask.size == (4, 4)
+            assert set(mask.getdata()) == {0, 255}
+    builder.undo()
+    assert builder._working_image.size == (8, 6)
+    assert builder._regions[0]["width"] == 3
+    with _decode(builder._detail_layers[0]) as detail:
+        assert detail.size == (2, 2)
+    builder.redo()
+    assert builder._working_image.size == (16, 12)
+
+    project_path = tmp_path / "resized.atlas.json"
+    save_project(
+        project_path, builder._source_path, builder._working_image.size,
+        builder._regions, builder._project_settings(), None,
+    )
+    builder._load_project(str(project_path))
+    assert builder._working_image.size == (16, 12)
+    assert builder._regions[0]["x"] == 2
+    reopened = TextureAtlasBuilder(builder._settings)
+    try:
+        reopened._recovery_path = tmp_path / "reopened-recovery.atlas.json"
+        reopened._load_project(str(project_path))
+        assert reopened._working_image.size == (16, 12)
+        assert reopened._regions[0]["width"] == 6
+        assert reopened._working_image.getpixel((4, 4))[3] in (0, 127)
+    finally:
+        reopened.close()
+        sip.delete(reopened)
 
 
 def test_batch_replacement_rejects_ambiguous_region_names(atlas_builder, tmp_path):

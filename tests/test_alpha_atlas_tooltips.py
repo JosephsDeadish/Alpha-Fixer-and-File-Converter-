@@ -3,9 +3,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from PIL import Image
 from PyQt6.QtCore import QEvent, QPoint
 from PyQt6.QtGui import QHelpEvent
-from PyQt6.QtWidgets import QApplication, QToolTip
+from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QSpinBox, QToolTip
 
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
@@ -114,6 +115,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_seed_region": ("_btn_seed_region",),
         "atlas_redo": ("_btn_redo",), "atlas_open_project": ("_btn_open_project",),
         "atlas_save_project": ("_btn_save_project",), "atlas_recover": ("_btn_recover",),
+        "atlas_resize": ("_btn_resize_atlas",),
         "atlas_canvas": ("_canvas",), "atlas_selection_mode": ("_selection_mode",),
         "atlas_region_list": ("_region_list",), "atlas_region_name": ("_region_name",),
         "atlas_region_group": ("_region_group",), "atlas_region_locked": ("_region_locked",),
@@ -124,6 +126,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_replace_batch": ("_btn_replace_batch",),
         "atlas_replacement_options": ("_replacement_options_btn",),
         "atlas_replacement_alpha_mode": ("_replacement_alpha_mode",),
+        "atlas_reference_alpha": ("_replacement_reference_path", "_btn_reference_alpha"),
+        "atlas_reference_alpha_resampling": ("_replacement_reference_resampling",),
         "atlas_contour_editing": ("_contour_editing",),
         "atlas_detect_min_size": ("_detect_min",),
         "atlas_detect_alpha_threshold": ("_detect_alpha",),
@@ -219,6 +223,54 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             with patch.object(QToolTip, "showText") as show:
                 assert manager.eventFilter(widget, event)
             assert show.call_args.args[1] in variants
+    finally:
+        builder.close()
+        builder.deleteLater()
+        app.processEvents()
+
+
+def test_atlas_resize_dialog_fields_register_cycling_help(app):
+    manager = TooltipManager(Mock())
+    builder = TextureAtlasBuilder()
+    dialog_holder = []
+    builder._load_atlas("", Image.new("RGBA", (8, 6), (20, 30, 40, 255)))
+    try:
+        builder.register_tooltips(manager)
+        with patch.object(
+            QDialog, "exec",
+            new=lambda dialog: (
+                dialog_holder.append(dialog), QDialog.DialogCode.Rejected
+            )[1],
+        ):
+            builder._resize_atlas_dialog()
+        dialog = dialog_holder[0]
+        controls = {
+            "atlas_resize_width": next(
+                widget for widget in dialog.findChildren(QSpinBox)
+                if widget.accessibleName() == "Resized atlas width"
+            ),
+            "atlas_resize_height": next(
+                widget for widget in dialog.findChildren(QSpinBox)
+                if widget.accessibleName() == "Resized atlas height"
+            ),
+            "atlas_resize_proportional": next(
+                widget for widget in dialog.findChildren(QCheckBox)
+                if widget.accessibleName() == "Keep atlas aspect ratio"
+            ),
+            "atlas_resize_resampling": next(
+                widget for widget in dialog.findChildren(QComboBox)
+                if widget.accessibleName() == "Atlas color resampling"
+            ),
+        }
+        assert all(manager._widget_keys[id(widget)] == key
+                   for key, widget in controls.items())
+        for key in controls:
+            variants = [
+                _MODE_TIPS[mode][0][key]
+                for mode in ("Normal", "Beginner", "No Filter 🤬")
+            ]
+            assert all(variants)
+            assert len({tips[0] for tips in variants}) == 3
     finally:
         builder.close()
         builder.deleteLater()

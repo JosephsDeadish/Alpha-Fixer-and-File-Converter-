@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageOps
 
 from .presets import AlphaPreset
 
@@ -61,6 +61,40 @@ def compose_alpha_channels(
     if mode == "combined":
         return ImageChops.multiply(original, replacement)
     return (original if mode == "original" else replacement).copy()
+
+
+def prepare_reference_alpha(
+    image: Image.Image,
+    size: tuple[int, int],
+    *,
+    resampling: str = "nearest",
+) -> Image.Image:
+    """Extract and place a reference image's alpha at the requested dimensions."""
+    if (not isinstance(image, Image.Image) or type(size) is not tuple or len(size) != 2
+            or any(type(value) is not int or value < 1 for value in size)
+            or resampling not in ("nearest", "smooth")):
+        raise ValueError("Invalid reference alpha image or dimensions")
+    if "A" in image.getbands() or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        try:
+            alpha = rgba.getchannel("A")
+        finally:
+            rgba.close()
+    else:
+        alpha = image.convert("L")
+    try:
+        if alpha.size == size:
+            return alpha.copy()
+        method = Image.Resampling.NEAREST if resampling == "nearest" else Image.Resampling.LANCZOS
+        fitted = ImageOps.contain(alpha, size, method=method)
+        try:
+            canvas = Image.new("L", size, 0)
+            canvas.paste(fitted, (0, 0))
+            return canvas
+        finally:
+            fitted.close()
+    finally:
+        alpha.close()
 
 
 @lru_cache(maxsize=1)

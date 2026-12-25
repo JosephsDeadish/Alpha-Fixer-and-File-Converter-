@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 from contextlib import ExitStack
 import hashlib
 import io
@@ -17,7 +18,7 @@ from ..core.alpha_processor import load_image
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, MESH_MAX_PIXEL_TESTS, build_silhouette_mapping_triangles,
-    validate_material_sampling_mesh,
+    silhouette_contour_vertices, validate_material_sampling_mesh,
 )
 
 MAX_LAYERS = 16
@@ -195,6 +196,100 @@ def validate_layers(layers):
             with _decode_mask(layer, image.size):
                 pass
     return layers
+
+
+def resize_layers(layers, scale_x, scale_y, regions, original_regions):
+    """Scale embedded detail artwork and canvas positions with an atlas."""
+    if (not math.isfinite(scale_x) or not math.isfinite(scale_y)
+            or scale_x <= 0 or scale_y <= 0):
+        raise ValueError("Invalid detail resize scale")
+    result = copy.deepcopy(layers)
+    try:
+        for layer in result:
+            with _decode(layer) as source:
+                width = max(1, round(source.width * scale_x))
+                height = max(1, round(source.height * scale_y))
+                if width * height > MAX_LAYER_PIXELS:
+                    raise ValueError("Resized detail image exceeds its working limit")
+                rgba = source.convert("RGBA")
+                try:
+                    rgb = rgba.convert("RGB")
+                    alpha = rgba.getchannel("A")
+                    try:
+                        resized_rgb = rgb.resize((width, height), Image.Resampling.LANCZOS)
+                        resized_alpha = alpha.resize(
+                            (width, height), Image.Resampling.NEAREST
+                        )
+                        try:
+                            channels = resized_rgb.split()
+                            try:
+                                resized = Image.merge(
+                                    "RGBA", (*channels, resized_alpha)
+                                )
+                            finally:
+                                for channel in channels:
+                                    channel.close()
+                        finally:
+                            resized_rgb.close()
+                            resized_alpha.close()
+                    finally:
+                        rgb.close()
+                        alpha.close()
+                finally:
+                    rgba.close()
+                try:
+                    with io.BytesIO() as buffer:
+                        resized.save(buffer, format="PNG")
+                        layer["png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+                finally:
+                    resized.close()
+                if layer["mask_png"]:
+                    with _decode_mask(layer, source.size) as mask:
+                        resized_mask = mask.resize(
+                            (width, height), Image.Resampling.NEAREST
+                        )
+                        try:
+                            with io.BytesIO() as buffer:
+                                resized_mask.save(buffer, format="PNG")
+                                layer["mask_png"] = base64.b64encode(
+                                    buffer.getvalue()
+                                ).decode("ascii")
+                        finally:
+                            resized_mask.close()
+            layer["x"] = round(layer["x"] * scale_x)
+            layer["y"] = round(layer["y"] * scale_y)
+            conform = layer.get("conform")
+            if conform is not None:
+                index = conform["region_index"]
+                if index >= len(regions):
+                    raise ValueError("Detail conformation references a missing region")
+                region = regions[index]
+                conform["region_signature"] = region_signature(region)
+                if conform["contour_points"]:
+                    vertices = set(silhouette_contour_vertices(region))
+                    original_region = original_regions[index]
+                    mapped = []
+                    for x, y, u, v in conform["contour_points"]:
+                        point = (
+                            round(x * max(0, region["width"] - 1)
+                                  / max(1, original_region["width"] - 1)),
+                            round(y * max(0, region["height"] - 1)
+                                  / max(1, original_region["height"] - 1)),
+                        )
+                        if vertices:
+                            point = min(
+                                vertices,
+                                key=lambda candidate: (
+                                    (candidate[0] - point[0]) ** 2
+                                    + (candidate[1] - point[1]) ** 2
+                                ),
+                            )
+                        mapped.append([point[0], point[1], u, v])
+                    conform["contour_points"] = mapped
+        validate_layers(result)
+        return result
+    except Exception:
+        raise
 
 
 def _transformed_size(size, layer):
