@@ -5205,8 +5205,11 @@ class TextureAtlasBuilder(QWidget):
 
     def _project_settings(self) -> dict:
         tolerance = self._detect_tolerance.value()
+        source_dimensions = self._source_dimensions
+        if source_dimensions is None and self._working_image is not None:
+            source_dimensions = self._working_image.size
         return {
-            "source_dimensions": list(self._source_dimensions or self._working_image.size),
+            "source_dimensions": list(source_dimensions) if source_dimensions else None,
             "details": copy.deepcopy(self._detail_layers),
             "detection_min": self._detect_min.value(),
             "alpha_threshold": self._detect_alpha.value(),

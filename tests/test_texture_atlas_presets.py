@@ -221,6 +221,7 @@ def test_mesh_preset_applies_controls(app):
     settings = _MemorySettings()
     builder = TextureAtlasBuilder(settings)
     try:
+        assert builder._project_settings()["source_dimensions"] is None
         builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("mesh"))
         builder._material_mesh_custom.setChecked(True)
         builder._material_mesh_points[0][0].setValue(.4)
