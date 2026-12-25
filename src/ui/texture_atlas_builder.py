@@ -43,7 +43,8 @@ from ..core.linked_edge_correction import (
 from ..core.texture_atlas_presets import (
     MATERIAL_PRESETS_SETTING, MAX_MATERIAL_PRESETS, MAX_PRESET_NAME_LENGTH,
     MATERIAL_PRESET_DEFAULTS,
-    normalize_material_presets, save_material_presets,
+    load_landmark_template, normalize_material_presets,
+    save_landmark_template, save_material_presets,
     validate_material_settings,
 )
 from ..core.texture_atlas_workspace import (
@@ -5588,6 +5589,52 @@ class TextureAtlasBuilder(QWidget):
 
         target_combo.currentIndexChanged.connect(show_target)
         show_target(target_combo.currentIndex())
+        template_row = QHBoxLayout()
+        save_template = QPushButton("Save target mapping…")
+        load_template = QPushButton("Load target mapping…")
+        save_template.setAccessibleName("Save perspective target mapping")
+        load_template.setAccessibleName("Load perspective target mapping")
+        if self._tooltip_manager is not None:
+            for button in (save_template, load_template):
+                self._tooltip_manager.register(button, "atlas_landmark_template")
+
+        def save_mapping():
+            path, _ = QFileDialog.getSaveFileName(
+                dialog, "Save Perspective Target Mapping", "",
+                "Atlas mapping templates (*.atlas-mapping.json)",
+            )
+            if not path:
+                return
+            if not path.endswith(".atlas-mapping.json"):
+                path += ".atlas-mapping.json"
+            try:
+                save_landmark_template(
+                    path, [(pair[0].value(), pair[1].value()) for pair in controls],
+                )
+            except (OSError, ValueError, TypeError) as error:
+                self._show_error("Cannot save target mapping", error)
+
+        def load_mapping():
+            path, _ = QFileDialog.getOpenFileName(
+                dialog, "Load Perspective Target Mapping", "",
+                "Atlas mapping templates (*.atlas-mapping.json)",
+            )
+            if not path:
+                return
+            try:
+                points = load_landmark_template(path)
+            except (OSError, ValueError, TypeError) as error:
+                self._show_error("Cannot load target mapping", error)
+                return
+            for pair, point in zip(controls, points):
+                pair[0].setValue(point[0])
+                pair[1].setValue(point[1])
+
+        save_template.clicked.connect(save_mapping)
+        load_template.clicked.connect(load_mapping)
+        template_row.addWidget(save_template)
+        template_row.addWidget(load_template)
+        layout.addLayout(template_row)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Apply
             | QDialogButtonBox.StandardButton.Cancel

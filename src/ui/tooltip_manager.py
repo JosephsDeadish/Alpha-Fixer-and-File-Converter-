@@ -8657,6 +8657,21 @@ _VULGAR["atlas_workspace_mirror"] = [
     "The source stays put, and destination alpha and locked regions stay safe.",
     "One workspace undo backs out the transfer.",
 ]
+_NORMAL["atlas_landmark_template"] = [
+    "Save or load the current target's normalized perspective landmarks as a reusable mapping template.",
+    "Templates contain four corner coordinates, not image pixels or workspace region links.",
+    "Load a template onto any selected target, then adjust the landmarks before applying.",
+]
+_DUMBED["atlas_landmark_template"] = [
+    "Save these four corners and load them for another target later.",
+    "The template saves the shape, not your pictures or region links.",
+    "After loading, you can still move each corner before applying.",
+]
+_VULGAR["atlas_landmark_template"] = [
+    "Save this target's four corners and reuse them on another target.",
+    "Only normalized coordinates are saved; no pixels or links tag along.",
+    "Load the mapping, tweak the corners, then apply it.",
+]
 _NORMAL["atlas_workspace_material"] = [
     "Apply a material or transfer a region texture to checked targets; locked regions stay out, alpha is preserved, and the edit is undoable.",
     "Perspective transfers let you adjust four normalized corner landmarks independently for each checked target.",

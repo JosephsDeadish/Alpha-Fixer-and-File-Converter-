@@ -7,7 +7,9 @@ from PyQt6.QtWidgets import QApplication
 
 from src.core.texture_atlas_presets import (
     MATERIAL_PRESETS_SETTING,
+    load_landmark_template,
     normalize_material_presets,
+    save_landmark_template,
     validate_material_settings,
 )
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
@@ -16,6 +18,23 @@ from src.ui.texture_atlas_builder import TextureAtlasBuilder
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
+
+
+def test_perspective_landmark_template_roundtrip_and_validation(tmp_path):
+    path = tmp_path / "shape.atlas-mapping.json"
+    points = ((0.1, 0), (1, 0.1), (0.9, 1), (0, 0.9))
+    save_landmark_template(path, points)
+    assert load_landmark_template(path) == points
+    valid = path.read_bytes()
+    with pytest.raises(ValueError):
+        save_landmark_template(path, ((0, 0), (0, 0), (0, 0), (0, 0)))
+    assert path.read_bytes() == valid
+    path.write_text('{"format":"x","format":"y","version":1,"points":[]}')
+    with pytest.raises(ValueError, match="Duplicate"):
+        load_landmark_template(path)
+    path.write_bytes(b" " * (16 * 1024 + 1))
+    with pytest.raises(ValueError, match="too large"):
+        load_landmark_template(path)
 
 
 def test_material_preset_defaults_and_invalid_records_are_safe():

@@ -3,11 +3,71 @@ from __future__ import annotations
 
 import json
 import math
+import os
+
+from .atomic_output import staged_output_path
 
 
 MATERIAL_PRESETS_SETTING = "texture_atlas_material_presets"
 MAX_MATERIAL_PRESETS = 100
 MAX_PRESET_NAME_LENGTH = 80
+MAX_LANDMARK_TEMPLATE_BYTES = 16 * 1024
+
+
+def _validate_landmark_template(document):
+    from .texture_atlas import _material_perspective_transform
+
+    if (type(document) is not dict
+            or set(document) != {"format", "version", "points"}
+            or document["format"] != "formatomancer-atlas-perspective-template"
+            or type(document["version"]) is not int or document["version"] != 1):
+        raise ValueError("Invalid perspective landmark template")
+    points = document["points"]
+    if (type(points) is not list or len(points) != 4
+            or any(type(point) is not list or len(point) != 2
+                   or any(type(value) not in (int, float)
+                          or not _finite_number(value) or not 0 <= value <= 1
+                          for value in point)
+                   for point in points)):
+        raise ValueError("Invalid perspective landmark template points")
+    _material_perspective_transform(tuple(tuple(point) for point in points))
+    return tuple(tuple(float(value) for value in point) for point in points)
+
+
+def save_landmark_template(path, points):
+    document = {
+        "format": "formatomancer-atlas-perspective-template",
+        "version": 1,
+        "points": [list(point) for point in points],
+    }
+    _validate_landmark_template(document)
+    payload = json.dumps(document, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def load_landmark_template(path):
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_LANDMARK_TEMPLATE_BYTES + 1)
+    if len(payload) > MAX_LANDMARK_TEMPLATE_BYTES:
+        raise ValueError("Perspective landmark template is too large")
+
+    def unique_fields(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate perspective template field")
+            result[key] = value
+        return result
+
+    try:
+        document = json.loads(payload, object_pairs_hook=unique_fields)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid perspective landmark template JSON") from error
+    return _validate_landmark_template(document)
 
 MATERIAL_PRESET_DEFAULTS = {
     "material_opacity": 100,

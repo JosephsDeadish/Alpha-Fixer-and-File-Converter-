@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QListWidget, QDoubleSpinBox,
+    QPushButton,
 )
 
 from src.core.settings_manager import SettingsManager
@@ -979,7 +980,23 @@ def test_workspace_perspective_transfer_edits_landmarks_per_target(
             for widget in dialog.findChildren(QDoubleSpinBox)
         }
         controls["Top left landmark x"].setValue(0.1)
+        save_button = next(
+            widget for widget in dialog.findChildren(QPushButton)
+            if widget.accessibleName() == "Save perspective target mapping"
+        )
+        load_button = next(
+            widget for widget in dialog.findChildren(QPushButton)
+            if widget.accessibleName() == "Load perspective target mapping"
+        )
+        template = tmp_path / "corners.atlas-mapping.json"
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+                   return_value=(str(template), "")):
+            save_button.click()
         combo.setCurrentIndex(1)
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+                   return_value=(str(template), "")):
+            load_button.click()
+        assert controls["Top left landmark x"].value() == pytest.approx(0.1)
         controls["Top left landmark x"].setValue(0.35)
         return QDialog.DialogCode.Accepted
 

@@ -727,9 +727,10 @@ working feature or focused test result does not complete a stage.
 - [ ] Provide editable matching of detail color, undertones, brightness,
   contrast, shading, grain, and transparency with live previews, plus
   configurable symmetry axes/linked-region mirroring, healing, cloning,
-  localized blending and correction. Material-aware statistics are available,
-  but separate undertone/brightness/transparency controls and the remaining
-  tools in this criterion are still outstanding.
+  localized blending and correction. Material-aware statistics and independent
+  brightness and warm/cool undertone adjustments are available in the existing
+  Details layer controls, with live preview, project persistence and undo;
+  separate transparency matching and the remaining tools are still outstanding.
 - [ ] Support selective clothing and armor recoloring, fabric and surface
   replacement, and pattern wrapping while retaining folds and lighting.
   Supply reusable offline detail/material libraries, presets, and region
@@ -816,9 +817,13 @@ replacements for completed mapping, region, Details, or seam work.
 - [ ] Extend workspace region texture transfer with persistent correspondence
   links, persistent per-target landmark sets and reusable layout templates.
   Perspective transfers now provide a focused editor for four normalized
-  landmarks per checked target; other mappings still use the shared controls.
-  The current transfer uses an unlocked source region, and unmatched regions,
-  original placement, locked pixels and destination alpha are preserved.
+  landmarks per checked target; a reusable single-target perspective mapping
+  template can be saved and loaded onto another target. Other mappings still
+  use the shared controls. A workspace source region may be mirrored horizontally
+  before coordinated application; this is a one-shot transfer, not a persistent
+  mirrored link. The current transfer uses an unlocked source region, and
+  unmatched regions, original placement, locked pixels and destination alpha
+  are preserved.
 - [x] Add crash recovery for the active workspace-member working copy. Autosave
   records workspace/atlas identity, the base project fingerprint, current
   region-to-stable-ID mapping, settings and image. Recovery refuses changed
