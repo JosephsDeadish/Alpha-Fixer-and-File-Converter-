@@ -405,6 +405,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._masks: list[np.ndarray] = [
             np.zeros((1, 1), dtype=np.uint8) for _ in range(NUM_ZONES)
         ]
+        self._soft_coverage_zones = [False] * NUM_ZONES
         self._src_qimage: Optional[QImage] = None   # source cached as QImage
         self._src_arr: Optional[np.ndarray] = None
 
@@ -710,6 +711,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._src_arr = new_arr
         self._img_w, self._img_h = self._src_img.size
         self._masks = new_masks
+        self._soft_coverage_zones = [False] * NUM_ZONES
         self._src_qimage = src_qimage
         self._undo_stack.clear()
         self._redo_stack.clear()
@@ -726,6 +728,7 @@ class SelectiveAlphaCanvas(QWidget):
             self._src_img.close()
             self._src_img = None
         self._src_arr = None
+        self._soft_coverage_zones = [False] * NUM_ZONES
         for i, mask in enumerate(self._masks):
             if mask is not None and hasattr(mask, "close"):
                 mask.close()
@@ -777,8 +780,7 @@ class SelectiveAlphaCanvas(QWidget):
             raise ValueError("Invalid mask paste sizing.")
         h, w = self._img_h, self._img_w
         if arr.shape == (h, w):
-            prepared = arr.astype(np.uint8)
-            return prepared if preserve_coverage else self._binary_compat_mask(prepared)
+            return arr.astype(np.uint8)
         src_h, src_w = arr.shape
         if sizing == "center":
             scaled_w, scaled_h = src_w, src_h
@@ -796,8 +798,7 @@ class SelectiveAlphaCanvas(QWidget):
             y = np.arange(h, dtype=np.int64) + (scaled_h - h) // 2
             x = ((2 * x + 1) * src_w) // (2 * scaled_w)
             y = ((2 * y + 1) * src_h) // (2 * scaled_h)
-            prepared = arr[np.ix_(y, x)].astype(np.uint8)
-            return prepared if preserve_coverage else self._binary_compat_mask(prepared)
+            return arr[np.ix_(y, x)].astype(np.uint8)
         if sizing == "center":
             scaled = arr.astype(np.uint8)
         else:
@@ -805,7 +806,7 @@ class SelectiveAlphaCanvas(QWidget):
                 with src.resize((scaled_w, scaled_h), Image.Resampling.NEAREST) as resized:
                     scaled = np.array(resized, dtype=np.uint8)
         if sizing == "stretch":
-            return scaled if preserve_coverage else self._binary_compat_mask(scaled)
+            return scaled
         result = np.zeros((h, w), dtype=np.uint8)
         copy_h, copy_w = min(h, scaled_h), min(w, scaled_w)
         src_y, src_x = (scaled_h - copy_h) // 2, (scaled_w - copy_w) // 2
@@ -813,13 +814,11 @@ class SelectiveAlphaCanvas(QWidget):
         result[dst_y:dst_y + copy_h, dst_x:dst_x + copy_w] = (
             scaled[src_y:src_y + copy_h, src_x:src_x + copy_w]
         )
-        if not preserve_coverage:
-            result = self._binary_compat_mask(result)
         return result
 
     @staticmethod
     def _binary_compat_mask(mask: np.ndarray) -> np.ndarray:
-        """Normalize legacy nonzero masks while retaining their binary encodings."""
+        """Normalize version-1 saved masks to their historical binary meaning."""
         return np.where(mask == 255, 255, (mask > 0).astype(np.uint8)).astype(np.uint8)
 
     def set_mask_from_array(self, zone_idx: int, arr: np.ndarray, *,
@@ -834,7 +833,9 @@ class SelectiveAlphaCanvas(QWidget):
             )
         except (ValueError, TypeError):
             return False
-        self._commit_prepared_mask(zone_idx, mask)
+        self._commit_prepared_mask(
+            zone_idx, mask, soft_coverage=preserve_coverage
+        )
         return True
 
     def duplicate_zone(self, source_idx: int, destination_idx: int) -> bool:
@@ -851,6 +852,7 @@ class SelectiveAlphaCanvas(QWidget):
             return False
         self._push_history(alpha_zones=(destination_idx,))
         self._masks[destination_idx] = self._masks[source_idx].copy()
+        self._soft_coverage_zones[destination_idx] = self._soft_coverage_zones[source_idx]
         self._zone_alphas[destination_idx] = self._zone_alphas[source_idx]
         self._composite_dirty = True
         self.zone_alpha_changed.emit(destination_idx)
@@ -858,13 +860,15 @@ class SelectiveAlphaCanvas(QWidget):
         self.update()
         return True
 
-    def _commit_prepared_mask(self, zone_idx: int, mask: np.ndarray) -> None:
+    def _commit_prepared_mask(self, zone_idx: int, mask: np.ndarray, *,
+                              soft_coverage: bool = False) -> None:
         snapshot = self._history_snapshot()
         self._undo_stack.append(snapshot)
         if len(self._undo_stack) > _MAX_HISTORY:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
         self._masks[zone_idx] = mask
+        self._soft_coverage_zones[zone_idx] = bool(soft_coverage)
         self._composite_dirty = True
         self._emit_undo_redo_state()
         self.mask_changed.emit(zone_idx)
@@ -872,6 +876,13 @@ class SelectiveAlphaCanvas(QWidget):
 
     def get_masks_as_bool(self) -> list[np.ndarray]:
         return [m.astype(bool) for m in self._masks]
+
+    def get_masks_for_output(self) -> list[np.ndarray]:
+        """Return soft coverage where authored, otherwise legacy binary masks."""
+        return [
+            m.copy() if self._soft_coverage_zones[index] else m.astype(bool)
+            for index, m in enumerate(self._masks)
+        ]
 
     def get_all_masks(self) -> list[np.ndarray]:
         """Return a snapshot of all masks as a list of array copies."""
@@ -891,9 +902,11 @@ class SelectiveAlphaCanvas(QWidget):
         h, w = self._img_h, self._img_w
         try:
             masks = []
+            soft_flags = []
             for index, mask in enumerate(snapshot):
                 if self._zone_locked[index]:
                     masks.append(self._masks[index].copy())
+                    soft_flags.append(self._soft_coverage_zones[index])
                 else:
                     masks.append(
                         np.zeros((h, w), dtype=np.uint8) if mask is None
@@ -902,12 +915,19 @@ class SelectiveAlphaCanvas(QWidget):
                             preserve_coverage=preserve_coverage,
                         )
                     )
+                    soft_flags.append(
+                        preserve_coverage[index] if isinstance(preserve_coverage, (list, tuple))
+                        else bool(preserve_coverage)
+                    )
             masks.extend(np.zeros((h, w), dtype=np.uint8)
                          for _ in range(NUM_ZONES - len(masks)))
         except (ValueError, TypeError):
             return False
         self._push_history(alpha_zones)
         self._masks = masks
+        self._soft_coverage_zones = soft_flags + [False] * (
+            NUM_ZONES - len(soft_flags)
+        )
         self._composite_dirty = True
         for i in range(NUM_ZONES):
             self.mask_changed.emit(i)
@@ -927,7 +947,8 @@ class SelectiveAlphaCanvas(QWidget):
 
     def _history_snapshot(self, alpha_zones=()):
         return ([m.copy() for m in self._masks],
-                {i: self._zone_alphas[i] for i in alpha_zones})
+                {i: self._zone_alphas[i] for i in alpha_zones},
+                list(self._soft_coverage_zones))
 
     def _push_history(self, alpha_zones=()) -> None:
         """Snapshot current masks and any alpha values changed by the edit."""
@@ -946,10 +967,11 @@ class SelectiveAlphaCanvas(QWidget):
     def _restore_history(self, source, destination) -> None:
         if not source:
             return
-        snapshot, alphas = source.pop()
+        snapshot, alphas, soft_coverage = source.pop()
         destination.append(self._history_snapshot(alphas))
         for i, m in enumerate(snapshot):
             self._masks[i] = m.copy()
+        self._soft_coverage_zones = list(soft_coverage)
         for i, alpha in alphas.items():
             self.set_zone_alpha_label(i, alpha)
         self._composite_dirty = True
@@ -974,6 +996,7 @@ class SelectiveAlphaCanvas(QWidget):
             return
         self._push_history()
         self._masks[zone_idx].fill(0)
+        self._soft_coverage_zones[zone_idx] = False
         self._composite_dirty = True
         self.mask_changed.emit(zone_idx)
         self.update()
@@ -987,6 +1010,7 @@ class SelectiveAlphaCanvas(QWidget):
         for i in range(NUM_ZONES):
             if not self._zone_locked[i]:
                 self._masks[i].fill(0)
+                self._soft_coverage_zones[i] = False
         self._composite_dirty = True
         for i in range(NUM_ZONES):
             self.mask_changed.emit(i)
@@ -1072,9 +1096,10 @@ class SelectiveAlphaCanvas(QWidget):
                 continue
             r, g, b, _ = self.get_zone_color(i)
             values = mask.astype(np.uint8, copy=False)
-            strength = np.where(
-                (values == 1) | (values == 255), 255, values
-            ).astype(np.float32)
+            if self._soft_coverage_zones[i]:
+                strength = np.where(values == 1, 255, values).astype(np.float32)
+            else:
+                strength = (values > 0).astype(np.float32) * 255.0
             where = strength > 0
             blend_map = (blend * strength[where] / 255.0)[:, None]
             src_arr[where, 0] = np.clip(
@@ -1336,6 +1361,9 @@ class SelectiveAlphaCanvas(QWidget):
             if self._autocorrect:
                 self._do_autocorrect(mask)
         else:
+            if not self._soft_coverage_zones[self._active_zone]:
+                mask[:] = np.where(mask > 0, 255, 0).astype(np.uint8)
+                self._soft_coverage_zones[self._active_zone] = True
             self._stamp_brush(
                 mask, img_x, img_y,
                 self._eraser_size if is_erase else self._brush_size,
@@ -2356,10 +2384,12 @@ class SelectiveAlphaTool(QWidget):
         # Copy Zone action).  Copying again silently replaces the previous entry.
         self._mask_clipboard: Optional[np.ndarray] = None
         self._mask_clipboard_preserves_coverage = False
+        self._mask_slot_soft_coverage: list[bool] = [False] * self._MASK_SLOT_INIT
         # All-zones clipboard: multi-slot store that survives image changes.
         # Each slot holds a snapshot of every zone mask.
         _AZ_SLOT_INIT = self._AZ_SLOT_INIT
         self._az_slots: list["list | None"] = [None] * _AZ_SLOT_INIT
+        self._az_slot_soft_coverage: list[list[bool] | None] = [None] * _AZ_SLOT_INIT
         self._az_slot_alphas: list[dict[int, int]] = [{} for _ in range(_AZ_SLOT_INIT)]
         self._az_slot_info: list[str] = ["(empty)"] * _AZ_SLOT_INIT
         self._az_slot_names: list[str] = [""] * _AZ_SLOT_INIT
@@ -4642,8 +4672,11 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._brush_spin,       "sa_brush_spin")
         mgr.register(self._eraser_spin,      "sa_eraser_spin")
         mgr.register(self._stabilization_spin, "sa_brush_stabilization")
-        for key, spin in self._brush_dynamics_spins.items():
-            mgr.register(spin, f"sa_brush_{key}")
+        mgr.register(self._brush_dynamics_spins["hardness"], "sa_brush_hardness")
+        mgr.register(self._brush_dynamics_spins["opacity"], "sa_brush_opacity")
+        mgr.register(self._brush_dynamics_spins["flow"], "sa_brush_flow")
+        mgr.register(self._brush_dynamics_spins["spacing"], "sa_brush_spacing")
+        mgr.register(self._brush_dynamics_spins["feather"], "sa_brush_feather")
         mgr.register(self._brush_preset_combo, "sa_brush_preset")
         mgr.register(self._brush_preset_save_btn, "sa_brush_preset_save")
         mgr.register(self._autocorrect_chk,  "sa_autocorrect")
@@ -4813,7 +4846,9 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         self._mask_clipboard = arr
-        self._mask_clipboard_preserves_coverage = True
+        self._mask_clipboard_preserves_coverage = (
+            self._canvas._soft_coverage_zones[zone_idx]
+        )
         # Enable Paste button and the canvas context menu.
         self._sync_paste_actions()
         if self._sound is not None:
@@ -4849,7 +4884,13 @@ class SelectiveAlphaTool(QWidget):
                         source, sizing=self._paste_sizing_combo.currentData(),
                         preserve_coverage=preserve_coverage,
                     )
-                    self._add_destination_coverage(prepared, canvas._masks[zone_idx])
+                    destination_soft = canvas._soft_coverage_zones[zone_idx]
+                    self._add_destination_coverage(
+                        prepared, canvas._masks[zone_idx],
+                        source_soft=preserve_coverage,
+                        destination_soft=destination_soft,
+                    )
+                    result_soft = preserve_coverage or destination_soft
                 except (ValueError, TypeError):
                     success = False
                 except (MemoryError, OverflowError) as exc:
@@ -4862,6 +4903,7 @@ class SelectiveAlphaTool(QWidget):
                     redo_top = canvas._redo_stack[-1] if redo_len else None
                     try:
                         canvas._commit_prepared_mask(zone_idx, prepared)
+                        canvas._soft_coverage_zones[zone_idx] = result_soft
                     except (MemoryError, OverflowError) as exc:
                         # Do not disguise an exception after editing state has changed.
                         if (canvas._masks[zone_idx] is not destination
@@ -4905,7 +4947,15 @@ class SelectiveAlphaTool(QWidget):
                 preserve_coverage=preserve_coverage,
             )
             if mode == "add":
-                self._add_destination_coverage(prepared, destination)
+                destination_soft = canvas._soft_coverage_zones[zone_idx]
+                self._add_destination_coverage(
+                    prepared, destination,
+                    source_soft=preserve_coverage,
+                    destination_soft=destination_soft,
+                )
+                result_soft = preserve_coverage or destination_soft
+            else:
+                result_soft = preserve_coverage
             dialog = _MaskPastePreview(self, zone_idx, destination, prepared,
                                        self._paste_sizing_combo.currentText(), mode)
             canvas.mask_changed.connect(mark_changed)
@@ -4942,6 +4992,7 @@ class SelectiveAlphaTool(QWidget):
                 return False
             commit_started = True
             canvas._commit_prepared_mask(zone_idx, prepared)
+            canvas._soft_coverage_zones[zone_idx] = result_soft
             return True
         except (ValueError, TypeError, AttributeError, RuntimeError, MemoryError, OverflowError) as exc:
             if commit_started and (canvas._masks[zone_idx] is not destination
@@ -4959,21 +5010,18 @@ class SelectiveAlphaTool(QWidget):
             self._paste_preview_open = False
 
     @staticmethod
-    def _add_destination_coverage(prepared: np.ndarray, destination: np.ndarray) -> None:
-        # Bound the temporary boolean mask even for large images.
-        for out, old in np.nditer(
-                [prepared, destination], flags=["external_loop", "buffered", "zerosize_ok"],
-                op_flags=[["readwrite"], ["readonly"]], order="C", buffersize=65536):
-            source_strength = np.where(
-                (out == 1) | (out == 255), 255, out
-            ).astype(np.float32)
-            old_strength = np.where(
-                (old == 1) | (old == 255), 255, old
-            ).astype(np.float32)
-            combined = old_strength + (255.0 - old_strength) * source_strength / 255.0
-            encoded = np.clip(np.rint(combined), 0, 255).astype(np.uint8)
-            encoded[encoded == 255] = 1
-            out[:] = encoded
+    def _add_destination_coverage(
+        prepared: np.ndarray, destination: np.ndarray, *,
+        source_soft: bool = False, destination_soft: bool = False,
+    ) -> None:
+        # Preserve the long-standing add-paste priority: destination values win
+        # at overlaps, while source values remain untouched elsewhere.
+        if destination_soft and not source_soft:
+            np.copyto(prepared, 255, where=prepared != 0)
+        if source_soft and not destination_soft:
+            np.copyto(prepared, 255, where=destination != 0)
+        else:
+            np.copyto(prepared, destination, where=destination != 0)
 
     def _on_paste_mask(self, zone_idx: int) -> None:
         """Paste the clipboard zone into *zone_idx* using the selected mode."""
@@ -5102,6 +5150,9 @@ class SelectiveAlphaTool(QWidget):
         if self._mask_slots[slot_idx] is not None and not self._confirm_single_slot_change(slot_idx, "Replace"):
             return
         self._mask_slots[slot_idx] = arr.copy()
+        self._mask_slot_soft_coverage[slot_idx] = (
+            self._canvas._soft_coverage_zones[active_zone]
+        )
         zone_name = ZONE_NAMES[active_zone] if active_zone < len(ZONE_NAMES) else f"Zone {active_zone + 1}"
         self._mask_slot_info[slot_idx] = zone_name
         self._update_slot_combo_item(slot_idx)
@@ -5132,7 +5183,7 @@ class SelectiveAlphaTool(QWidget):
         if not self._paste_single_zone(
                 active_zone, self._mask_slots[slot_idx], lambda: self._mask_slots[slot_idx],
                 "The saved zone is not a valid two-dimensional zone.",
-                preserve_coverage=True):
+                preserve_coverage=self._mask_slot_soft_coverage[slot_idx]):
             return
         if self._sound is not None:
             self._sound.play_mask_paste()
@@ -5176,7 +5227,8 @@ class SelectiveAlphaTool(QWidget):
         return np.frombuffer(raw, dtype=np.uint8).reshape((height, width)).copy()
 
     @staticmethod
-    def _encode_slot_mask(mask: Optional[np.ndarray], budget: list[int]):
+    def _encode_slot_mask(mask: Optional[np.ndarray], budget: list[int],
+                          soft_coverage: bool = False):
         if mask is None:
             return None
         if (not isinstance(mask, np.ndarray) or mask.ndim != 2
@@ -5191,6 +5243,7 @@ class SelectiveAlphaTool(QWidget):
         return {
             "shape": [height, width],
             "data": base64.b64encode(zlib.compress(raw)).decode("ascii"),
+            "soft_coverage": bool(soft_coverage),
         }
 
     def _slot_store_path(self) -> Path:
@@ -5214,6 +5267,16 @@ class SelectiveAlphaTool(QWidget):
                     decoded = self._binary_compat_mask(decoded)
                 return decoded
 
+            def decode_soft_coverage(record):
+                if store_version == 1 or record is None:
+                    return False
+                if not isinstance(record, dict):
+                    raise ValueError("Invalid saved mask metadata")
+                value = record.get("soft_coverage", False)
+                if type(value) is not bool:
+                    raise ValueError("Invalid saved coverage metadata")
+                return value
+
             single = payload.get("single")
             layouts = payload.get("layouts")
             if (not isinstance(single, list) or not single
@@ -5222,7 +5285,7 @@ class SelectiveAlphaTool(QWidget):
                     or len(layouts) > self._AZ_SLOT_COUNT):
                 raise ValueError("Invalid saved-slot collections")
             budget = [0]
-            masks, infos, names = [], [], []
+            masks, mask_soft_coverage, infos, names = [], [], [], []
             for entry in single:
                 if not isinstance(entry, dict):
                     raise ValueError("Invalid single-zone slot")
@@ -5230,11 +5293,14 @@ class SelectiveAlphaTool(QWidget):
                 if (not isinstance(info, str) or len(info) > 160
                         or not isinstance(name, str) or len(name) > 80):
                     raise ValueError("Invalid single-zone slot metadata")
-                masks.append(decode_mask(entry.get("mask"), budget))
+                mask_record = entry.get("mask")
+                masks.append(decode_mask(mask_record, budget))
+                mask_soft_coverage.append(decode_soft_coverage(mask_record))
                 infos.append(info)
                 names.append(name)
 
-            layout_masks, layout_alphas, layout_infos, layout_names = [], [], [], []
+            (layout_masks, layout_soft, layout_alphas,
+             layout_infos, layout_names) = [], [], [], [], []
             for entry in layouts:
                 if not isinstance(entry, dict):
                     raise ValueError("Invalid full-layout slot")
@@ -5256,6 +5322,9 @@ class SelectiveAlphaTool(QWidget):
                     decode_mask(mask_record, budget)
                     for mask_record in records
                 ])
+                layout_soft.append([
+                    decode_soft_coverage(mask_record) for mask_record in records
+                ])
                 layout_alphas.append(decoded_alphas)
                 layout_infos.append(info)
                 layout_names.append(name)
@@ -5265,7 +5334,9 @@ class SelectiveAlphaTool(QWidget):
             return
 
         self._mask_slots, self._mask_slot_info, self._mask_slot_names = masks, infos, names
+        self._mask_slot_soft_coverage = mask_soft_coverage
         self._az_slots, self._az_slot_alphas = layout_masks, layout_alphas
+        self._az_slot_soft_coverage = layout_soft
         self._az_slot_info, self._az_slot_names = layout_infos, layout_names
         self._slot_combo.clear()
         for idx in range(len(masks)):
@@ -5288,15 +5359,25 @@ class SelectiveAlphaTool(QWidget):
             if (not 1 <= len(self._mask_slots) <= self._MASK_SLOT_COUNT
                     or len(self._mask_slots) != len(self._mask_slot_info)
                     or len(self._mask_slots) != len(self._mask_slot_names)
+                    or len(self._mask_slots) != len(self._mask_slot_soft_coverage)
                     or not 1 <= len(self._az_slots) <= self._AZ_SLOT_COUNT
                     or len(self._az_slots) != len(self._az_slot_alphas)
+                    or len(self._az_slots) != len(self._az_slot_soft_coverage)
                     or len(self._az_slots) != len(self._az_slot_info)
                     or len(self._az_slots) != len(self._az_slot_names)):
                 raise ValueError("Saved-slot collections are inconsistent")
-            for snapshot, alphas in zip(self._az_slots, self._az_slot_alphas):
+            for snapshot, soft_flags, alphas in zip(
+                    self._az_slots, self._az_slot_soft_coverage, self._az_slot_alphas):
                 if snapshot is not None and (
                         not isinstance(snapshot, list) or len(snapshot) != NUM_ZONES):
                     raise ValueError("Invalid full-layout slot")
+                if (snapshot is None) != (soft_flags is None) or (
+                        soft_flags is not None and (
+                            not isinstance(soft_flags, list)
+                            or len(soft_flags) != NUM_ZONES
+                            or any(type(value) is not bool for value in soft_flags)
+                        )):
+                    raise ValueError("Invalid full-layout coverage metadata")
                 if (not isinstance(alphas, dict)
                         or any(type(zone) is not int or not 0 <= zone < NUM_ZONES
                                or type(alpha) is not int or not 0 <= alpha <= 255
@@ -5308,7 +5389,9 @@ class SelectiveAlphaTool(QWidget):
                     {
                         "name": self._mask_slot_names[index],
                         "info": self._mask_slot_info[index],
-                        "mask": self._encode_slot_mask(mask, budget),
+                        "mask": self._encode_slot_mask(
+                            mask, budget, self._mask_slot_soft_coverage[index]
+                        ),
                     }
                     for index, mask in enumerate(self._mask_slots)
                 ],
@@ -5317,7 +5400,9 @@ class SelectiveAlphaTool(QWidget):
                         "name": self._az_slot_names[index],
                         "info": self._az_slot_info[index],
                         "masks": [
-                            self._encode_slot_mask(mask, budget) for mask in snapshot
+                            self._encode_slot_mask(
+                                mask, budget, self._az_slot_soft_coverage[index][zone]
+                            ) for zone, mask in enumerate(snapshot)
                         ] if snapshot is not None else [None] * NUM_ZONES,
                         "alphas": {
                             str(zone): alpha
@@ -5407,6 +5492,7 @@ class SelectiveAlphaTool(QWidget):
         if self._mask_slots[idx] is not None and not self._confirm_single_slot_change(idx, "Clear"):
             return
         self._mask_slots[idx] = None
+        self._mask_slot_soft_coverage[idx] = False
         self._mask_slot_info[idx] = "(empty)"
         self._update_slot_combo_item(idx)
         self._persist_slot_store()
@@ -5418,6 +5504,7 @@ class SelectiveAlphaTool(QWidget):
             return
         idx = len(self._mask_slots)
         self._mask_slots.append(None)
+        self._mask_slot_soft_coverage.append(False)
         self._mask_slot_info.append("(empty)")
         self._mask_slot_names.append("")
         self._slot_combo.addItem(f"Slot {idx + 1}  —  (empty)")
@@ -5436,6 +5523,7 @@ class SelectiveAlphaTool(QWidget):
         if self._mask_slots[idx] is not None and not self._confirm_single_slot_change(idx, "Delete"):
             return
         self._mask_slots.pop(idx)
+        self._mask_slot_soft_coverage.pop(idx)
         self._mask_slot_info.pop(idx)
         self._mask_slot_names.pop(idx)
         self._slot_combo.removeItem(idx)
@@ -5492,6 +5580,9 @@ class SelectiveAlphaTool(QWidget):
         if self._az_slots[idx] is not None and not self._confirm_az_slot_change(idx, "Replace", snapshot):
             return
         self._az_slots[idx] = snapshot
+        self._az_slot_soft_coverage[idx] = list(
+            self._canvas._soft_coverage_zones
+        )
         self._az_slot_alphas[idx] = alphas
         self._az_slot_info[idx] = "all zones"
         self._update_az_slot_combo_item(idx)
@@ -5517,7 +5608,7 @@ class SelectiveAlphaTool(QWidget):
         if not self._canvas.set_all_masks(
                 self._az_slots[idx], alpha_zones=alphas,
                 sizing=self._paste_sizing_combo.currentData(),
-                preserve_coverage=True):
+                preserve_coverage=self._az_slot_soft_coverage[idx] or False):
             QMessageBox.warning(self, "Invalid Zone Layout", "The saved layout contains invalid zone data.")
             return
         for zone, alpha in alphas.items():
@@ -5700,6 +5791,7 @@ class SelectiveAlphaTool(QWidget):
         if self._az_slots[idx] is not None and not self._confirm_az_slot_change(idx, "Clear"):
             return
         self._az_slots[idx] = None
+        self._az_slot_soft_coverage[idx] = None
         self._az_slot_alphas[idx] = {}
         self._az_slot_info[idx] = "(empty)"
         self._update_az_slot_combo_item(idx)
@@ -5712,6 +5804,7 @@ class SelectiveAlphaTool(QWidget):
             return
         idx = len(self._az_slots)
         self._az_slots.append(None)
+        self._az_slot_soft_coverage.append(None)
         self._az_slot_alphas.append({})
         self._az_slot_info.append("(empty)")
         self._az_slot_names.append("")
@@ -5731,6 +5824,7 @@ class SelectiveAlphaTool(QWidget):
         if self._az_slots[idx] is not None and not self._confirm_az_slot_change(idx, "Delete"):
             return
         self._az_slots.pop(idx)
+        self._az_slot_soft_coverage.pop(idx)
         self._az_slot_alphas.pop(idx)
         self._az_slot_info.pop(idx)
         self._az_slot_names.pop(idx)
@@ -6205,7 +6299,7 @@ class SelectiveAlphaTool(QWidget):
         if not self._canvas.has_image():
             return False
         try:
-            coverage_masks = self._canvas.get_all_masks()
+            coverage_masks = self._canvas.get_masks_for_output()
             zone_alphas = list(self._canvas._zone_alphas)
         except Exception as exc:
             QMessageBox.critical(self, "Apply Error",
