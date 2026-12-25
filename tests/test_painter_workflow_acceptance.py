@@ -135,6 +135,15 @@ def test_shared_full_alpha_restores_exact_values_only_over_painted_pixels(
     mask = np.zeros((16, 16), dtype=bool)
     mask[3:8, 5:11] = True
     assert painter._canvas.set_mask_from_array(0, mask)
+    source = painter._canvas.get_source_image()
+    try:
+        np.testing.assert_array_equal(
+            np.asarray(source)[:, :, 3], source_alpha
+        )
+    finally:
+        source.close()
+    coverage = painter._canvas.get_masks_for_output()
+    assert sum(int(np.count_nonzero(zone)) for zone in coverage) == 30
 
     assert painter._on_apply()
     output = np.asarray(painter._result_img)
