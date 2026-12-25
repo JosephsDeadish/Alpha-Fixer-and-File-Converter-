@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageChops
 
 from .presets import AlphaPreset
 
@@ -37,6 +37,30 @@ SUPPORTED_READ = {
 }
 
 SUPPORTED_WRITE = SUPPORTED_READ - {".svgz"}
+
+
+def compose_alpha_channels(
+    original: Image.Image,
+    replacement: Image.Image,
+    *,
+    mode: str = "original",
+    reference: Optional[Image.Image] = None,
+) -> Image.Image:
+    """Return a detached 8-bit alpha channel without modifying its inputs."""
+    if mode not in ("original", "replacement", "combined", "reference"):
+        raise ValueError("Invalid alpha composition mode")
+    if (not isinstance(original, Image.Image) or original.mode != "L"
+            or not isinstance(replacement, Image.Image) or replacement.mode != "L"
+            or original.size != replacement.size):
+        raise ValueError("Alpha channels must be same-sized 8-bit images")
+    if mode == "reference":
+        if (not isinstance(reference, Image.Image) or reference.mode != "L"
+                or reference.size != original.size):
+            raise ValueError("Reference alpha must be a same-sized 8-bit image")
+        return reference.copy()
+    if mode == "combined":
+        return ImageChops.multiply(original, replacement)
+    return (original if mode == "original" else replacement).copy()
 
 
 @lru_cache(maxsize=1)

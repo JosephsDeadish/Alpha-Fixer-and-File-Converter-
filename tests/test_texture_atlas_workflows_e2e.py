@@ -53,6 +53,76 @@ def add_polygon(builder, name, x, y, width, height, points):
     })
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected_alpha"),
+    [
+        ("original", [0, 64, 128, 255]),
+        ("replacement", [96, 96, 96, 96]),
+        ("combined", [0, 24, 48, 96]),
+    ],
+)
+def test_replacement_alpha_mode_workflow_with_higher_resolution_texture(
+        atlas_builder, tmp_path, mode, expected_alpha):
+    builder = atlas_builder
+    pixels = np.full((8, 8, 4), (30, 60, 90, 211), dtype=np.uint8)
+    pixels[2, 2:6, 3] = [0, 64, 128, 255]
+    original = pixels.copy()
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "foliage", 2, 2, 4, 4,
+                [[0, 0], [3, 0], [3, 3], [0, 3]])
+    builder._selected = 0
+    path = tmp_path / "foliage.png"
+    with Image.new("RGBA", (16, 16), (190, 90, 30, 96)) as replacement:
+        replacement.save(path)
+    assert builder._replacement_alpha_mode.currentData() == "original"
+    builder._replacement_alpha_mode.setCurrentIndex(
+        builder._replacement_alpha_mode.findData(mode)
+    )
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(path), "")):
+        builder._replace_selected()
+    result = np.asarray(builder._working_image)
+    assert result[2, 2:6, 3].tolist() == expected_alpha
+    np.testing.assert_array_equal(result[0], original[0])
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+    builder.redo()
+    assert np.asarray(builder._working_image)[2, 2:6, 3].tolist() == expected_alpha
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_replacement_preserves_overlapping_locked_region(atlas_builder, tmp_path, batch):
+    builder = atlas_builder
+    pixels = np.full((8, 8, 4), (30, 60, 90, 127), dtype=np.uint8)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "foliage", 1, 1, 6, 6,
+                [[0, 0], [5, 0], [5, 5], [0, 5]])
+    add_polygon(builder, "protected", 3, 3, 2, 2,
+                [[0, 0], [1, 0], [1, 1], [0, 1]])
+    builder._regions[1]["locked"] = True
+    builder._selected = 0
+    path = tmp_path / "foliage.png"
+    with Image.new("RGBA", (12, 12), (200, 80, 40, 100)) as replacement:
+        replacement.save(path)
+    builder._replacement_alpha_mode.setCurrentIndex(
+        builder._replacement_alpha_mode.findData("replacement")
+    )
+    if batch:
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileNames",
+                   return_value=([str(path)], "")):
+            builder._replace_batch()
+    else:
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+                   return_value=(str(path), "")):
+            builder._replace_selected()
+    result = np.asarray(builder._working_image)
+    np.testing.assert_array_equal(result[3:5, 3:5], pixels[3:5, 3:5])
+    assert result[2, 2, 3] == 100
+    assert result[2, 2, 0] > 180
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+
 def test_soft_alpha_foliage_material_undo_project_and_reconstruction(
         atlas_builder, tmp_path):
     builder = atlas_builder

@@ -14,7 +14,7 @@ import re
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from .alpha_processor import detect_atlas_cells
+from .alpha_processor import compose_alpha_channels, detect_atlas_cells
 from .atomic_output import staged_output_path
 from .contour_triangulation import (
     MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,
@@ -525,10 +525,12 @@ def replace_region(
     original: Image.Image,
     region: dict,
     replacement: Image.Image,
+    *,
+    alpha_mode: str = "original",
 ) -> Image.Image:
-    """Fit a replacement image to one region while preserving source alpha."""
+    """Fit a replacement to one region, preserving source alpha by default."""
     _validate_atlas(original)
-    fitted = _fit_replacement(original, region, replacement)
+    fitted = _fit_replacement(original, region, replacement, alpha_mode=alpha_mode)
     try:
         return reconstruct_atlas(original, [region], {0: fitted})
     finally:
@@ -539,6 +541,8 @@ def _fit_replacement(
     original: Image.Image,
     region: dict,
     replacement: Image.Image,
+    *,
+    alpha_mode: str = "original",
 ) -> Image.Image:
     if not isinstance(replacement, Image.Image):
         raise ValueError("Region replacements must be images")
@@ -558,7 +562,9 @@ def _fit_replacement(
             replacement_alpha = fitted.getchannel("A")
             source_alpha = source.getchannel("A")
             try:
-                alpha = ImageChops.multiply(replacement_alpha, source_alpha)
+                alpha = compose_alpha_channels(
+                    source_alpha, replacement_alpha, mode=alpha_mode
+                )
                 channels = fitted.split()
                 try:
                     return Image.merge("RGBA", (*channels[:3], alpha))
@@ -579,11 +585,15 @@ def replace_regions(
     original: Image.Image,
     regions: list[dict],
     replacements: dict[int | str, Image.Image],
+    *,
+    alpha_mode: str = "original",
 ) -> Image.Image:
     """Reconstruct multiple region replacements in one atlas pass."""
     _validate_atlas(original)
     if type(regions) is not list or len(regions) > MAX_REGIONS or type(replacements) is not dict:
         raise ValueError("Invalid or oversized replacement request")
+    if alpha_mode not in ("original", "replacement", "combined"):
+        raise ValueError("Invalid replacement alpha mode")
     prepared = {}
     total_pixels = 0
     try:
@@ -597,7 +607,9 @@ def replace_regions(
                 total_pixels += replacement.width * replacement.height
                 if total_pixels > MAX_ATLAS_PIXELS:
                     raise ValueError("Combined replacements exceed the pixel working limit")
-                prepared[index] = _fit_replacement(original, region, replacement)
+                prepared[index] = _fit_replacement(
+                    original, region, replacement, alpha_mode=alpha_mode
+                )
         return reconstruct_atlas(original, regions, prepared)
     finally:
         for replacement in prepared.values():

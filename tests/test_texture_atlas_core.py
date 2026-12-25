@@ -644,6 +644,51 @@ def test_replace_region_fits_image_and_preserves_original_transparency():
     result.close()
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("original", [0, 64, 128, 255]),
+        ("replacement", [96, 96, 96, 96]),
+        ("combined", [0, 24, 48, 96]),
+    ],
+)
+def test_replace_region_alpha_modes_keep_partial_values_and_shape(mode, expected):
+    original = Image.new("RGBA", (6, 4), (20, 40, 60, 222))
+    for x, alpha in enumerate([0, 64, 128, 255], start=1):
+        original.putpixel((x, 1), (20, 40, 60, alpha))
+    replacement = Image.new("RGBA", (16, 8), (190, 80, 30, 96))
+    region = {"name": "texture", "x": 1, "y": 1, "width": 4, "height": 2}
+    try:
+        with replace_region(original, region, replacement, alpha_mode=mode) as result:
+            assert [result.getpixel((x, 1))[3] for x in range(1, 5)] == expected
+            assert result.getpixel((0, 0)) == original.getpixel((0, 0))
+        assert [original.getpixel((x, 1))[3] for x in range(1, 5)] == [0, 64, 128, 255]
+    finally:
+        original.close()
+        replacement.close()
+
+
+def test_shared_alpha_composition_supports_reference_without_mutation():
+    from src.core.alpha_processor import compose_alpha_channels
+
+    original = Image.frombytes("L", (4, 1), bytes([0, 64, 128, 255]))
+    replacement = Image.frombytes("L", (4, 1), bytes([255, 96, 32, 0]))
+    reference = Image.frombytes("L", (4, 1), bytes([5, 33, 99, 254]))
+    try:
+        with compose_alpha_channels(original, replacement, mode="reference", reference=reference) as result:
+            assert result.tobytes() == reference.tobytes()
+            result.putpixel((0, 0), 0)
+            assert reference.getpixel((0, 0)) == 5
+        with pytest.raises(ValueError):
+            compose_alpha_channels(original, replacement, mode="reference")
+        with pytest.raises(ValueError):
+            compose_alpha_channels(original, replacement, mode="invalid")
+    finally:
+        original.close()
+        replacement.close()
+        reference.close()
+
+
 def test_batch_replace_regions_preserves_positions_alpha_and_unmatched_regions():
     original = Image.new("RGBA", (12, 8), (20, 40, 60, 180))
     original.putpixel((8, 3), (20, 40, 60, 0))

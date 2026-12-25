@@ -785,6 +785,32 @@ replacements for completed mapping, region, Details, or seam work.
 Extend and verify existing workflows rather than replacing them. Atlas Builder
 remains the home for full atlas editing.
 
+- [ ] Extend the existing shared alpha backend and clipboard to transfer full
+  8-bit channels and selected regions between Alpha Fixer and Alpha Painter,
+  including external reference textures and saved-alpha restoration brushes.
+  Support exact placement, proportional resizing, alignment, nearest and smooth
+  resampling, synchronized alpha comparisons and transparency-difference
+  previews. Preserve original values by default; make normalization explicit.
+- [ ] Add reviewed batch original-dump/replacement-folder matching by exact
+  identifier and filename, preserve directory structure, and never silently
+  choose an ambiguous match. Keep whole-image/batch operations in Alpha Fixer
+  and selective editing in Alpha Painter.
+- [ ] Complete coordinated atlas resizing to custom and proportional
+  dimensions. Consistently map regions, contours, masks, mesh handles, seam
+  links, detail layers and material coordinates while preserving aspect,
+  silhouettes, transparency, holes and protected regions; retain source images
+  and material references when feasible to avoid repeated destructive scaling.
+- [ ] Make original-alpha preservation the default throughout Smart Apply,
+  wrapping, replacement, Details, reconstruction and multi-atlas operations;
+  offer explicitly selected replacement, combined and reference-alpha modes.
+  Keep ordinary material replacement in Atlas Builder and advanced controls
+  collapsed by default.
+- [x] For single and batch Atlas region replacement, preserve the original
+  atlas alpha channel exactly by default, including intermediate values. The
+  optional collapsed alpha controls select replacement alpha or the former
+  multiplicative behavior. Locked regions override overlapping replacements.
+  This does not yet add reference-alpha selection, change reconstruction
+  defaults, or implement coordinated high-resolution atlas editing.
 - [x] Begin the Alpha Painter workspace redesign with a persistent central
   canvas, compact left tool palette, contextual top actions/tool information,
   right-hand inspector, and bottom status bar. Existing widgets, editing

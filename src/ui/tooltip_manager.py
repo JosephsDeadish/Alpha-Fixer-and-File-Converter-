@@ -8234,8 +8234,8 @@ _REGISTERED_CONTROL_TIPS.update({
     "atlas_delete": ("Delete the selected unlocked region's metadata without changing atlas pixels.", "Remove the selected unlocked region from the list; its pixels stay.", "Delete the unlocked region metadata, not its damn pixels."),
     "atlas_extract_selected": ("Extract the selected region to a chosen folder using its shape mask.", "Save the selected region to a folder, keeping its shape.", "Extract the selected region with its shape mask to a folder."),
     "atlas_extract_all": ("Extract all regions to a chosen folder using their shape masks.", "Save all regions to a folder, keeping their shapes.", "Extract all regions with their shape masks to a folder."),
-    "atlas_replace_selected": ("Replace the selected unlocked region from an image, retaining source transparency and UV position.", "Choose an image to replace the unlocked region while keeping its transparency and position.", "Replace the unlocked region's pixels while keeping source transparency and UV position."),
-    "atlas_replace_batch": ("Match selected image filenames to unlocked region names and replace matching regions, retaining source alpha and UV positions.", "Choose images named for unlocked regions to replace them in place.", "Match filenames to unlocked region names and replace them without moving UVs or losing source alpha."),
+    "atlas_replace_selected": ("Replace the selected unlocked region in place using the chosen alpha mode; original alpha is the default.", "Choose an image to replace this unlocked region; its original alpha stays by default.", "Replace the unlocked region in place using the chosen alpha mode; original alpha is the default."),
+    "atlas_replace_batch": ("Match filenames to unlocked region names and replace them in place using the chosen alpha mode.", "Choose pictures named for unlocked regions; original alpha stays by default.", "Match filenames to unlocked region names and replace them in place with the selected alpha mode."),
     "atlas_load_material": ("Load a material image for preview and application to atlas regions.", "Choose an image to use as a material.", "Load a damn material image for preview and application."),
     "atlas_apply_preset": ("Apply the chosen saved material settings to the controls; this does not change atlas pixels.", "Load the chosen preset into the controls without changing the atlas.", "Load the preset settings into the controls; atlas pixels stay the hell alone."),
     "atlas_save_preset": ("Save the current material-mapping settings as a named reusable preset.", "Save these material settings under a name for later.", "Save these material settings as a named preset for later."),
@@ -8308,6 +8308,49 @@ for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTR
         f"{_unfiltered_tip}\nStill unclear? Hover again before blaming the damned button.",
         f"{_unfiltered_tip}\nCongratulations, the tooltip has done its damn job.",
     ]
+
+_NORMAL["atlas_replacement_options"] = [
+    "Show or hide alpha options for region replacement.",
+    "The default preserves each original atlas alpha value.",
+    "These options apply to selected-region and batch replacements.",
+    "Changing the option does not change atlas pixels until replacement.",
+    "Expand this section to choose replacement or combined alpha instead.",
+]
+_DUMBED["atlas_replacement_options"] = [
+    "Open extra settings for the transparency used when replacing a region.",
+    "You can leave this closed to keep the original atlas transparency.",
+    "The setting affects both single and batch replacement.",
+    "Opening these settings does not edit your picture.",
+    "Choose another alpha mode only if you want to change the transparency.",
+]
+_VULGAR["atlas_replacement_options"] = [
+    "Open the replacement alpha options; the original stays intact by default.",
+    "Keep this section closed for the ordinary preserve-alpha workflow.",
+    "One selection controls both single and batch region replacements.",
+    "Opening the options changes no pixels. Replace does that.",
+    "Need replacement or combined alpha? Choose it here explicitly.",
+]
+_NORMAL["atlas_replacement_alpha_mode"] = [
+    "Choose original, replacement, or combined alpha for region replacement.",
+    "Original retains the atlas channel exactly, including intermediate values.",
+    "Replacement uses the fitted image's alpha instead of the atlas alpha.",
+    "Combined multiplies the atlas and fitted replacement alpha channels.",
+    "This applies to both single-region and batch replacement.",
+]
+_DUMBED["atlas_replacement_alpha_mode"] = [
+    "Pick which picture supplies transparency when replacing a region.",
+    "Original keeps the atlas transparency unchanged; this is the default.",
+    "Replacement takes transparency from the new picture.",
+    "Combined uses both transparencies, making the result no more opaque than either.",
+    "Your choice affects both one-region and batch replacements.",
+]
+_VULGAR["atlas_replacement_alpha_mode"] = [
+    "Pick the alpha source: original, replacement, or both multiplied.",
+    "Original keeps the atlas alpha values exactly as they were.",
+    "Replacement gives control to the incoming texture's alpha.",
+    "Combined multiplies both channels, so transparency can increase.",
+    "The same mode applies to single and batch replacements.",
+]
 
 _NORMAL["atlas_smart_apply"] = [
     "Choose an unlocked region and a material image to prepare a fitted preview.",

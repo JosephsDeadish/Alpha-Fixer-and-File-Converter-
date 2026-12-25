@@ -122,6 +122,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_extract_all": ("_btn_extract_all",),
         "atlas_replace_selected": ("_btn_replace_selected",),
         "atlas_replace_batch": ("_btn_replace_batch",),
+        "atlas_replacement_options": ("_replacement_options_btn",),
+        "atlas_replacement_alpha_mode": ("_replacement_alpha_mode",),
         "atlas_contour_editing": ("_contour_editing",),
         "atlas_detect_min_size": ("_detect_min",),
         "atlas_detect_alpha_threshold": ("_detect_alpha",),

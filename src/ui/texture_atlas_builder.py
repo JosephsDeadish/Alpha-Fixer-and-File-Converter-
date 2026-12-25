@@ -823,6 +823,8 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_extract_all, "atlas_extract_all"),
             (self._btn_replace_selected, "atlas_replace_selected"),
             (self._btn_replace_batch, "atlas_replace_batch"),
+            (self._replacement_options_btn, "atlas_replacement_options"),
+            (self._replacement_alpha_mode, "atlas_replacement_alpha_mode"),
             (self._contour_editing, "atlas_contour_editing"),
             (self._detect_min, "atlas_detect_min_size"),
             (self._detect_alpha, "atlas_detect_alpha_threshold"),
@@ -1394,6 +1396,33 @@ class TextureAtlasBuilder(QWidget):
         self._btn_extract_selected = self._button("Extract selected…", self._extract_selected, layout)
         self._btn_replace_selected = self._button("Replace selected…", self._replace_selected, layout)
         self._btn_replace_batch = self._button("Batch replace by region name…", self._replace_batch, layout)
+        self._replacement_options_btn = QPushButton("Alpha: Preserve original alpha")
+        self._replacement_options_btn.setCheckable(True)
+        self._replacement_options_btn.setAccessibleName("Show replacement alpha options")
+        self._replacement_options_btn.setAccessibleDescription(
+            "Show or hide alpha options for single and batch region replacement."
+        )
+        layout.addWidget(self._replacement_options_btn)
+        self._replacement_options = QWidget()
+        replacement_options_layout = QFormLayout(self._replacement_options)
+        replacement_options_layout.setContentsMargins(0, 0, 0, 0)
+        self._replacement_alpha_mode = QComboBox()
+        self._replacement_alpha_mode.addItem("Preserve original alpha", "original")
+        self._replacement_alpha_mode.addItem("Use replacement alpha", "replacement")
+        self._replacement_alpha_mode.addItem("Combine both alphas", "combined")
+        self._replacement_alpha_mode.setAccessibleName("Replacement alpha mode")
+        self._replacement_alpha_mode.setAccessibleDescription(
+            "Choose whether replacement uses the atlas alpha, replacement alpha, or their product."
+        )
+        self._replacement_alpha_mode.currentTextChanged.connect(
+            lambda text: self._replacement_options_btn.setText(f"Alpha: {text}")
+        )
+        replacement_options_layout.addRow("Alpha:", self._replacement_alpha_mode)
+        self._replacement_options.hide()
+        self._replacement_options_btn.toggled.connect(
+            self._replacement_options.setVisible
+        )
+        layout.addWidget(self._replacement_options)
         self._btn_extract_all = self._button("Extract all…", self._extract_all, layout)
         self._detect_min = QSpinBox()
         self._detect_min.setRange(1, 8192)
@@ -4480,11 +4509,17 @@ class TextureAtlasBuilder(QWidget):
         output = None
         try:
             replacement = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
-            output = replace_region(self._working_image, region, replacement)
+            alpha_mode = self._replacement_alpha_mode.currentData()
+            output = replace_region(
+                self._working_image, region, replacement, alpha_mode=alpha_mode
+            )
+            with build_locked_region_mask(self._working_image.size, self._regions) as protected:
+                output.paste(self._working_image, (0, 0), protected)
             self._working_image = output
             output = None
             self._after_image_change(
-                f"Replaced {region['name']} at its existing UV coordinates; source transparency retained."
+                f"Replaced {region['name']} at its existing UV coordinates; "
+                f"alpha mode: {self._replacement_alpha_mode.currentText()}."
             )
         except Exception as error:
             self._show_error("Region replacement failed", error)
@@ -4539,11 +4574,17 @@ class TextureAtlasBuilder(QWidget):
             if not replacements:
                 self._set_status("No selected files matched unlocked region names.")
                 return
-            output = replace_regions(self._working_image, self._regions, replacements)
+            alpha_mode = self._replacement_alpha_mode.currentData()
+            output = replace_regions(
+                self._working_image, self._regions, replacements, alpha_mode=alpha_mode
+            )
+            with build_locked_region_mask(self._working_image.size, self._regions) as protected:
+                output.paste(self._working_image, (0, 0), protected)
             self._working_image = output
             output = None
             self._after_image_change(
-                f"Replaced {len(replacements)} regions by filename; UV coordinates and source alpha retained."
+                f"Replaced {len(replacements)} regions by filename; UV coordinates retained; "
+                f"alpha mode: {self._replacement_alpha_mode.currentText()}."
             )
         except Exception as error:
             self._show_error("Batch region replacement failed", error)
