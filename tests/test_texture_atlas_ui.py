@@ -579,6 +579,49 @@ def test_detection_failure_keeps_selection_regions_and_history(atlas_builder):
     error.assert_called_once()
 
 
+def test_detection_review_corrects_false_positives_and_is_undoable(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 5, 5)
+    original = [dict(region) for region in builder._regions]
+    history = (builder._history_index, len(builder._history))
+    candidates = [
+        {"name": "Region 1", "x": 2, "y": 2, "width": 4, "height": 4},
+        {"name": "Region 2", "x": 12, "y": 2, "width": 4, "height": 4},
+    ]
+    builder._detect_review_candidates.setChecked(True)
+    settings = builder._project_settings()
+    assert settings["detection_review_candidates"]
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=[dict(item) for item in candidates]):
+        builder._detect()
+    assert builder._regions == original
+    assert (builder._history_index, len(builder._history)) == history
+    assert builder._detection_review_list.count() == 2
+    builder._detection_review_list.item(1).setCheckState(Qt.CheckState.Unchecked)
+    builder._accept_detection_candidates()
+    assert [(region["x"], region["y"]) for region in builder._regions] == [(2, 2)]
+    assert builder._history_index == history[0] + 1
+    builder.undo()
+    assert builder._regions == original
+    builder.redo()
+    assert [(region["x"], region["y"]) for region in builder._regions] == [(2, 2)]
+
+    accepted = [dict(region) for region in builder._regions]
+    history = (builder._history_index, len(builder._history))
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=[dict(item) for item in candidates]):
+        builder._detect()
+    builder._discard_detection_candidates()
+    assert builder._regions == accepted
+    assert (builder._history_index, len(builder._history)) == history
+    restored = builder._project_settings()
+    builder._detect_review_candidates.setChecked(False)
+    builder._restore_project_settings(restored)
+    assert builder._detect_review_candidates.isChecked()
+
+
 def test_tiling_preview_mirrors_alternating_axes_and_updates_live(atlas_builder):
     builder = atlas_builder
     builder._working_image.putpixel((0, 0), (255, 0, 0, 255))

@@ -85,6 +85,7 @@ from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
     MAX_LAYERS, _decode, _decode_mask, _encode_png, _transformed_size, import_layer,
     import_layer_mask, map_atlas_points_to_detail, mirror_layer,
+    map_atlas_points_to_uv,
     reframe_layer_to_region,
     render_details, resize_layers, region_signature, sample_surrounding_profile,
     validate_layers,
@@ -829,6 +830,7 @@ class TextureAtlasBuilder(QWidget):
         self._regions: list[dict] = []
         self._seam_links: list[tuple[int, str, int, str, bool]] = []
         self._selected = -1
+        self._pending_detection_candidates = None
         self._contour_sampling_records = []
         self._interior_sampling_records = []
         self._contour_sampling_vertices = []
@@ -958,6 +960,10 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_border_seeded, "atlas_detect_border_seeded"),
             (self._detect_background_tolerance, "atlas_detect_background_tolerance"),
             (self._detect_gradient_tolerance, "atlas_detect_gradient_tolerance"),
+            (self._detect_review_candidates, "atlas_detection_review"),
+            (self._detection_review_list, "atlas_detection_review"),
+            (self._btn_accept_detection, "atlas_detection_review"),
+            (self._btn_discard_detection, "atlas_detection_review"),
             (self._material_preset_combo, "atlas_material_preset"),
             (self._btn_load_material, "atlas_load_material"),
             (self._btn_smart_apply, "atlas_smart_apply"),
@@ -2326,16 +2332,27 @@ class TextureAtlasBuilder(QWidget):
             self._set_status("Select both a Details layer and an anatomical landmark.")
             return
         layer = self._detail_layers[layer_index]
-        if layer["conform"] is not None:
-            self._set_status(
-                "Clear conformation before landmark placement; place the detail, "
-                "then reconform it to preserve the desired deformation."
-            )
-            return
         region = self._regions[self._selected]
         landmark = self._body_layout["landmarks"][landmark_index]
         center_x = region["x"] + round(landmark["x"] * max(0, region["width"] - 1))
         center_y = region["y"] + round(landmark["y"] * max(0, region["height"] - 1))
+        uv = None
+        conform = layer["conform"]
+        if conform is not None:
+            if conform["region_index"] != self._selected:
+                self._set_status(
+                    "Select the region associated with this conformed Details layer."
+                )
+                return
+            try:
+                uv = map_atlas_points_to_uv(
+                    [(center_x, center_y)], layer, self._regions,
+                )[0]
+            except (IndexError, KeyError, ValueError) as error:
+                self._set_status(
+                    f"Cannot place at this landmark on the saved mesh: {error}"
+                )
+                return
         with _decode(layer) as image:
             width, height = _transformed_size(image.size, layer)
         angle = math.radians(layer["rotation"])
@@ -2346,8 +2363,18 @@ class TextureAtlasBuilder(QWidget):
             abs(height * math.cos(angle)) + abs(width * math.sin(angle)) - 1e-10
         )
         updated = copy.deepcopy(self._detail_layers)
-        updated[layer_index]["x"] = round(center_x - bounds_width / 2)
-        updated[layer_index]["y"] = round(center_y - bounds_height / 2)
+        if uv is None:
+            updated[layer_index]["x"] = round(center_x - bounds_width / 2)
+            updated[layer_index]["y"] = round(center_y - bounds_height / 2)
+        else:
+            updated[layer_index]["x"] = round(
+                region["x"] + uv[0] * max(0, region["width"] - 1)
+                - (bounds_width - 1) / 2
+            )
+            updated[layer_index]["y"] = round(
+                region["y"] + uv[1] * max(0, region["height"] - 1)
+                - (bounds_height - 1) / 2
+            )
         try:
             validate_layers(updated)
         except ValueError as error:
@@ -3254,14 +3281,70 @@ class TextureAtlasBuilder(QWidget):
                 self._detail_mirror_axis.value()
                 if self._detail_mirror_custom_axis.isChecked() else None
             )
-            if axis is not None and layers[index].get("conform") is not None:
-                raise ValueError(
-                    "Clear conformation before using a custom mirror axis; "
-                    "reconform the copied detail to its destination region."
+            source_layer = layers[index]
+            target_region_index = None
+            if source_layer.get("conform") is not None:
+                resolved_axis = (
+                    axis if axis is not None else self._working_image.width / 2
                 )
-            layers.append(mirror_layer(
+                conform = source_layer["conform"]
+                source_region_index = conform["region_index"]
+                if not 0 <= source_region_index < len(self._regions):
+                    raise ValueError("The conformed source region is unavailable.")
+                source_region = self._regions[source_region_index]
+                if region_signature(source_region) != conform["region_signature"]:
+                    raise ValueError("Update the source mesh association before mirroring.")
+                target_x = round(
+                    2 * resolved_axis - source_region["x"] - source_region["width"]
+                )
+                matches = []
+                for candidate_index, candidate in enumerate(self._regions):
+                    if (candidate_index == source_region_index
+                            or candidate.get("locked", False)
+                            or candidate["x"] != target_x
+                            or candidate["y"] != source_region["y"]
+                            or candidate["width"] != source_region["width"]
+                            or candidate["height"] != source_region["height"]):
+                        continue
+                    source_mask = target_mask = mirrored_mask = None
+                    try:
+                        source_mask = _region_shape_mask(
+                            (source_region["width"], source_region["height"]),
+                            source_region,
+                        )
+                        target_mask = _region_shape_mask(
+                            (candidate["width"], candidate["height"]), candidate,
+                        )
+                        if source_mask is None or target_mask is None:
+                            if source_mask is None and target_mask is None:
+                                matches.append(candidate_index)
+                            continue
+                        mirrored_mask = ImageOps.mirror(source_mask)
+                        if mirrored_mask.tobytes() == target_mask.tobytes():
+                            matches.append(candidate_index)
+                    finally:
+                        if source_mask is not None:
+                            source_mask.close()
+                        if target_mask is not None:
+                            target_mask.close()
+                        if mirrored_mask is not None:
+                            mirrored_mask.close()
+                if len(matches) != 1:
+                    raise ValueError(
+                        "Conformed symmetry requires one unlocked, horizontally "
+                        "mirrored region with matching dimensions and shape."
+                    )
+                target_region_index = matches[0]
+            mirrored = mirror_layer(
                 layers[index], self._working_image.width, axis_x=axis,
-            ))
+            )
+            if target_region_index is not None:
+                mirrored["conform"] = copy.deepcopy(mirrored["conform"])
+                mirrored["conform"]["region_index"] = target_region_index
+                mirrored["conform"]["region_signature"] = region_signature(
+                    self._regions[target_region_index]
+                )
+            layers.append(mirrored)
             validate_layers(layers)
         except Exception as error:
             self._show_error("Cannot mirror detail", error)
@@ -3509,6 +3592,47 @@ class TextureAtlasBuilder(QWidget):
         )
         layout.addWidget(self._detect_advanced_group)
         layout.addWidget(self._detect_advanced_content)
+        self._detect_review_candidates = QCheckBox(
+            "Review candidates before replacing regions"
+        )
+        self._detect_review_candidates.setAccessibleName(
+            "Review detected candidates before changing regions"
+        )
+        self._detect_review_candidates.setToolTip(
+            "Keep detected regions pending until checked candidates are accepted. "
+            "Uncheck false positives; add missed regions with the manual selection tools."
+        )
+        self._detect_review_candidates.setChecked(False)
+        layout.addWidget(self._detect_review_candidates)
+        self._detection_review_group = QGroupBox("Detection candidate review")
+        review_layout = QVBoxLayout(self._detection_review_group)
+        self._detection_review_list = QListWidget()
+        self._detection_review_list.setAccessibleName(
+            "Detected candidate regions to accept or discard"
+        )
+        review_layout.addWidget(self._detection_review_list)
+        review_hint = QLabel(
+            "Uncheck false positives, then accept checked regions. Afterward use "
+            "rectangle, polygon, freehand, or connected-color selection to add "
+            "missed regions."
+        )
+        review_hint.setWordWrap(True)
+        review_layout.addWidget(review_hint)
+        review_buttons = QHBoxLayout()
+        self._btn_accept_detection = QPushButton("Accept checked candidates")
+        self._btn_accept_detection.clicked.connect(
+            self._accept_detection_candidates
+        )
+        self._btn_discard_detection = QPushButton("Discard candidates")
+        self._btn_discard_detection.clicked.connect(
+            self._discard_detection_candidates
+        )
+        review_buttons.addWidget(self._btn_accept_detection)
+        review_buttons.addWidget(self._btn_discard_detection)
+        review_layout.addLayout(review_buttons)
+        self._detection_review_group.hide()
+        layout.addWidget(self._detection_review_group)
+        self._detect_review_candidates.toggled.connect(self._schedule_autosave)
         hint = QLabel("Settings apply when Detect Regions is clicked.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -4413,6 +4537,8 @@ class TextureAtlasBuilder(QWidget):
         self._working_image = working_image
         self._regions = []
         self._selected = -1
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
         self._contour_sampling_records = []
         self._interior_sampling_records = []
         self._region_tokens = []
@@ -4448,11 +4574,68 @@ class TextureAtlasBuilder(QWidget):
             )
             for region in regions:
                 region.update(group="", locked=False)
+            if self._detect_review_candidates.isChecked():
+                self._pending_detection_candidates = regions
+                self._refresh_detection_review()
+                self._set_status(
+                    f"Review {len(regions)} candidate regions; current regions "
+                    "and history are unchanged until you accept."
+                )
+                return
             self._regions = regions
             self._selected = 0 if self._regions else -1
             self._after_region_change("Detected" if self._regions else "No candidate regions detected; use Rectangle Select.")
         except Exception as error:
             self._show_error("Atlas detection failed", error)
+
+    def _refresh_detection_review(self) -> None:
+        self._detection_review_list.clear()
+        candidates = self._pending_detection_candidates
+        if candidates is not None:
+            for index, region in enumerate(candidates):
+                item = QListWidgetItem(
+                    f"{region['name']} · {region['width']} × {region['height']} "
+                    f"at ({region['x']}, {region['y']})"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, index)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked)
+                self._detection_review_list.addItem(item)
+        visible = candidates is not None
+        self._detection_review_group.setVisible(visible)
+        self._btn_accept_detection.setEnabled(
+            visible and bool(candidates)
+        )
+
+    def _accept_detection_candidates(self) -> None:
+        candidates = self._pending_detection_candidates
+        if candidates is None:
+            return
+        selected = []
+        for row in range(self._detection_review_list.count()):
+            item = self._detection_review_list.item(row)
+            index = item.data(Qt.ItemDataRole.UserRole)
+            if (item.checkState() == Qt.CheckState.Checked
+                    and type(index) is int and 0 <= index < len(candidates)):
+                selected.append(copy.deepcopy(candidates[index]))
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
+        self._regions = selected
+        self._selected = 0 if selected else -1
+        self._after_region_change(
+            f"Accepted {len(selected)} reviewed detection candidates."
+            if selected else
+            "Accepted an empty candidate set; use manual selection to add regions."
+        )
+
+    def _discard_detection_candidates(self) -> None:
+        if self._pending_detection_candidates is None:
+            return
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
+        self._set_status(
+            "Discarded detection candidates; current regions and history are unchanged."
+        )
 
     def _start_rectangle_selection(self) -> None:
         if not self._require_image():
@@ -9026,6 +9209,7 @@ class TextureAtlasBuilder(QWidget):
             "opaque_background_seeded": self._detect_border_seeded.isChecked(),
             "opaque_background_tolerance": self._detect_background_tolerance.value(),
             "opaque_gradient_tolerance": self._detect_gradient_tolerance.value(),
+            "detection_review_candidates": self._detect_review_candidates.isChecked(),
             "wrap_horizontal": self._wrap_horizontal.isChecked(),
             "wrap_vertical": self._wrap_vertical.isChecked(),
             "blend_width": self._seam_width.value(),
@@ -9236,6 +9420,9 @@ class TextureAtlasBuilder(QWidget):
             gradient_tolerance
             if type(gradient_tolerance) is int and 0 <= gradient_tolerance <= 255
             else 16
+        )
+        self._detect_review_candidates.setChecked(
+            settings.get("detection_review_candidates") is True
         )
         for key, control in (
             ("blend_width", self._seam_width),

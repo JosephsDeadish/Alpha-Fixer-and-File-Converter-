@@ -514,7 +514,7 @@ def test_body_layout_landmarks_persist_and_place_details_with_undo(
     assert builder._detail_layers[0]["y"] == 9
 
 
-def test_body_layout_template_ui_roundtrip_and_conformed_placement_refusal(
+def test_body_layout_template_ui_roundtrip_and_conformed_mesh_placement(
         builder, tmp_path):
     template_path = tmp_path / "creature.atlas-body-layout.json"
     builder._body_layout_kind.setCurrentIndex(
@@ -548,15 +548,85 @@ def test_body_layout_template_ui_roundtrip_and_conformed_placement_refusal(
     detail_path = tmp_path / "conformed-detail.png"
     Image.new("RGBA", (2, 2), (220, 30, 15, 127)).save(detail_path)
     layer = import_layer(detail_path)
-    layer["conform"] = {"region_index": 0}
+    layer["x"] = 0
+    layer["y"] = 0
+    layer["conform"] = {
+        "region_index": 0,
+        "region_signature": region_signature(builder._regions[0]),
+        "rows": 2,
+        "columns": 2,
+        "mesh_points": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "contour_points": [],
+        "interior_points": [],
+    }
     builder._detail_layers = [layer]
     builder._refresh_details(0)
-    original_position = (layer["x"], layer["y"])
+    original_mesh = copy.deepcopy(layer["conform"])
     builder._detail_list.setCurrentRow(0)
     builder._body_landmark_list.setCurrentRow(0)
     builder._place_detail_at_landmark()
-    assert (builder._detail_layers[0]["x"], builder._detail_layers[0]["y"]) == original_position
-    assert "Clear conformation" in builder._status.text()
+    assert builder._detail_layers[0]["x"] == 8
+    assert builder._detail_layers[0]["conform"] == original_mesh
+    builder.undo()
+    assert builder._detail_layers[0]["x"] == 0
+    assert builder._detail_layers[0]["conform"] == original_mesh
+    builder.redo()
+    assert builder._detail_layers[0]["x"] == 8
+
+
+def test_conformed_detail_symmetry_targets_only_matching_mirrored_region(
+        builder, tmp_path):
+    builder._load_atlas(
+        str(tmp_path / "paired.png"),
+        Image.new("RGBA", (16, 12), (40, 50, 60, 180)),
+    )
+    builder._regions = [
+        {"name": "left", "x": 1, "y": 2, "width": 4, "height": 4, "locked": False},
+        {"name": "right", "x": 7, "y": 2, "width": 4, "height": 4, "locked": False},
+    ]
+    builder._selected = 0
+    source = np.full((4, 4, 4), (30, 60, 90, 177), dtype=np.uint8)
+    source[0, 0] = (240, 20, 10, 123)
+    detail_path = tmp_path / "conformed-asymmetry.png"
+    Image.fromarray(source).save(detail_path)
+    layer = import_layer(detail_path)
+    layer["x"], layer["y"] = 1, 2
+    layer["conform"] = {
+        "region_index": 0,
+        "region_signature": region_signature(builder._regions[0]),
+        "rows": 2,
+        "columns": 2,
+        "mesh_points": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "contour_points": [],
+        "interior_points": [],
+    }
+    builder._detail_layers = [layer]
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._detail_mirror_custom_axis.setChecked(True)
+    builder._detail_mirror_axis.setValue(6)
+    builder._mirror_detail()
+    assert len(builder._detail_layers) == 2
+    mirrored = builder._detail_layers[1]
+    assert mirrored["conform"]["region_index"] == 1
+    assert mirrored["conform"]["region_signature"] == region_signature(
+        builder._regions[1]
+    )
+    assert (mirrored["x"], mirrored["y"]) == (7, 2)
+    with _decode(mirrored) as mirrored_image:
+        assert mirrored_image.getpixel((3, 0)) == (240, 20, 10, 123)
+    builder.undo()
+    assert len(builder._detail_layers) == 1
+    builder.redo()
+    assert len(builder._detail_layers) == 2
+
+    builder._regions = builder._regions[:1]
+    builder._selected = 0
+    builder._detail_list.setCurrentRow(0)
+    with patch.object(builder, "_show_error") as show_error:
+        builder._mirror_detail()
+    assert len(builder._detail_layers) == 2
+    assert "mirrored region" in str(show_error.call_args.args[1])
 
 
 def test_asset_library_search_favorite_export_and_details_mask_brush_reuse(

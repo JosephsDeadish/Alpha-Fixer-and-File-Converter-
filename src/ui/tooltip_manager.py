@@ -8852,19 +8852,19 @@ _VULGAR["atlas_body_template"] = [
     "Loading updates the guides and project settings, not your atlas pixels.",
 ]
 _NORMAL["atlas_body_place"] = [
-    "Center the selected un-conformed Details layer on the selected landmark in the active region.",
-    "Placement is one undoable project edit and preserves source image, alpha, region geometry, and UV layout.",
-    "Conformed layers are refused because their X/Y values define mesh sampling; clear and reapply conformation deliberately.",
+    "Place an un-conformed Details layer by its transformed bounds center, or anchor a conformed layer through its saved mesh UV.",
+    "Placement is one undoable edit; conformed placement preserves the saved mesh and changes only its sampling offset.",
+    "The selected landmark must lie within the layer's associated region and mapped mesh; unsupported points fail closed.",
 ]
 _DUMBED["atlas_body_place"] = [
-    "Move the selected Details layer so its center lands on the chosen region landmark.",
-    "Undo reverses placement; the source texture and atlas UVs stay put.",
-    "A conformed layer must be cleared first so its saved mesh mapping isn't changed by accident.",
+    "Place a regular Details layer at the landmark, or align conformed art through its saved mesh.",
+    "Undo reverses the move; source pixels and region UV layout stay put.",
+    "A conformed point must lie on its saved mesh, and the mesh itself is preserved.",
 ]
 _VULGAR["atlas_body_place"] = [
-    "Center the selected Details layer on the chosen landmark in the selected region.",
-    "One undoable move; source art and atlas UV placement stay untouched.",
-    "Conformed layers are blocked—clear the mesh before moving, then reconform on purpose.",
+    "Put regular Details at the landmark, or anchor conformed details through their actual saved mesh.",
+    "One undoable offset; no source pixels or atlas UVs get shoved around.",
+    "If the point misses the stored mesh or region, placement is rejected instead of guessing.",
 ]
 _NORMAL["atlas_asset_library"] = [
     "Search offline assets by name, category, or type; list thumbnails and favorites are stored locally.",
@@ -8880,6 +8880,21 @@ _VULGAR["atlas_asset_library"] = [
     "Search your offline library by name, category, or asset type.",
     "Imports copy the asset into your local catalog; the original source file stays put.",
     "Use the selected asset to feed the existing Atlas workflow—no duplicate editor nonsense.",
+]
+_NORMAL["atlas_detection_review"] = [
+    "Keep detector candidates pending so false positives can be unchecked before existing regions are replaced.",
+    "Accept commits one undoable region-set edit; discard leaves current regions and history untouched.",
+    "After review, use rectangle, polygon, freehand, or connected-color selection to add missed regions.",
+]
+_DUMBED["atlas_detection_review"] = [
+    "Review detected regions before they replace your current region list.",
+    "Uncheck false positives, accept the rest, or discard everything without changing the atlas.",
+    "Add missed regions afterward with the existing manual selection tools.",
+]
+_VULGAR["atlas_detection_review"] = [
+    "Keep detector guesses in review instead of instantly replacing your region list.",
+    "Uncheck junk, accept the rest as one undoable edit, or ditch the whole candidate set.",
+    "Add what it missed with the regular rectangle, polygon, freehand, or color tools.",
 ]
 _NORMAL["atlas_skin_scope"] = [
     "Use a selected unlocked region for localized complexion editing.",

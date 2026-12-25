@@ -147,6 +147,10 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_detect_border_seeded": ("_detect_border_seeded",),
         "atlas_detect_background_tolerance": ("_detect_background_tolerance",),
         "atlas_detect_gradient_tolerance": ("_detect_gradient_tolerance",),
+        "atlas_detection_review": (
+            "_detect_review_candidates", "_detection_review_list",
+            "_btn_accept_detection", "_btn_discard_detection",
+        ),
         "atlas_load_material": ("_btn_load_material",),
         "atlas_smart_apply": ("_btn_smart_apply",),
         "atlas_continuous_material": ("_btn_continuous_material",),

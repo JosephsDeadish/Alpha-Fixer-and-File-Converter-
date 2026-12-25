@@ -368,9 +368,37 @@ def map_atlas_points_to_detail(points, layer, regions=None):
             (x - layer["x"], y - layer["y"]) for x, y in normalized
         ]
         return _rotated_points_to_detail(rotated_points, layer, source_size)
+    mapped_uvs = map_atlas_points_to_uv(normalized, layer, regions)
+    region = regions[conform["region_index"]]
+    width, height = region["width"], region["height"]
+    rotated_points = [
+        (
+            float(u * (width - 1) - (layer["x"] - region["x"])),
+            float(v * (height - 1) - (layer["y"] - region["y"])),
+        )
+        for u, v in mapped_uvs
+    ]
+    return _rotated_points_to_detail(rotated_points, layer, source_size)
+
+
+def map_atlas_points_to_uv(points, layer, regions):
+    """Map atlas points to normalized saved-mesh UVs without changing the mesh."""
+    if type(points) not in (list, tuple) or not 1 <= len(points) <= 4096:
+        raise ValueError("A Details mapping must contain 1–4096 points")
+    normalized = []
+    for point in points:
+        if (type(point) not in (tuple, list) or len(point) != 2
+                or any(type(value) not in (int, float) or isinstance(value, bool)
+                       or not math.isfinite(value) for value in point)):
+            raise ValueError("Invalid atlas mapping point")
+        normalized.append((float(point[0]), float(point[1])))
+    conform = layer.get("conform")
+    if type(conform) is not dict:
+        raise ValueError("Details layer has no saved mesh association")
     region_index = conform["region_index"]
-    if type(regions) not in (list, tuple) or not 0 <= region_index < len(regions):
-        raise ValueError("Conformed Details brush region is unavailable")
+    if (type(region_index) is not int or type(regions) not in (list, tuple)
+            or not 0 <= region_index < len(regions)):
+        raise ValueError("Conformed Details mesh region is unavailable")
     region = regions[region_index]
     if region_signature(region) != conform["region_signature"]:
         raise ValueError("Conformed Details region changed; update its mesh association")
@@ -381,8 +409,8 @@ def map_atlas_points_to_detail(points, layer, regions=None):
     )
     if (width * height * len(triangles) > MESH_MAX_PIXEL_TESTS
             or len(normalized) * len(triangles) > MAX_DETAIL_BRUSH_MAP_TESTS):
-        raise ValueError("Conformed Details brush mapping exceeds its mesh work limit")
-    rotated_points = []
+        raise ValueError("Conformed Details mapping exceeds its mesh work limit")
+    mapped_points = []
     for atlas_x, atlas_y in normalized:
         local_x, local_y = atlas_x - region["x"], atlas_y - region["y"]
         mapped_uv = None
@@ -418,12 +446,9 @@ def map_atlas_points_to_detail(points, layer, regions=None):
                 )
                 break
         if mapped_uv is None:
-            raise ValueError("Brush point is outside the conformed Details mesh")
-        rotated_points.append((
-            float(mapped_uv[0] * (width - 1) - (layer["x"] - region["x"])),
-            float(mapped_uv[1] * (height - 1) - (layer["y"] - region["y"])),
-        ))
-    return _rotated_points_to_detail(rotated_points, layer, source_size)
+            raise ValueError("Point is outside the conformed Details mesh")
+        mapped_points.append((float(mapped_uv[0]), float(mapped_uv[1])))
+    return mapped_points
 
 
 def import_layer(path):
