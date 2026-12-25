@@ -492,6 +492,13 @@ def test_body_layout_landmarks_persist_and_place_details_with_undo(
     builder._body_layout = default_body_layout("realistic")
     builder._restore_project_settings(settings)
     assert builder._body_layout["landmarks"][0]["name"] == "Snout tip"
+    builder._autosave()
+    builder._body_layout = default_body_layout("realistic")
+    builder._refresh_body_layout(0)
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes):
+        builder._recover()
+    assert builder._body_layout["landmarks"][0]["name"] == "Snout tip"
 
     builder._body_landmark_list.setCurrentRow(0)
     builder._place_detail_at_landmark()
@@ -504,6 +511,51 @@ def test_body_layout_landmarks_persist_and_place_details_with_undo(
     builder.redo()
     assert builder._detail_layers[0]["x"] == 3
     assert builder._detail_layers[0]["y"] == 9
+
+
+def test_body_layout_template_ui_roundtrip_and_conformed_placement_refusal(
+        builder, tmp_path):
+    template_path = tmp_path / "creature.atlas-body-layout.json"
+    builder._body_layout_kind.setCurrentIndex(
+        builder._body_layout_kind.findData("stylized")
+    )
+    builder._apply_body_layout_starter()
+    builder._body_layout_name.setText("Personalized creature")
+    builder._body_layout_edited()
+    with patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+            return_value=(str(template_path), "")):
+        builder._save_body_layout_dialog()
+    builder._body_layout = default_body_layout("realistic")
+    builder._refresh_body_layout(0)
+    with patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+            return_value=(str(template_path), "")):
+        builder._load_body_layout_dialog()
+    assert builder._body_layout["name"] == "Personalized creature"
+    assert builder._body_layout["kind"] == "stylized"
+
+    builder._load_atlas(
+        str(tmp_path / "atlas.png"),
+        Image.new("RGBA", (16, 16), (20, 30, 40, 255)),
+    )
+    builder._regions = [{
+        "name": "body", "x": 0, "y": 0,
+        "width": 16, "height": 16, "locked": False,
+    }]
+    builder._selected = 0
+    detail_path = tmp_path / "conformed-detail.png"
+    Image.new("RGBA", (2, 2), (220, 30, 15, 127)).save(detail_path)
+    layer = import_layer(detail_path)
+    layer["conform"] = {"region_index": 0}
+    builder._detail_layers = [layer]
+    builder._refresh_details(0)
+    original_position = (layer["x"], layer["y"])
+    builder._detail_list.setCurrentRow(0)
+    builder._body_landmark_list.setCurrentRow(0)
+    builder._place_detail_at_landmark()
+    assert (builder._detail_layers[0]["x"], builder._detail_layers[0]["y"]) == original_position
+    assert "Clear conformation" in builder._status.text()
 
 
 def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_path):
