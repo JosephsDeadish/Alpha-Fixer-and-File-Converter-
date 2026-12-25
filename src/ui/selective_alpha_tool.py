@@ -3551,6 +3551,7 @@ class SelectiveAlphaTool(QWidget):
             scroll = scroll or self._controls_scroll
             width = scroll.viewport().width()
             panel = scroll.widget()
+            layout.activate()
             # Use the space actually consumed by the row's ancestors, including
             # style-dependent group/frame margins, rather than a fixed allowance.
             margins = layout.contentsMargins()

@@ -416,11 +416,6 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
                          painter._eraser_spin.sizeHint().width()) + sizes.spacing())
     size_margin = (sizes.geometry().width() - size_needed) // 2 + 1
     sizes.setContentsMargins(size_margin, 0, size_margin, 0)
-    painter._adapt_controls()
-    print("reflow", sizes.geometry().width(), sizes.parentWidget().width(), size_margin,
-          painter._palette_scroll.viewport().width(),
-          painter._palette_scroll.widget().width(),
-          size_needed, painter._size_compact)
     for _ in range(15):
         app.processEvents()
 
