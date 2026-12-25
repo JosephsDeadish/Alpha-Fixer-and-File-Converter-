@@ -109,6 +109,15 @@ working feature or focused test result does not complete a stage.
   inspector itself grows. The focused Video workspace/layout suites now pass
   (38 tests), including the compact-font case. Neither this bounded run nor
   collection identifies the historical hanging test/teardown.
+  A further targeted check mapped the 98% collection neighborhood to late
+  Video split/audio, TIFF import/timing, and Video layout/undo/workspace cases.
+  The generated split audio/GIF cases passed (3 passed, 1 skipped), TIFF and
+  timing passed (17), and the combined layout/undo/workspace/worker/XNB
+  selection passed on verbose rerun (89 passed, 1 skipped, 7 subtests in
+  8.10 seconds). An initial run of that combined selection hit its 120-second
+  timeout after 68 progress markers, but no individual file reproduced it.
+  The original active test remains unknown; these targeted reruns neither
+  establish a full-suite pass nor attribute the historical stall.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
@@ -783,12 +792,21 @@ remains the home for full atlas editing.
   labels adapt for compact widths and large fonts while accessible names stay
   descriptive. The Painter workflow acceptance suite passed (67 tests), and
   the focused Painter workflow/tooltip/zone/layout selection passed (366
-  tests). Offscreen UI screenshots at 1280×720 and 1920×1080 were captured and
-  visually inspected under `/tmp/painter-workspace-shots/`.
-- [ ] Complete layer-style zone management (names, thumbnails, visibility,
-  locking, grouping, duplication, and defined overlap behavior); consolidate
-  shared zones, clipboard, masks, layouts, and paste controls into an
-  organized collapsible panel.
+  tests). The updated selection passes (367 tests). Current screenshots with
+  visible zone layers were visually inspected and published as GitHub
+  attachments at [1280×720](https://github.com/user-attachments/assets/0701b6fd-0ec4-47e3-89ab-7d5430b39d7a)
+  and [1920×1080](https://github.com/user-attachments/assets/02c64cd6-bc53-4732-9b9f-fbbfb1067f36).
+- [x] Add layer-style controls for the seven UI-visible alpha zones: live mask
+  thumbnails, existing zone names, visibility toggles, edit locks, grouping
+  labels, and duplication into the next empty unlocked zone. Duplication copies
+  both mask and alpha in one undo step; locked destinations are protected from
+  drawing, clearing, paste, and bulk replacement. Groups are organizational
+  only. Existing overlap behavior is explicit: lower-numbered zones win when
+  saving, and hiding a layer hides only its preview overlay, not its applied
+  mask. Layer interaction, Apply/visibility, lock/paste, undo, and tooltip
+  regressions passed; the 367-test Painter selection includes these checks.
+- [ ] Consolidate shared zones, clipboard, saved masks, full-layout slots, and
+  paste controls into an organized collapsible panel.
 - [ ] Complete simple/advanced and canvas-only workspaces, remembered panel
   layouts, responsive scaling, and the remaining brush controls for hardness,
   opacity, flow, spacing, stabilization, symmetry, presets, gradients, and
@@ -1287,14 +1305,14 @@ relevant code and validation scope are unchanged.
   python -m pytest tests/test_painter_workflow_acceptance.py -q` passed
   (67 tests); the combined Painter workflow, registered-tooltip, zone-alpha,
   full-layout, paste-sizing, shared-zone, alpha-label, preview, and coverage
-  selection passed (366 tests). Offscreen screenshots at 1280×720 and
-  1920×1080 were visually inspected and saved under
-  `/tmp/painter-workspace-shots/`. The earlier whole-suite outcome remains
-  incomplete: the `70afbe8` run stalled at 98% for over 20 minutes without a
-  summary and was terminated; no full-suite pass is established, and the full
-  suite was not rerun for this workspace change. Layer-style zone management,
-  advanced brushes/workspaces, full regression, current CodeQL, Windows/package,
-  and release validation remain open.
+  selection passed (367 tests). Screenshots at 1280×720 and 1920×1080 were
+  visually inspected and published as linked attachments in the Painter
+  roadmap entry. The earlier whole-suite outcome remains incomplete: the
+  `70afbe8` run stalled at 98% for over 20 minutes without a summary and was
+  terminated; targeted suffix reruns have not reproduced or attributed the
+  active test. No full-suite pass is established. Advanced brushes/workspaces,
+  broader regression, current CodeQL, Windows/package, and release validation
+  remain open.
 - Commit `09827c2`: corrected Painter Save, zone-alpha, erase, edge-snap, and
   Line brush-size guidance across Normal, Beginner, and No Filter. Registry
   completeness/runtime tests passed (9); changed modules/tests compiled and
