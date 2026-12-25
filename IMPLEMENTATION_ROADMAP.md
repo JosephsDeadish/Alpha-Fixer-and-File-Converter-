@@ -90,7 +90,11 @@ working feature or focused test result does not complete a stage.
   bounded selections passed: Painter/safe-save/seed-region (328), Video
   precise-frame/audio (234 passed, one skipped), and Video timing/layout/
   undo/workspace/cancellation (83 passed, one skipped, seven subtests).
-  None substitutes for a passing full suite or identifies the 98% stall.
+  None substitutes for a passing full suite or identifies the 98% stall. The
+  latest collection-only attempt found 5,244 tests but stopped with an
+  environment error because `tests/test_windows_version_info.py` imports
+  unavailable `PyInstaller.compat`; it did not execute the suite or identify
+  the historical hanging test/teardown.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
@@ -554,12 +558,14 @@ working feature or focused test result does not complete a stage.
 - [ ] Add horizontal, vertical, mirrored, radial, both-axis, and custom
   wrapping with live previews; templates, material libraries, seam
   relationships, batch work, project persistence/recovery, and undo/redo.
-  A bounded, project-persisted radial-symmetry preview is available in the
-  Atlas Tiling panel; it is preview-only and does not implement radial seam
-  correction or material wrapping. Focused validation passed:
-  `tests/test_texture_atlas_core.py` (51), `tests/test_texture_atlas_ui.py`
-  (32), and `tests/test_alpha_atlas_tooltips.py
-  tests/test_tooltip_manager_live_style.py` (67).
+  Radial material mapping now supports adjustable center, radius, ellipticity,
+  angular/radial repetition, rotation, and circular seam blending through the
+  existing mask, shading, and deformation paths. The controls persist in
+  Builder projects/recovery and reusable presets; seam blending reuses the
+  existing wrapping correction. The bounded Atlas core/material/UI/preset/
+  tooltip suites passed (217 tests). This completes the radial material/seam
+  slice, not the broader wrapping, linked-region/cross-file continuity,
+  reusable-library, or multi-file workspace requirements.
 - [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
   seam correction without making core use depend on 3D packages, external
   applications, or online services. The current Atlas workflow is 2D only and
