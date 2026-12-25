@@ -700,6 +700,46 @@ def test_tiled_preview_mirrors_alternate_columns_and_rows_without_mutating_sourc
     preview.close()
 
 
+def test_tiled_preview_radial_symmetry_repeats_sector_and_preserves_source():
+    original = Image.new("RGBA", (5, 5), (0, 0, 0, 0))
+    original.putpixel((4, 4), (220, 30, 40, 173))
+    try:
+        preview = tiled_preview(original, radial_segments=4)
+        try:
+            assert preview.size == original.size
+            assert [preview.getpixel(point) for point in (
+                (4, 4), (0, 4), (0, 0), (4, 0),
+            )] == [(220, 30, 40, 173)] * 4
+            assert np.array_equal(np.asarray(original), np.pad(
+                np.array([[[220, 30, 40, 173]]], dtype=np.uint8),
+                ((4, 0), (4, 0), (0, 0)),
+            ))
+        finally:
+            preview.close()
+    finally:
+        original.close()
+
+
+@pytest.mark.parametrize("radial_segments", [True, 1, 33, 2.0])
+def test_tiled_preview_rejects_invalid_radial_sector_counts(radial_segments):
+    original = Image.new("RGBA", (2, 2), (10, 20, 30, 40))
+    try:
+        with pytest.raises(ValueError, match="Radial preview"):
+            tiled_preview(original, radial_segments=radial_segments)
+    finally:
+        original.close()
+
+
+def test_tiled_preview_bounds_radial_render_work(monkeypatch):
+    original = Image.new("RGBA", (2, 2), (10, 20, 30, 40))
+    try:
+        monkeypatch.setattr("src.core.texture_atlas.MAX_RADIAL_PREVIEW_WORK", 15)
+        with pytest.raises(ValueError, match="Radial preview"):
+            tiled_preview(original, radial_segments=4)
+    finally:
+        original.close()
+
+
 @pytest.mark.parametrize("mirror_x,mirror_y", [(1, False), (False, None)])
 def test_tiled_preview_requires_boolean_mirror_modes(mirror_x, mirror_y):
     original = Image.new("RGBA", (2, 2), (10, 20, 30, 40))

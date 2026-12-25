@@ -166,6 +166,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_correct_wrap": ("_btn_correct_wrap",),
         "atlas_tile_count": ("_tile_columns", "_tile_rows"),
         "atlas_tile_mirror": ("_tile_mirror_x", "_tile_mirror_y"),
+        "atlas_tile_radial": ("_tile_radial",),
+        "atlas_tile_radial_count": ("_tile_radial_segments",),
         "atlas_tile_preview": ("_btn_tile_preview",),
         "atlas_restore_atlas": ("_btn_restore_atlas",), "atlas_upscale": ("_upscale",),
         "atlas_save_reconstruction": ("_btn_save_reconstruction",),

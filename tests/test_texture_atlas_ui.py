@@ -74,6 +74,7 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
     assert builder._tile_rows.value() == 2
     assert builder._tile_mirror_x.isChecked() is True
     assert builder._tile_mirror_y.isChecked() is False
+    assert builder._tile_radial.isChecked() is False
 
 
 def test_legacy_or_invalid_tiling_settings_restore_safe_defaults(atlas_builder):
@@ -89,6 +90,7 @@ def test_legacy_or_invalid_tiling_settings_restore_safe_defaults(atlas_builder):
     assert builder._tile_rows.value() == 3
     assert builder._tile_mirror_x.isChecked() is False
     assert builder._tile_mirror_y.isChecked() is False
+    assert builder._tile_radial.isChecked() is False
 
     builder._restore_project_settings({
         "tile_columns": True,
@@ -101,6 +103,54 @@ def test_legacy_or_invalid_tiling_settings_restore_safe_defaults(atlas_builder):
     assert builder._tile_rows.value() == 8
     assert builder._tile_mirror_x.isChecked() is False
     assert builder._tile_mirror_y.isChecked() is True
+    assert builder._tile_radial.isChecked() is False
+
+
+def test_radial_tiling_controls_refresh_preview_and_persist(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._tile_radial.setChecked(True)
+    builder._tile_radial_segments.setValue(4)
+    assert not builder._tile_columns.isEnabled()
+    assert not builder._tile_mirror_x.isEnabled()
+    assert builder._tile_radial_segments.isEnabled()
+
+    builder._show_tiling_preview()
+    assert builder._preview_image.size == builder._working_image.size
+    assert "4 sectors" in builder._status_label.text()
+
+    settings = builder._project_settings()
+    assert settings["tile_radial"] is True
+    assert settings["tile_radial_segments"] == 4
+    builder._restore_project_settings({})
+    assert builder._tile_radial.isChecked() is False
+    assert builder._tile_radial_segments.value() == 8
+    assert builder._tile_columns.isEnabled()
+    assert not builder._tile_radial_segments.isEnabled()
+    builder._restore_project_settings({
+        "tile_radial": True,
+        "tile_radial_segments": 12,
+    })
+    assert builder._tile_radial.isChecked() is True
+    assert builder._tile_radial_segments.value() == 12
+
+    builder._recovery_path = tmp_path / "radial-recovery.atlas.json"
+    builder._autosave()
+    builder._tile_radial.setChecked(False)
+    builder._load_project(str(builder._recovery_path))
+    assert builder._tile_radial.isChecked() is True
+    assert builder._tile_radial_segments.value() == 12
+
+
+def test_invalid_radial_tiling_settings_restore_safe_defaults(atlas_builder):
+    builder = atlas_builder
+    builder._tile_radial.setChecked(True)
+    builder._tile_radial_segments.setValue(16)
+    builder._restore_project_settings({
+        "tile_radial": "yes",
+        "tile_radial_segments": True,
+    })
+    assert builder._tile_radial.isChecked() is False
+    assert builder._tile_radial_segments.value() == 8
 
 
 def test_resizing_detected_mask_region_updates_persisted_shape(atlas_builder, tmp_path):

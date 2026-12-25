@@ -816,6 +816,8 @@ class TextureAtlasBuilder(QWidget):
             (self._tile_rows, "atlas_tile_count"),
             (self._tile_mirror_x, "atlas_tile_mirror"),
             (self._tile_mirror_y, "atlas_tile_mirror"),
+            (self._tile_radial, "atlas_tile_radial"),
+            (self._tile_radial_segments, "atlas_tile_radial_count"),
             (self._btn_tile_preview, "atlas_tile_preview"),
             (self._btn_restore_atlas, "atlas_restore_atlas"),
             (self._upscale, "atlas_upscale"),
@@ -1912,11 +1914,17 @@ class TextureAtlasBuilder(QWidget):
         self._tile_rows.setValue(3)
         self._tile_mirror_x = QCheckBox("Mirror alternate columns")
         self._tile_mirror_y = QCheckBox("Mirror alternate rows")
+        self._tile_radial = QCheckBox("Radial symmetry preview")
+        self._tile_radial_segments = QSpinBox()
+        self._tile_radial_segments.setRange(2, 32)
+        self._tile_radial_segments.setValue(8)
         form = QFormLayout()
         form.addRow("Columns", self._tile_columns)
         form.addRow("Rows", self._tile_rows)
         form.addRow("", self._tile_mirror_x)
         form.addRow("", self._tile_mirror_y)
+        form.addRow("", self._tile_radial)
+        form.addRow("Radial sectors", self._tile_radial_segments)
         layout.addLayout(form)
         self._btn_tile_preview = self._button("Show repeated preview", self._show_tiling_preview, layout)
         self._btn_restore_atlas = self._button("Return to atlas", self._restore_atlas_view, layout)
@@ -1924,7 +1932,20 @@ class TextureAtlasBuilder(QWidget):
         self._tile_rows.valueChanged.connect(self._refresh_tiling_preview_if_active)
         self._tile_mirror_x.toggled.connect(self._refresh_tiling_preview_if_active)
         self._tile_mirror_y.toggled.connect(self._refresh_tiling_preview_if_active)
+        self._tile_radial.toggled.connect(self._update_radial_tiling_controls)
+        self._tile_radial_segments.valueChanged.connect(self._refresh_tiling_preview_if_active)
+        self._update_radial_tiling_controls()
         return page
+
+    def _update_radial_tiling_controls(self, *_args) -> None:
+        radial = self._tile_radial.isChecked()
+        for control in (
+            self._tile_columns, self._tile_rows,
+            self._tile_mirror_x, self._tile_mirror_y,
+        ):
+            control.setEnabled(not radial)
+        self._tile_radial_segments.setEnabled(radial)
+        self._refresh_tiling_preview_if_active()
 
     def _build_reconstruction_panel(self) -> QWidget:
         page, layout = self._page("Rebuild regions at their original coordinates. No automatic repacking.")
@@ -3400,6 +3421,10 @@ class TextureAtlasBuilder(QWidget):
                     self._tile_rows.value(),
                     mirror_x=self._tile_mirror_x.isChecked(),
                     mirror_y=self._tile_mirror_y.isChecked(),
+                    radial_segments=(
+                        self._tile_radial_segments.value()
+                        if self._tile_radial.isChecked() else None
+                    ),
                 )
             if self._preview_image is not None:
                 self._preview_image.close()
@@ -3408,12 +3433,15 @@ class TextureAtlasBuilder(QWidget):
             preview = None
             self._canvas.set_image(self._preview_image, [])
             self._canvas.set_selection_enabled(False)
-            self._set_status(
-                f"Repeated preview · {self._tile_columns.value()} × {self._tile_rows.value()} · "
-                f"mirror columns: {'on' if self._tile_mirror_x.isChecked() else 'off'} · "
-                f"mirror rows: {'on' if self._tile_mirror_y.isChecked() else 'off'} · "
-                "use Return to atlas before editing."
-            )
+            if self._tile_radial.isChecked():
+                description = f"radial symmetry · {self._tile_radial_segments.value()} sectors"
+            else:
+                description = (
+                    f"{self._tile_columns.value()} × {self._tile_rows.value()} · "
+                    f"mirror columns: {'on' if self._tile_mirror_x.isChecked() else 'off'} · "
+                    f"mirror rows: {'on' if self._tile_mirror_y.isChecked() else 'off'}"
+                )
+            self._set_status(f"Repeated preview · {description} · use Return to atlas before editing.")
         except Exception as error:
             self._show_error("Tiling preview failed", error)
         finally:
@@ -3702,6 +3730,8 @@ class TextureAtlasBuilder(QWidget):
             "tile_rows": self._tile_rows.value(),
             "tile_mirror_x": self._tile_mirror_x.isChecked(),
             "tile_mirror_y": self._tile_mirror_y.isChecked(),
+            "tile_radial": self._tile_radial.isChecked(),
+            "tile_radial_segments": self._tile_radial_segments.value(),
         }
 
     def _restore_project_settings(self, settings: dict) -> None:
@@ -3859,9 +3889,17 @@ class TextureAtlasBuilder(QWidget):
         for key, control in (
             ("tile_mirror_x", self._tile_mirror_x),
             ("tile_mirror_y", self._tile_mirror_y),
+            ("tile_radial", self._tile_radial),
         ):
             value = settings.get(key)
             control.setChecked(value if type(value) is bool else False)
+        radial_segments = settings.get("tile_radial_segments")
+        self._tile_radial_segments.setValue(
+            radial_segments
+            if type(radial_segments) is int and 2 <= radial_segments <= 32
+            else 8
+        )
+        self._update_radial_tiling_controls()
 
     def _schedule_autosave(self) -> None:
         if self._source_image is not None and self._working_image is not None:

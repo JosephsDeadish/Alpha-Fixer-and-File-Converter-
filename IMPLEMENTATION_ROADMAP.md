@@ -536,6 +536,9 @@ working feature or focused test result does not complete a stage.
 - [ ] Add horizontal, vertical, mirrored, radial, both-axis, and custom
   wrapping with live previews; templates, material libraries, seam
   relationships, batch work, project persistence/recovery, and undo/redo.
+  A bounded, project-persisted radial-symmetry preview is available in the
+  Atlas Tiling panel; it is preview-only and does not implement radial seam
+  correction or material wrapping.
 - [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
   seam correction without making core use depend on 3D packages, external
   applications, or online services. The current Atlas workflow is 2D only and

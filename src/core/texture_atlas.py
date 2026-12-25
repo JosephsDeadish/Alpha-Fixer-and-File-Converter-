@@ -27,6 +27,7 @@ MAX_PROJECT_BYTES = 96 * 1024 * 1024
 MAX_ISLAND_PIXELS = 262_144
 MAX_ISLAND_RUNS = 8192
 MAX_MATERIAL_PIXELS = 4_000_000
+MAX_RADIAL_PREVIEW_WORK = 64_000_000
 MATERIAL_MAP_CHUNK_PIXELS = 65_536
 MESH_MAX_TRIANGLES = 8192
 MESH_MAX_BOUNDING_AREA_FRAMES = 16.0
@@ -2282,6 +2283,7 @@ def tiled_preview(
     *,
     mirror_x: bool = False,
     mirror_y: bool = False,
+    radial_segments: int | None = None,
 ) -> Image.Image:
     _validate_atlas(image)
     if (type(columns) is not int or type(rows) is not int
@@ -2289,10 +2291,49 @@ def tiled_preview(
             or type(mirror_x) is not bool or type(mirror_y) is not bool
             or image.width * columns * image.height * rows > MAX_ATLAS_PIXELS):
         raise ValueError("Tile preview exceeds supported dimensions")
+    if radial_segments is not None and (
+        type(radial_segments) is not int or not 2 <= radial_segments <= 32
+        or image.width * image.height * radial_segments > MAX_RADIAL_PREVIEW_WORK
+    ):
+        raise ValueError("Radial preview exceeds supported dimensions")
     preview = None
     source = None
     try:
         source = image if image.mode == "RGBA" else image.convert("RGBA")
+        if radial_segments is not None:
+            width, height = image.size
+            center = (width / 2, height / 2)
+            radius = math.hypot(width, height)
+            angle_step = 360 / radial_segments
+            preview = Image.new("RGBA", image.size, (0, 0, 0, 0))
+            for segment in range(radial_segments):
+                start = math.radians(segment * angle_step)
+                end = math.radians((segment + 1) * angle_step)
+                arc_steps = max(2, math.ceil(radius * (end - start) / 2))
+                points = [center]
+                points.extend(
+                    (
+                        center[0] + radius * math.cos(start + (end - start) * step / arc_steps),
+                        center[1] + radius * math.sin(start + (end - start) * step / arc_steps),
+                    )
+                    for step in range(arc_steps + 1)
+                )
+                mask = Image.new("L", image.size, 0)
+                try:
+                    ImageDraw.Draw(mask).polygon(points, fill=255)
+                    rotated = source.rotate(
+                        -segment * angle_step,
+                        resample=Image.Resampling.BICUBIC,
+                        expand=False,
+                        fillcolor=(0, 0, 0, 0),
+                    )
+                    try:
+                        preview.paste(rotated, (0, 0), mask)
+                    finally:
+                        rotated.close()
+                finally:
+                    mask.close()
+            return preview
         preview = Image.new("RGBA", (image.width * columns, image.height * rows))
         for y in range(rows):
             for x in range(columns):
