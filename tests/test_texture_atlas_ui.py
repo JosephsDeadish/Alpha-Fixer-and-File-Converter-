@@ -838,6 +838,35 @@ def test_atlas_inspector_pages_keep_controls_reachable_without_horizontal_scroll
     app.processEvents()
 
 
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+def test_smart_apply_mesh_keeps_primary_controls_visible_at_screen_sizes(
+        app, atlas_builder, size):
+    builder = atlas_builder
+    builder.resize(*size)
+    builder.show()
+    builder._inspector.setCurrentIndex(1)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_columns.setValue(16)
+    app.processEvents()
+
+    page = builder._inspector.currentWidget()
+    assert page.horizontalScrollBar().maximum() == 0
+    assert builder._btn_smart_apply.isVisible()
+    assert builder._btn_apply_material.isVisible()
+    for button in (builder._btn_smart_apply, builder._btn_apply_material):
+        bounds = button.rect()
+        top_left = button.mapTo(page.viewport(), bounds.topLeft())
+        bottom_right = button.mapTo(page.viewport(), bounds.bottomRight())
+        assert page.viewport().rect().contains(top_left)
+        assert page.viewport().rect().contains(bottom_right)
+    page.ensureWidgetVisible(builder._material_sampling_scroll)
+    QTest.qWait(20)
+    assert builder._material_sampling_scroll.horizontalScrollBar().maximum() > 0
+    assert page.horizontalScrollBar().maximum() == 0
+
+
 def test_close_flushes_pending_autosave_for_recovery(atlas_builder):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 8, 8)

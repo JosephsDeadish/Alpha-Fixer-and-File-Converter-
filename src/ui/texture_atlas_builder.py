@@ -1509,6 +1509,9 @@ class TextureAtlasBuilder(QWidget):
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
         layout.addWidget(self._material_name)
+        self._btn_apply_material = self._button(
+            "Apply material to scope", self._apply_material, layout,
+        )
         preset_form = QFormLayout()
         self._material_preset_combo = QComboBox()
         self._material_preset_combo.setAccessibleName("Saved material presets")
@@ -1654,6 +1657,13 @@ class TextureAtlasBuilder(QWidget):
         self._material_sampling_grid = QWidget()
         self._material_sampling_layout = QGridLayout(self._material_sampling_grid)
         self._material_sampling_layout.setContentsMargins(0, 0, 0, 0)
+        self._material_sampling_scroll = QScrollArea()
+        self._material_sampling_scroll.setWidgetResizable(True)
+        self._material_sampling_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._material_sampling_scroll.setMinimumWidth(0)
+        self._material_sampling_scroll.setMinimumHeight(120)
+        self._material_sampling_scroll.setMaximumHeight(220)
+        self._material_sampling_scroll.setWidget(self._material_sampling_grid)
         self._material_sampling_selection = QComboBox()
         self._material_sampling_selection.currentIndexChanged.connect(
             self._sync_sampling_mesh_selection
@@ -1756,7 +1766,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mesh control points", self._material_mesh_grid)
         form.addRow("Sampling mesh handle", self._material_sampling_selection)
         form.addRow("", self._material_sampling_pin)
-        form.addRow("Sampling mesh controls", self._material_sampling_grid)
+        form.addRow("Sampling mesh controls", self._material_sampling_scroll)
         form.addRow("", self._btn_reset_sampling_mesh)
         form.addRow("", self._contour_sampling_edit)
         form.addRow("Contour handle", self._contour_sampling_selection)
@@ -1784,7 +1794,6 @@ class TextureAtlasBuilder(QWidget):
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self._btn_apply_material = self._button("Apply material to scope", self._apply_material, layout)
         for control in (self._material_opacity, self._material_scale, self._material_rotation,
                         self._material_offset_x, self._material_offset_y, self._material_direction,
                         self._material_repeat_x, self._material_repeat_y,
@@ -3030,7 +3039,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _refresh_sampling_mesh_visibility(self, *_args) -> None:
         visible = self._material_mapping.currentData() == "silhouette_mesh"
-        self._material_sampling_grid.setVisible(visible)
+        self._material_sampling_scroll.setVisible(visible)
         self._material_sampling_selection.setVisible(visible)
         self._material_sampling_pin.setVisible(visible)
         self._btn_reset_sampling_mesh.setVisible(visible)
