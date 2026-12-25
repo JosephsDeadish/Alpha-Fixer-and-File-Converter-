@@ -8627,6 +8627,21 @@ _VULGAR["atlas_workspace_members"] = [
     "Opening one replaces the current atlas in the Builder.",
     "Shared material/seam undo persists; the active member's autosaved edits can be recovered.",
 ]
+_NORMAL["atlas_workspace_member_save"] = [
+    "Publish the active workspace member's current unsaved edits to its project file.",
+    "Other member drafts remain checkpointed independently until you open and save them.",
+    "External project changes block saving rather than being overwritten.",
+]
+_DUMBED["atlas_workspace_member_save"] = [
+    "Save this atlas member; other unsaved members stay in recovery.",
+    "If its file changed elsewhere, saving is stopped to protect both versions.",
+    "Save members individually when you are ready to publish them.",
+]
+_VULGAR["atlas_workspace_member_save"] = [
+    "Write the current member's draft back to its project; other member drafts stay parked.",
+    "Changed-on-disk projects fail closed instead of getting stomped.",
+    "Use this when you actually want to publish this atlas member.",
+]
 _NORMAL["atlas_detail_tone"] = [
     "Adjust the detail layer's brightness or warm/cool undertone without changing atlas alpha.",
     "Tone adjustments are previewed live and remain clipped to unlocked regions.",
@@ -8719,17 +8734,17 @@ _VULGAR["atlas_workspace_linked_detail_pixels"] = [
 ]
 _NORMAL["atlas_workspace_layout"] = [
     "Save or restore the selected stable-ID region layout, each target's perspective landmarks and mirror state, plus the complete material mapping settings.",
-    "Templates are workspace-specific and require the same source and selected targets when loaded.",
+    "Templates from another workspace can be rebound by explicitly mapping every saved region to its destination counterpart.",
     "The template stores mapping controls and references, not atlas pixels or material image files.",
 ]
 _DUMBED["atlas_workspace_layout"] = [
     "Save these regions, their corners, mirror choices and material settings together.",
-    "Load it when the same workspace source and target regions are selected.",
+    "A different workspace asks you to map each old region to a new one.",
     "The template doesn't copy atlas pictures or the material image itself.",
 ]
 _VULGAR["atlas_workspace_layout"] = [
     "Save the selected regions, perspective corners, per-target flips and mapping controls as one layout.",
-    "Wrong workspace or changed region IDs? The layout refuses to load.",
+    "For another workspace, pair every old region with its destination; stale IDs never get guessed.",
     "No atlas pixels or material image are packed into the template.",
 ]
 _NORMAL["atlas_landmark_template"] = [

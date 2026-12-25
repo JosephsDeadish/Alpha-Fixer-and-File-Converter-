@@ -289,7 +289,7 @@ def test_multi_atlas_workspace_browses_members_and_rejects_stale_region_ids(
     current.close()
 
 
-def test_workspace_member_edits_keep_region_ids_and_save_before_switching(
+def test_workspace_member_edits_keep_region_ids_and_checkpoint_before_switching(
         atlas_builder, tmp_path):
     builder = atlas_builder
     projects_dir = tmp_path / "workspace"
@@ -319,6 +319,7 @@ def test_workspace_member_edits_keep_region_ids_and_save_before_switching(
     })
     builder._regions.reverse()
     builder._working_image.putpixel((0, 0), (220, 30, 40, 127))
+    builder._schedule_autosave()
 
     assert builder._save_workspace_member()
     saved = read_workspace(workspace_path)
@@ -336,12 +337,63 @@ def test_workspace_member_edits_keep_region_ids_and_save_before_switching(
     assert len(set(updated_body["region_ids"])) == 3
 
     builder._regions[0]["name"] = "Body trim edited before switching"
+    builder._schedule_autosave()
+    saved_before_switch = projects[0].read_bytes()
     builder._open_workspace_member(str(workspace_path), trim_entry["id"])
+    assert projects[0].read_bytes() == saved_before_switch
+    member_recovery = builder._workspace_member_recovery_file(
+        workspace_path, body_entry["id"],
+    )
+    assert member_recovery.is_file()
+    checkpoint = load_project(member_recovery)
+    assert checkpoint["regions"][0]["name"] == "Body trim edited before switching"
+    builder._open_workspace_member(str(workspace_path), body_entry["id"])
     reopened_body = load_project(projects[0])
-    assert reopened_body["regions"][0]["name"] == "Body trim edited before switching"
-    with decode_project_image(reopened_body) as saved_image:
-        assert saved_image.getpixel((0, 0)) == (220, 30, 40, 127)
-    assert builder._workspace_atlas_id == trim_entry["id"]
+    assert reopened_body["regions"][0]["name"] == "Body front edited"
+    assert builder._regions[0]["name"] == "Body trim edited before switching"
+    assert builder._working_image.getpixel((0, 0)) == (220, 30, 40, 127)
+    assert builder._workspace_atlas_id == body_entry["id"]
+
+
+def test_unsaved_workspace_drafts_recover_independently_for_multiple_members(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "multi-recovery"
+    workspace_dir.mkdir()
+    projects = []
+    for name in ("body", "trim"):
+        project = workspace_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (6, 6), (30, 60, 90, 177))
+        save_project(
+            project, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 0, "y": 0, "width": 4, "height": 4,
+              "locked": False, "group": ""}],
+            {}, image,
+        )
+        image.close()
+        projects.append(project)
+    workspace_path = workspace_dir / "project.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace(projects, workspace_path)
+    body, trim = workspace["atlases"]
+    builder._open_workspace_member(str(workspace_path), body["id"])
+    builder._working_image.putpixel((1, 1), (200, 30, 40, 177))
+    builder._schedule_autosave()
+    builder._open_workspace_member(str(workspace_path), trim["id"])
+    builder._working_image.putpixel((2, 2), (40, 200, 60, 177))
+    builder._schedule_autosave()
+    builder._open_workspace_member(str(workspace_path), body["id"])
+
+    restarted = TextureAtlasBuilder(builder._settings)
+    restarted._recovery_path = tmp_path / "other-recovery.atlas.json"
+    try:
+        restarted._open_workspace_member(str(workspace_path), body["id"])
+        assert restarted._working_image.getpixel((1, 1)) == (200, 30, 40, 177)
+        restarted._open_workspace_member(str(workspace_path), trim["id"])
+        assert restarted._working_image.getpixel((2, 2)) == (40, 200, 60, 177)
+        assert projects[0].read_bytes() != projects[1].read_bytes()
+        assert builder._workspace_has_member_recovery(workspace_path)
+    finally:
+        restarted.close()
 
 
 def test_workspace_member_save_refuses_external_project_changes(
@@ -578,10 +630,6 @@ def test_linked_details_copy_pixels_and_mask_as_one_protected_transaction(
     source_layer["name"] = "Fabric detail"
     source_layer["x"] = 1
     source_layer["y"] = 1
-    target_layer = {
-        **source_layer, "png": source_layer["png"], "x": 0, "y": 0,
-    }
-
     projects = []
     for name in ("source", "target"):
         path = workspace_dir / f"{name}.atlas.json"
@@ -595,7 +643,7 @@ def test_linked_details_copy_pixels_and_mask_as_one_protected_transaction(
         }
         save_project(
             path, f"/assets/{name}.png", image.size, [region],
-            {"details": [source_layer if name == "source" else target_layer]},
+            {"details": [source_layer] if name == "source" else []},
             image,
         )
         image.close()
@@ -639,11 +687,12 @@ def test_linked_details_copy_pixels_and_mask_as_one_protected_transaction(
         assert target_image.getpixel((7, 5)) == (50, 70, 90, 127)
     builder.undo()
     undone = load_project(projects[1])
-    assert undone["settings"]["details"][0]["png"] == target_layer["png"]
+    assert undone["settings"]["details"] == []
     builder.redo()
     redone = load_project(projects[1])
+    assert redone["settings"]["details"][0]["name"] == source_layer["name"]
     assert redone["settings"]["details"][0]["x"] == 1
-    assert redone["settings"]["details"][0]["mask_png"] != target_layer["mask_png"]
+    assert redone["settings"]["details"][0]["mask_png"]
 
 
 def test_linked_details_style_sync_preserves_target_content_and_is_undoable(
@@ -731,6 +780,56 @@ def test_linked_details_style_sync_preserves_target_content_and_is_undoable(
     assert [path.read_bytes() for path in paths] == before_bytes
     builder.redo()
     assert [path.read_bytes() for path in paths] == after_bytes
+
+
+def test_workspace_layout_rebinding_dialog_maps_every_region_explicitly(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "layout-rebind"
+    workspace_dir.mkdir()
+    projects = []
+    for name in ("source", "target"):
+        path = workspace_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (6, 6), (50, 70, 90, 255))
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 1, "y": 1, "width": 3, "height": 3,
+              "locked": False, "group": ""}],
+            {}, image,
+        )
+        image.close()
+        projects.append(path)
+    workspace_path = workspace_dir / "project.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace(projects, workspace_path)
+    source_atlas, target_atlas = workspace["atlases"]
+    source_ref = (source_atlas["id"], source_atlas["region_ids"][0])
+    target_ref = (target_atlas["id"], target_atlas["region_ids"][0])
+    old_source = (str(uuid.uuid4()), str(uuid.uuid4()))
+    old_target = (str(uuid.uuid4()), str(uuid.uuid4()))
+    normalized = {
+        "source": old_source,
+        "targets": [{
+            "region": old_target, "mirror": True,
+            "landmarks": [[0, 0], [1, 0], [1, 1], [0, 1]],
+        }],
+    }
+
+    def accept_mapping(dialog):
+        combos = dialog.findChildren(QComboBox)
+        assert len(combos) == 2
+        for combo, reference in zip(combos, (source_ref, target_ref)):
+            index = next(
+                index for index in range(combo.count())
+                if combo.itemData(index) == reference
+            )
+            combo.setCurrentIndex(index)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(QDialog, "exec", new=accept_mapping):
+        mapping = builder._prompt_layout_region_rebinding(
+            normalized, workspace, source_ref, [target_ref],
+        )
+    assert mapping == {old_source: source_ref, old_target: target_ref}
 
 
 def test_workspace_undo_refuses_to_overwrite_external_member_changes(
