@@ -1246,6 +1246,10 @@ def test_workspace_lod_export_keeps_members_distinct_alpha_and_source_files(
     (workspace_dir / "first").mkdir(parents=True)
     (workspace_dir / "second").mkdir()
     projects = []
+    detail_path = tmp_path / "lod-detail.png"
+    Image.new("RGBA", (2, 2), (30, 240, 70, 255)).save(detail_path)
+    detail_layer = import_layer(detail_path)
+    detail_layer.update(name="LOD detail", x=0, y=0)
     for folder, color, alpha in (
             ("first", (230, 30, 20), 101), ("second", (20, 120, 210), 213)):
         path = workspace_dir / folder / "shared.atlas.json"
@@ -1256,7 +1260,8 @@ def test_workspace_lod_export_keeps_members_distinct_alpha_and_source_files(
         save_project(
             path, f"/assets/{folder}-source.png", image.size,
             [{"name": folder, "x": 1, "y": 1, "width": 6, "height": 6,
-              "locked": False, "group": ""}], {}, image,
+              "locked": False, "group": ""}],
+            {"details": [detail_layer] if folder == "first" else []}, image,
         )
         image.close()
         projects.append(path)
@@ -1294,6 +1299,8 @@ def test_workspace_lod_export_keeps_members_distinct_alpha_and_source_files(
             assert variant.mode == "RGBA"
             alpha = np.asarray(variant)[:, :, 3]
             assert 0 in alpha
+            if "_LOD01" in path.name and "first" in path.name:
+                assert variant.getpixel((0, 0))[:3] == (30, 240, 70)
     for path, original in zip(projects, source_images):
         project = load_project(path)
         assert project["source"].startswith("/assets/")
