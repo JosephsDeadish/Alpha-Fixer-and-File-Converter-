@@ -79,7 +79,12 @@ does not require a 3D model, internet access, or an external application.
   without semantic material recognition or synthesized grain. Direct canvas
   dragging moves the selected layer; corner and rotation handles resize or
   rotate it. An optional snap aligns dragged layers to unlocked region bounds.
-  Deformation, healing and cloning are not yet implemented.
+  **Conform to Selected Region Mesh** reuses the Builder's validated
+  contour-constrained mapping mesh and optional contour sampling handles to
+  warp the detail and its independent mask within that region. The opt-in mesh
+  association is pinned to the region definition and saved with the layer;
+  changed region geometry fails closed. Locked regions and atlas alpha remain
+  protected. Freeform deformation, healing and cloning are not yet implemented.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.

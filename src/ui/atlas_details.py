@@ -4,7 +4,9 @@ from __future__ import annotations
 import base64
 import binascii
 from contextlib import ExitStack
+import hashlib
 import io
+import json
 import math
 from pathlib import Path
 
@@ -13,6 +15,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from ..core.alpha_processor import load_image
 from ..core.atlas_protection import build_locked_region_mask
+from ..core.texture_atlas import (
+    MAX_ATLAS_PIXELS, MESH_MAX_PIXEL_TESTS, build_silhouette_mapping_triangles,
+    validate_material_sampling_mesh,
+)
 
 MAX_LAYERS = 16
 MAX_LAYER_PIXELS = 1_000_000
@@ -63,6 +69,7 @@ def validate_layers(layers):
     expected = legacy | {
         "mask_png", "blend_mode", "match_strength", "match_color", "feather",
         "match_contrast", "match_lighting", "match_grain", "match_profile",
+        "conform",
     }
     intermediate = legacy | {"mask_png", "blend_mode"}
     sampled = intermediate | {
@@ -71,9 +78,12 @@ def validate_layers(layers):
     extended = sampled | {
         "match_contrast", "match_lighting", "match_grain", "match_profile",
     }
+    extended_conform = extended | {"conform"}
+    legacy_conform = legacy | {"conform"}
     for layer in layers:
         if type(layer) is not dict or set(layer) not in (
-            legacy, intermediate, sampled, extended, expected,
+            legacy, intermediate, sampled, extended, extended_conform,
+            legacy_conform, expected,
         ):
             raise ValueError("Invalid detail layer fields")
         layer.setdefault("mask_png", "")
@@ -85,6 +95,7 @@ def validate_layers(layers):
         layer.setdefault("match_lighting", 0)
         layer.setdefault("match_grain", 0)
         layer.setdefault("match_profile", None)
+        layer.setdefault("conform", None)
         if (type(layer["name"]) is not str or not 1 <= len(layer["name"]) <= 256
                 or type(layer["png"]) is not str or type(layer["mask_png"]) is not str
                 or type(layer["blend_mode"]) is not str or layer["blend_mode"] not in BLEND_MODES
@@ -124,6 +135,34 @@ def validate_layers(layers):
                                   or not -128 <= value <= 128 for value in pair)
                            for pair in gradient)):
                 raise ValueError("Invalid material profile lighting gradient")
+        conform = layer["conform"]
+        if conform is not None:
+            if type(conform) is not dict or set(conform) != {
+                "region_index", "region_signature", "rows", "columns",
+                "mesh_points", "contour_points",
+            }:
+                raise ValueError("Invalid detail conformation settings")
+            if type(conform["region_index"]) is not int or not 0 <= conform["region_index"] < 4096:
+                raise ValueError("Invalid detail conformation region")
+            signature = conform["region_signature"]
+            if (type(signature) is not str or len(signature) != 64
+                    or any(char not in "0123456789abcdef" for char in signature)):
+                raise ValueError("Invalid detail conformation region signature")
+            if (type(conform["rows"]) is not int or not 2 <= conform["rows"] <= 16
+                    or type(conform["columns"]) is not int or not 2 <= conform["columns"] <= 16):
+                raise ValueError("Invalid detail conformation mesh dimensions")
+            validate_material_sampling_mesh(
+                conform["mesh_points"], conform["rows"], conform["columns"]
+            )
+            if (type(conform["contour_points"]) is not list
+                    or len(conform["contour_points"]) > 256):
+                raise ValueError("Invalid detail contour mapping handles")
+            for entry in conform["contour_points"]:
+                if (type(entry) is not list or len(entry) != 4
+                        or any(type(value) is not int for value in entry[:2])
+                        or any(type(value) not in (int, float) or not math.isfinite(value)
+                               or not 0 <= value <= 1 for value in entry[2:])):
+                    raise ValueError("Invalid detail contour mapping handle")
         total += len(layer["png"]) + len(layer["mask_png"])
         if total > (MAX_EMBEDDED_BYTES * 4 // 3 + 4):
             raise ValueError("Detail images exceed the embedded size limit")
@@ -163,7 +202,7 @@ def import_layer(path):
              "x": 0, "y": 0, "scale": 100, "rotation": 0,
              "match_strength": 0, "match_color": None, "feather": 0,
              "match_contrast": 0, "match_lighting": 0, "match_grain": 0,
-             "match_profile": None}
+             "match_profile": None, "conform": None}
     validate_layers([layer])
     return layer
 
@@ -287,6 +326,131 @@ def sample_surrounding_profile(base, regions, layer):
     }
 
 
+def region_signature(region):
+    payload = json.dumps(
+        region, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _bilinear_sample(pixels, x, y):
+    height, width = pixels.shape[:2]
+    valid = (x >= 0) & (y >= 0) & (x <= width - 1) & (y <= height - 1)
+    safe_x = np.clip(x, 0, width - 1)
+    safe_y = np.clip(y, 0, height - 1)
+    x0, y0 = np.floor(safe_x).astype(np.int32), np.floor(safe_y).astype(np.int32)
+    x1, y1 = np.minimum(x0 + 1, width - 1), np.minimum(y0 + 1, height - 1)
+    fx, fy = (safe_x - x0)[..., None], (safe_y - y0)[..., None]
+    top = pixels[y0, x0].astype(np.float32) * (1 - fx) + pixels[y0, x1].astype(np.float32) * fx
+    bottom = pixels[y1, x0].astype(np.float32) * (1 - fx) + pixels[y1, x1].astype(np.float32) * fx
+    sampled = top * (1 - fy) + bottom * fy
+    sampled[~valid] = 0
+    return sampled
+
+
+def _warp_detail_to_region(source, source_mask, layer, region, conform):
+    width, height = region["width"], region["height"]
+    if width < 2 or height < 2 or width * height > MAX_RENDER_PIXELS:
+        raise ValueError("Detail conformation region exceeds its working limit")
+    triangles = build_silhouette_mapping_triangles(
+        region, conform["mesh_points"], conform["rows"], conform["columns"],
+        conform["contour_points"],
+    )
+    if width * height * len(triangles) > MESH_MAX_PIXEL_TESTS:
+        raise ValueError("Detail warp exceeds the mesh pixel-work limit")
+    with source.convert("RGBA") as source_rgba:
+        source_pixels = np.asarray(source_rgba).copy()
+    mask_pixels = np.asarray(source_mask).copy()
+    output = np.zeros((height, width, 4), dtype=np.uint8)
+    output_mask = np.zeros((height, width), dtype=np.uint8)
+    gx = np.arange(width, dtype=np.float64)
+    gy = np.arange(height, dtype=np.float64)
+    source_origin_x = layer["x"] - region["x"]
+    source_origin_y = layer["y"] - region["y"]
+    for destination, uv, _determinant in triangles:
+        vertices = np.asarray(destination, dtype=np.float64) * np.asarray(
+            [width - 1, height - 1], dtype=np.float64
+        )
+        a, b, c = vertices
+        x0 = max(0, int(math.floor(min(a[0], b[0], c[0]))))
+        x1 = min(width, int(math.ceil(max(a[0], b[0], c[0]))) + 1)
+        y0 = max(0, int(math.floor(min(a[1], b[1], c[1]))))
+        y1 = min(height, int(math.ceil(max(a[1], b[1], c[1]))) + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        xx, yy = np.meshgrid(gx[x0:x1], gy[y0:y1])
+        determinant = (
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0])
+        )
+        wb = ((xx - a[0]) * (c[1] - a[1]) - (yy - a[1]) * (c[0] - a[0])) / determinant
+        wc = ((b[0] - a[0]) * (yy - a[1]) - (b[1] - a[1]) * (xx - a[0])) / determinant
+        inside = (wb >= -1e-10) & (wc >= -1e-10) & (wb + wc <= 1 + 1e-10)
+        if not np.any(inside):
+            continue
+        uv_vertices = np.asarray(uv, dtype=np.float64)
+        mapped_u = uv_vertices[0, 0] + wb * (uv_vertices[1, 0] - uv_vertices[0, 0]) \
+            + wc * (uv_vertices[2, 0] - uv_vertices[0, 0])
+        mapped_v = uv_vertices[0, 1] + wb * (uv_vertices[1, 1] - uv_vertices[0, 1]) \
+            + wc * (uv_vertices[2, 1] - uv_vertices[0, 1])
+        sample_x = mapped_u * (width - 1) - source_origin_x
+        sample_y = mapped_v * (height - 1) - source_origin_y
+        color = _bilinear_sample(source_pixels, sample_x, sample_y)
+        mask = _bilinear_sample(mask_pixels[:, :, None], sample_x, sample_y)[:, :, 0]
+        alpha = (color[:, :, 3] * inside).astype(np.uint8)
+        color[:, :, 3] = alpha
+        target = output[y0:y1, x0:x1]
+        target[inside] = np.clip(np.rint(color[inside]), 0, 255).astype(np.uint8)
+        mask_target = output_mask[y0:y1, x0:x1]
+        mask_target[inside] = np.clip(np.rint(mask[inside]), 0, 255).astype(np.uint8)
+    return Image.fromarray(output), Image.fromarray(output_mask)
+
+
+def _render_conformed_layer(layer, regions):
+    conform = layer["conform"]
+    if conform["region_index"] >= len(regions):
+        raise ValueError("Conformed detail references a missing region")
+    region = regions[conform["region_index"]]
+    if region_signature(region) != conform["region_signature"]:
+        raise ValueError("Conformed detail region changed; update its mesh association")
+    with ExitStack() as stack:
+        image = stack.enter_context(_decode(layer))
+        matched = stack.enter_context(_match_detail_color(
+            image, layer["match_color"], layer["match_strength"]
+        ))
+        size = _transformed_size(matched.size, layer)
+        scaled = stack.enter_context(matched.resize(size, Image.Resampling.LANCZOS))
+        rotated = stack.enter_context(scaled.rotate(
+            -layer["rotation"], resample=Image.Resampling.BICUBIC, expand=True
+        ))
+        adjusted = stack.enter_context(_match_material_features(
+            rotated, layer["match_profile"], layer["match_contrast"],
+            layer["match_lighting"], layer["match_grain"], layer["x"], layer["y"],
+        ))
+        mask = stack.enter_context(_decode_mask(layer, image.size))
+        mask_scaled = stack.enter_context(mask.resize(size, Image.Resampling.LANCZOS))
+        mask_rotated = stack.enter_context(mask_scaled.rotate(
+            -layer["rotation"], resample=Image.Resampling.BICUBIC, expand=True
+        ))
+        warped, warped_mask = _warp_detail_to_region(
+            adjusted, mask_rotated, layer, region, conform,
+        )
+    effective = dict(layer)
+    effective.update({
+        "conform": None, "x": region["x"], "y": region["y"],
+        "scale": 100, "rotation": 0, "match_strength": 0,
+        "match_color": None, "match_profile": None, "match_contrast": 0,
+        "match_lighting": 0, "match_grain": 0,
+    })
+    try:
+        with io.BytesIO() as buffer:
+            warped_mask.save(buffer, format="PNG")
+            effective["mask_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    finally:
+        warped_mask.close()
+    return warped, effective
+
+
 def _match_detail_color(image, target, strength):
     if target is None or strength <= 0:
         return image.copy()
@@ -407,6 +571,18 @@ def render_details(base, regions, layers, *, include_details=True):
                             allowed.paste(0, (0, 0), transparent)
                     for layer in layers:
                         if not layer["visible"] or not layer["opacity"]:
+                            continue
+                        if layer["conform"] is not None:
+                            image, effective = _render_conformed_layer(layer, regions)
+                            with image:
+                                x, y = effective["x"], effective["y"]
+                                left, top = max(x, 0), max(y, 0)
+                                right, bottom = min(x + image.width, base.width), min(y + image.height, base.height)
+                                if right > left and bottom > top:
+                                    _composite_detail(
+                                        result, allowed, effective, image, image,
+                                        (left, top, right, bottom), x, y,
+                                    )
                             continue
                         with _decode(layer) as image:
                             with _match_detail_color(image, layer["match_color"], layer["match_strength"]) as matched:

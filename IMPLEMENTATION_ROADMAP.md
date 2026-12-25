@@ -575,6 +575,15 @@ working feature or focused test result does not complete a stage.
   undo/redo history entry; project data remains the numeric transform and the
   renderer still preserves source and atlas alpha. Shape-aware deformation and
   interactive selection among overlapping layers remain outstanding.
+- [x] Integrate Details layers with the existing contour-constrained material
+  mesh: opt-in conformation captures the selected region's validated sampling
+  grid and contour handles, warps the detail and its mask through the same
+  triangles, and clips to the region while preserving alpha and locked areas.
+  The association stores a region-definition signature and fails closed if
+  geometry changes. Tests cover a non-rectangular region, contour UV warp,
+  independent mask, locked overlap, undo/redo, save/reopen and PNG output.
+  This does not yet provide freeform deform handles on Details layers or
+  shared mesh editing across linked regions.
 - [x] Add a first smart-match workflow: sample mean RGB from nearby opaque,
   unlocked atlas pixels or choose a manual RGB target; adjust persisted match
   strength and 0–32 px edge feather; compare the base atlas with the live

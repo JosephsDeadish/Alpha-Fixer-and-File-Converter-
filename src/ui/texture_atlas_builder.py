@@ -45,7 +45,7 @@ from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
     import_layer, import_layer_mask, mirror_layer, render_details,
-    sample_surrounding_profile, validate_layers,
+    region_signature, sample_surrounding_profile, validate_layers,
 )
 
 logger = logging.getLogger(__name__)
@@ -296,7 +296,7 @@ class AtlasCanvas(QGraphicsView):
         if not enabled or not 0 <= selected_index < len(layers):
             return
         layer = layers[selected_index]
-        if not layer["visible"]:
+        if not layer["visible"] or layer.get("conform") is not None:
             return
         from .atlas_details import _decode, _transformed_size
         with _decode(layer) as image:
@@ -952,6 +952,13 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             match_row.addWidget(button)
         layout.addLayout(match_row)
+        conform_row = QHBoxLayout()
+        for text, slot in (("Conform to Selected Region Mesh", self._conform_detail_to_region),
+                           ("Clear Conformation", self._clear_detail_conformation)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            conform_row.addWidget(button)
+        layout.addLayout(conform_row)
         self._detail_before_after = QCheckBox("Show original (before)")
         self._detail_before_after.setAccessibleName("Show original atlas before detail layers")
         self._detail_before_after.toggled.connect(self._show_details_original)
@@ -1139,6 +1146,47 @@ class TextureAtlasBuilder(QWidget):
             layers[index]["match_strength"] = 75
         self._detail_layers = layers
         self._detail_commit(index, "Manual color target applied to the live detail preview.")
+
+    def _conform_detail_to_region(self) -> None:
+        index = self._detail_list.currentRow()
+        if (not 0 <= index < len(self._detail_layers)
+                or not 0 <= self._selected < len(self._regions)):
+            self._set_status("Select a detected region before conforming a detail layer.")
+            return
+        region = self._regions[self._selected]
+        rows, columns = self._material_mesh_rows.value(), self._material_mesh_columns.value()
+        use_active = self._material_mapping.currentData() == "silhouette_mesh"
+        points = (
+            self._material_sampling_values if use_active and self._material_mesh_custom.isChecked()
+            else self._default_sampling_mesh_values()
+        )
+        contour_points = self._contour_overrides() if use_active else []
+        conform = {
+            "region_index": self._selected,
+            "region_signature": region_signature(region),
+            "rows": rows, "columns": columns,
+            "mesh_points": copy.deepcopy(points),
+            "contour_points": copy.deepcopy(contour_points),
+        }
+        try:
+            from ..core.texture_atlas import build_silhouette_mapping_triangles
+            build_silhouette_mapping_triangles(
+                region, conform["mesh_points"], rows, columns, contour_points,
+            )
+            layers = copy.deepcopy(self._detail_layers)
+            layers[index]["conform"] = conform
+            validate_layers(layers)
+        except Exception as error:
+            self._show_error("Cannot conform detail to region mesh", error)
+            return
+        self._detail_layers = layers
+        self._detail_commit(index, f"Detail conformed to region {region['name']} using its validated contour mesh.")
+
+    def _clear_detail_conformation(self) -> None:
+        index = self._detail_list.currentRow()
+        if 0 <= index < len(self._detail_layers) and self._detail_layers[index]["conform"] is not None:
+            self._detail_layers[index]["conform"] = None
+            self._detail_commit(index, "Detail conformation cleared; numeric atlas placement restored.")
 
     def _show_details_original(self, checked: bool) -> None:
         self._refresh_canvas()

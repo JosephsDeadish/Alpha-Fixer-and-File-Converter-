@@ -526,3 +526,79 @@ def test_mirrored_detail_copy_is_opposite_side_and_undoable(builder, tmp_path):
     assert len(builder._detail_layers) == 1
     builder.redo()
     np.testing.assert_array_equal(pixels(builder), result)
+
+
+def test_detail_conforms_to_contour_mesh_and_roundtrips(builder, tmp_path):
+    base_array = np.full((16, 16, 4), (50, 70, 90, 177), dtype=np.uint8)
+    builder._load_atlas(str(tmp_path / "mesh-atlas.png"), Image.fromarray(base_array))
+    builder._regions = [{
+        "name": "triangle", "x": 2, "y": 2, "width": 12, "height": 12,
+        "locked": False, "points": [[0, 0], [11, 0], [0, 11]],
+    }, {
+        "name": "protected", "x": 5, "y": 5, "width": 2, "height": 2,
+        "locked": True,
+    }]
+    builder._selected = 0
+    builder._reset_history()
+    detail_path = tmp_path / "mesh-detail.png"
+    detail_pixels = np.zeros((12, 12, 4), dtype=np.uint8)
+    for y in range(12):
+        for x in range(12):
+            detail_pixels[y, x] = (x * 18, y * 18, 220, 255)
+    Image.fromarray(detail_pixels).save(detail_path)
+    import_image(builder, detail_path)
+    mask_path = tmp_path / "mesh-mask.png"
+    mask_pixels = np.zeros((12, 12), dtype=np.uint8)
+    mask_pixels[:, :6] = 255
+    Image.fromarray(mask_pixels).save(mask_path)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(mask_path), "")):
+        click(builder, "Import Mask…")
+    builder._detail_controls["x"].setValue(2)
+    builder._detail_controls["y"].setValue(2)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_rows.setValue(2)
+    builder._material_mesh_columns.setValue(2)
+    click(builder, "Conform to Selected Region Mesh")
+    conform = builder._detail_layers[0]["conform"]
+    assert conform["region_index"] == 0
+    assert conform["contour_points"] == []
+
+    identity = pixels(builder)
+    assert tuple(identity[3, 3]) != tuple(base_array[3, 3])
+    assert tuple(identity[14, 14]) == tuple(base_array[14, 14])
+    assert tuple(identity[3, 10]) == tuple(base_array[3, 10])
+    assert tuple(identity[5, 5]) == tuple(base_array[5, 5])
+    np.testing.assert_array_equal(identity[:, :, 3], base_array[:, :, 3])
+
+    edited_layer = builder._detail_layers[0]
+    edited_layer["conform"]["contour_points"] = [[0, 0, .1, .1]]
+    from src.ui.atlas_details import validate_layers
+    validate_layers(builder._detail_layers)
+    builder._detail_commit(0, "Test contour mapping override.")
+    deformed = pixels(builder)
+    assert not np.array_equal(identity, deformed)
+    np.testing.assert_array_equal(deformed[:, :, 3], base_array[:, :, 3])
+    builder.undo()
+    assert builder._detail_layers[0]["conform"]["contour_points"] == []
+    builder.redo()
+    np.testing.assert_array_equal(pixels(builder), deformed)
+
+    project = tmp_path / "mesh-project.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog()
+    builder._load_project(str(project))
+    np.testing.assert_array_equal(pixels(builder), deformed)
+    export_path = tmp_path / "conformed.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(export_path), "")):
+        builder._save_reconstruction()
+    with Image.open(export_path) as exported:
+        np.testing.assert_array_equal(np.array(exported), deformed)
+
+    builder._regions[0]["points"][0][0] = 1
+    with pytest.raises(ValueError, match="region changed"):
+        pixels(builder)
