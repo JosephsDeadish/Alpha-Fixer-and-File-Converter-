@@ -713,6 +713,75 @@ working feature or focused test result does not complete a stage.
   character, fabric and environmental workflows, layer persistence/history,
   editable matching, and offline operation without model dependencies.
 
+#### Expanded Atlas workflow requirements
+
+These are acceptance gaps and extensions to the existing stages above, not
+replacements for completed mapping, region, Details, or seam work.
+
+- [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
+  fitting, curved directional flow, intelligent wrapping, editable mesh
+  suggestions and seam correction, with a reversible preview and manual
+  overrides. Current orientation and handle suggestions are not curved UV flow.
+- [ ] Extend bounded detection with opaque, pattern and touching-region
+  segmentation; material-aware selection, magic-wand and smart selection
+  brushes; adjustable sensitivity, correction and protected regions. Reuse
+  the existing connected-color selection and region masks instead of replacing
+  them. Do not split repeating internal patterns into regions by default.
+- [ ] Complete cylindrical, contour, radial, perspective, tiled and directional
+  material replacement with adjustable preservation of shading, highlights,
+  structural detail, grain, transparency and original atlas placement. Existing
+  planar, radial, perspective and silhouette mappings provide starting points.
+- [ ] Extend named and grouped regions to linked, mirrored, coordinated edits
+  across a unified multi-atlas project, with shared transactions, undo/redo,
+  saving and recovery. The existing workspace manifest and separate cross-file
+  preview dialogs do not provide this integration.
+- [ ] Add atlas-to-atlas transfer between corresponding regions with editable
+  landmarks and reusable layout templates, protecting unmatched regions,
+  original placement and alpha by default.
+- [ ] Complete healing, cloning, seam painting, adaptive detail stamps,
+  configurable symmetry and clothing/fabric replacement while retaining folds
+  and shading. Reuse Details layers, masks and material matching.
+- [ ] Extend reusable material, detail, brush, mask and preset libraries with
+  categories, favorites, thumbnails and offline user imports; retain existing
+  material presets and their project compatibility.
+- [ ] Add texture-variant generation, LOD synchronization and game-texture
+  export protections without silently changing source files or dimensions.
+
+#### Additional cross-tool requirements
+
+Extend and verify existing workflows rather than replacing them. Atlas Builder
+remains the home for full atlas editing.
+
+- [ ] Extend Alpha Fixer and RGBA Adjuster's existing alpha-zone clipboard
+  where necessary for lossless full-channel gradients, adjusted previews and
+  higher-resolution replacements. Add batch original/replacement folder
+  matching, alpha-difference preview, transparent-edge cleanup and channel
+  import/export/swapping; preserve existing batch and Painter handoffs.
+- [ ] Improve Selective Alpha brushes with adjustable hardness, opacity, flow,
+  feathering, gradient painting, symmetry and restoration of original alpha.
+  Preserve and improve the existing zone clipboard, slots, selections and
+  paste workflows instead of introducing a competing clipboard.
+- [ ] Add reusable multi-step Converter recipes for resizing, alpha transfer,
+  edge cleanup and conversion. Extend existing metadata handling, collision
+  policies, unchanged-file detection, failure reports/retry and resumable
+  processing where incomplete; document format-specific limitations.
+- [ ] Extend GIF Builder's existing frame import, ordering, timing and preview
+  with sprite-sheet import/export, onion skin, reverse/duplicate/ping-pong,
+  multi-frame adjustments and loop continuity preview. Complete animated WebP
+  and APNG support where missing while retaining frame timing and transparency.
+- [ ] Improve Video Builder's existing timeline, editing and export presets for
+  frame/image-sequence extraction, crop/rotate/flip, animation conversion and
+  transparency-capable output where supported.
+- [ ] Extend cross-tool in-memory transfer actions to avoid unnecessary
+  intermediate files, preserving alpha, dimensions and source data.
+
+#### Later optional stages
+
+- [ ] Evaluate normal, height and roughness map generation, optional offline
+  intelligent image processing, and optional 3D/UV visualization after the
+  core workflows. None may require a model, dedicated GPU, network connection
+  or optional 3D dependency for normal offline 2D use.
+
 ### 3. Theme and effects behavior
 
 - [x] Keep a disabled noodle cursor trail stopped when settings are applied,
