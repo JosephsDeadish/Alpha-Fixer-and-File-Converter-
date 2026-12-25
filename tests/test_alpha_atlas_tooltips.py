@@ -211,6 +211,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_save_reconstruction": ("_btn_save_reconstruction",),
         "atlas_save_template": ("_btn_save_template",),
         "atlas_brush_mode": ("_brush_mode",),
+        "atlas_brush_target": ("_brush_target",),
         "atlas_brush_size": ("_brush_size",),
         "atlas_brush_hardness": ("_brush_hardness",),
         "atlas_brush_opacity": ("_brush_opacity",),

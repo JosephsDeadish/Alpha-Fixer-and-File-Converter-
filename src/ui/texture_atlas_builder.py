@@ -1705,9 +1705,16 @@ class TextureAtlasBuilder(QWidget):
                 px, py = round(local[0]), round(local[1])
                 with _decode(layer) as image, _decode_mask(
                         layer, image.size) as mask:
-                    if (not 0 <= px < image.width or not 0 <= py < image.height
-                            or not image.getchannel("A").getpixel((px, py))
-                            or not mask.getpixel((px, py))):
+                    alpha = image.getchannel("A")
+                    try:
+                        visible = (
+                            0 <= px < image.width and 0 <= py < image.height
+                            and alpha.getpixel((px, py)) > 0
+                            and mask.getpixel((px, py)) > 0
+                        )
+                    finally:
+                        alpha.close()
+                    if not visible:
                         self._set_status(
                             "Choose a visible, unmasked pixel on the selected Details layer."
                         )
@@ -8061,6 +8068,7 @@ class TextureAtlasBuilder(QWidget):
             "blend_width": self._seam_width.value(),
             "blend_strength": self._seam_strength.value(),
             "seam_links": [list(link) for link in self._validated_seam_links(self._seam_links)],
+            "brush_target": self._brush_target.currentData(),
             "brush_mode": self._brush_mode.currentData(),
             "brush_size": self._brush_size.value(),
             "brush_hardness": self._brush_hardness.value(),
@@ -8371,6 +8379,8 @@ class TextureAtlasBuilder(QWidget):
             if type(radial_segments) is int and 2 <= radial_segments <= 32
             else 8
         )
+        brush_target = self._brush_target.findData(settings.get("brush_target"))
+        self._brush_target.setCurrentIndex(brush_target if brush_target >= 0 else 0)
         brush_mode = self._brush_mode.findData(settings.get("brush_mode"))
         self._brush_mode.setCurrentIndex(brush_mode if brush_mode >= 0 else 0)
         for key, control, default in (

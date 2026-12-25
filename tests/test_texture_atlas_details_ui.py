@@ -14,7 +14,8 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from src.core.settings_manager import SettingsManager
 from src.ui.atlas_details import (
-    _decode, _decode_mask, render_details, reframe_layer_to_region,
+    _decode, _decode_mask, import_layer, map_atlas_points_to_detail,
+    render_details, reframe_layer_to_region,
 )
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
@@ -174,6 +175,108 @@ def test_detail_workflow_undo_redo_and_embedded_project_recovery(builder, tmp_pa
         builder._save_reconstruction()
     with Image.open(exported) as image:
         np.testing.assert_array_equal(np.array(image), edited)
+
+
+def test_brush_can_edit_selected_details_layer_and_undo_without_touching_atlas(
+        builder, tmp_path):
+    base = np.full((8, 8, 4), (18, 28, 38, 255), dtype=np.uint8)
+    base[0, 0, 3] = 0
+    builder._load_atlas(str(tmp_path / "base.png"), Image.fromarray(base))
+    source = np.full((8, 8, 4), (190, 25, 15, 129), dtype=np.uint8)
+    source[5, 5] = (20, 40, 60, 77)
+    detail_path = tmp_path / "detail.png"
+    Image.fromarray(source).save(detail_path)
+    layer = import_layer(detail_path)
+    builder._detail_layers = [layer]
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("details")
+    )
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("clone"))
+    builder._brush_size.setValue(4)
+    builder._brush_hardness.setValue(100)
+    builder._set_brush_source(1, 1)
+    before_atlas = np.asarray(builder._working_image).copy()
+
+    builder._apply_brush_stroke([(5, 5)])
+
+    with _decode(builder._detail_layers[0]) as edited:
+        output = np.asarray(edited)
+        assert output[5, 5, :3].tolist() == [190, 25, 15]
+        assert output[5, 5, 3] == 77
+        assert output[1, 1].tolist() == source[1, 1].tolist()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), before_atlas)
+    builder.undo()
+    with _decode(builder._detail_layers[0]) as undone:
+        np.testing.assert_array_equal(np.asarray(undone), source)
+    builder.redo()
+    with _decode(builder._detail_layers[0]) as redone:
+        assert np.asarray(redone)[5, 5, :3].tolist() == [190, 25, 15]
+    np.testing.assert_array_equal(np.asarray(builder._working_image), before_atlas)
+
+
+def test_details_brush_respects_layer_mask_and_rejects_conformed_layer(
+        builder, tmp_path):
+    builder._load_atlas(
+        str(tmp_path / "base.png"), Image.new("RGBA", (8, 8), (1, 2, 3, 255))
+    )
+    detail_path = tmp_path / "detail.png"
+    Image.new("RGBA", (8, 8), (200, 30, 10, 255)).save(detail_path)
+    layer = import_layer(detail_path)
+    layer["mask_png"] = base64.b64encode(
+        _png_bytes(Image.new("L", (8, 8), 0))
+    ).decode("ascii")
+    builder._detail_layers = [layer]
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("details")
+    )
+    builder._brush_size.setValue(4)
+    builder._brush_hardness.setValue(100)
+    builder._brush_source_point = (1, 1)
+    before = builder._detail_layers[0]["png"]
+    builder._apply_brush_stroke([(5, 5)])
+    assert builder._detail_layers[0]["png"] == before
+
+    builder._detail_layers[0]["conform"] = {
+        "region_index": 0,
+        "region_signature": "0" * 64,
+        "rows": 2,
+        "columns": 2,
+        "mesh_points": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "contour_points": [],
+        "interior_points": [],
+    }
+    builder._brush_source_point = (1, 1)
+    with patch.object(builder, "_show_error") as show_error:
+        builder._apply_brush_stroke([(5, 5)])
+        show_error.assert_not_called()
+    assert builder._detail_layers[0]["png"] == before
+    assert "conformation" in builder._status.text()
+
+
+def _png_bytes(image):
+    with io.BytesIO() as buffer:
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+
+def test_atlas_points_map_through_detail_transform():
+    layer = {
+        "name": "mapped", "png": base64.b64encode(
+            _png_bytes(Image.new("RGBA", (8, 6), (1, 2, 3, 255)))
+        ).decode("ascii"),
+        "mask_png": "", "blend_mode": "normal", "visible": True,
+        "opacity": 100, "x": 10, "y": 20, "scale": 200,
+        "rotation": 90, "match_strength": 0, "match_color": None,
+        "feather": 0, "match_contrast": 0, "match_lighting": 0,
+        "match_grain": 0, "match_profile": None, "conform": None,
+        "brightness": 0, "warmth": 0,
+    }
+    mapped = map_atlas_points_to_detail([(15.5, 27.5)], layer)
+    np.testing.assert_allclose(mapped, [(3.5, 2.5)], atol=1e-6)
 
 
 def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_path):
