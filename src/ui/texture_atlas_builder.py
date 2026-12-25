@@ -43,7 +43,7 @@ from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
-from .atlas_details import import_layer, render_details, validate_layers
+from .atlas_details import import_layer, import_layer_mask, render_details, validate_layers
 
 logger = logging.getLogger(__name__)
 
@@ -761,10 +761,24 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             row.addWidget(button)
         layout.addLayout(row)
+        mask_row = QHBoxLayout()
+        for text, slot in (("Import Mask…", self._import_detail_mask),
+                           ("Clear Mask", self._clear_detail_mask)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            mask_row.addWidget(button)
+        layout.addLayout(mask_row)
         form = QFormLayout()
         self._detail_visible = QCheckBox("Visible")
         self._detail_visible.toggled.connect(self._detail_changed)
         form.addRow("", self._detail_visible)
+        self._detail_blend = QComboBox()
+        for label, value in (("Normal", "normal"), ("Multiply", "multiply"),
+                             ("Screen", "screen"), ("Add", "add")):
+            self._detail_blend.addItem(label, value)
+        self._detail_blend.setAccessibleName("Detail blend mode")
+        self._detail_blend.currentIndexChanged.connect(self._detail_changed)
+        form.addRow("Blend mode", self._detail_blend)
         self._detail_controls = {}
         for key, label, low, high, suffix in (
             ("opacity", "Opacity", 0, 100, "%"),
@@ -790,6 +804,12 @@ class TextureAtlasBuilder(QWidget):
         try:
             selected = 0 <= index < len(self._detail_layers)
             self._detail_visible.setEnabled(selected)
+            self._detail_blend.setEnabled(selected)
+            self._detail_blend.setCurrentIndex(
+                max(0, self._detail_blend.findData(
+                    self._detail_layers[index]["blend_mode"] if selected else "normal"
+                ))
+            )
             for control in self._detail_controls.values():
                 control.setEnabled(selected)
             if selected:
@@ -839,6 +859,7 @@ class TextureAtlasBuilder(QWidget):
             return
         layers = copy.deepcopy(self._detail_layers)
         layers[index]["visible"] = self._detail_visible.isChecked()
+        layers[index]["blend_mode"] = self._detail_blend.currentData()
         for key, control in self._detail_controls.items():
             layers[index][key] = control.value()
         try:
@@ -850,6 +871,31 @@ class TextureAtlasBuilder(QWidget):
         if layers != self._detail_layers:
             self._detail_layers = layers
             self._detail_commit(index, "Detail updated; the base atlas is unchanged.")
+
+    def _import_detail_mask(self) -> None:
+        index = self._detail_list.currentRow()
+        if not 0 <= index < len(self._detail_layers):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Detail Mask", "", "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)"
+        )
+        if not path:
+            return
+        try:
+            layers = copy.deepcopy(self._detail_layers)
+            layers[index]["mask_png"] = import_layer_mask(path, layers[index])
+            validate_layers(layers)
+        except Exception as error:
+            self._show_error("Cannot import detail mask", error)
+            return
+        self._detail_layers = layers
+        self._detail_commit(index, "Detail mask imported.")
+
+    def _clear_detail_mask(self) -> None:
+        index = self._detail_list.currentRow()
+        if 0 <= index < len(self._detail_layers) and self._detail_layers[index]["mask_png"]:
+            self._detail_layers[index]["mask_png"] = ""
+            self._detail_commit(index, "Detail mask cleared.")
 
     def _remove_detail(self) -> None:
         index = self._detail_list.currentRow()

@@ -181,3 +181,48 @@ def test_detail_size_limits_keep_existing_layer_and_history(builder, tmp_path):
     assert len(builder._detail_layers) == 1
     builder.undo()
     assert not builder._detail_layers
+
+
+def test_detail_mask_and_blend_mode_are_editable_and_undoable(builder, tmp_path):
+    base = Image.new("RGBA", (2, 1), (100, 200, 50, 255))
+    builder._load_atlas(str(tmp_path / "base.png"), base)
+    detail = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 1), (200, 100, 255, 255)).save(detail)
+    import_image(builder, detail)
+
+    mask = tmp_path / "mask.png"
+    Image.fromarray(np.array([[0, 255]], dtype=np.uint8), mode="L").save(mask)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(mask), "")):
+        click(builder, "Import Mask…")
+    builder._detail_blend.setCurrentIndex(builder._detail_blend.findData("multiply"))
+    result = pixels(builder)
+    np.testing.assert_array_equal(result[0, 0], (100, 200, 50, 255))
+    np.testing.assert_array_equal(result[0, 1], (78, 78, 50, 255))
+
+    builder.undo()
+    assert builder._detail_layers[0]["blend_mode"] == "normal"
+    builder.undo()
+    assert not builder._detail_layers[0]["mask_png"]
+    builder.redo()
+    builder.redo()
+    builder.redo()
+    np.testing.assert_array_equal(pixels(builder), result)
+
+
+def test_detail_masks_are_validated_and_legacy_layers_migrate(tmp_path):
+    from src.ui.atlas_details import import_layer, validate_layers
+
+    image_path = tmp_path / "detail.png"
+    Image.new("RGBA", (2, 2), (1, 2, 3, 255)).save(image_path)
+    legacy = import_layer(image_path)
+    legacy.pop("mask_png")
+    legacy.pop("blend_mode")
+    validate_layers([legacy])
+    assert legacy["mask_png"] == ""
+    assert legacy["blend_mode"] == "normal"
+
+    malformed = legacy.copy()
+    malformed["mask_png"] = "not base64"
+    with pytest.raises(ValueError, match="mask"):
+        validate_layers([malformed])

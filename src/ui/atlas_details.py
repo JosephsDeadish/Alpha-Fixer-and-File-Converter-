@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+from contextlib import ExitStack
 import io
 import math
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageOps
 
 from ..core.alpha_processor import load_image
 from ..core.atlas_protection import build_locked_region_mask
@@ -16,6 +17,7 @@ MAX_LAYERS = 16
 MAX_LAYER_PIXELS = 1_000_000
 MAX_RENDER_PIXELS = 4_000_000
 MAX_EMBEDDED_BYTES = 8 * 1024 * 1024
+BLEND_MODES = {"normal", "multiply", "screen", "add"}
 
 
 def _decode(layer):
@@ -34,16 +36,38 @@ def _decode(layer):
         raise ValueError("Invalid embedded detail image") from error
 
 
+def _decode_mask(layer, size):
+    encoded = layer["mask_png"]
+    if not encoded:
+        return Image.new("L", size, 255)
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > MAX_EMBEDDED_BYTES:
+            raise ValueError("Detail mask is too large")
+        with Image.open(io.BytesIO(raw)) as image:
+            if (image.format != "PNG" or getattr(image, "n_frames", 1) != 1
+                    or image.size != size):
+                raise ValueError("Invalid detail mask dimensions or format")
+            image.load()
+            return image.convert("L")
+    except (TypeError, binascii.Error, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Invalid embedded detail mask") from error
+
+
 def validate_layers(layers):
     if type(layers) is not list or len(layers) > MAX_LAYERS:
         raise ValueError("Invalid or oversized detail layer list")
     total = 0
-    expected = {"name", "png", "visible", "opacity", "x", "y", "scale", "rotation"}
+    legacy = {"name", "png", "visible", "opacity", "x", "y", "scale", "rotation"}
+    expected = legacy | {"mask_png", "blend_mode"}
     for layer in layers:
-        if type(layer) is not dict or set(layer) != expected:
+        if type(layer) is not dict or set(layer) not in (legacy, expected):
             raise ValueError("Invalid detail layer fields")
+        layer.setdefault("mask_png", "")
+        layer.setdefault("blend_mode", "normal")
         if (type(layer["name"]) is not str or not 1 <= len(layer["name"]) <= 256
-                or type(layer["png"]) is not str
+                or type(layer["png"]) is not str or type(layer["mask_png"]) is not str
+                or type(layer["blend_mode"]) is not str or layer["blend_mode"] not in BLEND_MODES
                 or type(layer["visible"]) is not bool):
             raise ValueError("Invalid detail layer properties")
         for key, lower, upper in (("opacity", 0, 100), ("x", -32768, 32768),
@@ -51,11 +75,13 @@ def validate_layers(layers):
                                   ("rotation", -180, 180)):
             if type(layer[key]) is not int or not lower <= layer[key] <= upper:
                 raise ValueError(f"Invalid detail {key}")
-        total += len(layer["png"])
+        total += len(layer["png"]) + len(layer["mask_png"])
         if total > (MAX_EMBEDDED_BYTES * 4 // 3 + 4):
             raise ValueError("Detail images exceed the embedded size limit")
         with _decode(layer) as image:
             _transformed_size(image.size, layer)
+            with _decode_mask(layer, image.size):
+                pass
     return layers
 
 
@@ -84,9 +110,57 @@ def import_layer(path):
                 rgba.save(buffer, format="PNG")
             raw = buffer.getvalue()
     layer = {"name": Path(path).name[:256] or "Detail", "png": base64.b64encode(raw).decode("ascii"),
-             "visible": True, "opacity": 100, "x": 0, "y": 0, "scale": 100, "rotation": 0}
+             "mask_png": "", "blend_mode": "normal", "visible": True, "opacity": 100,
+             "x": 0, "y": 0, "scale": 100, "rotation": 0}
     validate_layers([layer])
     return layer
+
+
+def import_layer_mask(path, layer):
+    with _decode(layer) as detail:
+        size = detail.size
+    with Image.open(path) as image:
+        if (image.width < 1 or image.height < 1 or image.width * image.height > MAX_LAYER_PIXELS
+                or getattr(image, "n_frames", 1) != 1):
+            raise ValueError("Detail mask exceeds the size limit or has multiple frames")
+        with ImageOps.grayscale(image) as mask:
+            with mask.resize(size, Image.Resampling.LANCZOS) as normalized:
+                with io.BytesIO() as buffer:
+                    normalized.save(buffer, format="PNG")
+                    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return encoded
+
+
+def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
+    with ExitStack() as stack:
+        left, top, right, bottom = box
+        crop_box = (left - x, top - y, right - x, bottom - y)
+        part = stack.enter_context(rotated.crop(crop_box))
+        alpha = stack.enter_context(part.getchannel("A"))
+        mask_image = stack.enter_context(_decode_mask(layer, image.size))
+        mask_size = _transformed_size(mask_image.size, layer)
+        mask_scaled = stack.enter_context(mask_image.resize(mask_size, Image.Resampling.LANCZOS))
+        mask_rotated = stack.enter_context(mask_scaled.rotate(
+            -layer["rotation"], resample=Image.Resampling.BICUBIC, expand=True
+        ))
+        detail_mask = stack.enter_context(mask_rotated.crop(crop_box))
+        strength = stack.enter_context(alpha.point(lambda a: a * layer["opacity"] // 100))
+        strength = stack.enter_context(ImageChops.multiply(strength, detail_mask))
+        permit = stack.enter_context(allowed.crop(box))
+        strength = stack.enter_context(ImageChops.multiply(strength, permit))
+        old_rgba = stack.enter_context(result.crop(box))
+        old = stack.enter_context(old_rgba.convert("RGB"))
+        source = stack.enter_context(part.convert("RGB"))
+        if layer["blend_mode"] == "multiply":
+            blended = stack.enter_context(ImageChops.multiply(old, source))
+        elif layer["blend_mode"] == "screen":
+            blended = stack.enter_context(ImageChops.screen(old, source))
+        elif layer["blend_mode"] == "add":
+            blended = stack.enter_context(ImageChops.add(old, source))
+        else:
+            blended = source
+        composite = stack.enter_context(Image.composite(blended, old, strength))
+        result.paste(composite, box)
 
 
 def render_details(base, regions, layers):
@@ -121,12 +195,7 @@ def render_details(base, regions, layers):
                                     if right <= left or bottom <= top:
                                         continue
                                     box = (left, top, right, bottom)
-                                    with rotated.crop((left - x, top - y, right - x, bottom - y)) as part:
-                                        with part.getchannel("A") as alpha, allowed.crop(box) as permit:
-                                            with alpha.point(lambda a: a * layer["opacity"] // 100) as strength:
-                                                with ImageChops.multiply(strength, permit) as mask, result.crop(box) as old:
-                                                    with Image.composite(part, old, mask) as blended:
-                                                        result.paste(blended, box)
+                                    _composite_detail(result, allowed, layer, image, rotated, box, x, y)
                     result.putalpha(original_alpha)
         return result
     except Exception:
