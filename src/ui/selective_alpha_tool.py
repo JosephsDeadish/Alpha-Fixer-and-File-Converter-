@@ -2246,6 +2246,8 @@ class SelectiveAlphaTool(QWidget):
 
         # ── Drawing tools ─────────────────────────────────────────────────
         tools_box = QGroupBox("Drawing Tools")
+        self._tools_box = tools_box
+        self._tools_box_full_title = "Drawing Tools"
         tools_box.setAccessibleName("Alpha Painter drawing tools")
         tools_box.setAccessibleDescription(
             "Contains the brush, line, shape, fill, erase, and move tools used to edit alpha zones."
@@ -2278,12 +2280,21 @@ class SelectiveAlphaTool(QWidget):
             tg.addWidget(btn, row, col)
             self._tool_group.addButton(btn)
             btn.clicked.connect(lambda checked, k=key: self._on_tool_selected(k))
+        self._tool_labels = {
+            key: label for key, label, _row, _col in tool_defs
+        }
+        self._tool_icons = {
+            key: label.split("  ", 1)[0]
+            for key, label, _row, _col in tool_defs
+        }
+        self._tool_icons_compact = False
 
         # Default tool
         self._tool_btns["freehand"].setChecked(True)
 
         # Close Polygon button
         self._btn_close_poly = QPushButton("⬠ Close Polygon")
+        self._btn_close_poly_full_text = "⬠ Close Polygon"
         self._btn_close_poly.setToolTip("Close and fill the in-progress polygon")
         self._btn_close_poly.setAccessibleName("Close polygon shape")
         self._btn_close_poly.setAccessibleDescription(
@@ -2339,6 +2350,7 @@ class SelectiveAlphaTool(QWidget):
         # associated with the drawing tools and is never hidden by the
         # zone list scrolling out of view.
         self._autocorrect_chk = QCheckBox("Snap to edges")
+        self._autocorrect_full_text = "Snap to edges"
         self._autocorrect_chk.setToolTip(
             "When checked, freehand and line strokes snap toward nearby strong edges after you release.\n"
             "Use it to make rough strokes hug object boundaries without painstaking tracing."
@@ -3093,6 +3105,9 @@ class SelectiveAlphaTool(QWidget):
         palette_scroll.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
         )
+        palette_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         palette_scroll.setMinimumWidth(112)
         palette_scroll.setMaximumWidth(190)
         self._palette_scroll = palette_scroll
@@ -3122,6 +3137,9 @@ class SelectiveAlphaTool(QWidget):
         self._tool_columns = 2
         self._size_grid = sg
         self._size_labels = (brush_label, eraser_label)
+        self._size_label_texts = tuple(
+            label.text() for label in self._size_labels
+        )
         self._size_compact = False
         self._adapt_timer = QTimer(self)
         self._adapt_timer.setSingleShot(True)
@@ -3363,8 +3381,30 @@ class SelectiveAlphaTool(QWidget):
                 row.setDirection(direction)
                 changed = True
         buttons = list(self._tool_btns.values())
-        button_width = max(button.sizeHint().width() for button in buttons)
         available = available_for(self._tools_grid, self._palette_scroll)
+        for key, button in self._tool_btns.items():
+            if self._tool_icons_compact:
+                button.setText(self._tool_labels[key])
+        full_button_width = max(button.sizeHint().width() for button in buttons)
+        if self._tool_icons_compact:
+            for key, button in self._tool_btns.items():
+                button.setText(self._tool_icons[key])
+        compact_icons = available < full_button_width
+        if compact_icons != self._tool_icons_compact:
+            self._tools_box.setTitle(
+                "Tools" if compact_icons else self._tools_box_full_title
+            )
+            for key, button in self._tool_btns.items():
+                button.setText(
+                    self._tool_icons[key] if compact_icons
+                    else self._tool_labels[key]
+                )
+            self._btn_close_poly.setText(
+                "⬠" if compact_icons else self._btn_close_poly_full_text
+            )
+            self._tool_icons_compact = compact_icons
+            changed = True
+        button_width = max(button.sizeHint().width() for button in buttons)
         columns = max(1, min(4, (available + self._tools_grid.spacing()) //
                              (button_width + self._tools_grid.spacing())))
         if columns != self._tool_columns:
@@ -3381,11 +3421,16 @@ class SelectiveAlphaTool(QWidget):
             for index, (label, spin) in enumerate(zip(
                     self._size_labels, (self._brush_spin, self._eraser_spin))):
                 if size_compact:
+                    label.setText(("Brush", "Erase")[index])
                     self._size_grid.addWidget(label, index * 2, 0)
                     self._size_grid.addWidget(spin, index * 2 + 1, 0)
                 else:
+                    label.setText(self._size_label_texts[index])
                     self._size_grid.addWidget(label, index, 0)
                     self._size_grid.addWidget(spin, index, 1)
+            self._autocorrect_chk.setText(
+                "Snap" if size_compact else self._autocorrect_full_text
+            )
             self._size_grid.addWidget(self._autocorrect_chk, 4 if size_compact else 2, 0,
                                       1, 1 if size_compact else 2)
             self._size_compact = size_compact
