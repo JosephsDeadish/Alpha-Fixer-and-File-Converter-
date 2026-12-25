@@ -127,6 +127,9 @@ def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
     assert painter._status_lbl.isVisible()
     assert painter._coord_lbl.isVisible()
     assert painter._status_lbl.parentWidget() is painter
+    expected_zoom = f"{int(round(painter._canvas._zoom * 100))}%"
+    assert painter._zoom_overlay._zoom_lbl.text() == expected_zoom
+    assert expected_zoom in painter._status_lbl.text()
     assert painter._controls_scroll.accessibleName() == "Alpha Painter controls"
     assert painter._palette_scroll.accessibleName() == "Alpha Painter tool palette"
 
@@ -251,6 +254,25 @@ def test_canvas_only_mode_restores_panel_visibility_sizes_and_focus(painter, app
     assert painter._controls_scroll.isVisible()
     assert painter._main_splitter.sizes() == sizes_before
     assert app.focusWidget() is focus_before
+
+
+def test_external_zone_alpha_changes_sync_the_active_editor(painter, tmp_path):
+    open_image(painter, tmp_path)
+    canvas = painter._canvas
+    assert painter._ze_alpha_spin.value() == 128
+
+    canvas.set_zone_alpha_label(0, 96)
+    assert painter._ze_alpha_spin.value() == 96
+    assert "α 96" in painter._zone_layers.item(0, 0).text()
+    assert "mask coverage" in painter._ze_alpha_spin.accessibleDescription()
+    assert "overlay opacity" in painter._ze_alpha_spin.toolTip()
+
+    canvas.set_zone_alpha_label(1, 64)
+    assert painter._ze_alpha_spin.value() == 96
+    painter._active_zone_combo.setCurrentIndex(1)
+    assert painter._ze_alpha_spin.value() == 64
+    canvas.set_zone_alpha_label(1, 32)
+    assert painter._ze_alpha_spin.value() == 32
 
 
 def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path):

@@ -958,12 +958,14 @@ class SelectiveAlphaCanvas(QWidget):
         if not self.has_image() or self.width() <= 0 or self.height() <= 0:
             self._zoom  = 1.0
             self._pan_x = self._pan_y = 0.0
+            self.zoom_changed.emit(self._zoom)
             return
         scale_x = self.width()  / self._img_w
         scale_y = self.height() / self._img_h
         self._zoom  = min(scale_x, scale_y) * 0.97
         self._pan_x = (self.width()  - self._img_w * self._zoom) / 2.0
         self._pan_y = (self.height() - self._img_h * self._zoom) / 2.0
+        self.zoom_changed.emit(self._zoom)
 
     def zoom_by(self, factor: float) -> None:
         cx, cy   = self.width() / 2.0, self.height() / 2.0
@@ -976,7 +978,6 @@ class SelectiveAlphaCanvas(QWidget):
 
     def zoom_reset(self) -> None:
         self._zoom_fit()
-        self.zoom_changed.emit(self._zoom)
         self.update()
 
     def center_on_zone(self, zone_idx: int) -> None:
@@ -3007,7 +3008,13 @@ class SelectiveAlphaTool(QWidget):
         zone_alpha_label.setBuddy(self._ze_alpha_spin)
         self._ze_alpha_spin.setAccessibleName("Active zone alpha (0–255)")
         self._ze_alpha_spin.setAccessibleDescription(
-            "Sets the transparency level used for the active zone. 0 is transparent; 255 is opaque."
+            "Sets the target output alpha for pixels covered by the active zone. "
+            "This is distinct from mask coverage and highlight overlay opacity. "
+            "0 is transparent; 255 is opaque."
+        )
+        self._ze_alpha_spin.setToolTip(
+            "Target output alpha written to covered pixels; not mask coverage or "
+            "highlight overlay opacity. 0 is transparent; 255 is opaque."
         )
         self._ze_alpha_spin.setRange(0, 255)
         self._ze_alpha_spin.setValue(128)
@@ -3731,7 +3738,7 @@ class SelectiveAlphaTool(QWidget):
         self._canvas.mask_changed.connect(self._refresh_zone_layer_thumbnail)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
         self._canvas.zone_alpha_changed.connect(
-            lambda _idx: self._refresh_zone_layers()
+            self._on_canvas_zone_alpha_changed
         )
         self._canvas.zone_alpha_changed.connect(self._schedule_zone_coverage)
         self._canvas.zone_color_changed.connect(self._schedule_zone_coverage)
@@ -6403,6 +6410,13 @@ class SelectiveAlphaTool(QWidget):
             not locked and self._mask_clipboard is not None
         )
         self._refresh_zone_layers()
+
+    def _on_canvas_zone_alpha_changed(self, idx: int) -> None:
+        self._refresh_zone_layers()
+        if idx == self._ze_cur_idx:
+            self._ze_alpha_spin.blockSignals(True)
+            self._ze_alpha_spin.setValue(self._canvas._zone_alphas[idx])
+            self._ze_alpha_spin.blockSignals(False)
 
     def _on_ze_pick_color(self) -> None:
         r, g, b, _ = self._canvas.get_zone_color(self._ze_cur_idx)
