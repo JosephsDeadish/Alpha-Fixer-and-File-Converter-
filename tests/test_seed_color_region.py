@@ -113,6 +113,28 @@ def test_local_gradient_keeps_alpha_holes_and_excludes_transparent_seed():
         image.close()
 
 
+def test_local_pattern_matching_separates_repeating_texture_from_flat_material():
+    pixels = np.full((15, 30, 4), (150, 150, 150, 255), dtype=np.uint8)
+    checker = np.indices((15, 16)).sum(axis=0) % 2
+    pixels[:, :16, :3] = np.where(
+        checker[:, :, None] == 0, (120, 120, 120), (180, 180, 180),
+    )
+    image = Image.fromarray(pixels)
+    try:
+        region = detect_seed_color_region(
+            image, (5, 7), color_tolerance=8, texture_tolerance=2,
+        )
+        mask = selected(region, image.size)
+        assert mask[7, 7]
+        assert not mask[:, 20:].any()
+        assert mask.sum() > 100
+        assert mask.sum() < 15 * 16
+        assert region["x"] == 0
+        assert region["x"] + region["width"] < 30
+    finally:
+        image.close()
+
+
 def test_foliage_soft_edges_and_alpha_tolerance():
     pixels = np.zeros((7, 8, 4), dtype=np.uint8)
     pixels[1:6, 1:7] = (30, 130, 45, 200)
@@ -250,6 +272,12 @@ def test_invalid_tolerances(settings):
 def test_invalid_gradient_tolerance(value):
     with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="gradient tolerance"):
         detect_seed_color_region(image, (0, 0), gradient_tolerance=value)
+
+
+@pytest.mark.parametrize("value", [-1, 256, True, 1.0])
+def test_invalid_texture_tolerance(value):
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="texture tolerance"):
+        detect_seed_color_region(image, (0, 0), texture_tolerance=value)
 
 
 def test_pixel_and_fragmentation_limits_are_explicit():

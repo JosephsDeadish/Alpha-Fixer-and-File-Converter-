@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas_anatomy import default_body_layout
+from src.core.texture_atlas_asset_library import empty_asset_library, load_asset_export
 from src.ui.atlas_details import (
     _decode, _decode_mask, import_layer, map_atlas_points_to_detail,
     region_signature, render_details, reframe_layer_to_region,
@@ -38,7 +39,7 @@ def builder(tmp_path):
 
 
 def click(builder, text):
-    page = builder._inspector.widget(builder._inspector.count() - 1)
+    page = builder._inspector.widget(builder._details_tab_index)
     next(button for button in page.findChildren(QPushButton) if button.text() == text).click()
 
 
@@ -101,7 +102,7 @@ def test_detail_workflow_undo_redo_and_embedded_project_recovery(builder, tmp_pa
         {"name": "locked", "x": 2, "y": 2, "width": 2, "height": 2, "locked": True},
     ]
     builder._reset_history()
-    builder._inspector.setCurrentIndex(builder._inspector.count() - 1)
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
     red = tmp_path / "red.png"
     blue = tmp_path / "blue.png"
     Image.new("RGBA", (4, 4), (255, 0, 0, 128)).save(red)
@@ -558,6 +559,188 @@ def test_body_layout_template_ui_roundtrip_and_conformed_placement_refusal(
     assert "Clear conformation" in builder._status.text()
 
 
+def test_asset_library_search_favorite_export_and_details_mask_brush_reuse(
+        builder, tmp_path):
+    builder._show_error = lambda title, error: pytest.fail(f"{title}: {error}")
+    base_pixels = np.full((12, 12, 4), (45, 65, 85, 173), dtype=np.uint8)
+    builder._load_atlas(
+        str(tmp_path / "asset-atlas.png"), Image.fromarray(base_pixels)
+    )
+    builder._regions = [{
+        "name": "body", "x": 0, "y": 0,
+        "width": 12, "height": 12, "locked": False,
+    }]
+    builder._selected = 0
+    builder._asset_library_path = tmp_path / "library" / "assets.json"
+    builder._asset_library = empty_asset_library()
+    detail_path = tmp_path / "scar.png"
+    Image.new("RGBA", (4, 4), (190, 30, 20, 117)).save(detail_path)
+    layer = import_layer(detail_path)
+    with Image.new("L", (4, 4), 0) as mask:
+        mask.putpixel((1, 1), 255)
+        layer["mask_png"] = base64.b64encode(_png_bytes(mask)).decode("ascii")
+    builder._detail_layers = [layer]
+    builder._refresh_details(0)
+    builder._push_history()
+    source_bytes = detail_path.read_bytes()
+
+    builder._asset_type.setCurrentIndex(builder._asset_type.findData("detail"))
+    builder._asset_category.setText("Anatomical details")
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getText",
+            return_value=("Scar stamp", True)):
+        builder._save_current_library_asset()
+    assert len(builder._asset_library["assets"]) == 1
+    assert builder._asset_library["assets"][0]["thumbnail"]
+    assert detail_path.read_bytes() == source_bytes
+
+    builder._asset_list.setCurrentRow(0)
+    builder._toggle_library_asset_favorite()
+    assert builder._asset_library["assets"][0]["favorite"]
+    builder._asset_search.setText("anatomical")
+    assert builder._asset_list.count() == 1
+    builder._asset_type_filter.setCurrentIndex(
+        builder._asset_type_filter.findData("detail")
+    )
+    assert builder._asset_list.count() == 1
+    export_path = tmp_path / "scar.atlas-asset.json"
+    with patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+            return_value=(str(export_path), "")):
+        builder._export_library_asset()
+    exported = load_asset_export(export_path)
+    assert exported["favorite"]
+    assert exported["category"] == "Anatomical details"
+
+    builder._detail_layers = []
+    builder._refresh_details(-1)
+    builder._push_history()
+    builder._apply_library_asset()
+    assert len(builder._detail_layers) == 1
+    assert builder._detail_layers[0]["name"] == "Scar stamp"
+    np.testing.assert_array_equal(np.asarray(builder._working_image), base_pixels)
+
+    builder._detail_list.setCurrentRow(0)
+    builder._asset_search.clear()
+    builder._asset_type.setCurrentIndex(builder._asset_type.findData("mask"))
+    builder._asset_category.setText("Skin masks")
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getText",
+            return_value=("Small mask", True)):
+        builder._save_current_library_asset()
+    mask_asset = next(
+        item for item in builder._asset_library["assets"]
+        if item["name"] == "Small mask"
+    )
+    assert mask_asset["data"]["width"] == 4
+    builder._detail_layers[0]["mask_png"] = ""
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._asset_type_filter.setCurrentIndex(
+        builder._asset_type_filter.findData("mask")
+    )
+    builder._asset_search.setText("Small mask")
+    builder._asset_list.setCurrentRow(0)
+    builder._apply_library_asset()
+    with _decode_mask(builder._detail_layers[0], (4, 4)) as applied_mask:
+        assert applied_mask.getpixel((1, 1)) == 255
+
+    builder._asset_search.clear()
+    builder._asset_type.setCurrentIndex(builder._asset_type.findData("brush"))
+    builder._asset_category.setText("Retouch")
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("stamp"))
+    builder._brush_size.setValue(31)
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getText",
+            return_value=("Soft stamp", True)):
+        builder._save_current_library_asset()
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("clone"))
+    builder._brush_size.setValue(9)
+    builder._asset_type_filter.setCurrentIndex(
+        builder._asset_type_filter.findData("brush")
+    )
+    builder._asset_search.setText("Soft stamp")
+    builder._asset_list.setCurrentRow(0)
+    builder._apply_library_asset()
+    assert builder._brush_mode.currentData() == "stamp"
+    assert builder._brush_size.value() == 31
+
+
+def test_asset_library_material_complexion_and_anatomy_adapters(
+        builder, tmp_path):
+    builder._show_error = lambda title, error: pytest.fail(f"{title}: {error}")
+    builder._asset_library_path = tmp_path / "catalog.json"
+    builder._asset_library = empty_asset_library()
+    builder._load_atlas(
+        str(tmp_path / "adapter-atlas.png"),
+        Image.new("RGBA", (12, 12), (30, 40, 50, 180)),
+    )
+    builder._regions = [{
+        "name": "body", "x": 0, "y": 0,
+        "width": 12, "height": 12, "locked": False,
+    }]
+    builder._selected = 0
+    original_path = tmp_path / "cloth.png"
+    Image.new("RGBA", (2, 2), (225, 80, 25, 255)).save(original_path)
+    assert builder._load_material_path(str(original_path))
+    source_bytes = original_path.read_bytes()
+    builder._asset_type.setCurrentIndex(builder._asset_type.findData("fabric"))
+    builder._asset_category.setText("Woven")
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getText",
+            return_value=("Orange weave", True)):
+        builder._save_current_library_asset()
+    material_asset = builder._asset_library["assets"][0]
+    assert material_asset["type"] == "fabric"
+    builder._material.close()
+    builder._material = Image.new("RGBA", (1, 1), (1, 2, 3, 255))
+    builder._asset_type_filter.setCurrentIndex(
+        builder._asset_type_filter.findData("fabric")
+    )
+    builder._asset_search.setText("Orange weave")
+    builder._asset_list.setCurrentRow(0)
+    builder._apply_library_asset()
+    assert builder._material.getpixel((0, 0)) == (225, 80, 25, 255)
+    assert original_path.read_bytes() == source_bytes
+
+    builder._asset_search.clear()
+    builder._asset_type.setCurrentIndex(
+        builder._asset_type.findData("complexion")
+    )
+    builder._complexion_strength.setValue(63)
+    builder._set_complexion_color([161, 105, 87])
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getText",
+            return_value=("Warm tone", True)):
+        builder._save_current_library_asset()
+    builder._complexion_strength.setValue(12)
+    builder._asset_type_filter.setCurrentIndex(
+        builder._asset_type_filter.findData("complexion")
+    )
+    builder._asset_search.setText("Warm tone")
+    builder._asset_list.setCurrentRow(0)
+    builder._apply_library_asset()
+    assert builder._complexion_strength.value() == 63
+    assert builder._complexion_color == (161, 105, 87)
+
+    builder._asset_search.clear()
+    builder._asset_type.setCurrentIndex(builder._asset_type.findData("anatomy"))
+    builder._apply_body_layout_starter()
+    builder._body_layout["landmarks"][0]["name"] = "Custom crown"
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getText",
+            return_value=("My anatomy", True)):
+        builder._save_current_library_asset()
+    builder._body_layout = default_body_layout("realistic")
+    builder._asset_type_filter.setCurrentIndex(
+        builder._asset_type_filter.findData("anatomy")
+    )
+    builder._asset_search.setText("My anatomy")
+    builder._asset_list.setCurrentRow(0)
+    builder._apply_library_asset()
+    assert builder._body_layout["landmarks"][0]["name"] == "Custom crown"
+
+
 def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_path):
     builder._load_atlas(str(tmp_path / "base.png"), Image.new("RGBA", (4, 4), (1, 2, 3, 100)))
     good = tmp_path / "good.png"
@@ -920,7 +1103,7 @@ def test_detail_canvas_drag_resize_and_rotation_are_single_undo_steps(builder, t
     import_image(builder, detail_path)
     builder._detail_controls["x"].setValue(4)
     builder._detail_controls["y"].setValue(5)
-    builder._inspector.setCurrentIndex(builder._inspector.count() - 1)
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
     builder.show()
     app.processEvents()
 

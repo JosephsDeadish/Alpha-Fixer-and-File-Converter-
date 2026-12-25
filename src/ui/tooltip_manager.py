@@ -8866,6 +8866,21 @@ _VULGAR["atlas_body_place"] = [
     "One undoable move; source art and atlas UV placement stay untouched.",
     "Conformed layers are blocked—clear the mesh before moving, then reconform on purpose.",
 ]
+_NORMAL["atlas_asset_library"] = [
+    "Search offline assets by name, category, or type; list thumbnails and favorites are stored locally.",
+    "Import/export portable asset envelopes or image assets without modifying their source files.",
+    "Use an asset to configure the existing Material, Character & Skin, Brushes, or Details workflow.",
+]
+_DUMBED["atlas_asset_library"] = [
+    "Search saved materials, fabric, complexion, details, brushes, masks, and anatomy layouts.",
+    "Import copies into the local library; exporting creates a portable JSON asset file.",
+    "Use an item to load it into the existing Atlas controls; applying images remains undoable.",
+]
+_VULGAR["atlas_asset_library"] = [
+    "Search your offline library by name, category, or asset type.",
+    "Imports copy the asset into your local catalog; the original source file stays put.",
+    "Use the selected asset to feed the existing Atlas workflow—no duplicate editor nonsense.",
+]
 _NORMAL["atlas_skin_scope"] = [
     "Use a selected unlocked region for localized complexion editing.",
     "All unlocked regions applies one tone to each region mask; locked overlaps remain protected.",
@@ -9336,6 +9351,36 @@ _VULGAR["atlas_seed_gradient_tolerance"] = [
     "Higher follows stronger gradients, but the seed cap remains.",
     "This does nothing unless gradient mode is on.",
     "The overlay updates as you tweak it.",
+]
+_NORMAL["atlas_seed_texture_mode"] = [
+    "Match local-average RGB and luminance texture features for repeating patterned/material regions.",
+    "Pattern mode permits individual pixels to vary while retaining bounded alpha and region growth.",
+    "Use manual Shift corrections when similar textures occur on both sides of a material boundary.",
+]
+_DUMBED["atlas_seed_texture_mode"] = [
+    "Compare a small neighborhood's color and texture instead of matching one pixel exactly.",
+    "This can help select repeated fabric or patterned areas with varied pixels.",
+    "If two surfaces use similar texture, correct the selected mask by hand.",
+]
+_VULGAR["atlas_seed_texture_mode"] = [
+    "Compare local color averages and texture, not just the seed pixel's exact shade.",
+    "Useful for noisy repeats, but it is not magic fabric recognition.",
+    "Similar patterns can cross boundaries; Shift-correct the selection when needed.",
+]
+_NORMAL["atlas_seed_texture_tolerance"] = [
+    "Set the permitted local luminance-texture feature difference around the seed.",
+    "Color drift still limits neighborhood-average RGB; alpha remains independently bounded.",
+    "This applies only while local pattern/material matching is enabled.",
+]
+_DUMBED["atlas_seed_texture_tolerance"] = [
+    "Choose how different the local pattern texture can be.",
+    "Color and alpha still have their own limits.",
+    "This slider works only when pattern matching is checked.",
+]
+_VULGAR["atlas_seed_texture_tolerance"] = [
+    "Set the allowed local texture difference from the seed patch.",
+    "Color drift and transparency stay under separate limits.",
+    "No effect until local pattern matching is enabled.",
 ]
 _NORMAL["atlas_seed_manual_mode"] = [
     "Shift-drag on the preview to add pixels or remove them from the detected mask.",

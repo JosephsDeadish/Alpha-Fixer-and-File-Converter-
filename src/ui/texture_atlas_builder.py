@@ -1,8 +1,10 @@
 """Standalone 2D texture-atlas editing workspace."""
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
+import io
 import logging
 import math
 import os
@@ -14,7 +16,7 @@ import uuid
 from PIL import Image, ImageChops, ImageOps
 from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
+    QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PyQt6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
@@ -44,6 +46,11 @@ from ..core.texture_atlas_complexion import (
 from ..core.texture_atlas_anatomy import (
     BODY_LAYOUT_KINDS, default_body_layout, load_body_layout_template,
     save_body_layout_template, validate_body_layout,
+)
+from ..core.texture_atlas_asset_library import (
+    ASSET_TYPES, MAX_ASSETS, create_asset, empty_asset_library,
+    filter_assets, load_asset_export, load_asset_library, save_asset_export,
+    save_asset_library, validate_asset_library,
 )
 from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
@@ -859,6 +866,19 @@ class TextureAtlasBuilder(QWidget):
         )
         self._body_layout = default_body_layout("realistic")
         self._body_layout_updating = False
+        app_data = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )
+        self._asset_library_path = (
+            Path(app_data) / "atlas_assets.json"
+            if app_data else Path.home() / ".formatomancer" / "atlas_assets.json"
+        )
+        self._asset_library_error = ""
+        try:
+            self._asset_library = load_asset_library(self._asset_library_path)
+        except (OSError, ValueError) as error:
+            self._asset_library = empty_asset_library()
+            self._asset_library_error = str(error)
         self._build_ui()
         self._setup_shortcuts()
         self._recovery_path = (
@@ -1049,6 +1069,21 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_place_detail_at_landmark, "atlas_body_place"),
             (self._detail_mirror_custom_axis, "atlas_detail_mirror_axis"),
             (self._detail_mirror_axis, "atlas_detail_mirror_axis"),
+            (self._asset_type, "atlas_asset_library"),
+            (self._asset_category, "atlas_asset_library"),
+            (self._asset_search, "atlas_asset_library"),
+            (self._asset_type_filter, "atlas_asset_library"),
+            (self._asset_category_filter, "atlas_asset_library"),
+            (self._asset_favorites_only, "atlas_asset_library"),
+            (self._asset_list, "atlas_asset_library"),
+            (self._asset_preview, "atlas_asset_library"),
+            (self._asset_status, "atlas_asset_library"),
+            (self._btn_asset_import, "atlas_asset_library"),
+            (self._btn_asset_save_current, "atlas_asset_library"),
+            (self._btn_asset_apply, "atlas_asset_library"),
+            (self._btn_asset_favorite, "atlas_asset_library"),
+            (self._btn_asset_export, "atlas_asset_library"),
+            (self._btn_asset_delete, "atlas_asset_library"),
         ):
             mgr.register(widget, key)
         for control in self._brush_adaptation.values():
@@ -1146,6 +1181,9 @@ class TextureAtlasBuilder(QWidget):
         )
         self._details_tab_index = self._inspector.addTab(
             self._build_details_panel(), "Details & Retouching"
+        )
+        self._asset_library_tab_index = self._inspector.addTab(
+            self._build_asset_library_panel(), "Asset Library"
         )
         self._inspector.currentChanged.connect(self._material_tab_changed)
         self._workspace.addWidget(self._inspector)
@@ -1371,6 +1409,579 @@ class TextureAtlasBuilder(QWidget):
             else:
                 control.valueChanged.connect(self._schedule_autosave)
         return page
+
+    def _build_asset_library_panel(self) -> QWidget:
+        page, layout = self._page(
+            "Search and reuse offline material, fabric, complexion, Details, "
+            "brush, mask, and anatomical assets. Imports are copied into the "
+            "local library; source files and atlas pixels are not modified."
+        )
+        form = QFormLayout()
+        self._asset_type = QComboBox()
+        for kind in ASSET_TYPES:
+            self._asset_type.addItem(kind.replace("_", " ").title(), kind)
+        self._asset_type.setAccessibleName("Asset type to save or import")
+        self._asset_category = QLineEdit()
+        self._asset_category.setMaxLength(48)
+        self._asset_category.setPlaceholderText("Optional category")
+        self._asset_category.setAccessibleName("Asset category")
+        form.addRow("Asset type", self._asset_type)
+        form.addRow("Category", self._asset_category)
+        layout.addLayout(form)
+
+        self._asset_search = QLineEdit()
+        self._asset_search.setPlaceholderText("Search names, categories, and types")
+        self._asset_search.setAccessibleName("Search Atlas assets")
+        layout.addWidget(self._asset_search)
+        filters = QHBoxLayout()
+        self._asset_type_filter = QComboBox()
+        self._asset_type_filter.addItem("All types", "all")
+        for kind in ASSET_TYPES:
+            self._asset_type_filter.addItem(kind.replace("_", " ").title(), kind)
+        self._asset_type_filter.setAccessibleName("Filter Atlas assets by type")
+        self._asset_category_filter = QComboBox()
+        self._asset_category_filter.addItem("All categories", "all")
+        self._asset_category_filter.setAccessibleName(
+            "Filter Atlas assets by category"
+        )
+        filters.addWidget(self._asset_type_filter)
+        filters.addWidget(self._asset_category_filter)
+        layout.addLayout(filters)
+        self._asset_favorites_only = QCheckBox("Favorites only")
+        self._asset_favorites_only.setAccessibleName("Show favorite Atlas assets only")
+        layout.addWidget(self._asset_favorites_only)
+
+        self._asset_list = QListWidget()
+        self._asset_list.setIconSize(QPixmap(48, 48).size())
+        self._asset_list.setAccessibleName("Searchable Atlas asset results")
+        self._asset_preview = QLabel("Select an asset to preview its details.")
+        self._asset_preview.setWordWrap(True)
+        self._asset_preview.setMinimumHeight(70)
+        self._asset_preview.setAccessibleName("Atlas asset thumbnail and details")
+        self._asset_status = QLabel()
+        self._asset_status.setWordWrap(True)
+        self._asset_status.setAccessibleName("Atlas asset library status")
+        layout.addWidget(self._asset_list, 1)
+        layout.addWidget(self._asset_preview)
+        layout.addWidget(self._asset_status)
+
+        actions = QGridLayout()
+        self._btn_asset_import = QPushButton("Import asset…")
+        self._btn_asset_import.clicked.connect(self._import_library_asset)
+        self._btn_asset_save_current = QPushButton("Save current…")
+        self._btn_asset_save_current.clicked.connect(self._save_current_library_asset)
+        self._btn_asset_apply = QPushButton("Use selected")
+        self._btn_asset_apply.clicked.connect(self._apply_library_asset)
+        self._btn_asset_favorite = QPushButton("Toggle favorite")
+        self._btn_asset_favorite.clicked.connect(self._toggle_library_asset_favorite)
+        self._btn_asset_export = QPushButton("Export selected…")
+        self._btn_asset_export.clicked.connect(self._export_library_asset)
+        self._btn_asset_delete = QPushButton("Delete selected")
+        self._btn_asset_delete.clicked.connect(self._delete_library_asset)
+        for index, button in enumerate((
+            self._btn_asset_import, self._btn_asset_save_current,
+            self._btn_asset_apply, self._btn_asset_favorite,
+            self._btn_asset_export, self._btn_asset_delete,
+        )):
+            actions.addWidget(button, index // 2, index % 2)
+        layout.addLayout(actions)
+        self._asset_search.textChanged.connect(self._refresh_asset_library)
+        self._asset_type_filter.currentIndexChanged.connect(
+            self._refresh_asset_library
+        )
+        self._asset_category_filter.currentIndexChanged.connect(
+            self._refresh_asset_library
+        )
+        self._asset_favorites_only.toggled.connect(self._refresh_asset_library)
+        self._asset_list.currentItemChanged.connect(
+            self._asset_selection_changed
+        )
+        self._refresh_asset_library()
+        return page
+
+    def _refresh_asset_library(self, *_args) -> None:
+        if not hasattr(self, "_asset_list"):
+            return
+        selected_id = self._selected_library_asset_id()
+        categories = sorted({
+            asset["category"] for asset in self._asset_library["assets"]
+            if asset["category"]
+        }, key=str.casefold)
+        selected_category = self._asset_category_filter.currentData()
+        self._asset_category_filter.blockSignals(True)
+        self._asset_category_filter.clear()
+        self._asset_category_filter.addItem("All categories", "all")
+        for category in categories:
+            self._asset_category_filter.addItem(category, category)
+        category_index = self._asset_category_filter.findData(selected_category)
+        self._asset_category_filter.setCurrentIndex(max(0, category_index))
+        self._asset_category_filter.blockSignals(False)
+
+        matches = filter_assets(
+            self._asset_library["assets"],
+            query=self._asset_search.text(),
+            kind=self._asset_type_filter.currentData(),
+            category=self._asset_category_filter.currentData(),
+            favorites_only=self._asset_favorites_only.isChecked(),
+        )
+        self._asset_list.clear()
+        for asset in matches:
+            title = ("★ " if asset["favorite"] else "") + asset["name"]
+            details = " · ".join(
+                value for value in (
+                    asset["type"].replace("_", " ").title(),
+                    asset["category"],
+                ) if value
+            )
+            item = QListWidgetItem(
+                f"{title}\n{details}" if details else title
+            )
+            item.setData(Qt.ItemDataRole.UserRole, asset["id"])
+            if asset["thumbnail"]:
+                raw = base64.b64decode(asset["thumbnail"], validate=True)
+                pixmap = QPixmap()
+                if pixmap.loadFromData(raw, "PNG"):
+                    item.setIcon(QIcon(pixmap))
+            self._asset_list.addItem(item)
+        for index in range(self._asset_list.count()):
+            item = self._asset_list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == selected_id:
+                self._asset_list.setCurrentItem(item)
+                break
+        self._asset_selection_changed()
+        self._asset_status.setText(
+            f"{len(matches)} of {len(self._asset_library['assets'])} offline assets"
+            + (f" · Library not loaded: {self._asset_library_error}"
+               if self._asset_library_error else "")
+        )
+
+    def _selected_library_asset_id(self):
+        if not hasattr(self, "_asset_list"):
+            return None
+        item = self._asset_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def _selected_library_asset(self):
+        identity = self._selected_library_asset_id()
+        return next(
+            (asset for asset in self._asset_library["assets"]
+             if asset["id"] == identity),
+            None,
+        )
+
+    def _asset_selection_changed(self, *_args) -> None:
+        asset = self._selected_library_asset()
+        enabled = asset is not None
+        for button in (
+            self._btn_asset_apply, self._btn_asset_favorite,
+            self._btn_asset_export, self._btn_asset_delete,
+        ):
+            button.setEnabled(enabled)
+        if asset is None:
+            self._asset_preview.setText("Select an asset to preview its details.")
+            self._asset_preview.setPixmap(QPixmap())
+            return
+        if asset["thumbnail"]:
+            raw = base64.b64decode(asset["thumbnail"], validate=True)
+            pixmap = QPixmap()
+            if pixmap.loadFromData(raw, "PNG"):
+                self._asset_preview.setPixmap(
+                    pixmap.scaled(
+                        64, 64, Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        self._asset_preview.setText(
+            f"{asset['name']} · {asset['type'].replace('_', ' ').title()}"
+            + (f" · {asset['category']}" if asset["category"] else "")
+            + (" · Favorite" if asset["favorite"] else "")
+        )
+
+    def _persist_asset_library(self, document=None) -> None:
+        document = validate_asset_library(
+            self._asset_library if document is None else document
+        )
+        self._asset_library_path.parent.mkdir(
+            parents=True, exist_ok=True, mode=0o700,
+        )
+        save_asset_library(self._asset_library_path, document)
+        self._asset_library = document
+        self._asset_library_error = ""
+
+    def _asset_thumbnail(self, image) -> str:
+        thumbnail = image.copy()
+        try:
+            thumbnail.thumbnail((64, 64), Image.Resampling.LANCZOS)
+            return _encode_png(thumbnail)
+        finally:
+            thumbnail.close()
+
+    def _material_asset_settings(self) -> dict:
+        settings = self._project_settings()
+        settings["material_interior_handles"] = self._preset_interior_handles()
+        return validate_material_settings({
+            key: settings[key] for key in MATERIAL_PRESET_DEFAULTS
+        })
+
+    def _capture_library_asset(self, kind: str) -> tuple[dict, str]:
+        if kind in ("material", "fabric"):
+            if self._material is None:
+                raise ValueError("Load a material texture before saving this asset")
+            with io.BytesIO() as buffer:
+                self._material.save(buffer, format="PNG")
+                data = {
+                    "image_png": base64.b64encode(buffer.getvalue()).decode("ascii"),
+                    "settings": self._material_asset_settings(),
+                }
+            return data, self._asset_thumbnail(self._material)
+        if kind == "complexion":
+            return ({
+                "color": list(self._complexion_color),
+                "strength": self._complexion_strength.value(),
+                "preserve_shading": self._complexion_preserve_shading.isChecked(),
+            }, "")
+        if kind == "detail":
+            index = self._detail_list.currentRow()
+            if not 0 <= index < len(self._detail_layers):
+                raise ValueError("Select a Details layer to save")
+            layer = copy.deepcopy(self._detail_layers[index])
+            with _decode(layer) as image:
+                thumbnail = self._asset_thumbnail(image)
+            return {"layer": layer}, thumbnail
+        if kind == "mask":
+            index = self._detail_list.currentRow()
+            if not 0 <= index < len(self._detail_layers):
+                raise ValueError("Select a Details layer with a mask to save")
+            layer = self._detail_layers[index]
+            if not layer["mask_png"]:
+                raise ValueError("The selected Details layer has no mask")
+            with _decode(layer) as image:
+                with _decode_mask(layer, image.size) as mask:
+                    thumbnail = self._asset_thumbnail(mask)
+                    data = {
+                        "mask_png": _encode_png(mask),
+                        "width": mask.width,
+                        "height": mask.height,
+                    }
+            return data, thumbnail
+        if kind == "brush":
+            return ({
+                "mode": self._brush_mode.currentData(),
+                "target": self._brush_target.currentData(),
+                "size": self._brush_size.value(),
+                "hardness": self._brush_hardness.value(),
+                "opacity": self._brush_opacity.value(),
+                "feather": self._brush_feather.value(),
+                "adaptation": {
+                    key: control.value()
+                    for key, control in self._brush_adaptation.items()
+                },
+            }, "")
+        if kind == "anatomy":
+            return {"layout": copy.deepcopy(self._body_layout)}, ""
+        raise ValueError("This Atlas asset type cannot be captured from the current panel")
+
+    def _save_current_library_asset(self) -> None:
+        if len(self._asset_library["assets"]) >= MAX_ASSETS:
+            self._set_status("The offline asset library is full; delete an asset first.")
+            return
+        kind = self._asset_type.currentData()
+        name, accepted = QInputDialog.getText(
+            self, "Save Atlas Asset", "Asset name:",
+        )
+        if not accepted:
+            return
+        try:
+            data, thumbnail = self._capture_library_asset(kind)
+            asset = create_asset(
+                kind, name, data, category=self._asset_category.text(),
+                thumbnail=thumbnail,
+            )
+            document = copy.deepcopy(self._asset_library)
+            document["assets"].append(asset)
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._show_error("Cannot save Atlas asset", error)
+            return
+        self._refresh_asset_library()
+        self._set_status(f"Saved “{asset['name']}” to the offline asset library.")
+
+    def _import_library_asset(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Offline Atlas Asset", "",
+            "Atlas assets and images (*.atlas-asset.json *.atlas-body-layout.json "
+            "*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg);;All files (*)",
+        )
+        if not path:
+            return
+        if len(self._asset_library["assets"]) >= MAX_ASSETS:
+            self._set_status("The offline asset library is full; delete an asset first.")
+            return
+        try:
+            if path.lower().endswith(".atlas-asset.json"):
+                imported = load_asset_export(path)
+                asset = create_asset(
+                    imported["type"], imported["name"], imported["data"],
+                    category=imported["category"],
+                    thumbnail=imported["thumbnail"],
+                    favorite=imported["favorite"],
+                )
+            elif path.lower().endswith(".atlas-body-layout.json"):
+                document = load_body_layout_template(path)
+                with open(path, "rb") as stream:
+                    raw = stream.read(32 * 1024 + 1)
+                if len(raw) > 32 * 1024:
+                    raise ValueError("Body-layout template is too large")
+                asset = create_asset(
+                    "anatomy", document["name"], {"layout": document},
+                    category=self._asset_category.text(),
+                )
+            else:
+                asset = self._import_library_image(path)
+            document = copy.deepcopy(self._asset_library)
+            document["assets"].append(asset)
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._show_error("Cannot import Atlas asset", error)
+            return
+        self._refresh_asset_library()
+        self._set_status(
+            f"Imported “{asset['name']}” into the offline library; source file unchanged."
+        )
+
+    def _import_library_image(self, path: str) -> dict:
+        kind = self._asset_type.currentData()
+        if kind not in ("material", "fabric", "detail", "mask"):
+            raise ValueError(
+                "Image imports support Material, Fabric, Details, or Mask assets."
+            )
+        if kind == "detail":
+            layer = import_layer(path)
+            with _decode(layer) as image:
+                thumbnail = self._asset_thumbnail(image)
+            return create_asset(
+                kind, Path(path).stem[:80] or "Details",
+                {"layer": layer}, category=self._asset_category.text(),
+                thumbnail=thumbnail,
+            )
+        limit = MAX_ATLAS_PIXELS
+        with load_image(path, pixel_limit=limit) as source:
+            image = (
+                source.convert("L") if kind == "mask"
+                else source.convert("RGBA")
+            )
+            try:
+                with io.BytesIO() as buffer:
+                    image.save(buffer, format="PNG")
+                    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+                thumbnail = self._asset_thumbnail(image)
+                if kind == "mask":
+                    data = {
+                        "mask_png": encoded,
+                        "width": image.width, "height": image.height,
+                    }
+                else:
+                    data = {
+                        "image_png": encoded,
+                        "settings": self._material_asset_settings(),
+                    }
+            finally:
+                image.close()
+        return create_asset(
+            kind, Path(path).stem[:80] or kind.title(), data,
+            category=self._asset_category.text(), thumbnail=thumbnail,
+        )
+
+    def _export_library_asset(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Atlas Asset", f"{asset['name']}.atlas-asset.json",
+            "Atlas asset (*.atlas-asset.json);;JSON files (*.json)",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".atlas-asset.json"
+        try:
+            save_asset_export(path, asset)
+        except (OSError, TypeError, ValueError) as error:
+            self._show_error("Cannot export Atlas asset", error)
+            return
+        self._set_status(f"Exported offline asset “{asset['name']}”.")
+
+    def _toggle_library_asset_favorite(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        identity = asset["id"]
+        document = copy.deepcopy(self._asset_library)
+        updated = next(item for item in document["assets"] if item["id"] == identity)
+        updated["favorite"] = not updated["favorite"]
+        try:
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._show_error("Cannot update Atlas asset", error)
+            return
+        self._refresh_asset_library()
+        for index in range(self._asset_list.count()):
+            item = self._asset_list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == identity:
+                self._asset_list.setCurrentItem(item)
+                break
+
+    def _delete_library_asset(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        identity = asset["id"]
+        document = copy.deepcopy(self._asset_library)
+        document["assets"] = [
+            item for item in document["assets"]
+            if item["id"] != identity
+        ]
+        try:
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._show_error("Cannot delete Atlas asset", error)
+            return
+        self._refresh_asset_library()
+        self._set_status(f"Deleted offline asset “{asset['name']}”.")
+
+    def _apply_library_asset(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        data = asset["data"]
+        kind = asset["type"]
+        try:
+            if kind in ("material", "fabric"):
+                encoded = data.get("image_png")
+                raw = base64.b64decode(encoded, validate=True)
+                with Image.open(io.BytesIO(raw)) as source:
+                    if (source.width < 1 or source.height < 1
+                            or source.width * source.height > MAX_ATLAS_PIXELS
+                            or getattr(source, "n_frames", 1) != 1):
+                        raise ValueError("Asset material image exceeds its size limit")
+                    source.load()
+                    material = source.convert("RGBA")
+                if self._material is not None:
+                    self._material.close()
+                self._material = material
+                self._material_name.setText(
+                    f"{asset['name']} · {material.width} × {material.height}"
+                )
+                self._btn_workspace_material.setEnabled(
+                    self._workspace_atlas_id is not None
+                )
+                settings = validate_material_settings(data.get("settings", {}))
+                preset = {"name": asset["name"], "settings": settings}
+                self._material_presets.append(preset)
+                try:
+                    self._refresh_material_preset_list()
+                    self._material_preset_combo.setCurrentIndex(
+                        self._material_preset_combo.count() - 1
+                    )
+                    self._apply_material_preset()
+                finally:
+                    self._material_presets.remove(preset)
+                    self._refresh_material_preset_list()
+                self._schedule_material_preview()
+            elif kind == "complexion":
+                values = data
+                color = values.get("color")
+                if (type(color) is not list or len(color) != 3
+                        or any(type(channel) is not int or not 0 <= channel <= 255
+                               for channel in color)
+                        or type(values.get("strength")) is not int
+                        or not 0 <= values["strength"] <= 100
+                        or type(values.get("preserve_shading")) is not bool):
+                    raise ValueError("Invalid complexion asset")
+                self._complexion_strength.setValue(values["strength"])
+                self._complexion_preserve_shading.setChecked(
+                    values["preserve_shading"]
+                )
+                self._set_complexion_color(color)
+                self._inspector.setCurrentIndex(self._character_skin_tab_index)
+            elif kind == "detail":
+                layer = copy.deepcopy(data.get("layer"))
+                validate_layers(self._detail_layers + [layer])
+                layer["name"] = asset["name"][:256]
+                self._detail_layers.append(layer)
+                self._detail_commit(
+                    len(self._detail_layers) - 1,
+                    f"Added reusable Details asset “{asset['name']}”.",
+                )
+            elif kind == "mask":
+                index = self._detail_list.currentRow()
+                if not 0 <= index < len(self._detail_layers):
+                    raise ValueError("Select a Details layer before applying a mask")
+                raw = base64.b64decode(data.get("mask_png"), validate=True)
+                with Image.open(io.BytesIO(raw)) as source:
+                    if (source.width < 1 or source.height < 1
+                            or source.width * source.height > MAX_ATLAS_PIXELS
+                            or getattr(source, "n_frames", 1) != 1):
+                        raise ValueError("Asset mask exceeds its size limit")
+                    source.load()
+                    with ImageOps.grayscale(source) as mask:
+                        with _decode(self._detail_layers[index]) as detail:
+                            normalized = mask.resize(
+                                detail.size, Image.Resampling.LANCZOS,
+                            )
+                try:
+                    layers = copy.deepcopy(self._detail_layers)
+                    layers[index]["mask_png"] = _encode_png(normalized)
+                    validate_layers(layers)
+                finally:
+                    normalized.close()
+                self._detail_layers = layers
+                self._detail_commit(index, f"Applied reusable mask “{asset['name']}”.")
+            elif kind == "brush":
+                mode = data.get("mode")
+                if mode not in ("clone", "heal", "seam", "stamp"):
+                    raise ValueError("Invalid brush asset mode")
+                numeric = (
+                    ("size", self._brush_size, 1, 512),
+                    ("hardness", self._brush_hardness, 0, 100),
+                    ("opacity", self._brush_opacity, 0, 100),
+                    ("feather", self._brush_feather, 0, 128),
+                )
+                for key, control, minimum, maximum in numeric:
+                    value = data.get(key)
+                    if (type(value) is not int or not minimum <= value <= maximum):
+                        raise ValueError(f"Invalid brush asset {key}")
+                adaptation = data.get("adaptation")
+                if (type(adaptation) is not dict
+                        or set(adaptation) != set(self._brush_adaptation)
+                        or any(type(value) is not int or not 0 <= value <= 100
+                               for value in adaptation.values())):
+                    raise ValueError("Invalid brush asset adaptation")
+                self._brush_mode.setCurrentIndex(self._brush_mode.findData(mode))
+                target = data.get("target", "atlas")
+                if target not in ("atlas", "details"):
+                    raise ValueError("Invalid brush asset target")
+                self._brush_target.setCurrentIndex(
+                    self._brush_target.findData(target)
+                )
+                for key, control, _minimum, _maximum in numeric:
+                    control.setValue(data[key])
+                for key, value in adaptation.items():
+                    self._brush_adaptation[key].setValue(value)
+                self._inspector.setCurrentIndex(self._brush_tab_index)
+            elif kind == "anatomy":
+                self._body_layout = validate_body_layout(data.get("layout"))
+                self._refresh_body_layout(
+                    0 if self._body_layout["landmarks"] else -1
+                )
+                self._schedule_autosave()
+                self._inspector.setCurrentIndex(self._character_skin_tab_index)
+            else:
+                raise ValueError("Unsupported Atlas asset type")
+        except (Image.DecompressionBombError, OSError, TypeError, ValueError) as error:
+            self._show_error("Cannot use Atlas asset", error)
+            return
+        self._set_status(f"Loaded reusable asset “{asset['name']}”.")
 
     def _build_character_skin_panel(self) -> QWidget:
         page, layout = self._page(
@@ -3955,6 +4566,10 @@ class TextureAtlasBuilder(QWidget):
                     dialog.gradient_tolerance.value()
                     if dialog.gradient_mode.isChecked() else None
                 ),
+                texture_tolerance=(
+                    dialog.texture_tolerance.value()
+                    if dialog.texture_mode.isChecked() else None
+                ),
             )
             child["name"] = f"{parent['name']} part"
             base_name = child["name"]
@@ -3985,6 +4600,8 @@ class TextureAtlasBuilder(QWidget):
             (dialog.alpha_tolerance, "atlas_seed_alpha_tolerance"),
             (dialog.gradient_mode, "atlas_seed_gradient_mode"),
             (dialog.gradient_tolerance, "atlas_seed_gradient_tolerance"),
+            (dialog.texture_mode, "atlas_seed_texture_mode"),
+            (dialog.texture_tolerance, "atlas_seed_texture_tolerance"),
             (dialog.manual_mode, "atlas_seed_manual_mode"),
             (dialog.manual_brush, "atlas_seed_manual_brush"),
         ):

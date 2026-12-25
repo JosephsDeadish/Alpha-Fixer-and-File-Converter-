@@ -167,10 +167,25 @@ class SeedColorRegionDialog(QDialog):
             "Largest per-channel RGB difference allowed between neighboring pixels."
         )
         self.gradient_tolerance.setEnabled(False)
+        self.texture_mode = QCheckBox("Match local pattern and material texture")
+        self.texture_mode.setToolTip(
+            "Compare bounded local-average color and luminance texture features "
+            "instead of requiring individual pixels to match the seed color."
+        )
+        self.texture_tolerance = QSpinBox()
+        self.texture_tolerance.setRange(0, 255)
+        self.texture_tolerance.setValue(18)
+        self.texture_tolerance.setToolTip(
+            "Allow this much difference in local luminance texture; color drift "
+            "still bounds the local average and alpha tolerance remains active."
+        )
+        self.texture_tolerance.setEnabled(False)
         form.addRow("&Color drift / tolerance:", self.color_tolerance)
         form.addRow("&Alpha tolerance:", self.alpha_tolerance)
         form.addRow(self.gradient_mode)
         form.addRow("&Neighbor color step:", self.gradient_tolerance)
+        form.addRow(self.texture_mode)
+        form.addRow("&Local texture tolerance:", self.texture_tolerance)
         self.manual_mode = QComboBox()
         self.manual_mode.addItems(("Add pixels", "Remove pixels"))
         self.manual_brush = QSpinBox()
@@ -208,6 +223,9 @@ class SeedColorRegionDialog(QDialog):
         self.gradient_mode.toggled.connect(self.gradient_tolerance.setEnabled)
         self.gradient_mode.toggled.connect(self._update_selection)
         self.gradient_tolerance.valueChanged.connect(self._update_selection)
+        self.texture_mode.toggled.connect(self.texture_tolerance.setEnabled)
+        self.texture_mode.toggled.connect(self._update_selection)
+        self.texture_tolerance.valueChanged.connect(self._update_selection)
 
     def _clear_selection(self) -> None:
         self._seed = None
@@ -341,6 +359,7 @@ class SeedColorRegionDialog(QDialog):
         cache_key = (
             self._seed, self.color_tolerance.value(), self.alpha_tolerance.value(),
             self.gradient_tolerance.value() if self.gradient_mode.isChecked() else None,
+            self.texture_tolerance.value() if self.texture_mode.isChecked() else None,
         )
         if cache_key != self._selection_cache_key:
             try:
@@ -348,6 +367,7 @@ class SeedColorRegionDialog(QDialog):
                     self._image, self._seed,
                     color_tolerance=cache_key[1], alpha_tolerance=cache_key[2],
                     gradient_tolerance=cache_key[3],
+                    texture_tolerance=cache_key[4],
                 )
             except ValueError as error:
                 self._region = None

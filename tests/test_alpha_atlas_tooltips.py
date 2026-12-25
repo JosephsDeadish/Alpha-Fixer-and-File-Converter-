@@ -240,6 +240,14 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         ),
         "atlas_body_template": ("_btn_save_body_layout", "_btn_load_body_layout"),
         "atlas_body_place": ("_btn_place_detail_at_landmark",),
+        "atlas_asset_library": (
+            "_asset_type", "_asset_category", "_asset_search",
+            "_asset_type_filter", "_asset_category_filter",
+            "_asset_favorites_only", "_asset_list", "_asset_preview",
+            "_asset_status", "_btn_asset_import", "_btn_asset_save_current",
+            "_btn_asset_apply", "_btn_asset_favorite", "_btn_asset_export",
+            "_btn_asset_delete",
+        ),
         "atlas_detail_mirror_axis": ("_detail_mirror_custom_axis", "_detail_mirror_axis"),
     }
     try:
@@ -341,6 +349,8 @@ def test_seed_region_dialog_registers_independent_cycling_help(app):
             "atlas_seed_alpha_tolerance": dialog.alpha_tolerance,
             "atlas_seed_gradient_mode": dialog.gradient_mode,
             "atlas_seed_gradient_tolerance": dialog.gradient_tolerance,
+            "atlas_seed_texture_mode": dialog.texture_mode,
+            "atlas_seed_texture_tolerance": dialog.texture_tolerance,
             "atlas_seed_manual_mode": dialog.manual_mode,
             "atlas_seed_manual_brush": dialog.manual_brush,
         }

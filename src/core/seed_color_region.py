@@ -1,7 +1,7 @@
 """Bounded connected color selection for atlas regions."""
 from __future__ import annotations
 
-from PIL import Image
+from PIL import Image, ImageFilter
 import numpy as np
 
 
@@ -16,6 +16,7 @@ def detect_seed_color_region(
     color_tolerance: int = 0,
     alpha_tolerance: int = 255,
     gradient_tolerance: int | None = None,
+    texture_tolerance: int | None = None,
 ) -> dict | None:
     """Return the seed's bounded four-connected color region, or None for a transparent seed.
 
@@ -50,6 +51,10 @@ def detect_seed_color_region(
             and (type(gradient_tolerance) is not int
                  or not 0 <= gradient_tolerance <= 255)):
         raise ValueError("gradient tolerance must be an integer between 0 and 255")
+    if (texture_tolerance is not None
+            and (type(texture_tolerance) is not int
+                 or not 0 <= texture_tolerance <= 255)):
+        raise ValueError("texture tolerance must be an integer between 0 and 255")
 
     rgba = image.convert("RGBA")
     try:
@@ -60,19 +65,49 @@ def detect_seed_color_region(
             return None
 
         eligible = pixels[:, :, 3] != 0
-        for channel, tolerance in enumerate(
-            (color_tolerance, color_tolerance, color_tolerance, alpha_tolerance)
-        ):
-            value = int(reference[channel])
-            plane = pixels[:, :, channel]
-            eligible &= (plane >= max(0, value - tolerance))
-            eligible &= (plane <= min(255, value + tolerance))
+        alpha = pixels[:, :, 3]
+        eligible &= (alpha >= max(0, int(reference[3]) - alpha_tolerance))
+        eligible &= (alpha <= min(255, int(reference[3]) + alpha_tolerance))
+        comparison_rgb = pixels[:, :, :3].astype(np.int16)
+        if texture_tolerance is None:
+            for channel in range(3):
+                value = int(reference[channel])
+                plane = pixels[:, :, channel]
+                eligible &= (plane >= max(0, value - color_tolerance))
+                eligible &= (plane <= min(255, value + color_tolerance))
+        else:
+            with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
+                with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
+                    local_rgb = np.asarray(smooth, dtype=np.int16).copy()
+            comparison_rgb = local_rgb
+            local_reference = local_rgb[y, x]
+            eligible &= np.all(
+                np.abs(local_rgb - local_reference) <= color_tolerance,
+                axis=2,
+            )
+            luminance = np.clip(
+                pixels[:, :, :3].astype(np.float32)
+                @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32),
+                0, 255,
+            ).astype(np.uint8)
+            with Image.fromarray(luminance, "L") as luma_image:
+                with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
+                    local_mean = np.asarray(local_mean_image, dtype=np.int16).copy()
+            residual = np.abs(
+                luminance.astype(np.int16) - local_mean
+            ).astype(np.uint8)
+            with Image.fromarray(residual, "L") as residual_image:
+                with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
+                    texture = np.asarray(texture_image, dtype=np.int16).copy()
+            eligible &= (
+                np.abs(texture - texture[y, x]) <= texture_tolerance
+            )
     finally:
         rgba.close()
 
     horizontal_links = vertical_links = None
     if gradient_tolerance is not None:
-        rgb = pixels[:, :, :3].astype(np.int16)
+        rgb = comparison_rgb
         horizontal_links = np.all(
             np.abs(rgb[:, 1:] - rgb[:, :-1]) <= gradient_tolerance, axis=2
         )

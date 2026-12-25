@@ -717,6 +717,7 @@ def split_region_by_seed(
     color_tolerance: int = 0,
     alpha_tolerance: int = 255,
     gradient_tolerance: int | None = None,
+    texture_tolerance: int | None = None,
 ) -> tuple[dict, dict]:
     """Split an editable region into a seed-connected child and its remainder."""
     _validate_atlas(image)
@@ -744,6 +745,7 @@ def split_region_by_seed(
                     color_tolerance=color_tolerance,
                     alpha_tolerance=alpha_tolerance,
                     gradient_tolerance=gradient_tolerance,
+                    texture_tolerance=texture_tolerance,
                 )
             finally:
                 bounded.close()
