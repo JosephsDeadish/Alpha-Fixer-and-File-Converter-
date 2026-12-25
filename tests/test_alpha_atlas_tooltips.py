@@ -220,6 +220,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         ))
         expected.extend(("atlas_region_geometry", widget)
                         for widget in builder._region_spins.values())
+        expected.extend(("atlas_detail_tone", builder._detail_controls[key])
+                        for key in ("brightness", "warmth"))
         expected.extend(("atlas_material_perspective_point", widget)
                         for point in builder._material_points for widget in point)
         expected.extend(("atlas_material_mesh_point", widget)

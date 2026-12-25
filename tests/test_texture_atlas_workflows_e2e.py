@@ -878,6 +878,66 @@ def test_workspace_transfer_dialog_works_without_loaded_material(
         assert result.getpixel((2, 2))[3] == 83
 
 
+def test_workspace_transfer_mirrors_latest_active_source_before_applying(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    paths = []
+    for name in ("source", "target"):
+        path = tmp_path / f"{name}.atlas.json"
+        image = Image.new("RGBA", (4, 4), (30, 50, 70, 127))
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 0, "y": 0, "width": 4, "height": 4,
+              "locked": False, "group": ""}], {}, image,
+        )
+        image.close()
+        paths.append(path)
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(paths, workspace_path)
+    source, target = manifest["atlases"]
+    builder._open_workspace_member(str(workspace_path), source["id"])
+    builder._working_image.putpixel((0, 0), (200, 15, 25, 127))
+    builder._working_image.putpixel((3, 0), (15, 25, 200, 127))
+    builder._schedule_autosave()
+    builder._material_shading.setChecked(False)
+    original_apply = builder._apply_workspace_material
+    captured = []
+
+    def apply(targets, **kwargs):
+        captured.append((builder._material.getpixel((0, 0)),
+                         builder._material.getpixel((3, 0))))
+        return original_apply(targets, **kwargs)
+
+    def accept(dialog):
+        mirror = next(
+            widget for widget in dialog.findChildren(QCheckBox)
+            if widget.accessibleName() == "Mirror workspace texture source"
+        )
+        mirror.setChecked(True)
+        regions = next(
+            widget for widget in dialog.findChildren(QListWidget)
+            if widget.accessibleName() == "Workspace material target regions"
+        )
+        for index in range(regions.count()):
+            item = regions.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == (
+                    target["id"], target["region_ids"][0]):
+                item.setCheckState(Qt.CheckState.Checked)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(QDialog, "exec", new=accept):
+        with patch.object(builder, "_apply_workspace_material", side_effect=apply):
+            builder._apply_material_to_workspace_dialog()
+    assert captured == [((15, 25, 200, 127), (200, 15, 25, 127))]
+    with decode_project_image(load_project(paths[0])) as source_result:
+        assert source_result.getpixel((0, 0)) == (200, 15, 25, 127)
+    with decode_project_image(load_project(paths[1])) as target_result:
+        assert target_result.getpixel((0, 0))[3] == 127
+    builder.undo()
+    with decode_project_image(load_project(paths[1])) as target_result:
+        assert target_result.getpixel((0, 0)) == (30, 50, 70, 127)
+
+
 def test_workspace_perspective_transfer_edits_landmarks_per_target(
         atlas_builder, tmp_path):
     builder = atlas_builder

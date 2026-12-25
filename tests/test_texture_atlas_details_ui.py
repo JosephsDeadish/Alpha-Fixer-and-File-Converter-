@@ -327,6 +327,41 @@ def test_detail_sample_actions_and_before_after_preview(builder, tmp_path):
     assert builder._detail_layers[0]["match_profile"] is not None
 
 
+def test_detail_tone_controls_preview_persist_and_protect_pixels(builder, tmp_path):
+    base = np.full((6, 6, 4), (30, 60, 90, 177), dtype=np.uint8)
+    builder._load_atlas(str(tmp_path / "base.png"), Image.fromarray(base))
+    builder._regions = [
+        {"name": "unlocked", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "locked", "x": 2, "y": 2, "width": 1, "height": 1,
+         "locked": True},
+    ]
+    detail = tmp_path / "detail.png"
+    Image.new("RGBA", (4, 4), (100, 100, 100, 255)).save(detail)
+    import_image(builder, detail)
+    before = pixels(builder)
+    builder._detail_controls["brightness"].setValue(20)
+    builder._detail_controls["warmth"].setValue(30)
+    after = pixels(builder)
+    assert after[1, 1, 0] > before[1, 1, 0]
+    assert after[1, 1, 0] > after[1, 1, 2]
+    np.testing.assert_array_equal(after[:, :, 3], base[:, :, 3])
+    np.testing.assert_array_equal(after[2, 2], base[2, 2])
+    np.testing.assert_array_equal(after[5, 5], base[5, 5])
+    builder.undo()
+    assert builder._detail_layers[0]["warmth"] == 0
+    builder.redo()
+    np.testing.assert_array_equal(pixels(builder), after)
+
+    project = tmp_path / "tone.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog()
+    builder._load_project(str(project))
+    assert builder._detail_layers[0]["brightness"] == 20
+    assert builder._detail_layers[0]["warmth"] == 30
+    np.testing.assert_array_equal(pixels(builder), after)
+
+
 def test_material_profile_matches_contrast_lighting_and_grain_independently(tmp_path):
     from src.ui.atlas_details import import_layer, mirror_layer, sample_surrounding_profile, validate_layers
 

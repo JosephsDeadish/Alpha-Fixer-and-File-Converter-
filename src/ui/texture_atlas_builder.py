@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageOps
 from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
@@ -950,6 +950,8 @@ class TextureAtlasBuilder(QWidget):
             mgr.register(widget, key)
         for widget in self._region_spins.values():
             mgr.register(widget, "atlas_region_geometry")
+        for key in ("brightness", "warmth"):
+            mgr.register(self._detail_controls[key], "atlas_detail_tone")
         for point in self._material_points:
             for widget in point:
                 mgr.register(widget, "atlas_material_perspective_point")
@@ -1116,6 +1118,8 @@ class TextureAtlasBuilder(QWidget):
             ("match_contrast", "Contrast match strength", 0, 100, "%"),
             ("match_lighting", "Lighting match strength", 0, 100, "%"),
             ("match_grain", "Texture grain strength", 0, 100, "%"),
+            ("brightness", "Brightness adjustment", -100, 100, "%"),
+            ("warmth", "Warm/cool undertone", -100, 100, "%"),
             ("feather", "Edge feather", 0, 32, " px"),
             ("opacity", "Opacity", 0, 100, "%"),
             ("x", "X", -32768, 32768, " px"),
@@ -5351,8 +5355,17 @@ class TextureAtlasBuilder(QWidget):
                 transfer_source.setEnabled(False)
             source_region.setEnabled(transfer_source.isChecked())
             transfer_source.toggled.connect(source_region.setEnabled)
+            mirror_source = QCheckBox("Mirror texture source horizontally")
+            mirror_source.setAccessibleName("Mirror workspace texture source")
+            mirror_source.setEnabled(transfer_source.isChecked())
+            transfer_source.toggled.connect(mirror_source.setEnabled)
+            if self._tooltip_manager is not None:
+                self._tooltip_manager.register(
+                    mirror_source, "atlas_workspace_mirror",
+                )
             layout.addWidget(transfer_source)
             layout.addWidget(source_region)
+            layout.addWidget(mirror_source)
             members = QListWidget()
             members.setAccessibleName("Workspace material target regions")
             for atlas in workspace["atlases"]:
@@ -5400,10 +5413,16 @@ class TextureAtlasBuilder(QWidget):
             source_material = None
             try:
                 if transfer_source.isChecked():
+                    if not self._save_workspace_member():
+                        return
                     source_material = self._workspace_region_texture(
                         self._atlas_workspace_path,
                         source_region.currentData(),
                     )
+                    if mirror_source.isChecked():
+                        mirrored = ImageOps.mirror(source_material)
+                        source_material.close()
+                        source_material = mirrored
                     self._material = source_material
                 elif self._material is None:
                     self._set_status(

@@ -74,11 +74,6 @@ def validate_layers(layers):
         raise ValueError("Invalid or oversized detail layer list")
     total = 0
     legacy = {"name", "png", "visible", "opacity", "x", "y", "scale", "rotation"}
-    expected = legacy | {
-        "mask_png", "blend_mode", "match_strength", "match_color", "feather",
-        "match_contrast", "match_lighting", "match_grain", "match_profile",
-        "conform",
-    }
     intermediate = legacy | {"mask_png", "blend_mode"}
     sampled = intermediate | {
         "match_strength", "match_color", "feather",
@@ -89,9 +84,9 @@ def validate_layers(layers):
     extended_conform = extended | {"conform"}
     legacy_conform = legacy | {"conform"}
     for layer in layers:
-        if type(layer) is not dict or set(layer) not in (
+        if type(layer) is not dict or set(layer) - {"brightness", "warmth"} not in (
             legacy, intermediate, sampled, extended, extended_conform,
-            legacy_conform, expected,
+            legacy_conform,
         ):
             raise ValueError("Invalid detail layer fields")
         layer.setdefault("mask_png", "")
@@ -104,6 +99,8 @@ def validate_layers(layers):
         layer.setdefault("match_grain", 0)
         layer.setdefault("match_profile", None)
         layer.setdefault("conform", None)
+        layer.setdefault("brightness", 0)
+        layer.setdefault("warmth", 0)
         if (type(layer["name"]) is not str or not 1 <= len(layer["name"]) <= 256
                 or type(layer["png"]) is not str or type(layer["mask_png"]) is not str
                 or type(layer["blend_mode"]) is not str or layer["blend_mode"] not in BLEND_MODES
@@ -113,7 +110,8 @@ def validate_layers(layers):
                                   ("y", -32768, 32768), ("scale", 1, 400),
                                   ("rotation", -180, 180), ("match_strength", 0, 100),
                                   ("feather", 0, 32), ("match_contrast", 0, 100),
-                                  ("match_lighting", 0, 100), ("match_grain", 0, 100)):
+                                  ("match_lighting", 0, 100), ("match_grain", 0, 100),
+                                  ("brightness", -100, 100), ("warmth", -100, 100)):
             if type(layer[key]) is not int or not lower <= layer[key] <= upper:
                 raise ValueError(f"Invalid detail {key}")
         target = layer["match_color"]
@@ -321,7 +319,7 @@ def import_layer(path):
              "x": 0, "y": 0, "scale": 100, "rotation": 0,
              "match_strength": 0, "match_color": None, "feather": 0,
              "match_contrast": 0, "match_lighting": 0, "match_grain": 0,
-             "match_profile": None, "conform": None}
+             "match_profile": None, "conform": None, "brightness": 0, "warmth": 0}
     validate_layers([layer])
     return layer
 
@@ -535,7 +533,8 @@ def _render_conformed_layer(layer, regions):
     with ExitStack() as stack:
         image = stack.enter_context(_decode(layer))
         matched = stack.enter_context(_match_detail_color(
-            image, layer["match_color"], layer["match_strength"]
+            image, layer["match_color"], layer["match_strength"],
+            layer["brightness"], layer["warmth"],
         ))
         size = _transformed_size(matched.size, layer)
         scaled = stack.enter_context(matched.resize(size, Image.Resampling.LANCZOS))
@@ -570,8 +569,8 @@ def _render_conformed_layer(layer, regions):
     return warped, effective
 
 
-def _match_detail_color(image, target, strength):
-    if target is None or strength <= 0:
+def _match_detail_color(image, target, strength, brightness=0, warmth=0):
+    if (target is None or strength <= 0) and not brightness and not warmth:
         return image.copy()
     with image.getchannel("A") as alpha:
         with image.convert("RGB") as rgb:
@@ -579,10 +578,13 @@ def _match_detail_color(image, target, strength):
         valid = np.asarray(alpha) > 0
         if not np.any(valid):
             return image.copy()
-        mean = pixels[valid].mean(axis=0)
-        target_rgb = np.asarray(target, dtype=np.float32)
-        adjusted = pixels + (target_rgb - mean)
-        output = pixels + (adjusted - pixels) * (strength / 100)
+        output = pixels.copy()
+        if target is not None and strength > 0:
+            mean = pixels[valid].mean(axis=0)
+            target_rgb = np.asarray(target, dtype=np.float32)
+            output += (target_rgb - mean) * (strength / 100)
+        output += brightness * 1.27
+        output += np.asarray([warmth * 0.64, 0, -warmth * 0.64], dtype=np.float32)
         with Image.fromarray(np.clip(output, 0, 255).astype(np.uint8)) as matched:
             matched.putalpha(alpha)
             return matched.copy()
@@ -704,7 +706,10 @@ def render_details(base, regions, layers, *, include_details=True):
                                     )
                             continue
                         with _decode(layer) as image:
-                            with _match_detail_color(image, layer["match_color"], layer["match_strength"]) as matched:
+                            with _match_detail_color(
+                                image, layer["match_color"], layer["match_strength"],
+                                layer["brightness"], layer["warmth"],
+                            ) as matched:
                                 size = _transformed_size(matched.size, layer)
                                 with matched.resize(size, Image.Resampling.LANCZOS) as scaled:
                                     with scaled.rotate(-layer["rotation"], resample=Image.Resampling.BICUBIC,

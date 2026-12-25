@@ -8627,6 +8627,36 @@ _VULGAR["atlas_workspace_members"] = [
     "Opening one replaces the current atlas in the Builder.",
     "Shared material/seam undo persists; the active member's autosaved edits can be recovered.",
 ]
+_NORMAL["atlas_detail_tone"] = [
+    "Adjust the detail layer's brightness or warm/cool undertone without changing atlas alpha.",
+    "Tone adjustments are previewed live and remain clipped to unlocked regions.",
+    "Brightness and undertone are saved with the detail and included in undo history.",
+]
+_DUMBED["atlas_detail_tone"] = [
+    "Make the detail brighter, darker, warmer or cooler; atlas alpha stays unchanged.",
+    "See the result right away; locked parts remain protected.",
+    "Your detail's tone settings are saved and can be undone.",
+]
+_VULGAR["atlas_detail_tone"] = [
+    "Tune detail brightness and warmth without messing with the atlas alpha.",
+    "Watch the live result while locked areas stay out of it.",
+    "Tone settings travel with the saved layer and undo history.",
+]
+_NORMAL["atlas_workspace_mirror"] = [
+    "Mirror the selected workspace source region horizontally before applying it to checked targets.",
+    "The source project is not mirrored; destination alpha and locked regions remain protected.",
+    "The resulting multi-atlas texture transfer uses one shared undo transaction.",
+]
+_DUMBED["atlas_workspace_mirror"] = [
+    "Flip the source texture left to right before copying it to the checked regions.",
+    "The source stays unchanged; target transparency and locked parts stay protected.",
+    "Undo reverses the shared texture transfer.",
+]
+_VULGAR["atlas_workspace_mirror"] = [
+    "Flip the source texture sideways before it goes to the checked targets.",
+    "The source stays put, and destination alpha and locked regions stay safe.",
+    "One workspace undo backs out the transfer.",
+]
 _NORMAL["atlas_workspace_material"] = [
     "Apply a material or transfer a region texture to checked targets; locked regions stay out, alpha is preserved, and the edit is undoable.",
     "Perspective transfers let you adjust four normalized corner landmarks independently for each checked target.",
