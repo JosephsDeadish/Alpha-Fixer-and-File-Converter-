@@ -8,6 +8,7 @@ from src.core.seed_color_region import (
     MAX_SEED_IMAGE_PIXELS,
     MAX_SEED_REGION_RUNS,
     detect_seed_color_region,
+    rank_seed_color_candidates,
 )
 from src.core.texture_atlas import extract_region
 
@@ -70,6 +71,34 @@ def test_eight_connected_selection_includes_diagonals_only_when_requested():
             connectivity=8,
         )
         assert selected(gradient_open, image.size).sum() == 4
+    finally:
+        image.close()
+
+
+def test_material_candidates_rank_distinct_sensitivity_previews():
+    pixels = np.full((12, 16, 4), (24, 26, 28, 255), dtype=np.uint8)
+    pixels[2:10, 2:14, :3] = (110, 85, 55)
+    pixels[2:10, 2:8, :3] = (112, 86, 56)
+    pixels[2:10, 8:14, :3] = (120, 92, 60)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        candidates = rank_seed_color_candidates(
+            image, (3, 4), color_tolerance=12, alpha_tolerance=0,
+            gradient_tolerance=18, texture_tolerance=18, connectivity=4,
+        )
+        assert candidates
+        assert [item["confidence"] for item in candidates] == sorted(
+            (item["confidence"] for item in candidates), reverse=True
+        )
+        assert all(0 <= item["confidence"] <= 100 for item in candidates)
+        assert all(item["pixels"] > 0 for item in candidates)
+        assert len({
+            tuple(tuple(run) for run in item["region"]["mask_runs"])
+            for item in candidates
+        }) == len(candidates)
+        assert {item["label"] for item in candidates} <= {
+            "Conservative", "Balanced", "Exploratory",
+        }
     finally:
         image.close()
 

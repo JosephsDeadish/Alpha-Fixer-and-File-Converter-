@@ -1,6 +1,7 @@
 import math
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image, ImageOps
 import pytest
 from PyQt6 import sip
@@ -105,6 +106,58 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     with patch("src.ui.texture_atlas_builder.apply_material", wraps=apply_material) as render:
         QTest.qWait(150)
     assert render.call_args.kwargs["variation"] == 0.6
+
+
+def test_fold_guided_clothing_preview_apply_and_project_roundtrip(builder, tmp_path):
+    pixels = np.empty((12, 12, 4), dtype=np.uint8)
+    pixels[:, :, :3] = (110, 85, 55)
+    pixels[:, :, 3] = np.arange(144, dtype=np.uint8).reshape(12, 12) + 80
+    image = Image.fromarray(pixels, "RGBA")
+    builder._load_atlas(str(tmp_path / "coat.png"), image)
+    builder._add_region_from_polygon({
+        "name": "Coat", "x": 1, "y": 1, "width": 10, "height": 10,
+        "points": [[0, 0], [9, 0], [9, 9], [0, 9]],
+    })
+    builder._regions.append({
+        "name": "Protected trim", "x": 4, "y": 4, "width": 2, "height": 2,
+        "locked": True,
+    })
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._reset_history()
+    builder._material = Image.new("RGBA", (4, 4), (220, 30, 20, 255))
+    before = builder._working_image.copy()
+    before_bytes = before.tobytes()
+
+    builder._add_fold_guide()
+    guides = builder._regions[0]["fold_guides"]
+    assert len(guides) == 1
+    builder._fit_fabric_to_fold_guides()
+    QTest.qWait(180)
+    assert builder._material_mapping.currentData() == "silhouette_mesh"
+    assert builder._material_mesh_custom.isChecked()
+    assert builder._preview_kind == "material"
+    assert builder._working_image.tobytes() == before_bytes
+
+    from src.core.texture_atlas import load_project, save_project
+
+    project_path = tmp_path / "coat.atlas.json"
+    save_project(
+        project_path, builder._source_path, builder._working_image.size,
+        builder._regions, builder._project_settings(), builder._working_image,
+    )
+    saved = load_project(project_path)
+    assert saved["regions"][0]["fold_guides"] == guides
+
+    locked_before = before.crop((4, 4, 6, 6)).tobytes()
+    alpha_before = before.getchannel("A").tobytes()
+    builder._apply_material()
+    assert builder._working_image.crop((4, 4, 6, 6)).tobytes() == locked_before
+    assert builder._working_image.getchannel("A").tobytes() == alpha_before
+    builder.undo()
+    assert builder._working_image.tobytes() == before_bytes
+    before.close()
+    image.close()
 
 
 def test_free_interior_handles_are_interactive_persistent_and_undoable(builder):

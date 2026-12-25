@@ -9459,6 +9459,69 @@ _VULGAR["atlas_seed_manual_brush"] = [
     "The overlay refreshes while you work.",
     "This changes the damn selection, not your atlas pixels.",
 ]
+_NORMAL["atlas_seed_sensitivity"] = [
+    "Scale the strict, balanced, and exploratory candidate tolerances together.",
+    "Lower sensitivity favors smaller, tighter masks; higher values include more drift.",
+    "Color, alpha, local texture, and edge features remain bounded by their controls.",
+    "Compare candidates again after changing this setting.",
+    "Sensitivity changes the preview, never the atlas pixels.",
+]
+_DUMBED["atlas_seed_sensitivity"] = [
+    "Make candidate masks more strict or more inclusive.",
+    "Lower values usually select less; higher values may include more.",
+    "Your color, alpha, texture, and edge settings still matter.",
+    "The candidate list and preview update when you move this control.",
+    "It changes only the selection preview.",
+]
+_VULGAR["atlas_seed_sensitivity"] = [
+    "Scale the candidate strictness up or down.",
+    "Lower is pickier; higher may grab more stuff.",
+    "Color, alpha, edge, and texture limits still apply.",
+    "Compare the refreshed candidates before accepting one.",
+    "This only tweaks the damn preview.",
+]
+_NORMAL["atlas_seed_candidates"] = [
+    "Compare confidence-ranked masks at conservative, balanced, and exploratory sensitivity.",
+    "Selecting a candidate updates the overlay without changing the source image.",
+    "Confidence reflects bounded feature agreement and stability, not semantic certainty.",
+    "Reject unsuitable candidates and keep correcting the selected mask.",
+    "Accept only the active candidate; Cancel rejects the complete selection.",
+]
+_DUMBED["atlas_seed_candidates"] = [
+    "Choose a tighter or broader candidate to preview.",
+    "The overlay changes when you select another row.",
+    "Confidence is a rough feature-based ranking, not a guarantee.",
+    "Reject a bad candidate or paint corrections on the preview.",
+    "OK accepts the selected mask; Cancel rejects it.",
+]
+_VULGAR["atlas_seed_candidates"] = [
+    "Pick a conservative, balanced, or exploratory mask to preview.",
+    "Choosing a row changes the overlay, not the actual image.",
+    "Confidence is a feature-based guess, not fucking semantic certainty.",
+    "Reject bad candidates and paint the selection into shape.",
+    "OK keeps the active mask; Cancel throws out the whole selection.",
+]
+_NORMAL["atlas_seed_reject_candidate"] = [
+    "Remove the selected candidate from this review list.",
+    "Rejecting a candidate does not alter the source image or other candidates.",
+    "Adjust sensitivity to regenerate reviewed alternatives.",
+    "Manual corrections apply to the currently selected candidate.",
+    "Cancel rejects the entire operation; Accept keeps one reviewed mask.",
+]
+_DUMBED["atlas_seed_reject_candidate"] = [
+    "Take this candidate out of the list.",
+    "Rejecting it does not change the source image.",
+    "Change sensitivity to get a fresh set of options.",
+    "Paint corrections on the candidate you selected.",
+    "Cancel rejects everything; OK accepts the current mask.",
+]
+_VULGAR["atlas_seed_reject_candidate"] = [
+    "Kick this candidate out of the review list.",
+    "Rejecting it won't touch source pixels or the other options.",
+    "Change sensitivity if you want fresh alternatives.",
+    "Manual paint edits only the currently active mask.",
+    "Cancel rejects the whole thing; OK accepts the selected mask.",
+]
 
 _NORMAL["sa_reference_alpha_apply"] = [
     "When enabled, Apply restores the reference's exact alpha values over painted, enabled, unlocked zones.",
@@ -9672,6 +9735,48 @@ _VULGAR["atlas_smart_apply"] = [
     "Some curves get movable flow handles. Tweak them if the fit looks like crap.",
     "Preview first; your atlas pixels stay the hell alone until you hit Apply.",
     "Alpha and shading stay put. Adjust the mapping, apply, and undo if it sucks.",
+]
+_NORMAL["atlas_material_segmentation"] = [
+    "Preview conservative, balanced, and exploratory color/texture candidates.",
+    "Sensitivity scales color, alpha, edge, and local-pattern tolerances together.",
+    "Confidence ranks a bounded 2D heuristic; it is not semantic recognition.",
+    "Reject false positives, compare overlays, and Shift-paint corrections.",
+    "Accepting creates an editable region mask without changing source pixels.",
+]
+_DUMBED["atlas_material_segmentation"] = [
+    "Compare a few color-and-texture masks before choosing one.",
+    "Sensitivity makes each candidate stricter or more inclusive.",
+    "The confidence number is only a useful ranking, not a guarantee.",
+    "Reject candidates you do not want and paint in or out missed pixels.",
+    "Accepting adds a region; it does not edit the image.",
+]
+_VULGAR["atlas_material_segmentation"] = [
+    "Preview several color, edge, and texture-based masks before picking one.",
+    "Sensitivity shifts how strict or broad the candidate set gets.",
+    "That confidence score is a heuristic, not magic semantic recognition.",
+    "Reject junk candidates and Shift-paint pixels in or out.",
+    "Accepting adds a region mask; the source pixels stay the hell unchanged.",
+]
+_NORMAL["atlas_clothing_fold_guides"] = [
+    "Add, edit, and remove normalized fold lines for the selected unlocked region.",
+    "Fold guides bend the material sampling mesh while preserving its boundary.",
+    "Fit to the guides to preview a contour-constrained fabric mapping.",
+    "Material shading and atlas alpha remain sourced from the original region.",
+    "Review the Smart Apply preview and use Materials & Wrapping to commit or undo.",
+]
+_DUMBED["atlas_clothing_fold_guides"] = [
+    "Draw a few fold lines by entering their start and end positions.",
+    "The lines bend the fabric mapping, not the clothing outline.",
+    "Fit to the guides to see the fabric preview.",
+    "Original shading and transparency stay in place.",
+    "Review it, then apply from the material tab; undo is available.",
+]
+_VULGAR["atlas_clothing_fold_guides"] = [
+    "Enter fold lines for the selected unlocked clothing region.",
+    "They bend the fabric coordinates without moving the damn silhouette.",
+    "Fit to guides and inspect the mesh-warped preview.",
+    "Source shading and alpha stay put.",
+    "If the fabric fit looks wrong, tweak it or undo the apply.",
 ]
 
 _SETTINGS_TAB_TIP_VARIANTS = {

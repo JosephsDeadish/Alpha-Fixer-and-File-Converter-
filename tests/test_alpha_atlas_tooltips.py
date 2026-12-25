@@ -152,7 +152,14 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_btn_accept_detection", "_btn_discard_detection",
         ),
         "atlas_load_material": ("_btn_load_material",),
+        "atlas_material_segmentation": ("_btn_segment_material",),
         "atlas_smart_apply": ("_btn_smart_apply",),
+        "atlas_clothing_fold_guides": (
+            "_fold_guide_list", "_fold_guide_strength",
+            "_btn_add_fold_guide", "_btn_update_fold_guide",
+            "_btn_remove_fold_guide", "_btn_fit_fold_guides",
+            "_btn_clothing_smart_apply",
+        ),
         "atlas_continuous_material": ("_btn_continuous_material",),
         "atlas_material_preset": ("_material_preset_combo",),
         "atlas_apply_preset": ("_btn_apply_material_preset",),
@@ -275,6 +282,10 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
                         for point in builder._material_mesh_points for widget in point)
         expected.extend(("atlas_material_mesh_point", widget)
                         for point in builder._material_sampling_points for widget in point)
+        expected.extend(
+            ("atlas_clothing_fold_guides", control)
+            for pair in builder._fold_guide_controls for control in pair
+        )
         expected.extend(("atlas_brush_adaptation", widget)
                         for widget in builder._brush_adaptation.values())
         assert manager._widget_keys == {id(widget): key for key, widget in expected}
@@ -361,6 +372,9 @@ def test_seed_region_dialog_registers_independent_cycling_help(app):
             "atlas_seed_connectivity": dialog.connectivity,
             "atlas_seed_manual_mode": dialog.manual_mode,
             "atlas_seed_manual_brush": dialog.manual_brush,
+            "atlas_seed_sensitivity": dialog.sensitivity,
+            "atlas_seed_candidates": dialog.candidates,
+            "atlas_seed_reject_candidate": dialog.reject_candidate_button,
         }
         assert all(manager._widget_keys[id(widget)] == key
                    for key, widget in controls.items())

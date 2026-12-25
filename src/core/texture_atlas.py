@@ -1499,7 +1499,7 @@ def validate_material_sampling_mesh(points, mesh_rows: int, mesh_columns: int) -
 
 
 def build_fold_guided_sampling_mesh(
-    points, mesh_rows: int, mesh_columns: int, guides,
+    points, mesh_rows: int, mesh_columns: int, guides, *, region=None,
 ) -> list[list[float]]:
     """Bend an editable material sampling grid around bounded fold-guide lines.
 
@@ -1558,10 +1558,18 @@ def build_fold_guided_sampling_mesh(
                     displacement = 0.65 * strength * attenuation * signed_distance * falloff
                     shift_x += tangent_x * displacement
                     shift_y += tangent_y * displacement
-                candidate[index][0] = max(0.001, min(0.999, x + shift_x))
-                candidate[index][1] = max(0.001, min(0.999, y + shift_y))
+                candidate[index][0] = max(
+                    0.001, min(0.999, base[index][0] + shift_x)
+                )
+                candidate[index][1] = max(
+                    0.001, min(0.999, base[index][1] + shift_y)
+                )
         try:
             validate_material_sampling_mesh(candidate, mesh_rows, mesh_columns)
+            if region is not None:
+                build_silhouette_mapping_triangles(
+                    region, candidate, mesh_rows, mesh_columns,
+                )
             return candidate
         except ValueError:
             continue
@@ -3106,7 +3114,7 @@ def _validate_project(document: dict) -> dict:
             raise ValueError("Invalid atlas region name")
         allowed = {
             "name", "x", "y", "width", "height", "group", "locked",
-            "points", "mask_runs", "contours",
+            "points", "mask_runs", "contours", "fold_guides",
         }
         if not set(region) <= allowed:
             raise ValueError("Unsupported atlas region data")
@@ -3130,6 +3138,30 @@ def _validate_project(document: dict) -> dict:
             _validate_contours(
                 region["contours"], (region["width"], region["height"])
             )
+        if "fold_guides" in region:
+            guides = region["fold_guides"]
+            if type(guides) is not list or len(guides) > 32:
+                raise ValueError("Invalid or oversized clothing fold-guide list")
+            for guide in guides:
+                if (type(guide) is not dict
+                        or set(guide) != {"start", "end", "strength"}):
+                    raise ValueError("Invalid saved clothing fold guide")
+                start, end, strength = (
+                    guide["start"], guide["end"], guide["strength"]
+                )
+                if (type(start) is not list or len(start) != 2
+                        or type(end) is not list or len(end) != 2
+                        or any(type(value) not in (int, float)
+                               or isinstance(value, bool)
+                               or not math.isfinite(value)
+                               or not 0 <= value <= 1
+                               for value in (*start, *end))
+                        or type(strength) not in (int, float)
+                        or isinstance(strength, bool)
+                        or not math.isfinite(strength)
+                        or not -100 <= strength <= 100
+                        or math.dist(start, end) < 0.02):
+                    raise ValueError("Invalid saved clothing fold-guide values")
         if sum(field in region for field in ("points", "mask_runs", "contours")) > 1:
             raise ValueError("Saved regions cannot combine shape representations")
         names.add(name)

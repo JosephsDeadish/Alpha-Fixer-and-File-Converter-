@@ -98,6 +98,47 @@ def test_textured_region_controls_update_preview_without_changing_source(dialog)
         image.close()
 
 
+def test_ranked_candidates_support_rejection_manual_correction_and_acceptance(dialog):
+    pixels = np.full((12, 16, 4), (22, 24, 26, 255), dtype=np.uint8)
+    pixels[2:10, 2:14, :3] = (100, 80, 60)
+    pixels[2:10, 8:14, :3] = (115, 90, 65)
+    original = pixels.copy()
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        dialog.set_image(image)
+        dialog.color_tolerance.setValue(20)
+        dialog.alpha_tolerance.setValue(0)
+        dialog.gradient_mode.setChecked(True)
+        dialog.gradient_tolerance.setValue(20)
+        dialog.texture_mode.setChecked(True)
+        dialog.texture_tolerance.setValue(80)
+        dialog._select_seed(3, 4)
+        assert dialog.candidates.count() >= 2
+        assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+        first_preview = dialog.canvas._overlay.cacheKey()
+        dialog.candidates.setCurrentRow(dialog.candidates.count() - 1)
+        assert dialog.canvas._overlay.cacheKey() != first_preview
+        dialog._reject_candidate()
+        assert dialog.candidates.count() >= 1
+
+        dialog.manual_mode.setCurrentIndex(1)
+        dialog.manual_brush.setValue(1)
+        dialog._paint_correction(4, 4)
+        selected = dialog.selected_region()
+        mask = np.zeros((image.height, image.width), dtype=bool)
+        for row, left, right in selected["mask_runs"]:
+            mask[selected["y"] + row,
+                 selected["x"] + left:selected["x"] + right] = True
+        assert not mask[4, 4]
+        assert np.array_equal(np.asarray(image), original)
+        dialog.accept()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert 0 <= dialog.selected_confidence() <= 100
+        assert dialog.selected_region()["mask_runs"]
+    finally:
+        image.close()
+
+
 def test_connectivity_control_toggles_diagonal_growth(dialog):
     pixels = np.asarray([
         [(80, 100, 120, 255), (10, 20, 30, 255)],

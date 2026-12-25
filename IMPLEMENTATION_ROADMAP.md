@@ -743,14 +743,14 @@ working feature or focused test result does not complete a stage.
   deformation, and estimate local brush scale; changed or unmappable meshes
   fail closed. Separate transparency matching, symmetry controls and remaining
   localized correction tools are still outstanding.
-- [ ] Support selective clothing and armor recoloring, fabric and surface
-  replacement, and pattern wrapping while retaining folds and lighting.
-  Supply reusable offline detail/material libraries, presets, and region
-  templates; integrate layers with mapping, seams, project/recovery and
-  undo/redo. Existing irregular-region material mappings and the new adaptive
-  brush can preserve local texture statistics, but do not classify clothing or
-  synthesize/conform replacement patterns to folds. Preserve original atlas
-  extent, UV placement and alpha by default.
+- [x] Provide assisted clothing/fabric replacement with editable fold-guide
+  lines, validated directional sampling-mesh deformation, contour-constrained
+  fitting, source-shading preservation, original alpha, locked-region
+  protection, project persistence and undo. The Clothing & Fabric tab reuses
+  Smart Apply and the existing material preview/apply path; guides are authored
+  by the user and do not claim to recognize garment boundaries or folds.
+  Broader automatic clothing classification, armor recoloring, and cross-file
+  pattern continuity remain outside this workflow.
 - **Acceptance:** tests cover exact reconstruction, irregular regions,
   perspective/shape warping, transparency, multi-edge seams, wrapping,
   persistence/recovery, undo/redo, batch failures, and operation without
@@ -760,8 +760,8 @@ working feature or focused test result does not complete a stage.
 
 #### Expanded Atlas workflow requirements
 
-These are acceptance gaps and extensions to the existing stages above, not
-replacements for completed mapping, region, Details, or seam work.
+These track remaining acceptance gaps and extensions to completed mapping,
+region, Details, seam, and assisted clothing work.
 
 - [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
   fitting, curved directional flow, intelligent wrapping, editable mesh
@@ -774,31 +774,31 @@ replacements for completed mapping, region, Details, or seam work.
   The Smart Apply control has five independently authored cycling variants in
   each of the three tooltip modes and an accessible description. This is still
   a 2D heuristic, not semantic material recognition, intelligent wrapping, or
-  automatic seam correction; representative character, clothing, creature,
+  automatic seam correction. Clothing now has a separate user-guided fold-fit
+  workflow integrated with Smart Apply; representative character, creature,
   vegetation, and architectural acceptance remains open. Focused Atlas,
   material, contour, protection, Details, UI, and tooltip regressions passed
-  (346 tests); offscreen Smart Apply preview screenshots were captured at
+  (346 tests at that checkpoint); offscreen Smart Apply preview screenshots were captured at
   1280×720 and 1920×1080 with a synthetic atlas.
-- [ ] Extend bounded detection with opaque, pattern and touching-region
-  segmentation; material-aware selection, magic-wand and smart selection
-  brushes; adjustable sensitivity, correction and protected regions. Reuse
-  the existing connected-color selection and region masks instead of replacing
-  them. Connected-color region selection now treats locked shapes as barriers,
-  without altering the underlying atlas. It now also supports Shift-drag
-  include/remove correction with a bounded brush, clipped to selectable
-  nontransparent pixels; this corrects a selected mask. An optional
-  pattern/material seed mode compares bounded local color and luminance-texture
-  features while retaining connected growth and manual corrections. Optional
-  detection review keeps candidates pending until accepted or discarded. These
-  are 2D heuristics, not semantic material recognition or general
-  touching-pattern segmentation; eight-connectivity includes corner-touching
-  pixels but does not distinguish touching objects. Broader opaque/pattern
-  segmentation remains open. Do not split repeating internal patterns into
-  regions by default.
-- [ ] Complete cylindrical, contour, radial, perspective, tiled and directional
-  material replacement with adjustable preservation of shading, highlights,
-  structural detail, grain, transparency and original atlas placement. Existing
-  planar, radial, perspective and silhouette mappings provide starting points.
+- [x] Add confidence-ranked, connected material segmentation candidates with
+  adjustable sensitivity, color/alpha/edge/local-texture features, live
+  candidate previews, rejection, and bounded manual include/remove corrections.
+  Accepted masks become editable Material regions; locked and transparent
+  pixels remain excluded and source pixels are unchanged. Confidence is a
+  2D heuristic, not semantic recognition; general opaque and touching-pattern
+  segmentation remains open. Eight-connectivity includes corner-touching
+  pixels but does not distinguish touching objects. Do not split repeating
+  internal patterns into regions by default.
+- [ ] Extend general bounded detection with opaque and touching-region
+  segmentation; material-aware magic-wand and smart-selection brushes.
+  Reuse existing connected-color selection and region masks. Broader
+  automatic semantic pattern segmentation remains open.
+- [ ] Complete cylindrical, cross-file, and self-wrap material replacement
+  with adjustable preservation of highlights, structural detail, and grain.
+  Existing planar, radial, perspective, fixed-boundary and contour-constrained
+  silhouette mappings include manual fold-guided directional deformation for
+  clothing; source shading, transparency and atlas placement are preserved by
+  the existing apply path.
 - [ ] Extend named and grouped regions to linked, mirrored, coordinated edits
   across a unified multi-atlas project, with durable shared transactions,
   undo/redo, autosave and recovery. Checked-region material application now

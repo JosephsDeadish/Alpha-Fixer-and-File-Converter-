@@ -9,11 +9,13 @@ from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSlider,
+    QSpinBox, QVBoxLayout, QWidget,
 )
 
 from src.core.seed_color_region import (
     MAX_SEED_IMAGE_PIXELS, MAX_SEED_REGION_RUNS, detect_seed_color_region,
+    rank_seed_color_candidates,
 )
 
 
@@ -127,6 +129,10 @@ class SeedColorRegionDialog(QDialog):
         self._manual_erase: Image.Image | None = None
         self._selection_cache_key = None
         self._detected_region = None
+        self._candidate_options = []
+        self._selected_candidate_index = -1
+        self._candidate_key = None
+        self._user_selected_candidate = False
         self._last_correction_point = None
         self._allow_manual_correction = bool(allow_manual_correction)
 
@@ -188,6 +194,14 @@ class SeedColorRegionDialog(QDialog):
             "Choose whether diagonal pixels can join the same region. Four-connected "
             "growth remains the default; neighbor-step limits still apply when enabled."
         )
+        self.sensitivity = QSlider(Qt.Orientation.Horizontal)
+        self.sensitivity.setRange(25, 200)
+        self.sensitivity.setValue(100)
+        self.sensitivity.setAccessibleName("Material segmentation sensitivity")
+        self.sensitivity_value = QLabel("100%")
+        sensitivity_row = QHBoxLayout()
+        sensitivity_row.addWidget(self.sensitivity, 1)
+        sensitivity_row.addWidget(self.sensitivity_value)
         form.addRow("&Color drift / tolerance:", self.color_tolerance)
         form.addRow("&Alpha tolerance:", self.alpha_tolerance)
         form.addRow(self.gradient_mode)
@@ -195,6 +209,7 @@ class SeedColorRegionDialog(QDialog):
         form.addRow(self.texture_mode)
         form.addRow("&Local texture tolerance:", self.texture_tolerance)
         form.addRow("Connectivity:", self.connectivity)
+        form.addRow("Candidate sensitivity:", sensitivity_row)
         self.manual_mode = QComboBox()
         self.manual_mode.addItems(("Add pixels", "Remove pixels"))
         self.manual_brush = QSpinBox()
@@ -211,6 +226,14 @@ class SeedColorRegionDialog(QDialog):
         self.canvas = _RegionCanvas(
             allow_manual_correction=self._allow_manual_correction,
         )
+        self.candidates = QListWidget()
+        self.candidates.setAccessibleName("Confidence-ranked material candidates")
+        self.candidates.setMaximumHeight(96)
+        layout.addWidget(QLabel("Candidate previews · heuristic confidence"))
+        layout.addWidget(self.candidates)
+        self.reject_candidate_button = QPushButton("Reject selected candidate")
+        self.reject_candidate_button.setEnabled(False)
+        layout.addWidget(self.reject_candidate_button)
         layout.addWidget(self.canvas, 1)
         self.status = QLabel("Load an image to begin.")
         self.status.setWordWrap(True)
@@ -224,6 +247,8 @@ class SeedColorRegionDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
         self.canvas.seed_clicked.connect(self._select_seed)
+        self.candidates.currentRowChanged.connect(self._select_candidate)
+        self.reject_candidate_button.clicked.connect(self._reject_candidate)
         self.canvas.stroke_point.connect(self._paint_correction)
         self.canvas.stroke_started.connect(self._start_correction)
         self.canvas.stroke_finished.connect(self._finish_correction)
@@ -236,6 +261,11 @@ class SeedColorRegionDialog(QDialog):
         self.texture_mode.toggled.connect(self._update_selection)
         self.texture_tolerance.valueChanged.connect(self._update_selection)
         self.connectivity.currentIndexChanged.connect(self._update_selection)
+        self.sensitivity.valueChanged.connect(self._update_sensitivity_label)
+        self.sensitivity.valueChanged.connect(self._update_selection)
+
+    def _update_sensitivity_label(self, value: int) -> None:
+        self.sensitivity_value.setText(f"{value}%")
 
     def _clear_selection(self) -> None:
         self._seed = None
@@ -262,6 +292,12 @@ class SeedColorRegionDialog(QDialog):
         self._image = copied
         self._selection_cache_key = None
         self._detected_region = None
+        self._candidate_options = []
+        self._selected_candidate_index = -1
+        self._candidate_key = None
+        self._user_selected_candidate = False
+        self.candidates.clear()
+        self.reject_candidate_button.setEnabled(False)
         self._last_correction_point = None
         if self._manual_add is not None:
             self._manual_add.close()
@@ -296,6 +332,10 @@ class SeedColorRegionDialog(QDialog):
         self._seed = (x, y)
         self._selection_cache_key = None
         self._detected_region = None
+        self._candidate_options = []
+        self._selected_candidate_index = -1
+        self._candidate_key = None
+        self._user_selected_candidate = False
         self._last_correction_point = None
         if self._manual_add is not None:
             self._manual_add.paste(0, (0, 0, *self._manual_add.size))
@@ -370,16 +410,22 @@ class SeedColorRegionDialog(QDialog):
             self._seed, self.color_tolerance.value(), self.alpha_tolerance.value(),
             self.gradient_tolerance.value() if self.gradient_mode.isChecked() else None,
             self.texture_tolerance.value() if self.texture_mode.isChecked() else None,
-            self.connectivity.currentData(),
+            self.connectivity.currentData(), self.sensitivity.value(),
         )
         if cache_key != self._selection_cache_key:
             try:
-                self._detected_region = detect_seed_color_region(
+                previous_key = (
+                    self._candidate_options[self._selected_candidate_index]["label"]
+                    if 0 <= self._selected_candidate_index < len(self._candidate_options)
+                    else None
+                )
+                self._candidate_options = rank_seed_color_candidates(
                     self._image, self._seed,
                     color_tolerance=cache_key[1], alpha_tolerance=cache_key[2],
                     gradient_tolerance=cache_key[3],
                     texture_tolerance=cache_key[4],
-                    connectivity=cache_key[5],
+                    connectivity=cache_key[5], sensitivity=cache_key[6],
+                    detector=detect_seed_color_region,
                 )
             except ValueError as error:
                 self._region = None
@@ -387,8 +433,38 @@ class SeedColorRegionDialog(QDialog):
                 self.canvas.set_images(self._display)
                 self.status.setText(f"Could not select region: {error}")
                 return
+            self._candidate_key = cache_key
             self._selection_cache_key = cache_key
-        region = self._detected_region
+            self.candidates.blockSignals(True)
+            self.candidates.clear()
+            for candidate in self._candidate_options:
+                self.candidates.addItem(
+                    f"{candidate['label']} · {candidate['confidence']}% · "
+                    f"{candidate['pixels']:,} px"
+                )
+            preferred = next((
+                index for index, candidate in enumerate(self._candidate_options)
+                if candidate["label"] == previous_key
+            ), -1) if self._user_selected_candidate else -1
+            if preferred < 0:
+                preferred = next(
+                    (
+                        index for index, candidate
+                        in enumerate(self._candidate_options)
+                        if candidate["label"] == "Balanced"
+                    ),
+                    0 if self._candidate_options else -1,
+                )
+            self.candidates.setCurrentRow(preferred)
+            self.candidates.blockSignals(False)
+            self._selected_candidate_index = preferred
+            self.reject_candidate_button.setEnabled(preferred >= 0)
+        region = (
+            self._candidate_options[self._selected_candidate_index]["region"]
+            if 0 <= self._selected_candidate_index < len(self._candidate_options)
+            else None
+        )
+        self._detected_region = region
         if region is None:
             self._region = None
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
@@ -435,10 +511,48 @@ class SeedColorRegionDialog(QDialog):
             overlay_image.close()
         self._region = region
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
+        candidate = self._candidate_options[self._selected_candidate_index]
+        rank = 1 + sorted(
+            item["confidence"] for item in self._candidate_options
+        )[::-1].index(candidate["confidence"])
         self.status.setText(
             f"Seed ({self._seed[0]}, {self._seed[1]}): "
-            f"region ({x}, {y}), {region['width']} × {region['height']}."
+            f"region ({x}, {y}), {region['width']} × {region['height']}. "
+            f"Heuristic confidence {candidate['confidence']}%, ranked {rank} of "
+            f"{len(self._candidate_options)}; review other candidates or correct "
+            "the mask. This score is not a semantic prediction."
         )
+
+    def _select_candidate(self, index: int) -> None:
+        if index < 0 or index >= len(self._candidate_options):
+            return
+        self._selected_candidate_index = index
+        self._user_selected_candidate = True
+        self._update_selection()
+
+    def _reject_candidate(self) -> None:
+        index = self._selected_candidate_index
+        if not 0 <= index < len(self._candidate_options):
+            return
+        self._candidate_options.pop(index)
+        self._selection_cache_key = self._candidate_key
+        self.candidates.blockSignals(True)
+        self.candidates.takeItem(index)
+        next_index = min(index, self.candidates.count() - 1)
+        self.candidates.setCurrentRow(next_index)
+        self.candidates.blockSignals(False)
+        self._selected_candidate_index = next_index
+        self._user_selected_candidate = False
+        self.reject_candidate_button.setEnabled(next_index >= 0)
+        if next_index < 0:
+            self._region = None
+            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            self.canvas.set_images(self._display)
+            self.status.setText(
+                "All candidates were rejected. Adjust sensitivity or cancel."
+            )
+        else:
+            self._update_selection()
 
     def selected_region(self) -> dict | None:
         """Return a detached region dictionary, or None when no region is selected."""
@@ -447,6 +561,12 @@ class SeedColorRegionDialog(QDialog):
     def selected_seed(self) -> tuple[int, int] | None:
         """Return the accepted seed coordinates without exposing mutable state."""
         return tuple(self._seed) if self._region is not None and self._seed is not None else None
+
+    def selected_confidence(self) -> int | None:
+        """Return the selected candidate's heuristic confidence, if accepted."""
+        if 0 <= self._selected_candidate_index < len(self._candidate_options):
+            return self._candidate_options[self._selected_candidate_index]["confidence"]
+        return None
 
     def accept(self) -> None:
         if self._region is not None:

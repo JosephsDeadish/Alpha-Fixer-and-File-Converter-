@@ -28,7 +28,8 @@ from PyQt6.QtWidgets import (
 
 from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, apply_material, apply_material_regions,
-    build_silhouette_mapping_triangles, correct_linked_edges,
+    build_fold_guided_sampling_mesh, build_silhouette_mapping_triangles,
+    correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
@@ -972,7 +973,17 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_discard_detection, "atlas_detection_review"),
             (self._material_preset_combo, "atlas_material_preset"),
             (self._btn_load_material, "atlas_load_material"),
+            (self._btn_segment_material, "atlas_material_segmentation"),
             (self._btn_smart_apply, "atlas_smart_apply"),
+            (self._fold_guide_list, "atlas_clothing_fold_guides"),
+            *( (control, "atlas_clothing_fold_guides")
+               for pair in self._fold_guide_controls for control in pair ),
+            (self._fold_guide_strength, "atlas_clothing_fold_guides"),
+            (self._btn_add_fold_guide, "atlas_clothing_fold_guides"),
+            (self._btn_update_fold_guide, "atlas_clothing_fold_guides"),
+            (self._btn_remove_fold_guide, "atlas_clothing_fold_guides"),
+            (self._btn_fit_fold_guides, "atlas_clothing_fold_guides"),
+            (self._btn_clothing_smart_apply, "atlas_clothing_fold_guides"),
             (self._btn_continuous_material, "atlas_continuous_material"),
             (self._btn_apply_material_preset, "atlas_apply_preset"),
             (self._btn_save_material_preset, "atlas_save_preset"),
@@ -1183,6 +1194,9 @@ class TextureAtlasBuilder(QWidget):
         self._inspector.setMinimumWidth(270)
         self._inspector.addTab(self._build_region_panel(), "Regions")
         self._inspector.addTab(self._build_material_panel(), "Materials & Wrapping")
+        self._clothing_tab_index = self._inspector.addTab(
+            self._build_clothing_panel(), "Clothing & Fabric"
+        )
         self._inspector.addTab(self._build_seam_panel(), "Seams")
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
         self._inspector.addTab(
@@ -1890,6 +1904,7 @@ class TextureAtlasBuilder(QWidget):
                 self._btn_workspace_material.setEnabled(
                     self._workspace_atlas_id is not None
                 )
+                self._refresh_clothing_guides()
                 settings = validate_material_settings(data.get("settings", {}))
                 preset = {"name": asset["name"], "settings": settings}
                 self._material_presets.append(preset)
@@ -3713,6 +3728,15 @@ class TextureAtlasBuilder(QWidget):
     def _build_material_panel(self) -> QWidget:
         page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
         layout.setContentsMargins(7, 8, 7, 8)
+        self._btn_segment_material = self._button(
+            "Select material by features…",
+            lambda: self._select_seed_color_region(material_candidate=True),
+            layout,
+        )
+        self._btn_segment_material.setAccessibleDescription(
+            "Preview confidence-ranked color, texture, and edge candidates, then "
+            "accept or reject a mask and correct it manually."
+        )
         self._btn_smart_apply = self._button(
             "Smart Apply…", self._smart_apply_material, layout,
         )
@@ -4249,6 +4273,245 @@ class TextureAtlasBuilder(QWidget):
         self._persist_material_presets()
         self._refresh_material_preset_list()
         self._set_status(f"Deleted material preset “{name}”.")
+
+    def _build_clothing_panel(self) -> QWidget:
+        page, layout = self._page(
+            "Fit fabric to an unlocked clothing region with editable fold guides."
+        )
+        self._clothing_region_label = QLabel("Select an unlocked region in Regions.")
+        self._clothing_region_label.setWordWrap(True)
+        layout.addWidget(self._clothing_region_label)
+        guide_form = QFormLayout()
+        self._fold_guide_controls = []
+        for label, x_default, y_default in (
+            ("Start", 20, 50), ("End", 80, 50),
+        ):
+            row = QHBoxLayout()
+            coordinates = []
+            for axis, value in (("X", x_default), ("Y", y_default)):
+                control = QSpinBox()
+                control.setRange(0, 100)
+                control.setValue(value)
+                control.setSuffix("%")
+                control.setAccessibleName(f"Fold guide {label.lower()} {axis}")
+                row.addWidget(control)
+                coordinates.append(control)
+            guide_form.addRow(f"{label} X / Y", row)
+            self._fold_guide_controls.append(tuple(coordinates))
+        self._fold_guide_strength = QSpinBox()
+        self._fold_guide_strength.setRange(-100, 100)
+        self._fold_guide_strength.setValue(60)
+        self._fold_guide_strength.setSuffix("%")
+        guide_form.addRow("Fold influence", self._fold_guide_strength)
+        layout.addLayout(guide_form)
+        self._fold_guide_list = QListWidget()
+        self._fold_guide_list.setAccessibleName("Editable clothing fold guides")
+        self._fold_guide_list.currentRowChanged.connect(self._select_fold_guide)
+        layout.addWidget(self._fold_guide_list, 1)
+        guide_buttons = QHBoxLayout()
+        self._btn_add_fold_guide = QPushButton("Add fold guide")
+        self._btn_add_fold_guide.clicked.connect(self._add_fold_guide)
+        self._btn_update_fold_guide = QPushButton("Update selected")
+        self._btn_update_fold_guide.clicked.connect(self._update_fold_guide)
+        self._btn_remove_fold_guide = QPushButton("Remove selected")
+        self._btn_remove_fold_guide.clicked.connect(self._remove_fold_guide)
+        for button in (
+            self._btn_add_fold_guide, self._btn_update_fold_guide,
+            self._btn_remove_fold_guide,
+        ):
+            guide_buttons.addWidget(button)
+        layout.addLayout(guide_buttons)
+        guide_hint = QLabel(
+            "Guide lines bend material sampling across the selected region. "
+            "Review the live preview, preserve source shading, then apply from "
+            "Materials & Wrapping. Locked regions and alpha remain protected."
+        )
+        guide_hint.setWordWrap(True)
+        layout.addWidget(guide_hint)
+        self._btn_fit_fold_guides = self._button(
+            "Fit fabric to fold guides", self._fit_fabric_to_fold_guides, layout,
+        )
+        self._btn_clothing_smart_apply = self._button(
+            "Smart Apply fabric…", self._smart_apply_material, layout,
+        )
+        self._refresh_clothing_guides()
+        return page
+
+    def _refresh_clothing_guides(self) -> None:
+        if not hasattr(self, "_fold_guide_list"):
+            return
+        active = 0 <= self._selected < len(self._regions)
+        region = self._regions[self._selected] if active else {}
+        editable = active and not region.get("locked", False)
+        self._clothing_region_label.setText(
+            f"Selected: {region.get('name', 'None')} · "
+            f"{region.get('width', 0)} × {region.get('height', 0)} px"
+            if active else "Select an unlocked region in Regions."
+        )
+        guides = region.get("fold_guides", []) if active else []
+        self._fold_guide_list.blockSignals(True)
+        self._fold_guide_list.clear()
+        for index, guide in enumerate(guides):
+            start, end = guide["start"], guide["end"]
+            self._fold_guide_list.addItem(
+                f"Fold {index + 1}: ({start[0]:.0%}, {start[1]:.0%}) → "
+                f"({end[0]:.0%}, {end[1]:.0%}) · {guide['strength']:+.0f}%"
+            )
+        self._fold_guide_list.blockSignals(False)
+        for control in (
+            *(item for pair in self._fold_guide_controls for item in pair),
+            self._fold_guide_strength,
+        ):
+            control.setEnabled(editable)
+        self._btn_add_fold_guide.setEnabled(editable and len(guides) < 32)
+        has_guide = editable and bool(guides)
+        self._btn_update_fold_guide.setEnabled(
+            has_guide and self._fold_guide_list.currentRow() >= 0
+        )
+        self._btn_remove_fold_guide.setEnabled(
+            has_guide and self._fold_guide_list.currentRow() >= 0
+        )
+        self._btn_fit_fold_guides.setEnabled(
+            has_guide and self._material is not None
+        )
+        self._btn_clothing_smart_apply.setEnabled(editable)
+
+    def _select_fold_guide(self, index: int) -> None:
+        if not (0 <= self._selected < len(self._regions)):
+            self._refresh_clothing_guides()
+            return
+        guides = self._regions[self._selected].get("fold_guides", [])
+        if 0 <= index < len(guides):
+            guide = guides[index]
+            for controls, point in zip(
+                self._fold_guide_controls, (guide["start"], guide["end"]),
+            ):
+                for control, value in zip(controls, point):
+                    control.setValue(round(value * 100))
+            self._fold_guide_strength.setValue(round(guide["strength"]))
+        self._refresh_clothing_guides()
+
+    def _fold_guide_control_value(self) -> dict:
+        start = self._fold_guide_controls[0]
+        end = self._fold_guide_controls[1]
+        return {
+            "start": [start[0].value() / 100, start[1].value() / 100],
+            "end": [end[0].value() / 100, end[1].value() / 100],
+            "strength": self._fold_guide_strength.value(),
+        }
+
+    def _commit_fold_guides(self, message: str) -> None:
+        self._refresh_clothing_guides()
+        self._push_history()
+        self._schedule_autosave()
+        self._schedule_material_preview()
+        self._set_status(message)
+
+    def _add_fold_guide(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False):
+            self._set_status("Unlock the selected clothing region before editing guides.")
+            return
+        guide = self._fold_guide_control_value()
+        try:
+            build_fold_guided_sampling_mesh(
+                self._default_sampling_mesh_values(),
+                self._material_mesh_rows.value(),
+                self._material_mesh_columns.value(),
+                [guide],
+                region=region,
+            )
+        except ValueError as error:
+            self._set_status(f"Fold guide rejected: {error}")
+            return
+        guides = region.setdefault("fold_guides", [])
+        if len(guides) >= 32:
+            self._set_status("A clothing region can contain at most 32 fold guides.")
+            return
+        guides.append(guide)
+        self._fold_guide_list.setCurrentRow(len(guides) - 1)
+        self._commit_fold_guides("Added editable clothing fold guide.")
+
+    def _update_fold_guide(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            return
+        guides = self._regions[self._selected].get("fold_guides", [])
+        index = self._fold_guide_list.currentRow()
+        if not 0 <= index < len(guides):
+            return
+        guide = self._fold_guide_control_value()
+        try:
+            build_fold_guided_sampling_mesh(
+                self._default_sampling_mesh_values(),
+                self._material_mesh_rows.value(),
+                self._material_mesh_columns.value(),
+                [guide],
+                region=self._regions[self._selected],
+            )
+        except ValueError as error:
+            self._set_status(f"Fold guide rejected: {error}")
+            return
+        guides[index] = guide
+        self._fold_guide_list.setCurrentRow(index)
+        self._commit_fold_guides("Updated editable clothing fold guide.")
+
+    def _remove_fold_guide(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            return
+        guides = self._regions[self._selected].get("fold_guides", [])
+        index = self._fold_guide_list.currentRow()
+        if not 0 <= index < len(guides):
+            return
+        del guides[index]
+        if not guides:
+            self._regions[self._selected].pop("fold_guides", None)
+        self._refresh_clothing_guides()
+        self._push_history()
+        self._schedule_autosave()
+        self._set_status("Removed clothing fold guide.")
+
+    def _fit_fabric_to_fold_guides(self) -> None:
+        if (not self._require_image() or self._material is None
+                or not 0 <= self._selected < len(self._regions)):
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False):
+            self._set_status("Unlock the selected clothing region before fitting fabric.")
+            return
+        guides = region.get("fold_guides", [])
+        if not guides:
+            self._set_status("Add at least one fold guide before fitting fabric.")
+            return
+        if self._material_mesh_rows.value() < 3:
+            self._material_mesh_rows.setValue(3)
+        if self._material_mesh_columns.value() < 3:
+            self._material_mesh_columns.setValue(3)
+        rows, columns = (
+            self._material_mesh_rows.value(), self._material_mesh_columns.value()
+        )
+        try:
+            points = build_fold_guided_sampling_mesh(
+                self._default_sampling_mesh_values(), rows, columns, guides,
+                region=region,
+            )
+            self._validate_sampling_candidate(points, rows, columns)
+        except ValueError as error:
+            self._set_status(f"Fold-guided fabric fit failed: {error}")
+            return
+        self._build_sampling_mesh_controls(points, self._default_sampling_mesh_pins())
+        self._material_mesh_custom.setChecked(True)
+        self._material_mapping.setCurrentIndex(
+            self._material_mapping.findData("silhouette_mesh")
+        )
+        self._material_shading.setChecked(True)
+        self._material_live_preview.setChecked(True)
+        self._schedule_material_preview()
+        self._set_status(
+            "Fold-aware fabric preview ready. Review the contour-constrained mapping "
+            "and preserved source shading before applying."
+        )
 
     def _build_seam_panel(self) -> QWidget:
         page, layout = self._page("Correct opposite atlas edges or manually pair edges from two regions.")
@@ -4920,7 +5183,7 @@ class TextureAtlasBuilder(QWidget):
         self._selected = len(self._regions) - 1
         self._after_region_change("Added polygon/freehand mask region.")
 
-    def _select_seed_color_region(self) -> None:
+    def _select_seed_color_region(self, *, material_candidate: bool = False) -> None:
         if not self._require_image():
             return
         dialog = SeedColorRegionDialog(self)
@@ -4946,13 +5209,26 @@ class TextureAtlasBuilder(QWidget):
             geometry = dialog.selected_region()
             if not geometry or not geometry.get("mask_runs"):
                 return
+            confidence = dialog.selected_confidence()
             self._canvas.set_selection_enabled(False)
+            candidate_number = sum(
+                region.get("group") == "Material"
+                for region in self._regions
+            ) + 1
             self._regions.append({
-                "name": f"Region {len(self._regions) + 1}",
-                "group": "", "locked": False, **geometry,
+                "name": (
+                    f"Material candidate {candidate_number}" if material_candidate
+                    else f"Region {len(self._regions) + 1}"
+                ),
+                "group": "Material" if material_candidate else "",
+                "locked": False, **geometry,
             })
             self._selected = len(self._regions) - 1
-            self._after_region_change("Added connected color region.")
+            self._after_region_change(
+                "Added reviewed material candidate "
+                f"({confidence}% heuristic confidence)." if material_candidate
+                else "Added connected color region."
+            )
         except Exception as error:
             self._show_error("Cannot select connected color region", error)
         finally:
@@ -5033,6 +5309,9 @@ class TextureAtlasBuilder(QWidget):
             (dialog.connectivity, "atlas_seed_connectivity"),
             (dialog.manual_mode, "atlas_seed_manual_mode"),
             (dialog.manual_brush, "atlas_seed_manual_brush"),
+            (dialog.sensitivity, "atlas_seed_sensitivity"),
+            (dialog.candidates, "atlas_seed_candidates"),
+            (dialog.reject_candidate_button, "atlas_seed_reject_candidate"),
         ):
             self._tooltip_manager.register(widget, key)
 
@@ -5087,6 +5366,7 @@ class TextureAtlasBuilder(QWidget):
         for spin in self._region_spins.values():
             spin.setEnabled(editable)
         self._region_locked.setEnabled(active)
+        self._refresh_clothing_guides()
 
     def _commit_region_fields(self, *_args) -> None:
         if self._updating_region_fields or not 0 <= self._selected < len(self._regions):
@@ -5243,6 +5523,7 @@ class TextureAtlasBuilder(QWidget):
                 self._material.close()
             self._material = material
             self._material_name.setText(f"{Path(path).name} · {material.width} × {material.height}")
+            self._refresh_clothing_guides()
             self._btn_workspace_material.setEnabled(
                 self._workspace_atlas_id is not None
             )
@@ -5328,7 +5609,32 @@ class TextureAtlasBuilder(QWidget):
             curved_flow = suggest_curved_material_flow(region)
         except (TypeError, ValueError, MemoryError):
             curved_flow = []
-        mapping = "silhouette_mesh" if curved_flow else "planar"
+        fold_guides = region.get("fold_guides", [])
+        if fold_guides:
+            if self._material_mesh_rows.value() < 3:
+                self._material_mesh_rows.setValue(3)
+            if self._material_mesh_columns.value() < 3:
+                self._material_mesh_columns.setValue(3)
+            rows = self._material_mesh_rows.value()
+            columns = self._material_mesh_columns.value()
+            try:
+                fold_points = build_fold_guided_sampling_mesh(
+                    self._default_sampling_mesh_values(), rows, columns,
+                    fold_guides, region=region,
+                )
+                build_silhouette_mapping_triangles(
+                    region, fold_points, rows, columns,
+                )
+            except ValueError as error:
+                self._set_status(f"Saved fold guides could not fit this region: {error}")
+                return
+            self._build_sampling_mesh_controls(
+                fold_points, self._default_sampling_mesh_pins(),
+            )
+            self._material_mesh_custom.setChecked(True)
+        mapping = (
+            "silhouette_mesh" if curved_flow or fold_guides else "planar"
+        )
         self._material_mapping.setCurrentIndex(
             self._material_mapping.findData(mapping)
         )
@@ -5336,7 +5642,9 @@ class TextureAtlasBuilder(QWidget):
         self._inspector.setCurrentIndex(1)
 
         flow_message = ""
-        if curved_flow and not self._auto_fit_curved_flow():
+        if fold_guides:
+            flow_message = f" Applied {len(fold_guides)} saved fold guide(s)."
+        elif curved_flow and not self._auto_fit_curved_flow():
             flow_message = f" {self._status.text()}"
         self._material_preview_timer.stop()
         if self._show_material_preview():

@@ -195,3 +195,149 @@ def detect_seed_color_region(
         "mask_runs": [[row - top, start - left, end - left]
                       for row, start, end in runs],
     }
+
+
+def rank_seed_color_candidates(
+    image: Image.Image,
+    seed: tuple[int, int],
+    *,
+    color_tolerance: int = 0,
+    alpha_tolerance: int = 255,
+    gradient_tolerance: int | None = None,
+    texture_tolerance: int | None = None,
+    connectivity: int = 4,
+    sensitivity: int = 100,
+    detector=None,
+) -> list[dict]:
+    """Return distinct sensitivity candidates ranked by heuristic confidence."""
+    if not isinstance(image, Image.Image):
+        raise ValueError("image must be a Pillow image")
+    width, height = image.size
+    if width < 1 or height < 1 or width * height > MAX_SEED_IMAGE_PIXELS:
+        raise ValueError(f"image exceeds the {MAX_SEED_IMAGE_PIXELS:,}-pixel limit")
+    if type(sensitivity) is not int or not 25 <= sensitivity <= 200:
+        raise ValueError("sensitivity must be an integer between 25 and 200")
+    if (type(seed) is not tuple or len(seed) != 2
+            or any(type(value) is not int for value in seed)
+            or not (0 <= seed[0] < width and 0 <= seed[1] < height)):
+        raise ValueError("seed must be an in-bounds (x, y) integer tuple")
+    profiles = (("Conservative", 0.72), ("Balanced", 1.0), ("Exploratory", 1.35))
+    rgba = image.convert("RGBA")
+    try:
+        pixels = np.asarray(rgba).copy()
+    finally:
+        rgba.close()
+    feature_rgb = pixels[:, :, :3].astype(np.int16)
+    texture_feature = None
+    if texture_tolerance is not None:
+        with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
+            with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
+                feature_rgb = np.asarray(smooth, dtype=np.int16).copy()
+        luminance = np.clip(
+            pixels[:, :, :3].astype(np.float32)
+            @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32),
+            0, 255,
+        ).astype(np.uint8)
+        with Image.fromarray(luminance, "L") as luma_image:
+            with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
+                local_mean = np.asarray(local_mean_image, dtype=np.int16).copy()
+        residual = np.abs(luminance.astype(np.int16) - local_mean).astype(np.uint8)
+        with Image.fromarray(residual, "L") as residual_image:
+            with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
+                texture_feature = np.asarray(texture_image, dtype=np.int16).copy()
+    x, y = seed
+    candidates = []
+    detect = detector or detect_seed_color_region
+    seen = set()
+    for label, profile in profiles:
+        factor = profile * sensitivity / 100
+        region = detect(
+            image, seed,
+            color_tolerance=min(255, round(color_tolerance * factor)),
+            alpha_tolerance=min(255, round(alpha_tolerance * factor)),
+            gradient_tolerance=(
+                None if gradient_tolerance is None
+                else min(255, round(gradient_tolerance * factor))
+            ),
+            texture_tolerance=(
+                None if texture_tolerance is None
+                else min(255, round(texture_tolerance * factor))
+            ),
+            connectivity=connectivity,
+        )
+        if region is None:
+            continue
+        signature = (
+            region["x"], region["y"],
+            tuple(tuple(run) for run in region["mask_runs"]),
+        )
+        if signature in seen:
+            continue
+        seen.add(signature)
+        mask = np.zeros(pixels.shape[:2], dtype=bool)
+        for row, left, right in region["mask_runs"]:
+            mask[region["y"] + row, region["x"] + left:region["x"] + right] = True
+        count = int(mask.sum())
+        selected_rgb = feature_rgb[mask]
+        seed_rgb = feature_rgb[y, x]
+        mean_distance = float(np.abs(selected_rgb - seed_rgb).mean())
+        color_score = 100 * max(
+            0.0, 1.0 - mean_distance / max(1.0, color_tolerance * factor),
+        )
+        texture_score = 100.0
+        if texture_feature is not None:
+            texture_distance = float(np.abs(
+                texture_feature[mask] - texture_feature[y, x]
+            ).mean())
+            texture_score = 100 * max(
+                0.0,
+                1.0 - texture_distance / max(1.0, texture_tolerance * factor),
+            )
+        edge_sum = 0.0
+        edge_count = 0
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            shifted = np.roll(mask, (dy, dx), axis=(0, 1))
+            boundary = mask & ~shifted
+            if dy == -1:
+                boundary[-1, :] = False
+            elif dy == 1:
+                boundary[0, :] = False
+            elif dx == -1:
+                boundary[:, -1] = False
+            else:
+                boundary[:, 0] = False
+            if np.any(boundary):
+                neighbor = np.roll(feature_rgb, (dy, dx), axis=(0, 1))
+                difference = np.abs(
+                    feature_rgb - neighbor
+                )
+                edge_values = difference[boundary].mean(axis=1)
+                edge_sum += float(edge_values.sum())
+                edge_count += len(edge_values)
+        edge_limit = max(1.0, float(gradient_tolerance or 24) * factor)
+        edge_score = min(
+            100.0, (edge_sum / max(1, edge_count) / edge_limit) * 100,
+        ) if edge_count else 0.0
+        candidates.append({
+            "label": label, "region": region, "pixels": count,
+            "factor": factor, "color_score": color_score,
+            "texture_score": texture_score, "edge_score": edge_score,
+        })
+    if not candidates:
+        return []
+    widest = max(candidate["pixels"] for candidate in candidates)
+    for candidate in candidates:
+        stability = candidate["pixels"] / max(1, widest)
+        color_weight, texture_weight = (
+            (0.40, 0.20) if texture_tolerance is not None else (0.55, 0.0)
+        )
+        candidate["confidence"] = round(
+            color_weight * candidate["color_score"]
+            + texture_weight * candidate["texture_score"]
+            + 0.25 * candidate["edge_score"]
+            + 0.15 * stability * 100
+        )
+    candidates.sort(key=lambda candidate: (
+        -candidate["confidence"], candidate["pixels"], candidate["label"],
+    ))
+    return candidates

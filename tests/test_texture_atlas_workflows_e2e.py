@@ -1915,6 +1915,41 @@ def test_connected_color_selection_does_not_cross_locked_regions(
     assert len(builder._regions) == 1
 
 
+def test_material_segmentation_accepts_ranked_mask_around_locked_region(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((6, 10, 4), (22, 24, 26, 190), dtype=np.uint8)
+    pixels[1:5, 1:9] = (100, 80, 60, 210)
+    load_pixels(builder, pixels, tmp_path / "material-atlas.png")
+    builder._regions = [{
+        "name": "Locked seam", "x": 4, "y": 1, "width": 2, "height": 4,
+        "locked": True, "group": "",
+    }]
+    builder._selected = 0
+    builder._reset_history()
+
+    def accept_candidate(dialog):
+        dialog.color_tolerance.setValue(10)
+        dialog.alpha_tolerance.setValue(0)
+        dialog._select_seed(1, 1)
+        assert dialog.selected_region()["width"] == 3
+        assert dialog.selected_confidence() is not None
+        dialog.accept()
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(SeedColorRegionDialog, "exec", new=accept_candidate):
+        builder._select_seed_color_region(material_candidate=True)
+
+    assert len(builder._regions) == 2
+    candidate = builder._regions[1]
+    assert candidate["group"] == "Material"
+    assert candidate["name"] == "Material candidate 1"
+    assert candidate["x"] == 1 and candidate["width"] == 3
+    assert np.array_equal(np.asarray(builder._working_image), pixels)
+    builder.undo()
+    assert len(builder._regions) == 1
+
+
 def test_seed_selection_manual_correction_is_bounded_and_non_destructive(app):
     source = Image.new("RGBA", (7, 5), (80, 90, 100, 177))
     for y in range(5):
@@ -2142,6 +2177,9 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
             "width": 18,
             "height": 13,
             "points": points,
+            "fold_guides": [{
+                "start": [0.1, 0.5], "end": [0.9, 0.5], "strength": 65,
+            }],
         },
     ]
     builder._selected = 0
@@ -2162,10 +2200,12 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
 
     assert builder._selected == 1
     assert builder._material_mapping.currentData() == "silhouette_mesh"
+    assert builder._material_mesh_custom.isChecked()
     assert not builder._material_repeat.isChecked()
     assert builder._material_shading.isChecked()
     assert builder._preview_kind == "material", builder._status.text()
     assert "Smart Apply preview ready" in builder._status.text()
+    assert "Applied 1 saved fold guide" in builder._status.text()
     np.testing.assert_array_equal(np.asarray(builder._working_image), original)
     assert np.array_equal(
         np.asarray(builder._preview_image)[:, :, 3], original[:, :, 3]

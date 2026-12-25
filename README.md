@@ -48,6 +48,13 @@ does not require a 3D model, internet access, or an external application.
 - Detect grid cells and bounded alpha islands, refine selections manually, and
   edit polygon masks. Alpha-island masks preserve concavities and transparent
   holes during extraction, material application, replacement, and reconstruction.
+- **Select material by features** previews connected conservative, balanced,
+  and exploratory candidates ranked by bounded color, local-pattern/texture,
+  edge, and sensitivity-stability evidence. Adjust overall sensitivity and
+  color, alpha, neighbor-edge, and texture tolerances; reject candidates,
+  Shift-paint corrections, and accept a reviewed mask as a Material region.
+  Confidence is heuristic, not semantic recognition. Locked regions and
+  transparent pixels are excluded, and source pixels are unchanged.
 - Tune minimum region size, alpha threshold, gutter tolerance and opaque-gutter
   detection. For small, fully opaque images with a uniform border, textured
   islands may also be detected when grid detection is inconclusive.
@@ -102,6 +109,13 @@ does not require a 3D model, internet access, or an external application.
 - Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
   mirroring, blending, and repeat variation. Source alpha and region placement
   are preserved; source shading can be retained.
+- The **Clothing & Fabric** tab lets you add, update, and remove normalized
+  fold-guide lines on an unlocked region, then fits fabric with a validated
+  directional sampling-mesh deformation constrained to the region contour.
+  Guides are saved with the editable region. The live preview reuses Smart
+  Apply and the material controls; original shading and alpha are preserved,
+  and locked regions remain untouched. Guides are user-authored rather than
+  inferred from pixels; this assisted 2D workflow does not require a 3D model.
 - Planar mapping also has editable horizontal and vertical quadratic bends.
   Each percentage shifts texture sampling at the opposite-axis edges by that
   fraction of the selected region's width or height, with no shift at its
@@ -114,10 +128,11 @@ does not require a 3D model, internet access, or an external application.
   Without repetition, the material is fitted to the atlas once per preview or
   application. Each unlocked region is limited to 4 million pixels and the sum
   of all region bounding-box areas to 16 million pixels.
-- General opaque texture segmentation, editable vector contours, silhouette
+- General semantic recognition of opaque materials, arbitrary silhouette
   deformation, cross-file continuity and self-wrap relationships are not
-  provided. Opaque background-colored details and flat, border-touching,
-  large or highly fragmented regions can be missed.
+  provided. The seed-based material workflow is connected and feature-guided;
+  touching objects, opaque background-colored details, and large or highly
+  fragmented regions may still need manual selection or correction.
 
 ### 🔄 File Converter
 Convert between image formats with optional resize and quality control.
