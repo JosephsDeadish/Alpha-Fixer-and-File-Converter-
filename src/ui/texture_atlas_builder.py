@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import math
+import os
 from pathlib import Path
 import re
 
@@ -21,7 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, apply_material, apply_material_regions,
+    MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, apply_material, apply_material_regions,
     build_silhouette_mapping_triangles, correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
@@ -41,7 +43,8 @@ from ..core.texture_atlas_presets import (
     validate_material_settings,
 )
 from ..core.texture_atlas_workspace import (
-    migrate_legacy_projects, read_workspace, resolve_region_ids, write_workspace,
+    migrate_legacy_projects, read_workspace, reconcile_atlas,
+    resolve_region_ids, write_workspace,
 )
 from ..core.alpha_processor import load_image, prepare_reference_alpha
 from ..core.atomic_output import staged_output_path
@@ -742,6 +745,9 @@ class TextureAtlasBuilder(QWidget):
         self._source_path = ""
         self._source_dimensions = None
         self._atlas_workspace_path = ""
+        self._workspace_atlas_id = None
+        self._workspace_region_ids_by_token = {}
+        self._workspace_project_fingerprint = None
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
         self._regions: list[dict] = []
@@ -2449,6 +2455,10 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.stop()
         self._source_path = path
         self._source_dimensions = source_image.size
+        self._atlas_workspace_path = ""
+        self._workspace_atlas_id = None
+        self._workspace_region_ids_by_token = {}
+        self._workspace_project_fingerprint = None
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
@@ -5096,6 +5106,12 @@ class TextureAtlasBuilder(QWidget):
 
     def _open_workspace_member(self, workspace_path: str, atlas_id: str) -> None:
         try:
+            if (self._workspace_atlas_id is not None
+                    and self._atlas_workspace_path
+                    and Path(self._atlas_workspace_path).resolve()
+                    == Path(workspace_path).resolve()
+                    and not self._save_workspace_member()):
+                return
             document = read_workspace(workspace_path)
             atlas = next(
                 (entry for entry in document["atlases"] if entry["id"] == atlas_id),
@@ -5103,14 +5119,21 @@ class TextureAtlasBuilder(QWidget):
             )
             if atlas is None:
                 raise ValueError("Selected atlas is no longer in the workspace.")
-            resolved = resolve_region_ids(workspace_path, atlas_id)
             root = Path(workspace_path).absolute().parent.resolve()
             project = (root / atlas["project"]).resolve()
             if not project.is_relative_to(root):
                 raise ValueError("Workspace project resolves outside the workspace.")
+            resolved = resolve_region_ids(workspace_path, atlas_id)
             if not self._load_project(str(project)):
                 return
             self._atlas_workspace_path = str(Path(workspace_path).absolute())
+            self._workspace_atlas_id = atlas_id
+            self._workspace_region_ids_by_token = {
+                self._region_token(region): region_id
+                for (region_id, _saved_region), region
+                in zip(resolved, self._regions)
+            }
+            self._workspace_project_fingerprint = self._workspace_project_digest(project)
             self._set_status(
                 f"Opened workspace member {atlas['project']} · "
                 f"{len(resolved)} stable region IDs verified."
@@ -5118,8 +5141,101 @@ class TextureAtlasBuilder(QWidget):
         except Exception as error:
             self._show_error("Cannot open workspace atlas", error)
 
+    @staticmethod
+    def _workspace_project_digest(path: Path) -> str:
+        with open(path, "rb") as stream:
+            payload = stream.read(MAX_PROJECT_BYTES + 1)
+        if len(payload) > MAX_PROJECT_BYTES:
+            raise ValueError("Workspace atlas project exceeds the 96 MiB limit")
+        return hashlib.sha256(payload).hexdigest()
+
+    def _workspace_member_path(self) -> Path:
+        if not self._atlas_workspace_path or self._workspace_atlas_id is None:
+            raise ValueError("No workspace atlas member is active")
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        document = read_workspace(workspace_path)
+        atlas = next(
+            (entry for entry in document["atlases"]
+             if entry["id"] == self._workspace_atlas_id),
+            None,
+        )
+        if atlas is None:
+            raise ValueError("Active atlas is no longer in the workspace")
+        root = workspace_path.parent.resolve()
+        project = (root / atlas["project"]).resolve()
+        if not project.is_relative_to(root):
+            raise ValueError("Workspace project resolves outside the workspace")
+        return project
+
+    def _save_workspace_member(self) -> bool:
+        if (self._working_image is None or self._workspace_atlas_id is None
+                or not self._atlas_workspace_path):
+            return False
+        try:
+            project = self._workspace_member_path()
+            if not project.is_file():
+                raise ValueError("Workspace member project is missing")
+            current_fingerprint = self._workspace_project_digest(project)
+            if (self._workspace_project_fingerprint is not None
+                    and current_fingerprint != self._workspace_project_fingerprint):
+                raise ValueError(
+                    "Workspace member changed on disk after it was opened; "
+                    "reopen it before saving to avoid overwriting external edits"
+                )
+
+            with open(project, "rb") as stream:
+                original_project = stream.read(MAX_PROJECT_BYTES + 1)
+            if len(original_project) > MAX_PROJECT_BYTES:
+                raise ValueError("Workspace atlas project exceeds the 96 MiB limit")
+            save_project(
+                project, self._source_path, self._working_image.size, self._regions,
+                self._project_settings(), self._working_image,
+            )
+            self._workspace_project_fingerprint = self._workspace_project_digest(project)
+            region_mapping = {
+                region_id: index
+                for index, region in enumerate(self._regions)
+                if (region_id := self._workspace_region_ids_by_token.get(
+                    self._region_token(region)
+                )) is not None
+            }
+            try:
+                workspace = reconcile_atlas(
+                    self._atlas_workspace_path, self._workspace_atlas_id,
+                    project, project.relative_to(
+                        Path(self._atlas_workspace_path).absolute().parent.resolve()
+                    ).as_posix(),
+                    region_mapping,
+                )
+            except Exception:
+                with staged_output_path(project, preserve_existing_mode=True) as staged:
+                    with open(staged, "wb") as stream:
+                        stream.write(original_project)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                self._workspace_project_fingerprint = self._workspace_project_digest(project)
+                raise
+
+            atlas = next(
+                entry for entry in workspace["atlases"]
+                if entry["id"] == self._workspace_atlas_id
+            )
+            self._workspace_region_ids_by_token = {
+                self._region_token(region): region_id
+                for region, region_id in zip(self._regions, atlas["region_ids"])
+            }
+            self._workspace_project_fingerprint = self._workspace_project_digest(project)
+            return True
+        except Exception as error:
+            self._show_error("Cannot save workspace atlas", error)
+            return False
+
     def _save_project_dialog_impl(self, *, template: bool) -> None:
         if not self._require_image():
+            return
+        if not template and self._workspace_atlas_id is not None:
+            if self._save_workspace_member():
+                self._set_status("Workspace atlas and stable region IDs saved.")
             return
         title = "Save Atlas Template" if template else "Save Atlas Project"
         path, _ = QFileDialog.getSaveFileName(self, title, "", "Atlas project (*.atlas.json)")

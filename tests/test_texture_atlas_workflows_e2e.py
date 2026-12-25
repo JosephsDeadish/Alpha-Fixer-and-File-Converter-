@@ -9,7 +9,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QListWidget
 
 from src.core.settings_manager import SettingsManager
-from src.core.texture_atlas import load_project, save_project
+from src.core.texture_atlas import decode_project_image, load_project, save_project
+from src.core.texture_atlas_workspace import read_workspace, resolve_region_ids
 from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
@@ -275,6 +276,94 @@ def test_multi_atlas_workspace_browses_members_and_rejects_stale_region_ids(
     show_error.assert_called_once()
     assert builder._working_image.tobytes() == current.tobytes()
     current.close()
+
+
+def test_workspace_member_edits_keep_region_ids_and_save_before_switching(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    projects = []
+    for name in ("body", "trim"):
+        path = projects_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (8, 6), (40, 70, 100, 173))
+        regions = [
+            {"name": f"{name} front", "x": 0, "y": 0, "width": 3, "height": 2},
+            {"name": f"{name} back", "x": 4, "y": 3, "width": 3, "height": 2},
+        ]
+        save_project(path, f"/assets/{name}.png", image.size, regions, {}, image)
+        image.close()
+        projects.append(path)
+
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(projects, workspace_path)
+    body_entry, trim_entry = manifest["atlases"]
+    original_ids = list(body_entry["region_ids"])
+    builder._open_workspace_member(str(workspace_path), body_entry["id"])
+
+    builder._regions[0]["name"] = "Body front edited"
+    builder._regions.append({
+        "name": "Body trim", "group": "", "locked": False,
+        "x": 3, "y": 0, "width": 1, "height": 2,
+    })
+    builder._regions.reverse()
+    builder._working_image.putpixel((0, 0), (220, 30, 40, 127))
+
+    assert builder._save_workspace_member()
+    saved = read_workspace(workspace_path)
+    updated_body = next(
+        entry for entry in saved["atlases"] if entry["id"] == body_entry["id"]
+    )
+    resolved = resolve_region_ids(workspace_path, body_entry["id"])
+    assert [region_id for region_id, _region in resolved] == [
+        updated_body["region_ids"][0], updated_body["region_ids"][1],
+        updated_body["region_ids"][2],
+    ]
+    assert updated_body["region_ids"][1:] == [original_ids[1], original_ids[0]]
+    assert updated_body["region_ids"][0] not in original_ids
+    assert resolved[2][1]["name"] == "Body front edited"
+    assert len(set(updated_body["region_ids"])) == 3
+
+    builder._regions[0]["name"] = "Body trim edited before switching"
+    builder._open_workspace_member(str(workspace_path), trim_entry["id"])
+    reopened_body = load_project(projects[0])
+    assert reopened_body["regions"][0]["name"] == "Body trim edited before switching"
+    with decode_project_image(reopened_body) as saved_image:
+        assert saved_image.getpixel((0, 0)) == (220, 30, 40, 127)
+    assert builder._workspace_atlas_id == trim_entry["id"]
+
+
+def test_workspace_member_save_refuses_external_project_changes(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    project = projects_dir / "body.atlas.json"
+    image = Image.new("RGBA", (8, 6), (40, 70, 100, 173))
+    save_project(
+        project, "/assets/body.png", image.size,
+        [{"name": "body", "x": 1, "y": 1, "width": 3, "height": 2}],
+        {}, image,
+    )
+    image.close()
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project], workspace_path)
+    atlas_id = manifest["atlases"][0]["id"]
+    builder._open_workspace_member(str(workspace_path), atlas_id)
+    builder._regions[0]["name"] = "local edit"
+
+    external = Image.new("RGBA", (8, 6), (200, 30, 40, 255))
+    save_project(
+        project, "/assets/body.png", external.size,
+        [{"name": "external edit", "x": 1, "y": 1, "width": 3, "height": 2}],
+        {}, external,
+    )
+    external.close()
+
+    with patch.object(builder, "_show_error") as show_error:
+        assert not builder._save_workspace_member()
+    show_error.assert_called_once()
+    assert load_project(project)["regions"][0]["name"] == "external edit"
 
 
 def test_builder_splits_touching_regions_through_seed_dialog_undoably(

@@ -780,10 +780,12 @@ replacements for completed mapping, region, Details, or seam work.
   Builder. Users can migrate selected legacy projects into a workspace, browse
   members, verify stable region IDs, and open a chosen project. Changed
   definitions fail closed instead of silently rebinding IDs, and project
-  references remain workspace-relative. This is navigation and identity
-  validation only: members still edit independently, without shared material
-  transactions, cross-file seam graphs, shared undo/redo, or workspace-level
-  recovery.
+  references remain workspace-relative. Editing a member preserves IDs by
+  editor region identity when members are saved or switched, including after
+  reordering or adding regions; conflicting external member-file edits block
+  overwrite. This remains navigation and identity validation only: members
+  still edit independently, without shared material transactions, cross-file
+  seam graphs, shared undo/redo, or workspace-level recovery.
 - [ ] Add atlas-to-atlas transfer between corresponding regions with editable
   landmarks and reusable layout templates, protecting unmatched regions,
   original placement and alpha by default.
