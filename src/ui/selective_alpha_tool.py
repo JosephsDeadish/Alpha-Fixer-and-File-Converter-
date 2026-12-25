@@ -52,6 +52,7 @@ from PyQt6.QtWidgets import (
     QFileDialog, QMessageBox, QScrollArea, QSizePolicy,
     QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox, QSplitter,
     QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication, QToolButton,
+    QTableWidget, QTableWidgetItem, QHeaderView,
     QDialog, QDialogButtonBox,
 )
 
@@ -294,6 +295,7 @@ class SelectiveAlphaCanvas(QWidget):
         # ── zone display settings ─────────────────────────────────────
         self._zone_alphas:  list[int]  = [255] * NUM_ZONES
         self._zone_visible: list[bool] = [True] * NUM_ZONES
+        self._zone_locked: list[bool] = [False] * NUM_ZONES
         # Per-zone colour override (r, g, b) – None → use ZONE_COLORS default
         self._zone_colors: list[Optional[tuple[int, int, int]]] = [None] * NUM_ZONES
         # Overlay opacity (0–255); instance variable so it can be changed at runtime
@@ -475,6 +477,13 @@ class SelectiveAlphaCanvas(QWidget):
             self._composite_dirty = True
             self.update()
 
+    def set_zone_locked(self, idx: int, locked: bool) -> None:
+        if 0 <= idx < NUM_ZONES:
+            self._zone_locked[idx] = bool(locked)
+
+    def is_zone_locked(self, idx: int) -> bool:
+        return 0 <= idx < NUM_ZONES and self._zone_locked[idx]
+
     def set_overlay_alpha(self, value: int) -> None:
         """Set the zone colour overlay opacity — debounced (item 85).
 
@@ -655,13 +664,35 @@ class SelectiveAlphaCanvas(QWidget):
         return result
 
     def set_mask_from_array(self, zone_idx: int, arr: np.ndarray, *, sizing: str = "stretch") -> bool:
-        if not self.has_image() or not 0 <= zone_idx < NUM_ZONES:
+        if (not self.has_image() or not 0 <= zone_idx < NUM_ZONES
+                or self._zone_locked[zone_idx]):
             return False
         try:
             mask = self._prepare_mask(arr, sizing=sizing)
         except (ValueError, TypeError):
             return False
         self._commit_prepared_mask(zone_idx, mask)
+        return True
+
+    def duplicate_zone(self, source_idx: int, destination_idx: int) -> bool:
+        if (
+            not self.has_image()
+            or not 0 <= source_idx < NUM_ZONES
+            or not 0 <= destination_idx < NUM_ZONES
+            or source_idx == destination_idx
+            or self._zone_locked[source_idx]
+            or self._zone_locked[destination_idx]
+            or not self._masks[source_idx].any()
+            or self._masks[destination_idx].any()
+        ):
+            return False
+        self._push_history(alpha_zones=(destination_idx,))
+        self._masks[destination_idx] = self._masks[source_idx].copy()
+        self._zone_alphas[destination_idx] = self._zone_alphas[source_idx]
+        self._composite_dirty = True
+        self.zone_alpha_changed.emit(destination_idx)
+        self.mask_changed.emit(destination_idx)
+        self.update()
         return True
 
     def _commit_prepared_mask(self, zone_idx: int, mask: np.ndarray) -> None:
@@ -694,10 +725,15 @@ class SelectiveAlphaCanvas(QWidget):
             return False
         h, w = self._img_h, self._img_w
         try:
-            masks = [
-                np.zeros((h, w), dtype=np.uint8) if m is None else self._prepare_mask(m, sizing=sizing)
-                for m in snapshot
-            ]
+            masks = []
+            for index, mask in enumerate(snapshot):
+                if self._zone_locked[index]:
+                    masks.append(self._masks[index].copy())
+                else:
+                    masks.append(
+                        np.zeros((h, w), dtype=np.uint8) if mask is None
+                        else self._prepare_mask(mask, sizing=sizing)
+                    )
             masks.extend(np.zeros((h, w), dtype=np.uint8)
                          for _ in range(NUM_ZONES - len(masks)))
         except (ValueError, TypeError):
@@ -766,7 +802,7 @@ class SelectiveAlphaCanvas(QWidget):
 
     def clear_mask(self, zone_idx: int) -> None:
         if (not self.has_image() or not 0 <= zone_idx < NUM_ZONES
-                or not self._masks[zone_idx].any()):
+                or self._zone_locked[zone_idx] or not self._masks[zone_idx].any()):
             return
         self._push_history()
         self._masks[zone_idx].fill(0)
@@ -775,11 +811,14 @@ class SelectiveAlphaCanvas(QWidget):
         self.update()
 
     def clear_all_masks(self) -> None:
-        if not self.has_image() or not any(m.any() for m in self._masks):
+        if (not self.has_image() or not any(
+                mask.any() and not self._zone_locked[index]
+                for index, mask in enumerate(self._masks))):
             return
         self._push_history()
         for i in range(NUM_ZONES):
-            self._masks[i].fill(0)
+            if not self._zone_locked[i]:
+                self._masks[i].fill(0)
         self._composite_dirty = True
         for i in range(NUM_ZONES):
             self.mask_changed.emit(i)
@@ -1072,6 +1111,8 @@ class SelectiveAlphaCanvas(QWidget):
             return
 
         if btn != Qt.MouseButton.LeftButton or not self.has_image():
+            return
+        if self._zone_locked[self._active_zone]:
             return
 
         ix, iy       = self._w2i(wx, wy)
@@ -2436,6 +2477,103 @@ class SelectiveAlphaTool(QWidget):
         az_sel_row.addWidget(self._active_zone_combo)
         zv.addLayout(az_sel_row)
 
+        self._zone_groups = ["Ungrouped"] * SELECTIVE_ALPHA_UI_ZONE_COUNT
+        self._zone_layers = QTableWidget(SELECTIVE_ALPHA_UI_ZONE_COUNT, 4)
+        self._zone_layers.setHorizontalHeaderLabels(
+            ["Layer", "Visible", "Locked", "Group"]
+        )
+        self._zone_layers.setAccessibleName("Alpha zone layers")
+        self._zone_layers.setAccessibleDescription(
+            "Lists each alpha mask with a thumbnail, visibility and edit-lock state, "
+            "and a simple organizational group. Layer order remains the established "
+            "zone-number order; lower-numbered zones win where painted masks overlap."
+        )
+        self._zone_layers.setToolTip(
+            "Select a layer to make its zone active. Visibility only hides the preview "
+            "overlay; it never removes the zone from Apply. Lock prevents mask edits. "
+            "Grouping is organizational and does not change overlap order."
+        )
+        self._zone_layers.setAlternatingRowColors(True)
+        self._zone_layers.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self._zone_layers.setSelectionMode(
+            QTableWidget.SelectionMode.SingleSelection
+        )
+        self._zone_layers.verticalHeader().hide()
+        self._zone_layers.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        for column, width in ((1, 54), (2, 50), (3, 94)):
+            self._zone_layers.setColumnWidth(column, width)
+        self._zone_layers.setMinimumHeight(150)
+        self._zone_layer_items: list[QTableWidgetItem] = []
+        self._zone_group_combos: list[QComboBox] = []
+        for zone_index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT):
+            name_item = QTableWidgetItem()
+            name_item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+            )
+            name_item.setToolTip(
+                "Mask thumbnail: white pixels are painted; black pixels are unpainted."
+            )
+            self._zone_layers.setItem(zone_index, 0, name_item)
+            for column, label in ((1, "Show mask preview"), (2, "Protect mask from edits")):
+                state_item = QTableWidgetItem()
+                state_item.setFlags(
+                    Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                    | Qt.ItemFlag.ItemIsUserCheckable
+                )
+                state_item.setCheckState(
+                    Qt.CheckState.Checked if column == 1
+                    else Qt.CheckState.Unchecked
+                )
+                state_item.setText("")
+                state_item.setToolTip(label)
+                self._zone_layers.setItem(zone_index, column, state_item)
+            group_combo = QComboBox()
+            group_combo.addItems(
+                ["Ungrouped", "Group 1", "Group 2", "Group 3"]
+            )
+            group_combo.setAccessibleName(f"Group for {ZONE_NAMES[zone_index]} layer")
+            group_combo.setAccessibleDescription(
+                "Assigns this layer to an organizational group without changing "
+                "mask order or how overlapping zones are applied."
+            )
+            group_combo.setToolTip(
+                "Organize related masks together. Grouping does not change draw order."
+            )
+            group_combo.currentTextChanged.connect(
+                lambda group, idx=zone_index: self._on_zone_group_changed(idx, group)
+            )
+            self._zone_layers.setCellWidget(zone_index, 3, group_combo)
+            self._zone_layer_items.append(name_item)
+            self._zone_group_combos.append(group_combo)
+        self._zone_layers.itemChanged.connect(self._on_zone_layer_item_changed)
+        self._zone_layers.currentCellChanged.connect(
+            lambda row, _column, _prev_row, _prev_column:
+            self._select_zone_from_layer_row(row)
+        )
+        zv.addWidget(self._zone_layers)
+        self._btn_zone_duplicate = QPushButton("Duplicate into next empty layer")
+        self._btn_zone_duplicate.setAccessibleName("Duplicate active zone to next empty layer")
+        self._btn_zone_duplicate.setAccessibleDescription(
+            "Copies the active zone mask and alpha into the next empty layer without "
+            "overwriting any existing zone."
+        )
+        self._btn_zone_duplicate.setToolTip(
+            "Copy this mask to the next empty layer; existing painted layers are never overwritten."
+        )
+        self._btn_zone_duplicate.clicked.connect(self._duplicate_active_zone)
+        zv.addWidget(self._btn_zone_duplicate)
+        self._zone_layer_status_lbl = QLabel("")
+        self._zone_layer_status_lbl.setWordWrap(True)
+        self._zone_layer_status_lbl.setAccessibleName("Alpha zone layer status")
+        self._zone_layer_status_lbl.setAccessibleDescription(
+            "Reports the result of duplicating or protecting an alpha zone."
+        )
+        zv.addWidget(self._zone_layer_status_lbl)
+
         self._zone_coverage_lbl = QLabel("No image loaded.")
         self._zone_coverage_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self._zone_coverage_lbl.setWordWrap(True)
@@ -2642,7 +2780,10 @@ class SelectiveAlphaTool(QWidget):
         self._paste_preview_open = False
 
         zv.addWidget(ze_frame)
-        lv.addWidget(zones_box)
+        self._zone_section_toggle = self._add_collapsible_section(
+            lv, "Alpha Zones", zones_box
+        )
+        self._zone_section_toggle.setChecked(True)
 
         # ── Saved Masks Collection ─────────────────────────────────────────
         # Compact dropdown-based slot chooser.  Slots survive image changes so
@@ -3169,11 +3310,16 @@ class SelectiveAlphaTool(QWidget):
             "Right-click for copy/paste menu"
         )
         self._canvas.mask_changed.connect(self._on_mask_changed)
+        self._canvas.mask_changed.connect(self._refresh_zone_layer_thumbnail)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
         self._canvas.zone_alpha_changed.connect(self._schedule_zone_coverage)
         self._canvas.zone_color_changed.connect(self._schedule_zone_coverage)
+        self._canvas.zone_color_changed.connect(
+            lambda _idx: self._refresh_zone_layers()
+        )
         self._canvas.active_zone_changed.connect(self._schedule_zone_coverage)
         self._canvas.image_changed.connect(self._on_coverage_image_changed)
+        self._canvas.image_changed.connect(self._refresh_zone_layers)
         self._canvas.history_alphas_restored.connect(self._on_history_alphas_restored)
         # undo_available / redo_available are connected to the history overlay
         # below, after the overlay itself is instantiated.
@@ -3342,7 +3488,9 @@ class SelectiveAlphaTool(QWidget):
         def set_expanded(expanded):
             content.setVisible(expanded)
             toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-            self._adapt_timer.start(0)
+            timer = getattr(self, "_adapt_timer", None)
+            if timer is not None:
+                timer.start(0)
 
         toggle.toggled.connect(set_expanded)
         layout.addWidget(toggle)
@@ -3532,6 +3680,24 @@ class SelectiveAlphaTool(QWidget):
                 for idx, c in enumerate(saved_colors):
                     rgb = (c[0], c[1], c[2])
                     self._canvas.set_zone_color(idx, rgb[0], rgb[1], rgb[2])
+            saved_locks = self._settings.get(
+                "sa_zone_locked", [False] * SELECTIVE_ALPHA_UI_ZONE_COUNT
+            )
+            if isinstance(saved_locks, (list, tuple)):
+                for idx, locked in enumerate(
+                        saved_locks[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                    self._canvas.set_zone_locked(idx, bool(locked))
+            saved_groups = self._settings.get(
+                "sa_zone_groups", ["Ungrouped"] * SELECTIVE_ALPHA_UI_ZONE_COUNT
+            )
+            if isinstance(saved_groups, (list, tuple)):
+                allowed_groups = {"Ungrouped", "Group 1", "Group 2", "Group 3"}
+                for idx, group in enumerate(
+                        saved_groups[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                    self._zone_groups[idx] = (
+                        group if group in allowed_groups else "Ungrouped"
+                    )
+            self._refresh_zone_layers()
             self._refresh_zone_editor(self._ze_cur_idx)
             self._refresh_zone_combo_icons()
             self._refresh_zone_display_names()
@@ -3575,6 +3741,11 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set_sa_zone_colors(
             [list(self._canvas.get_zone_color(i)) for i in range(NUM_ZONES)]
         )
+        self._settings.set(
+            "sa_zone_locked",
+            self._canvas._zone_locked[:SELECTIVE_ALPHA_UI_ZONE_COUNT],
+        )
+        self._settings.set("sa_zone_groups", list(self._zone_groups))
         self._settings.set("sa_brush_size",  self._brush_spin.value())
         self._settings.set("sa_eraser_size", self._eraser_spin.value())
         self._settings.set("sa_autocorrect", self._autocorrect_chk.isChecked())
@@ -3639,6 +3810,10 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_slot_clear,      "sa_slot_clear")
         mgr.register(self._btn_slot_rename,     "sa_slot_rename")
         mgr.register(self._active_zone_combo,   "sa_active_zone_combo")
+        mgr.register(self._zone_layers,         "sa_zone_layers")
+        mgr.register(self._btn_zone_duplicate,  "sa_zone_duplicate")
+        for group_combo in self._zone_group_combos:
+            mgr.register(group_combo, "sa_zone_group")
         mgr.register(self._canvas,              "sa_canvas")
         mgr.register(self._status_lbl,       "sa_status_lbl")
         mgr.register(self._btn_import_shared,            "sa_import_shared")
@@ -3787,6 +3962,8 @@ class SelectiveAlphaTool(QWidget):
     def _paste_single_zone(self, zone_idx: int, source, source_getter, invalid_message: str) -> bool:
         canvas = self._canvas
         if self._paste_preview_open:
+            return False
+        if not 0 <= zone_idx < NUM_ZONES or canvas.is_zone_locked(zone_idx):
             return False
         mode = self._paste_mode_combo.currentData()
         if mode not in ("replace", "add"):
@@ -5169,6 +5346,122 @@ class SelectiveAlphaTool(QWidget):
             label = custom if custom else auto_label
             self._zone_display_names[i] = label
             self._active_zone_combo.setItemText(i, label)
+        self._refresh_zone_layers()
+
+    def _refresh_zone_layers(self) -> None:
+        """Refresh names, mask thumbnails, visibility, locks, and group labels."""
+        if not hasattr(self, "_zone_layers"):
+            return
+        self._zone_layers.blockSignals(True)
+        for index, item in enumerate(self._zone_layer_items):
+            if index >= SELECTIVE_ALPHA_UI_ZONE_COUNT:
+                break
+            mask = self._canvas._masks[index]
+            if mask is None:
+                mask = np.zeros((1, 1), dtype=np.uint8)
+            item.setText(self._zone_display_names[index])
+            item.setIcon(QIcon(_mask_preview_pixmap(mask, max_size=40)))
+            visible_item = self._zone_layers.item(index, 1)
+            visible_item.setCheckState(
+                Qt.CheckState.Checked if self._canvas._zone_visible[index]
+                else Qt.CheckState.Unchecked
+            )
+            locked_item = self._zone_layers.item(index, 2)
+            locked_item.setCheckState(
+                Qt.CheckState.Checked if self._canvas.is_zone_locked(index)
+                else Qt.CheckState.Unchecked
+            )
+            combo = self._zone_group_combos[index]
+            combo.blockSignals(True)
+            combo.setCurrentText(self._zone_groups[index])
+            combo.blockSignals(False)
+        active = self._canvas.get_active_zone()
+        self._zone_layers.setCurrentCell(active, 0)
+        self._zone_layers.blockSignals(False)
+        self._zone_layers.setEnabled(self._canvas.has_image())
+        self._update_zone_duplicate_enabled(active)
+
+    def _update_zone_duplicate_enabled(self, active: int) -> None:
+        self._btn_zone_duplicate.setEnabled(
+            self._canvas.has_image()
+            and bool(self._canvas._masks[active].any())
+            and not self._canvas.is_zone_locked(active)
+            and any(
+                not self._canvas._masks[index].any()
+                and not self._canvas.is_zone_locked(index)
+                for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+                if index != active
+            )
+        )
+
+    def _refresh_zone_layer_thumbnail(self, zone_idx: int) -> None:
+        if 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            mask = self._canvas._masks[zone_idx]
+            if mask is None:
+                mask = np.zeros((1, 1), dtype=np.uint8)
+            item = self._zone_layer_items[zone_idx]
+            item.setIcon(QIcon(_mask_preview_pixmap(mask, max_size=40)))
+            self._update_zone_duplicate_enabled(self._canvas.get_active_zone())
+
+    def _select_zone_from_layer_row(self, row: int) -> None:
+        if 0 <= row < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            if self._active_zone_combo.currentIndex() != row:
+                self._active_zone_combo.setCurrentIndex(row)
+            else:
+                self._refresh_zone_editor(row)
+
+    def _on_zone_layer_item_changed(self, item: QTableWidgetItem) -> None:
+        row, column = item.row(), item.column()
+        if not 0 <= row < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            return
+        if column == 1:
+            visible = item.checkState() == Qt.CheckState.Checked
+            self._canvas.set_zone_visible(row, visible)
+            all_visible = all(
+                self._canvas._zone_visible[index]
+                for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+            )
+            self._history_overlay.set_all_zones_visible(all_visible)
+        elif column == 2:
+            self._canvas.set_zone_locked(
+                row, item.checkState() == Qt.CheckState.Checked
+            )
+            if row == self._ze_cur_idx:
+                self._refresh_zone_editor(row)
+            self._save_settings()
+
+    def _on_zone_group_changed(self, zone_idx: int, group: str) -> None:
+        if not 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            return
+        self._zone_groups[zone_idx] = group
+        self._save_settings()
+
+    def _duplicate_active_zone(self) -> None:
+        source = self._canvas.get_active_zone()
+        if not self._canvas.has_image() or self._canvas.is_zone_locked(source):
+            return
+        destination = next((
+            index for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+            if index != source and not self._canvas._masks[index].any()
+            and not self._canvas.is_zone_locked(index)
+        ), None)
+        if destination is None:
+            self._zone_layer_status_lbl.setText(
+                "No empty unlocked layer is available; existing masks were left unchanged."
+            )
+            return
+        if not self._canvas.duplicate_zone(source, destination):
+            self._zone_layer_status_lbl.setText(
+                "The active zone could not be duplicated."
+            )
+            return
+        self._zone_groups[destination] = self._zone_groups[source]
+        self._refresh_zone_display_names()
+        self._active_zone_combo.setCurrentIndex(destination)
+        self._zone_layer_status_lbl.setText(
+            f"Copied Zone {source + 1} into empty Zone {destination + 1}; overlap order is unchanged."
+        )
+        self._save_settings()
 
     def _refresh_zone_combo_icons(self) -> None:
         """Sync all active-zone combo item icons to current canvas zone colors."""
@@ -5211,6 +5504,14 @@ class SelectiveAlphaTool(QWidget):
         self._ze_alpha_spin.blockSignals(True)
         self._ze_alpha_spin.setValue(self._canvas._zone_alphas[idx])
         self._ze_alpha_spin.blockSignals(False)
+        locked = self._canvas.is_zone_locked(idx)
+        self._ze_name_edit.setEnabled(not locked)
+        self._ze_alpha_spin.setEnabled(not locked)
+        self._ze_clear_btn.setEnabled(not locked)
+        self._ze_paste_btn.setEnabled(
+            not locked and self._mask_clipboard is not None
+        )
+        self._refresh_zone_layers()
 
     def _on_ze_pick_color(self) -> None:
         r, g, b, _ = self._canvas.get_zone_color(self._ze_cur_idx)

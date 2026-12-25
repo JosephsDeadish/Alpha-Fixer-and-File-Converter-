@@ -53,6 +53,9 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_zone_alpha_spin",
     "sa_zone_clear",
     "sa_zone_copy_mask",
+    "sa_zone_duplicate",
+    "sa_zone_group",
+    "sa_zone_layers",
     "sa_zone_paste_mask",
     "sa_zone_visibility",
     "sa_zoom_overlay",
@@ -92,6 +95,14 @@ def test_every_registered_painter_control_has_complete_mode_help():
             tips[key] and all(isinstance(text, str) and text.strip() for text in tips[key])
             for key in registered
         )
+        assert all(
+            len(tips[key]) == 5 and len(set(tips[key])) == 5
+            for key in ("sa_zone_layers", "sa_zone_group", "sa_zone_duplicate")
+        )
+    for key in ("sa_zone_layers", "sa_zone_group", "sa_zone_duplicate"):
+        assert len({
+            tuple(_MODE_TIPS[mode][0][key]) for mode in MODES
+        }) == len(MODES)
 
 
 @pytest.mark.parametrize("mode", MODES)
