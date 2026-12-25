@@ -1071,15 +1071,23 @@ class TextureAtlasBuilder(QWidget):
         row = QHBoxLayout()
         for text, slot in (("Import…", self._import_detail), ("Remove", self._remove_detail),
                            ("Mirror Copy", self._mirror_detail), ("Down", lambda: self._move_detail(-1)),
-                           ("Up", lambda: self._move_detail(1)),
-                           ("Sync Style to Linked Regions",
-                            self._sync_detail_style_to_workspace_links)):
+                           ("Up", lambda: self._move_detail(1))):
             button = QPushButton(text)
             button.clicked.connect(slot)
-            if text == "Sync Style to Linked Regions" and self._tooltip_manager is not None:
-                self._tooltip_manager.register(button, "atlas_workspace_linked_details")
             row.addWidget(button)
         layout.addLayout(row)
+        linked_style_row = QHBoxLayout()
+        linked_style = QPushButton("Sync Linked Style")
+        linked_style.setAccessibleName(
+            "Sync selected Details style to linked regions"
+        )
+        linked_style.clicked.connect(self._sync_detail_style_to_workspace_links)
+        if self._tooltip_manager is not None:
+            self._tooltip_manager.register(
+                linked_style, "atlas_workspace_linked_details",
+            )
+        linked_style_row.addWidget(linked_style)
+        layout.addLayout(linked_style_row)
         mask_row = QHBoxLayout()
         for text, slot in (("Import Mask…", self._import_detail_mask),
                            ("Clear Mask", self._clear_detail_mask)):
