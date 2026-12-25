@@ -8312,6 +8312,7 @@ _REGISTERED_CONTROL_TIPS.update({
     "atlas_restore_atlas": ("Leave the preview and return to the editable atlas view.", "Return from the preview to the atlas.", "Return from the preview to the damn atlas."),
     "atlas_upscale": ("Set the proportional integer upscale factor for the reconstructed PNG.", "Choose how many times larger to save the reconstructed PNG.", "Set the integer upscale factor for the reconstructed PNG."),
     "atlas_save_reconstruction": ("Save the working atlas as a reconstructed PNG at the chosen upscale, keeping region placement proportional and without repacking.", "Save a PNG of the working atlas, optionally enlarged, without rearranging regions.", "Save a reconstructed PNG at the chosen scale; no damn repacking."),
+    "atlas_export_lod": ("Export globally scaled texture LOD PNGs with synchronized halving levels; alpha and normalized atlas placement are retained, and source files are never overwritten.", "Export smaller PNG copies at matching LOD scales. The current atlas stays unchanged.", "Export scaled LOD copies with matching levels; alpha and UV layout stay put, and existing files are not overwritten."),
     "atlas_save_template": ("Save regions, settings, and valid queued seam links as a template without embedding the working image.", "Save the regions, settings, and queued links as a template without the working image.", "Save regions, settings, and valid queued links as a template; no working image is embedded."),
     "atlas_brush_mode": ("Choose clone, healing, seam-paint, or adaptive-stamp behavior. Alt-click the canvas to sample a source point.", "Pick how the brush uses its sampled source: copy it, adapt it, blend it, or stamp it.", "Choose clone, heal, seam paint, or adaptive stamp; Alt-click to grab a source."),
     "atlas_brush_size": ("Set the brush diameter in atlas pixels.", "Make the brush larger or smaller in atlas pixels.", "Set the brush diameter in atlas pixels; size is measured on the texture."),
@@ -9263,21 +9264,21 @@ _VULGAR["atlas_split_region"] = [
     "If boundaries are messy, refine the contours or split again.",
 ]
 _NORMAL["atlas_seed_canvas"] = [
-    "Click a visible pixel to preview its four-connected color component.",
+    "Click a visible pixel to preview its selected 4- or 8-connected color component.",
     "For a split, the selected parent mask restricts which pixels are eligible.",
     "Transparent pixels cannot seed a component.",
     "The preview is temporary; accept to create or split editable region masks.",
     "Tune color, alpha, and optional neighbor-step tolerances before confirming.",
 ]
 _DUMBED["atlas_seed_canvas"] = [
-    "Click a pixel to preview its connected color area.",
+    "Click a pixel to preview its connected color area; connectivity is selectable.",
     "A split stays inside the selected region.",
     "You cannot start from a fully transparent pixel.",
     "The preview changes no image pixels.",
     "Adjust the tolerance controls before pressing OK.",
 ]
 _VULGAR["atlas_seed_canvas"] = [
-    "Click a pixel to preview its connected color chunk.",
+    "Click a pixel to preview its connected chunk with edge-only or diagonal growth.",
     "When splitting, the current region boundary keeps it boxed in.",
     "Transparent pixels won't seed anything.",
     "This overlay is just a preview; source pixels don't get touched.",
@@ -9330,7 +9331,7 @@ _NORMAL["atlas_seed_gradient_mode"] = [
     "Neighbor checks can follow gentle texture gradients that exceed one direct seed comparison.",
     "The seed-relative RGB and alpha limits still apply.",
     "Disable for strict seed-color selection.",
-    "Four-connectivity and the bounded run limit remain in force.",
+    "The selected 4/8 connectivity and bounded run limit remain in force.",
 ]
 _DUMBED["atlas_seed_gradient_mode"] = [
     "Allow the selection to follow gradual color changes.",
@@ -9344,7 +9345,22 @@ _VULGAR["atlas_seed_gradient_mode"] = [
     "Every neighbor step still has a limit.",
     "The overall seed-relative color and alpha caps still hold.",
     "Turn it off for strict seed matching.",
-    "It stays four-connected and run-bounded.",
+    "It stays connected and run-bounded.",
+]
+_NORMAL["atlas_seed_connectivity"] = [
+    "Choose 4-neighbor or 8-neighbor growth; four-connected remains the default.",
+    "Eight-connected mode can join diagonal pixels but does not infer object semantics.",
+    "Neighbor color-step checks and manual mask corrections still apply.",
+]
+_DUMBED["atlas_seed_connectivity"] = [
+    "Choose whether pixels touching only at corners can join the selection.",
+    "Four-connected is the default; eight-connected includes diagonal neighbors.",
+    "Use the preview and correction brush to check ambiguous boundaries.",
+]
+_VULGAR["atlas_seed_connectivity"] = [
+    "Pick edge-only growth or let corner-touching pixels join too.",
+    "Eight-connected grabs diagonals; it still isn't material recognition.",
+    "Check the overlay and manually fix messy boundaries.",
 ]
 _NORMAL["atlas_seed_gradient_tolerance"] = [
     "Set the maximum RGB difference between neighboring pixels.",

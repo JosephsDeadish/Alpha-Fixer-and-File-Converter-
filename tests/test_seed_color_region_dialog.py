@@ -98,6 +98,23 @@ def test_textured_region_controls_update_preview_without_changing_source(dialog)
         image.close()
 
 
+def test_connectivity_control_toggles_diagonal_growth(dialog):
+    pixels = np.asarray([
+        [(80, 100, 120, 255), (10, 20, 30, 255)],
+        [(40, 50, 60, 255), (80, 100, 120, 255)],
+    ], dtype=np.uint8)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        dialog.set_image(image)
+        click_pixel(dialog, 0, 0)
+        assert selected(dialog.selected_region(), image.size).sum() == 1
+        dialog.connectivity.setCurrentIndex(1)
+        assert selected(dialog.selected_region(), image.size).sum() == 2
+        assert np.array_equal(np.asarray(image), pixels)
+    finally:
+        image.close()
+
+
 def test_click_mapping_letterboxing_edges_and_transparent_seed(dialog, app):
     image = Image.new("RGBA", (8, 2), (25, 30, 40, 255))
     image.putpixel((7, 1), (0, 0, 0, 0))

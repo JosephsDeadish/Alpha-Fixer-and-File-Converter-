@@ -17,8 +17,9 @@ def detect_seed_color_region(
     alpha_tolerance: int = 255,
     gradient_tolerance: int | None = None,
     texture_tolerance: int | None = None,
+    connectivity: int = 4,
 ) -> dict | None:
-    """Return the seed's bounded four-connected color region, or None for a transparent seed.
+    """Return the seed's bounded connected color region, or None for transparency.
 
     The seed is an (x, y) image coordinate. By default, RGB channels and alpha
     are compared independently to the *seed*, with inclusive 0..255 tolerances.
@@ -32,6 +33,8 @@ def detect_seed_color_region(
     Runs are sorted [relative_y, inclusive_left, exclusive_right] spans; their
     binary membership must be applied to the original alpha, not substituted
     for it. Excluded pixels, including holes, are absent from the runs.
+    ``connectivity`` selects four- or eight-neighbor growth; four-connected is
+    the default.
     Invalid arguments, oversized images, and overly fragmented regions raise
     ValueError rather than returning an incomplete result.
     """
@@ -55,6 +58,8 @@ def detect_seed_color_region(
             and (type(texture_tolerance) is not int
                  or not 0 <= texture_tolerance <= 255)):
         raise ValueError("texture tolerance must be an integer between 0 and 255")
+    if type(connectivity) is not int or connectivity not in (4, 8):
+        raise ValueError("connectivity must be 4 or 8")
 
     rgba = image.convert("RGBA")
     try:
@@ -106,6 +111,7 @@ def detect_seed_color_region(
         rgba.close()
 
     horizontal_links = vertical_links = None
+    diagonal_down_right = diagonal_down_left = None
     if gradient_tolerance is not None:
         rgb = comparison_rgb
         horizontal_links = np.all(
@@ -114,6 +120,26 @@ def detect_seed_color_region(
         vertical_links = np.all(
             np.abs(rgb[1:, :, :] - rgb[:-1, :, :]) <= gradient_tolerance, axis=2
         )
+        if connectivity == 8:
+            diagonal_down_right = np.all(
+                np.abs(rgb[1:, 1:, :] - rgb[:-1, :-1, :])
+                <= gradient_tolerance, axis=2,
+            )
+            diagonal_down_left = np.all(
+                np.abs(rgb[1:, :-1, :] - rgb[:-1, 1:, :])
+                <= gradient_tolerance, axis=2,
+            )
+
+    def diagonal_connected(row, column, adjacent, adjacent_column):
+        if diagonal_down_right is None:
+            return True
+        upper_row = min(row, adjacent)
+        left_column = min(column, adjacent_column)
+        links = (
+            diagonal_down_right if (column - adjacent_column) *
+            (row - adjacent) > 0 else diagonal_down_left
+        )
+        return bool(links[upper_row, left_column])
 
     # Each maximal horizontal span is removed on discovery, so even a complex
     # component is traversed only once and the queue is bounded by the run cap.
@@ -142,10 +168,18 @@ def detect_seed_color_region(
         for adjacent in (row - 1, row + 1):
             if not 0 <= adjacent < height:
                 continue
-            column = left
-            while column < right:
-                connected = (vertical_links is None
-                             or vertical_links[min(row, adjacent), column])
+            start = max(0, left - 1) if connectivity == 8 else left
+            end = min(width, right + 1) if connectivity == 8 else right
+            column = start
+            while column < end:
+                if left <= column < right:
+                    connected = (vertical_links is None
+                                 or vertical_links[min(row, adjacent), column])
+                else:
+                    source_column = left if column < left else right - 1
+                    connected = diagonal_connected(
+                        row, source_column, adjacent, column,
+                    )
                 if eligible[adjacent, column] and connected:
                     column = discover(adjacent, column)
                 else:

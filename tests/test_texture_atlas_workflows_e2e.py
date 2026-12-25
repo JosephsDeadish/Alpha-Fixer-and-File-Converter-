@@ -1998,6 +1998,31 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
     np.testing.assert_array_equal(np.asarray(builder._working_image), original)
 
 
+def test_smart_apply_reuses_loaded_fabric_asset_without_reopening_source(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    load_pixels(
+        builder, np.full((14, 18, 4), (70, 80, 90, 160), dtype=np.uint8),
+        tmp_path / "creature.png",
+    )
+    builder._add_region_from_selection(2, 2, 12, 9)
+    fabric = Image.new("RGBA", (4, 4), (170, 95, 45, 255))
+    builder._material = fabric
+    answers = [("1: Region 1", True),
+               ("Use loaded material or fabric asset", True)]
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getItem",
+        side_effect=answers,
+    ), patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+    ) as choose_file:
+        builder._smart_apply_material()
+    choose_file.assert_not_called()
+    assert builder._material is fabric
+    assert builder._preview_kind == "material"
+    assert "Smart Apply preview ready" in builder._status.text()
+
+
 def test_smart_apply_button_uses_straight_fit_and_preserves_cancelled_setup(
         atlas_builder, tmp_path):
     builder = atlas_builder

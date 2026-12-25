@@ -52,6 +52,9 @@ from ..core.texture_atlas_asset_library import (
     filter_assets, load_asset_export, load_asset_library, save_asset_export,
     save_asset_library, validate_asset_library,
 )
+from ..core.texture_atlas_variants import (
+    MAX_TEXTURE_LOD_LEVELS, generate_texture_lod_variants,
+)
 from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
@@ -1039,6 +1042,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_restore_atlas, "atlas_restore_atlas"),
             (self._upscale, "atlas_upscale"),
             (self._btn_save_reconstruction, "atlas_save_reconstruction"),
+            (self._btn_export_lod, "atlas_export_lod"),
             (self._btn_save_template, "atlas_save_template"),
             (self._brush_mode, "atlas_brush_mode"),
             (self._brush_target, "atlas_brush_target"),
@@ -4430,8 +4434,53 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Proportional upscale", self._upscale)
         layout.addLayout(form)
         self._btn_save_reconstruction = self._button("Save reconstructed PNG…", self._save_reconstruction, layout)
+        self._btn_export_lod = self._button(
+            "Export synchronized LOD variants…", self._export_texture_lods, layout,
+        )
         self._btn_save_template = self._button("Save region template…", self._save_template_dialog, layout)
         return page
+
+    def _export_texture_lods(self) -> None:
+        if not self._require_image():
+            return
+        levels, accepted = QInputDialog.getInt(
+            self, "Export texture LOD variants", "Number of halving levels",
+            4, 1, MAX_TEXTURE_LOD_LEVELS,
+        )
+        if not accepted:
+            return
+        directory = QFileDialog.getExistingDirectory(
+            self, "Choose a folder for texture LOD variants",
+        )
+        if not directory:
+            return
+        stem = Path(self._source_path).stem or "atlas"
+        variants = []
+        try:
+            with render_details(
+                    self._working_image, self._regions, self._detail_layers) as atlas:
+                variants = generate_texture_lod_variants(atlas, levels)
+            destinations = [
+                Path(directory) / f"{stem}_LOD{level:02d}.png"
+                for level, _image in variants
+            ]
+            if any(path.exists() for path in destinations):
+                raise FileExistsError(
+                    "One or more LOD files already exist; choose another folder "
+                    "or remove the existing variants."
+                )
+            for path, (_level, image) in zip(destinations, variants):
+                with staged_output_path(path, overwrite=False) as staged:
+                    image.save(staged, format="PNG")
+            self._set_status(
+                f"Exported {len(variants)} synchronized LOD textures; the source "
+                "atlas and UV layout were not changed."
+            )
+        except Exception as error:
+            self._show_error("Texture LOD export failed", error)
+        finally:
+            for _level, image in variants:
+                image.close()
 
     @staticmethod
     def _button(text: str, slot, layout) -> QPushButton:
@@ -4785,6 +4834,7 @@ class TextureAtlasBuilder(QWidget):
             (dialog.gradient_tolerance, "atlas_seed_gradient_tolerance"),
             (dialog.texture_mode, "atlas_seed_texture_mode"),
             (dialog.texture_tolerance, "atlas_seed_texture_tolerance"),
+            (dialog.connectivity, "atlas_seed_connectivity"),
             (dialog.manual_mode, "atlas_seed_manual_mode"),
             (dialog.manual_brush, "atlas_seed_manual_brush"),
         ):
@@ -5033,14 +5083,25 @@ class TextureAtlasBuilder(QWidget):
             return
         position = labels.index(selected_label)
         region_index, region = selectable[position]
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Smart Apply · Choose material", "",
-            "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)",
-        )
-        if not path:
-            return
-        if not self._load_material_path(path):
-            return
+        use_loaded_material = False
+        if self._material is not None:
+            material_choices = ("Use loaded material or fabric asset", "Choose another image…")
+            choice, accepted = QInputDialog.getItem(
+                self, "Smart Apply · Choose material",
+                "Material source", material_choices, 0, False,
+            )
+            if not accepted:
+                return
+            use_loaded_material = choice == material_choices[0]
+        if not use_loaded_material:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Smart Apply · Choose material", "",
+                "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)",
+            )
+            if not path:
+                return
+            if not self._load_material_path(path):
+                return
 
         self._region_list.setCurrentRow(region_index)
         self._material_scope.setCurrentIndex(

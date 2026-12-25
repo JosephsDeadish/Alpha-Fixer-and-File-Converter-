@@ -202,6 +202,40 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
         assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
 
 
+def test_export_texture_lods_preserves_source_and_refuses_overwrite(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    source_before = np.asarray(builder._working_image).copy()
+    output = tmp_path / "lod"
+    output.mkdir()
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getInt",
+            return_value=(2, True)), patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+            return_value=str(output)):
+        builder._export_texture_lods()
+    first = output / "source_LOD01.png"
+    second = output / "source_LOD02.png"
+    assert first.exists() and second.exists()
+    with Image.open(first) as image:
+        assert image.size == (12, 10)
+        with builder._working_image.getchannel("A") as alpha:
+            with alpha.resize(image.size, Image.Resampling.NEAREST) as expected_alpha:
+                assert np.array_equal(
+                    np.asarray(image)[:, :, 3], np.asarray(expected_alpha),
+                )
+    assert np.array_equal(np.asarray(builder._working_image), source_before)
+
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getInt",
+            return_value=(2, True)), patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+            return_value=str(output)), patch.object(builder, "_show_error") as show_error:
+        builder._export_texture_lods()
+    show_error.assert_called_once()
+    assert np.array_equal(np.asarray(builder._working_image), source_before)
+
+
 def test_queued_multi_edge_correction_protects_locks_and_supports_undo(atlas_builder):
     builder = atlas_builder
     builder._regions = [

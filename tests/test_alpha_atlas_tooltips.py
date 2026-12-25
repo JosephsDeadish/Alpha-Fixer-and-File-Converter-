@@ -213,6 +213,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_tile_preview": ("_btn_tile_preview",),
         "atlas_restore_atlas": ("_btn_restore_atlas",), "atlas_upscale": ("_upscale",),
         "atlas_save_reconstruction": ("_btn_save_reconstruction",),
+        "atlas_export_lod": ("_btn_export_lod",),
         "atlas_save_template": ("_btn_save_template",),
         "atlas_brush_mode": ("_brush_mode",),
         "atlas_brush_target": ("_brush_target",),
@@ -355,6 +356,7 @@ def test_seed_region_dialog_registers_independent_cycling_help(app):
             "atlas_seed_gradient_tolerance": dialog.gradient_tolerance,
             "atlas_seed_texture_mode": dialog.texture_mode,
             "atlas_seed_texture_tolerance": dialog.texture_tolerance,
+            "atlas_seed_connectivity": dialog.connectivity,
             "atlas_seed_manual_mode": dialog.manual_mode,
             "atlas_seed_manual_brush": dialog.manual_brush,
         }
@@ -386,6 +388,7 @@ def test_atlas_help_explains_critical_limits(mode):
         "atlas_seam_links": ("project", "template", "recovery"),
         "atlas_save_template": ("template", "image"),
         "atlas_save_reconstruction": ("png",),
+        "atlas_export_lod": ("alpha", "uv", "not overwritten"),
     }.items():
         text = tips[key][0].lower()
         assert all(concept in text for concept in concepts), key

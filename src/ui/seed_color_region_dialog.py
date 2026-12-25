@@ -133,7 +133,7 @@ class SeedColorRegionDialog(QDialog):
         layout = QVBoxLayout(self)
         instructions = QLabel(
             "Load an image, then click a pixel. The cyan overlay previews its "
-            "four-connected region; fully transparent pixels are excluded. "
+            "4- or 8-connected region; fully transparent pixels are excluded. "
             "Shift-drag to add or remove pixels manually."
         )
         instructions.setWordWrap(True)
@@ -180,12 +180,21 @@ class SeedColorRegionDialog(QDialog):
             "still bounds the local average and alpha tolerance remains active."
         )
         self.texture_tolerance.setEnabled(False)
+        self.connectivity = QComboBox()
+        self.connectivity.addItem("4-connected (edge neighbors)", 4)
+        self.connectivity.addItem("8-connected (include diagonal neighbors)", 8)
+        self.connectivity.setAccessibleName("Region selection connectivity")
+        self.connectivity.setToolTip(
+            "Choose whether diagonal pixels can join the same region. Four-connected "
+            "growth remains the default; neighbor-step limits still apply when enabled."
+        )
         form.addRow("&Color drift / tolerance:", self.color_tolerance)
         form.addRow("&Alpha tolerance:", self.alpha_tolerance)
         form.addRow(self.gradient_mode)
         form.addRow("&Neighbor color step:", self.gradient_tolerance)
         form.addRow(self.texture_mode)
         form.addRow("&Local texture tolerance:", self.texture_tolerance)
+        form.addRow("Connectivity:", self.connectivity)
         self.manual_mode = QComboBox()
         self.manual_mode.addItems(("Add pixels", "Remove pixels"))
         self.manual_brush = QSpinBox()
@@ -226,6 +235,7 @@ class SeedColorRegionDialog(QDialog):
         self.texture_mode.toggled.connect(self.texture_tolerance.setEnabled)
         self.texture_mode.toggled.connect(self._update_selection)
         self.texture_tolerance.valueChanged.connect(self._update_selection)
+        self.connectivity.currentIndexChanged.connect(self._update_selection)
 
     def _clear_selection(self) -> None:
         self._seed = None
@@ -360,6 +370,7 @@ class SeedColorRegionDialog(QDialog):
             self._seed, self.color_tolerance.value(), self.alpha_tolerance.value(),
             self.gradient_tolerance.value() if self.gradient_mode.isChecked() else None,
             self.texture_tolerance.value() if self.texture_mode.isChecked() else None,
+            self.connectivity.currentData(),
         )
         if cache_key != self._selection_cache_key:
             try:
@@ -368,6 +379,7 @@ class SeedColorRegionDialog(QDialog):
                     color_tolerance=cache_key[1], alpha_tolerance=cache_key[2],
                     gradient_tolerance=cache_key[3],
                     texture_tolerance=cache_key[4],
+                    connectivity=cache_key[5],
                 )
             except ValueError as error:
                 self._region = None

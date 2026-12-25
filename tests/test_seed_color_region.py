@@ -46,6 +46,32 @@ def test_irregular_transparent_region_preserves_alpha_holes_and_placement():
         image.close()
 
 
+def test_eight_connected_selection_includes_diagonals_only_when_requested():
+    pixels = np.asarray([
+        [(80, 100, 120, 255), (10, 20, 30, 255)],
+        [(40, 50, 60, 255), (80, 100, 120, 255)],
+    ], dtype=np.uint8)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        four = detect_seed_color_region(image, (0, 0))
+        eight = detect_seed_color_region(image, (0, 0), connectivity=8)
+        assert selected(four, image.size).sum() == 1
+        assert selected(eight, image.size).sum() == 2
+
+        gradient_limited = detect_seed_color_region(
+            image, (0, 0), color_tolerance=255, gradient_tolerance=0,
+            connectivity=8,
+        )
+        assert selected(gradient_limited, image.size).sum() == 1
+        gradient_open = detect_seed_color_region(
+            image, (0, 0), color_tolerance=255, gradient_tolerance=255,
+            connectivity=8,
+        )
+        assert selected(gradient_open, image.size).sum() == 4
+    finally:
+        image.close()
+
+
 def test_opaque_wood_seed_relative_color_and_alpha_tolerances():
     pixels = np.full((5, 9, 4), (30, 30, 30, 255), dtype=np.uint8)
     pixels[1:4, 1:8] = (100, 65, 30, 255)
