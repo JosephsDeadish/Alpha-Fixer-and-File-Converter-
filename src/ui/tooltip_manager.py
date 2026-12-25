@@ -8569,28 +8569,28 @@ _NORMAL["atlas_workspace_create"] = [
     "Projects must be stored inside the selected workspace folder; source files are not rewritten.",
     "Atlas and region IDs are deterministic for legacy project migration.",
     "The manifest verifies region definitions before resolving stable IDs.",
-    "Member projects still open and edit independently; shared transactions are not yet provided.",
+    "Members still edit separately, except checked-region material application now has a shared in-session transaction.",
 ]
 _DUMBED["atlas_workspace_create"] = [
     "Make a workspace that lists several saved atlas projects.",
     "Keep the project files inside the workspace folder.",
     "Creating the list does not change those project files.",
     "The list checks that each region still matches its saved definition.",
-    "Each atlas still has its own editing history.",
+    "Selected-region material edits share undo during this Builder session.",
 ]
 _VULGAR["atlas_workspace_create"] = [
     "Group saved atlas projects in one workspace list.",
     "Keep those files under the workspace folder; no outside paths.",
     "The projects stay untouched while their manifest gets made.",
     "Region IDs are checked so edits don't get silently rebound.",
-    "The atlases still don't share undo or transactions.",
+    "Selected-region material edits share undo while this Builder stays open.",
 ]
 _NORMAL["atlas_workspace_open"] = [
     "Browse the atlas projects grouped by a workspace manifest.",
     "Members with changed region definitions are shown as stale and cannot resolve old IDs.",
     "Opening a member loads its saved image and settings in the existing Builder.",
     "The manifest remains separate from legacy v1 atlas projects.",
-    "Editing remains per-atlas; cross-file undo and shared material application are still outstanding.",
+    "Checked-region material application shares one in-session transaction; other cross-atlas edits and workspace recovery remain outstanding.",
 ]
 _DUMBED["atlas_workspace_open"] = [
     "Open a list of atlas projects in one workspace.",
@@ -8611,7 +8611,7 @@ _NORMAL["atlas_workspace_members"] = [
     "Unavailable or edited projects remain listed but fail closed when selected.",
     "Project paths are resolved relative to the workspace and cannot escape its folder.",
     "Opening a member replaces the current Builder image as with Open Project.",
-    "Each member retains a separate project and history.",
+    "Selected-region material operations can be undone across members in this session.",
 ]
 _DUMBED["atlas_workspace_members"] = [
     "Choose an atlas from this workspace list.",
@@ -8625,7 +8625,28 @@ _VULGAR["atlas_workspace_members"] = [
     "Missing or changed members won't get old IDs slapped on them.",
     "Projects can't escape the workspace folder.",
     "Opening one replaces the current atlas in the Builder.",
-    "Undo still belongs to each project separately.",
+    "Selected-region material edits share undo while this Builder stays open.",
+]
+_NORMAL["atlas_workspace_material"] = [
+    "Apply the current planar or radial material to checked unlocked regions across workspace members as one undoable transaction while preserving alpha.",
+    "Locked regions are excluded; the atlas material operation preserves source alpha, UV placement, and pixels outside selected masks.",
+    "Each project and the stable-ID manifest are updated together; a failed member write rolls the operation back.",
+    "Select corresponding regions explicitly; names are not used to guess cross-atlas matches.",
+    "Workspace undo/redo covers this cross-atlas operation in the current Builder session.",
+]
+_DUMBED["atlas_workspace_material"] = [
+    "Check unlocked regions from different atlases to apply the material together; undo works and alpha stays unchanged.",
+    "Locked regions are unavailable; alpha, placement, and other pixels stay the same.",
+    "If saving one atlas fails, the changes are rolled back.",
+    "Pick each region yourself; matching names are not guessed.",
+    "Undo or redo this group of atlas edits in this Builder session.",
+]
+_VULGAR["atlas_workspace_material"] = [
+    "Pick unlocked regions across atlases and slap on planar or radial material; undo works and alpha stays put.",
+    "Locked regions stay out; alpha, UV placement, and unrelated pixels remain untouched.",
+    "If one project save fails, the whole operation backs out.",
+    "Choose the matching regions yourself; no name-based guessing.",
+    "Workspace undo/redo tracks this edit until you close the Builder.",
 ]
 _NORMAL["atlas_split_region"] = [
     "Split an editable region into a seed-connected selection and its remainder.",

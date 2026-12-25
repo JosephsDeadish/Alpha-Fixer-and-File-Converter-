@@ -10,7 +10,9 @@ from PyQt6.QtWidgets import QApplication, QDialog, QListWidget
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import decode_project_image, load_project, save_project
-from src.core.texture_atlas_workspace import read_workspace, resolve_region_ids
+from src.core.texture_atlas_workspace import (
+    read_workspace, resolve_region_ids,
+)
 from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
@@ -364,6 +366,127 @@ def test_workspace_member_save_refuses_external_project_changes(
         assert not builder._save_workspace_member()
     show_error.assert_called_once()
     assert load_project(project)["regions"][0]["name"] == "external edit"
+
+
+def test_workspace_material_transaction_preserves_alpha_and_shares_undo_redo(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    projects = []
+    originals = {}
+    for name, offset in (("body", 20), ("trim", 60)):
+        path = projects_dir / f"{name}.atlas.json"
+        pixels = np.full((6, 8, 4), (offset, 80, 120, 173), dtype=np.uint8)
+        pixels[1:4, 1:4] = (offset, 70, 100, 127)
+        pixels[2, 2] = (offset, 70, 100, 0)
+        regions = [
+            {"name": f"{name} front", "x": 1, "y": 1, "width": 3, "height": 3,
+             "locked": False, "group": ""},
+        ]
+        if name == "body":
+            regions.append({
+                "name": "protected", "x": 5, "y": 1, "width": 2, "height": 2,
+                "locked": True, "group": "",
+            })
+        image = Image.fromarray(pixels, "RGBA")
+        save_project(path, f"/assets/{name}.png", image.size, regions, {}, image)
+        image.close()
+        projects.append(path)
+        originals[path] = pixels
+
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(projects, workspace_path)
+    body_entry, trim_entry = manifest["atlases"]
+    ids_by_atlas = {
+        atlas["id"]: [region_id for region_id, _region in resolve_region_ids(
+            workspace_path, atlas["id"]
+        )]
+        for atlas in manifest["atlases"]
+    }
+    builder._open_workspace_member(str(workspace_path), body_entry["id"])
+    builder._material = Image.new("RGBA", (2, 2), (210, 30, 50, 255))
+    before_files = {path: path.read_bytes() for path in projects}
+    before_manifest = workspace_path.read_bytes()
+
+    with patch.object(builder, "_show_error") as show_error:
+        assert builder._apply_workspace_material([
+            (body_entry["id"], ids_by_atlas[body_entry["id"]][0]),
+            (trim_entry["id"], ids_by_atlas[trim_entry["id"]][0]),
+        ])
+    show_error.assert_not_called()
+    after_body = load_project(projects[0])
+    after_trim = load_project(projects[1])
+    with decode_project_image(after_body) as body_image:
+        assert body_image.getpixel((1, 1))[3] == 127
+        assert body_image.getpixel((2, 2))[3] == 0
+        assert body_image.getpixel((7, 5)) == tuple(originals[projects[0]][5, 7])
+        assert body_image.getpixel((5, 1)) == tuple(originals[projects[0]][1, 5])
+        assert body_image.getpixel((1, 1))[:3] != tuple(originals[projects[0]][1, 1, :3])
+    with decode_project_image(after_trim) as trim_image:
+        assert trim_image.getpixel((1, 1))[3] == 127
+        assert trim_image.getpixel((7, 5)) == tuple(originals[projects[1]][5, 7])
+    assert projects[0].read_bytes() != before_files[projects[0]]
+    assert projects[1].read_bytes() != before_files[projects[1]]
+
+    builder.undo()
+    assert workspace_path.read_bytes() == before_manifest
+    assert all(path.read_bytes() == data for path, data in before_files.items())
+    builder.redo()
+    assert all(path.read_bytes() != data for path, data in before_files.items())
+    assert builder._workspace_atlas_id == body_entry["id"]
+    builder._material.close()
+    builder._material = None
+
+
+def test_workspace_material_transaction_rolls_back_all_files_on_manifest_failure(
+        atlas_builder, tmp_path):
+    from src.ui import texture_atlas_builder as builder_module
+
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    projects = []
+    for name in ("body", "trim"):
+        path = projects_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (6, 6), (30, 60, 90, 255))
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 1, "y": 1, "width": 3, "height": 3,
+              "locked": False, "group": ""}], {}, image,
+        )
+        image.close()
+        projects.append(path)
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(projects, workspace_path)
+    entries = manifest["atlases"]
+    targets = [
+        (entry["id"], entry["region_ids"][0]) for entry in entries
+    ]
+    builder._open_workspace_member(str(workspace_path), entries[0]["id"])
+    builder._material = Image.new("RGBA", (2, 2), (200, 20, 30, 255))
+    before_projects = [path.read_bytes() for path in projects]
+    before_manifest = workspace_path.read_bytes()
+    real_reconcile = builder_module.reconcile_atlas
+    calls = []
+
+    def fail_second_reconcile(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("manifest write failed")
+        return real_reconcile(*args, **kwargs)
+
+    with patch.object(
+            builder_module, "reconcile_atlas",
+            side_effect=fail_second_reconcile):
+        with patch.object(builder, "_show_error") as show_error:
+            assert not builder._apply_workspace_material(targets)
+    show_error.assert_called_once()
+
+    assert [path.read_bytes() for path in projects] == before_projects
+    assert workspace_path.read_bytes() == before_manifest
+    builder._material.close()
+    builder._material = None
 
 
 def test_builder_splits_touching_regions_through_seed_dialog_undoably(

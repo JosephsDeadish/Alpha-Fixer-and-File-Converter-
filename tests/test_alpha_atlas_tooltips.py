@@ -189,6 +189,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_material_auto_curved_flow": ("_btn_auto_curved_flow",),
         "atlas_material_preview": ("_material_live_preview",),
         "atlas_apply_material": ("_btn_apply_material",),
+        "atlas_workspace_material": ("_btn_workspace_material",),
         "atlas_link_region": ("_linked_first_region", "_linked_second_region"),
         "atlas_link_edge": ("_linked_first_edge", "_linked_second_edge"),
         "atlas_link_reverse": ("_linked_reverse",),
@@ -320,6 +321,7 @@ def test_atlas_help_explains_critical_limits(mode):
     tips = _MODE_TIPS[mode][0]
     for key, concepts in {
         "atlas_material_scope": ("unlocked", "radial"),
+        "atlas_workspace_material": ("locked", "alpha", "undo"),
         "atlas_material_mesh_point": ("0", "1", "fold"),
         "atlas_material_preview": ("preview", "atlas"),
         "atlas_queue_link": ("queue", "recovery"),
