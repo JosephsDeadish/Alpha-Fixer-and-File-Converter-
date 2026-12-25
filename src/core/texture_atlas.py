@@ -801,6 +801,31 @@ def suggest_material_flow_handles(
         shape.close()
 
 
+def suggest_curved_material_flow(region: dict) -> list[tuple[float, float, float, float]]:
+    """Suggest editable centerline handles and transverse sampling offsets.
+
+    The bounded dominant-axis mask analysis is a 2D heuristic. It does not infer
+    topology, and ambiguous or nearly straight centerlines return no suggestion.
+    """
+    points = suggest_material_flow_handles(region, count=5)
+    if len(points) < 3:
+        return []
+    start, end = points[0], points[-1]
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length_squared = dx * dx + dy * dy
+    if length_squared < 4:
+        return []
+    suggestions = []
+    largest_offset = 0.0
+    for x, y in points:
+        t = ((x - start[0]) * dx + (y - start[1]) * dy) / length_squared
+        offset_x = start[0] + t * dx - x
+        offset_y = start[1] + t * dy - y
+        largest_offset = max(largest_offset, math.hypot(offset_x, offset_y))
+        suggestions.append((x, y, offset_x, offset_y))
+    return suggestions if largest_offset >= 0.75 else []
+
+
 def mask_runs_to_contours(
     runs: list, size: tuple[int, int],
 ) -> list[list[list[int]]]:

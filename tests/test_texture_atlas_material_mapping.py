@@ -245,6 +245,27 @@ def test_suggest_material_flow_handles_are_deterministic_and_follow_a_curved_mas
     }) == []
 
 
+def test_curved_flow_suggestion_bends_sampling_toward_the_centerline_chord():
+    runs = [
+        [y, 4 + round(5 * np.sin(np.pi * y / 39)),
+         15 + round(5 * np.sin(np.pi * y / 39))]
+        for y in range(40)
+    ]
+    region = {"width": 26, "height": 40, "mask_runs": runs}
+    suggestion = texture_atlas.suggest_curved_material_flow(region)
+    assert len(suggestion) == 5
+    assert suggestion == texture_atlas.suggest_curved_material_flow(region)
+    assert suggestion[2][2] < -1
+    assert suggestion[0][2:] == pytest.approx((0, 0))
+    assert suggestion[-1][2:] == pytest.approx((0, 0))
+    assert texture_atlas.suggest_curved_material_flow({
+        "width": 10, "height": 40,
+    }) == []
+    assert texture_atlas.suggest_curved_material_flow({
+        "width": 20, "height": 20,
+    }) == []
+
+
 @pytest.mark.parametrize("count", [0, 17, True, 1.5])
 def test_suggest_material_flow_handles_rejects_invalid_counts(count):
     with pytest.raises(ValueError, match="count"):

@@ -170,6 +170,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_btn_delete_interior_sampling", "_btn_reset_interior_sampling",
             "_btn_suggest_flow_handles",
         ),
+        "atlas_material_auto_curved_flow": ("_btn_auto_curved_flow",),
         "atlas_material_preview": ("_material_live_preview",),
         "atlas_apply_material": ("_btn_apply_material",),
         "atlas_link_region": ("_linked_first_region", "_linked_second_region"),

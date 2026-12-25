@@ -1,3 +1,4 @@
+import math
 from unittest.mock import patch
 
 from PIL import Image, ImageOps
@@ -312,6 +313,89 @@ def test_suggested_flow_handles_are_editable_and_undoable(builder):
     assert builder._interior_sampling_record() is None
     builder.redo()
     assert len(builder._interior_sampling_record()["handles"]) >= 1
+
+
+def test_auto_curved_flow_preview_apply_history_and_settings(builder, tmp_path):
+    image = Image.new("RGBA", (26, 40), (120, 110, 100, 145))
+    builder._load_atlas(str(tmp_path / "curved.png"), image)
+    runs = [
+        [y, 4 + round(5 * math.sin(math.pi * y / 39)),
+         15 + round(5 * math.sin(math.pi * y / 39))]
+        for y in range(40)
+    ]
+    builder._regions = [
+        {
+            "name": "curved", "x": 0, "y": 0, "width": 26, "height": 40,
+            "mask_runs": runs,
+        },
+        {"name": "protected", "x": 11, "y": 20, "width": 2, "height": 2, "locked": True},
+    ]
+    builder._selected = 0
+    builder._reset_history()
+    builder._refresh_region_list()
+    builder._material.close()
+    builder._material = Image.new("RGBA", (8, 8))
+    for y in range(8):
+        for x in range(8):
+            builder._material.putpixel((x, y), (x * 30, y * 30, 50, 255))
+    builder._material_shading.setChecked(False)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    QTest.qWait(150)
+    original = builder._working_image.tobytes()
+    original_alpha = builder._working_image.getchannel("A").tobytes()
+    outside_pixel = builder._working_image.getpixel((0, 0))
+    protected_pixel = builder._working_image.getpixel((11, 20))
+    before_preview = builder._preview_image.tobytes()
+    before_history = builder._history_index
+
+    builder._btn_auto_curved_flow.click()
+    QTest.qWait(150)
+
+    record = builder._interior_sampling_record()
+    assert record is not None, builder._status.text()
+    handles = record["handles"]
+    assert len(handles) == 5
+    assert any(abs(h["uv"][0] - h["point"][0] / 25) > .01 for h in handles)
+    assert builder._history_index == before_history + 1
+    assert builder._working_image.tobytes() == original
+    assert builder._preview_image.tobytes() != before_preview
+    settings = builder._project_settings()
+    assert settings["material_interior_sampling"][0]["handles"] == handles
+    project = tmp_path / "curved.atlas.json"
+    save_project(
+        project, "curved.png", builder._working_image.size,
+        builder._regions, settings, builder._working_image,
+    )
+    builder.undo()
+    assert builder._interior_sampling_record() is None
+    builder.redo()
+    assert builder._interior_sampling_record()["handles"] == handles
+    builder._interior_sampling_records = []
+    builder._restore_project_settings(load_project(project)["settings"])
+    assert builder._interior_sampling_record()["handles"] == handles
+    builder._apply_material()
+    assert builder._working_image.getchannel("A").tobytes() == original_alpha
+    assert builder._working_image.getpixel((0, 0)) == outside_pixel
+    assert builder._working_image.getpixel((11, 20)) == protected_pixel
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+
+
+def test_auto_curved_flow_rejects_existing_or_invalid_handles_without_changes(builder):
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    history = builder._history_index
+    with patch(
+        "src.ui.texture_atlas_builder.suggest_curved_material_flow",
+        return_value=[(3, 3, 0, 0), (4, 4, -1, 0), (5, 5, 0, 0)],
+    ), patch.object(builder, "_validate_interior_handles", side_effect=ValueError("fold")):
+        builder._btn_auto_curved_flow.click()
+    assert builder._history_index == history
+    assert builder._interior_sampling_record() is None
+    assert "unchanged" in builder._status.text()
 
 
 def test_planar_bend_preview_apply_undo_and_project_roundtrip(builder, tmp_path):

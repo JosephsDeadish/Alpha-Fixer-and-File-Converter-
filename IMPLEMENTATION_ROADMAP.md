@@ -496,6 +496,18 @@ working feature or focused test result does not complete a stage.
   triangulation, contour, and tooltip regressions passed (189 tests). These are
   starting points for manual refinement, not an automatically computed curved
   UV field; branching, radial, and architectural flow remain open.
+- [x] Add an opt-in **Auto-fit curved flow** action for selected silhouette mesh
+  regions. It estimates a sampled centerline, bends editable material UV
+  handles toward its end-to-end chord, and retries weaker/local deformation
+  only when the existing mesh validator rejects a candidate. The preview
+  leaves source pixels unchanged, is undoable, and saves through the existing
+  project/recovery and preset handle representation. Selected-region material
+  rendering now also excludes overlapping locked-region masks. This bounded
+  2D heuristic is not semantic shape recognition, full Smart Apply, or a
+  general solution for branching/radial shapes; users must review and refine
+  the preview. Unclear or invalid candidates retain the prior mapping. The
+  focused Atlas core, UI, mapping, contour, preset, Details, protection and
+  tooltip suites passed (332 tests).
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.

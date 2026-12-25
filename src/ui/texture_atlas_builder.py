@@ -28,7 +28,7 @@ from ..core.texture_atlas import (
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
-    silhouette_contour_vertices, suggest_material_direction,
+    silhouette_contour_vertices, suggest_curved_material_flow, suggest_material_direction,
     suggest_material_flow_handles, tiled_preview,
     validate_material_mesh, validate_material_sampling_mesh,
 )
@@ -873,6 +873,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_delete_interior_sampling, "atlas_material_interior_handle"),
             (self._btn_reset_interior_sampling, "atlas_material_interior_handle"),
             (self._btn_suggest_flow_handles, "atlas_material_interior_handle"),
+            (self._btn_auto_curved_flow, "atlas_material_auto_curved_flow"),
             (self._material_live_preview, "atlas_material_preview"),
             (self._btn_apply_material, "atlas_apply_material"),
             (self._linked_first_region, "atlas_link_region"),
@@ -1704,6 +1705,8 @@ class TextureAtlasBuilder(QWidget):
             "shape flow without changing its boundary."
         )
         self._btn_suggest_flow_handles.clicked.connect(self._suggest_flow_handles)
+        self._btn_auto_curved_flow = QPushButton("Auto-fit curved flow")
+        self._btn_auto_curved_flow.clicked.connect(self._auto_fit_curved_flow)
         self._build_sampling_mesh_controls()
         self._material_mesh_custom.toggled.connect(self._guard_sampling_mesh_toggle)
         self._material_mesh_custom.toggled.connect(self._material_mapping_changed)
@@ -1754,6 +1757,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("", self._btn_delete_interior_sampling)
         form.addRow("", self._btn_reset_interior_sampling)
         form.addRow("", self._btn_suggest_flow_handles)
+        form.addRow("", self._btn_auto_curved_flow)
         form.addRow("", self._material_shading)
         form.addRow("", self._material_live_preview)
         layout.addLayout(form)
@@ -3157,6 +3161,7 @@ class TextureAtlasBuilder(QWidget):
                 self._interior_sampling_selection, self._interior_sampling_pin,
                 self._interior_sampling_influence, self._btn_delete_interior_sampling,
                 self._btn_reset_interior_sampling, self._btn_suggest_flow_handles,
+                self._btn_auto_curved_flow,
             ):
                 control.setVisible(self._material_mapping.currentData() == "silhouette_mesh")
             self._btn_suggest_flow_handles.setEnabled(
@@ -3164,6 +3169,9 @@ class TextureAtlasBuilder(QWidget):
                 and self._material_scope.currentData() == "selected"
                 and 0 <= self._selected < len(self._regions)
                 and not self._regions[self._selected].get("locked", False)
+            )
+            self._btn_auto_curved_flow.setEnabled(
+                self._btn_suggest_flow_handles.isEnabled()
             )
             self._canvas._free_material_handle_edit = enabled
             self._refresh_interior_sampling_controls()
@@ -3387,6 +3395,76 @@ class TextureAtlasBuilder(QWidget):
             self._schedule_autosave()
             self._set_status(
                 f"Added {len(added_indices)} editable flow handle(s); drag them to refine the curve."
+            )
+
+    def _auto_fit_curved_flow(self):
+            if (self._material_mapping.currentData() != "silhouette_mesh"
+                    or self._material_scope.currentData() != "selected"
+                    or not 0 <= self._selected < len(self._regions)
+                    or self._regions[self._selected].get("locked", False)):
+                return
+            region = self._regions[self._selected]
+            try:
+                suggestions = suggest_curved_material_flow(region)
+            except (TypeError, ValueError, MemoryError) as error:
+                self._set_status(f"Could not analyze curved flow: {error}")
+                return
+            if not suggestions:
+                self._set_status("No clear curved flow found; mapping is unchanged.")
+                return
+            existing = self._interior_sampling_record()
+            original = copy.deepcopy(existing["handles"] if existing else [])
+            if len(original) + len(suggestions) > 256 or any(
+                math.dist((x, y), handle["point"]) < 1.5
+                for x, y, _dx, _dy in suggestions for handle in original
+            ):
+                self._set_status(
+                    "Curved flow overlaps existing handles or exceeds the limit; mapping is unchanged."
+                )
+                return
+            values = self._current_sampling_base()
+            candidate = None
+            for strength, influence in (
+                (1.0, 25.0), (1.0, 0.0), (0.5, 25.0), (0.5, 0.0),
+                (0.25, 25.0), (0.25, 0.0), (0.125, 25.0), (0.125, 0.0),
+            ):
+                proposed = copy.deepcopy(original)
+                for x, y, dx, dy in suggestions:
+                    point = [round(x, 3), round(y, 3)]
+                    uv = self._contour_default_uv(
+                        (x + strength * dx, y + strength * dy), region, values,
+                    )
+                    proposed.append({
+                        "point": point, "uv": [round(uv[0], 6), round(uv[1], 6)],
+                        "pinned": False, "influence": influence,
+                    })
+                try:
+                    self._validate_interior_handles(region, proposed)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                candidate = proposed
+                break
+            if candidate is None:
+                self._set_status(
+                    "Curved flow would produce an invalid mesh; mapping is unchanged."
+                )
+                return
+            try:
+                record = existing or self._interior_sampling_record(create=True)
+            except ValueError as error:
+                self._set_status(str(error))
+                return
+            if record is None:
+                return
+            record["handles"] = candidate
+            self._interior_sampling_edit.setChecked(True)
+            self._refresh_interior_sampling_controls()
+            self._interior_sampling_selection.setCurrentIndex(len(candidate) - 1)
+            self._push_history()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+            self._set_status(
+                "Curved flow fitted. Review the preview and adjust handles before applying."
             )
 
     def _contour_overrides(self):
@@ -3908,6 +3986,12 @@ class TextureAtlasBuilder(QWidget):
             shape_mask = combined
         material_region = None
         try:
+            if any(item.get("locked", False) for item in self._regions):
+                with build_locked_region_mask(self._working_image.size, self._regions) as protected:
+                    with protected.crop(box) as local_protection:
+                        unprotected = ImageChops.subtract(shape_mask, local_protection)
+                shape_mask.close()
+                shape_mask = unprotected
             mapping = self._material_mapping.currentData()
             points = None
             if mapping == "perspective":
