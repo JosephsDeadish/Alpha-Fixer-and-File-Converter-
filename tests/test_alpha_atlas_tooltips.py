@@ -216,6 +216,13 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_brush_opacity": ("_brush_opacity",),
         "atlas_brush_feather": ("_brush_feather",),
         "atlas_brush_source": ("_brush_source_label", "_btn_clear_brush_source"),
+        "atlas_skin_color": ("_complexion_color_button",),
+        "atlas_skin_scope": ("_complexion_scope",),
+        "atlas_skin_strength": ("_complexion_strength",),
+        "atlas_skin_shading": ("_complexion_preserve_shading",),
+        "atlas_skin_preview": ("_complexion_preview",),
+        "atlas_skin_apply": ("_btn_apply_complexion",),
+        "atlas_skin_workspace_match": ("_btn_workspace_skin_match",),
     }
     try:
         builder.register_tooltips(manager)
@@ -242,6 +249,8 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             variants = _MODE_TIPS[mode][0][key]
             assert variants and all(text.strip() for text in variants)
             if key.startswith("atlas_brush_"):
+                assert len(variants) >= 2
+            if key.startswith("atlas_skin_"):
                 assert len(variants) >= 2
             event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
             with patch.object(QToolTip, "showText") as show:

@@ -112,6 +112,62 @@ def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
     assert builder._brush_adaptation["grain"].value() == 42
 
 
+def test_character_skin_workflow_previews_applies_persists_and_undoes(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((8, 8, 4), (105, 76, 62, 191), dtype=np.uint8)
+    pixels[2:6, 2:6, :3] = (180, 120, 90)
+    pixels[2, 2, 3] = 0
+    original = pixels.copy()
+    load_pixels(builder, pixels, tmp_path / "skin-atlas.png")
+    add_polygon(builder, "body", 1, 1, 6, 6,
+                [[0, 0], [5, 0], [5, 5], [0, 5]])
+    add_polygon(builder, "protected", 3, 3, 2, 2,
+                [[0, 0], [1, 0], [1, 1], [0, 1]])
+    builder._regions[1]["locked"] = True
+    builder._selected = 0
+    builder._complexion_color = (150, 91, 74)
+    builder._complexion_color_button.setText("Complexion tone · #965B4A")
+    builder._complexion_scope.setCurrentIndex(
+        builder._complexion_scope.findData("selected")
+    )
+    builder._complexion_preview.setChecked(True)
+    builder._inspector.setCurrentIndex(builder._character_skin_tab_index)
+    app = QApplication.instance()
+    app.processEvents()
+
+    assert builder._preview_kind == "complexion"
+    assert np.asarray(builder._working_image).tolist() == original.tolist()
+    assert np.asarray(builder._preview_image)[2, 2, 3] == 0
+    builder._apply_complexion()
+    result = np.asarray(builder._working_image)
+    assert result[2, 2, 3] == 0
+    np.testing.assert_array_equal(result[3:5, 3:5], original[3:5, 3:5])
+    np.testing.assert_array_equal(result[0], original[0])
+    assert result[1, 1, :3].tolist() != original[1, 1, :3].tolist()
+    assert result[1, 1, 3] == original[1, 1, 3]
+
+    settings = builder._project_settings()
+    assert settings["complexion_color"] == [150, 91, 74]
+    assert settings["complexion_scope"] == "selected"
+    builder._complexion_color = (1, 2, 3)
+    builder._restore_project_settings(settings)
+    assert builder._complexion_color == (150, 91, 74)
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+    builder.redo()
+    assert np.asarray(builder._working_image)[1, 1, 0] != original[1, 1, 0]
+
+
+def test_skin_reference_action_reuses_workspace_transfer_dialog(atlas_builder):
+    builder = atlas_builder
+    builder._material_shading.setChecked(False)
+    with patch.object(builder, "_apply_material_to_workspace_dialog") as open_dialog:
+        builder._match_workspace_complexion()
+    open_dialog.assert_called_once_with(prefer_workspace_source=True)
+    assert not builder._material_shading.isChecked()
+
+
 @pytest.mark.parametrize(
     ("mode", "expected_alpha"),
     [

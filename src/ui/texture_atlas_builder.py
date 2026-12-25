@@ -38,6 +38,7 @@ from ..core.texture_atlas import (
     validate_material_mesh, validate_material_sampling_mesh, _region_shape_mask,
 )
 from ..core.atlas_protection import build_locked_region_mask
+from ..core.texture_atlas_complexion import apply_complexion_tone
 from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
@@ -822,6 +823,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_region_tokens = []
         self._detail_layers = []
         self._brush_source_point = None
+        self._complexion_color = (184, 126, 101)
         self._history_details = []
         self._history_contour_sampling = []
         self._history_interior_sampling = []
@@ -1003,6 +1005,13 @@ class TextureAtlasBuilder(QWidget):
             (self._brush_feather, "atlas_brush_feather"),
             (self._brush_source_label, "atlas_brush_source"),
             (self._btn_clear_brush_source, "atlas_brush_source"),
+            (self._complexion_color_button, "atlas_skin_color"),
+            (self._complexion_scope, "atlas_skin_scope"),
+            (self._complexion_strength, "atlas_skin_strength"),
+            (self._complexion_preserve_shading, "atlas_skin_shading"),
+            (self._complexion_preview, "atlas_skin_preview"),
+            (self._btn_apply_complexion, "atlas_skin_apply"),
+            (self._btn_workspace_skin_match, "atlas_skin_workspace_match"),
         ):
             mgr.register(widget, key)
         for control in self._brush_adaptation.values():
@@ -1085,13 +1094,18 @@ class TextureAtlasBuilder(QWidget):
         self._workspace.addWidget(self._canvas)
         self._inspector = QTabWidget()
         self._inspector.setMinimumWidth(270)
-        self._inspector.addTab(self._build_region_panel(), "Atlas")
-        self._inspector.addTab(self._build_material_panel(), "Materials")
+        self._inspector.addTab(self._build_region_panel(), "Regions")
+        self._inspector.addTab(self._build_material_panel(), "Materials & Wrapping")
         self._inspector.addTab(self._build_seam_panel(), "Seams")
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
-        self._inspector.addTab(self._build_reconstruction_panel(), "Rebuild")
+        self._inspector.addTab(
+            self._build_reconstruction_panel(), "Workspace / Export"
+        )
+        self._character_skin_tab_index = self._inspector.addTab(
+            self._build_character_skin_panel(), "Character & Skin"
+        )
         self._brush_tab_index = self._inspector.addTab(
-            self._build_brush_panel(), "Brushes"
+            self._build_brush_panel(), "Details & Retouching"
         )
         self._details_tab_index = self._inspector.addTab(
             self._build_details_panel(), "Details"
@@ -1296,6 +1310,198 @@ class TextureAtlasBuilder(QWidget):
             else:
                 control.valueChanged.connect(self._schedule_autosave)
         return page
+
+    def _build_character_skin_panel(self) -> QWidget:
+        page, layout = self._page(
+            "Create and preview a complexion tone on selected region masks while "
+            "preserving the original luminance, folds, highlights, alpha, UVs, "
+            "locked regions and source image. For cross-atlas reference matching, "
+            "reuse workspace source/target selection and its shared undo history."
+        )
+        self._complexion_color_button = QPushButton(
+            f"Complexion tone · #{self._complexion_color[0]:02X}"
+            f"{self._complexion_color[1]:02X}{self._complexion_color[2]:02X}"
+        )
+        self._complexion_color_button.setAccessibleName(
+            "Choose complexion base tone"
+        )
+        self._complexion_color_button.clicked.connect(
+            self._choose_complexion_color
+        )
+        layout.addWidget(self._complexion_color_button)
+        self._complexion_scope = QComboBox()
+        self._complexion_scope.addItem("Selected region", "selected")
+        self._complexion_scope.addItem("All unlocked regions", "all")
+        self._complexion_scope.setAccessibleName(
+            "Complexion region scope"
+        )
+        self._complexion_strength = QSpinBox()
+        self._complexion_strength.setRange(0, 100)
+        self._complexion_strength.setValue(100)
+        self._complexion_strength.setSuffix(" %")
+        self._complexion_strength.setAccessibleName(
+            "Complexion tint strength"
+        )
+        self._complexion_preserve_shading = QCheckBox(
+            "Preserve source shading and highlights"
+        )
+        self._complexion_preserve_shading.setChecked(True)
+        self._complexion_preserve_shading.setAccessibleName(
+            "Preserve complexion shading"
+        )
+        form = QFormLayout()
+        form.addRow("Apply to", self._complexion_scope)
+        form.addRow("Tone strength", self._complexion_strength)
+        form.addRow("", self._complexion_preserve_shading)
+        layout.addLayout(form)
+        self._complexion_preview = QCheckBox("Preview complexion on the canvas")
+        self._complexion_preview.setChecked(True)
+        self._complexion_preview.setAccessibleName("Preview complexion tone")
+        layout.addWidget(self._complexion_preview)
+        self._btn_apply_complexion = self._button(
+            "Apply complexion to atlas", self._apply_complexion, layout,
+        )
+        self._btn_workspace_skin_match = self._button(
+            "Match from workspace reference region…",
+            self._match_workspace_complexion, layout,
+        )
+        self._btn_workspace_skin_match.setAccessibleName(
+            "Match complexion from a linked workspace reference region"
+        )
+        hint = QLabel(
+            "Reference matching opens the existing workspace texture transfer: "
+            "choose a reference region and checked/link-connected target regions. "
+            "Mapping, preview, protection and durable workspace undo are reused."
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        for control in (
+            self._complexion_scope, self._complexion_strength,
+            self._complexion_preserve_shading,
+        ):
+            if isinstance(control, QComboBox):
+                control.currentIndexChanged.connect(self._complexion_controls_changed)
+            elif isinstance(control, QSpinBox):
+                control.valueChanged.connect(self._complexion_controls_changed)
+            else:
+                control.toggled.connect(self._complexion_controls_changed)
+        self._complexion_preview.toggled.connect(
+            self._complexion_preview_toggled
+        )
+        return page
+
+    def _choose_complexion_color(self) -> None:
+        chosen = QColorDialog.getColor(
+            QColor(*self._complexion_color), self, "Choose Complexion Tone",
+        )
+        if not chosen.isValid():
+            return
+        self._complexion_color = (chosen.red(), chosen.green(), chosen.blue())
+        self._complexion_color_button.setText(
+            f"Complexion tone · #{chosen.red():02X}{chosen.green():02X}{chosen.blue():02X}"
+        )
+        self._complexion_controls_changed()
+        self._schedule_autosave()
+
+    def _complexion_region_indices(self) -> list[int]:
+        if self._complexion_scope.currentData() == "selected":
+            if (not 0 <= self._selected < len(self._regions)
+                    or self._regions[self._selected].get("locked", False)):
+                raise ValueError("Select an unlocked region before editing complexion.")
+            return [self._selected]
+        return [
+            index for index, region in enumerate(self._regions)
+            if not region.get("locked", False)
+        ]
+
+    def _render_complexion(self) -> Image.Image:
+        if self._working_image is None:
+            raise ValueError("Open an atlas before editing complexion.")
+        indices = self._complexion_region_indices()
+        if not indices:
+            raise ValueError("There are no unlocked atlas regions to edit.")
+        return apply_complexion_tone(
+            self._working_image,
+            self._regions,
+            indices,
+            self._complexion_color,
+            strength=self._complexion_strength.value(),
+            preserve_shading=self._complexion_preserve_shading.isChecked(),
+        )
+
+    def _complexion_controls_changed(self, *_args) -> None:
+        self._schedule_autosave()
+        if (self._complexion_preview.isChecked()
+                and self._inspector.currentIndex() == self._character_skin_tab_index):
+            self._show_complexion_preview()
+
+    def _complexion_preview_toggled(self, enabled: bool) -> None:
+        if enabled:
+            if self._inspector.currentIndex() == self._character_skin_tab_index:
+                self._show_complexion_preview()
+        elif self._preview_kind == "complexion":
+            self._restore_atlas_view()
+
+    def _show_complexion_preview(self) -> bool:
+        if (self._working_image is None
+                or self._inspector.currentIndex() != self._character_skin_tab_index
+                or not self._complexion_preview.isChecked()):
+            return False
+        preview = None
+        composite = None
+        try:
+            preview = self._render_complexion()
+            composite = render_details(preview, self._regions, self._detail_layers)
+            if self._preview_image is not None:
+                self._preview_image.close()
+            self._preview_image = composite
+            composite = None
+            self._preview_kind = "complexion"
+            self._canvas.set_image(self._preview_image, self._regions, self._selected)
+            self._set_status(
+                "Complexion preview is non-destructive; Apply records one undo step."
+            )
+            return True
+        except Exception as error:
+            self._set_status(f"Complexion preview unavailable: {error}")
+            return False
+        finally:
+            if preview is not None:
+                preview.close()
+            if composite is not None:
+                composite.close()
+
+    def _apply_complexion(self) -> None:
+        if self._working_image is None:
+            self._set_status("Open an atlas before editing complexion.")
+            return
+        output = None
+        try:
+            output = self._render_complexion()
+            self._restore_atlas_view()
+            previous = self._working_image
+            self._working_image = output
+            output = None
+            previous.close()
+            self._after_image_change(
+                "Applied complexion tone; source shading, alpha, UV placement, "
+                "and protected regions were preserved."
+            )
+            if self._complexion_preview.isChecked():
+                self._show_complexion_preview()
+        except Exception as error:
+            self._show_error("Cannot apply complexion tone", error)
+        finally:
+            if output is not None:
+                output.close()
+
+    def _match_workspace_complexion(self) -> None:
+        previous = self._material_shading.isChecked()
+        self._material_shading.setChecked(True)
+        try:
+            self._apply_material_to_workspace_dialog(prefer_workspace_source=True)
+        finally:
+            self._material_shading.setChecked(previous)
 
     def _set_brush_source(self, x: float, y: float) -> None:
         if self._working_image is None:
@@ -4693,6 +4899,11 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.set_brush_enabled(
             self._inspector.currentIndex() == self._brush_tab_index
         )
+        if self._inspector.currentIndex() == self._character_skin_tab_index:
+            self._show_complexion_preview()
+            return
+        if self._preview_kind == "complexion":
+            self._restore_atlas_view()
         if self._inspector.currentIndex() == 1:
             self._schedule_material_preview()
         elif self._preview_kind == "material":
@@ -5848,7 +6059,8 @@ class TextureAtlasBuilder(QWidget):
             self._persist_workspace_history()
             raise
 
-    def _apply_material_to_workspace_dialog(self) -> None:
+    def _apply_material_to_workspace_dialog(
+            self, *, prefer_workspace_source=False) -> None:
         if self._workspace_atlas_id is None or not self._atlas_workspace_path:
             self._set_status("Open a workspace first.")
             return
@@ -5856,10 +6068,19 @@ class TextureAtlasBuilder(QWidget):
         try:
             workspace = read_workspace(self._atlas_workspace_path)
             dialog = QDialog(self)
-            dialog.setWindowTitle("Apply Material Across Workspace")
+            dialog.setWindowTitle(
+                "Match Workspace Complexion Reference"
+                if prefer_workspace_source else "Apply Material Across Workspace"
+            )
             dialog.resize(520, 480)
             layout = QVBoxLayout(dialog)
             intro = QLabel(
+                "Select an unlocked reference skin region and one or more target "
+                "body regions, or include saved workspace links. The reference "
+                "texture is fitted with the current mapping in one shared "
+                "transaction. Destination alpha, placement, locked regions, and "
+                "unrelated pixels are preserved."
+                if prefer_workspace_source else
                 "Select unlocked regions from one or more atlases. Apply the "
                 "loaded material or transfer a workspace region's texture using "
                 "the current mapping in one shared transaction. Destination "
@@ -5878,7 +6099,9 @@ class TextureAtlasBuilder(QWidget):
                 self._tooltip_manager.register(
                     transfer_source, "atlas_workspace_material"
                 )
-            transfer_source.setChecked(self._material is None)
+            transfer_source.setChecked(
+                bool(prefer_workspace_source) or self._material is None
+            )
             source_region = QComboBox()
             source_region.setAccessibleName("Workspace texture source region")
             if self._tooltip_manager is not None:
@@ -7550,6 +7773,12 @@ class TextureAtlasBuilder(QWidget):
                 key: control.value()
                 for key, control in self._brush_adaptation.items()
             },
+            "complexion_color": list(self._complexion_color),
+            "complexion_scope": self._complexion_scope.currentData(),
+            "complexion_strength": self._complexion_strength.value(),
+            "complexion_preserve_shading": (
+                self._complexion_preserve_shading.isChecked()
+            ),
             "upscale": self._upscale.value(),
             "material_opacity": self._material_opacity.value(),
             "material_scale": self._material_scale.value(),
@@ -7862,6 +8091,30 @@ class TextureAtlasBuilder(QWidget):
                 value = adaptation.get(key)
                 if type(value) is int and 0 <= value <= 100:
                     control.setValue(value)
+        complexion_color = settings.get("complexion_color")
+        if (type(complexion_color) is list and len(complexion_color) == 3
+                and all(type(value) is int and 0 <= value <= 255
+                        for value in complexion_color)):
+            self._complexion_color = tuple(complexion_color)
+            red, green, blue = self._complexion_color
+            self._complexion_color_button.setText(
+                f"Complexion tone · #{red:02X}{green:02X}{blue:02X}"
+            )
+        complexion_scope = self._complexion_scope.findData(
+            settings.get("complexion_scope")
+        )
+        self._complexion_scope.setCurrentIndex(
+            complexion_scope if complexion_scope >= 0 else 0
+        )
+        complexion_strength = settings.get("complexion_strength")
+        self._complexion_strength.setValue(
+            complexion_strength if type(complexion_strength) is int
+            and 0 <= complexion_strength <= 100 else 100
+        )
+        if type(settings.get("complexion_preserve_shading")) is bool:
+            self._complexion_preserve_shading.setChecked(
+                settings["complexion_preserve_shading"]
+            )
         self._update_radial_tiling_controls()
 
     def _schedule_autosave(self) -> None:
@@ -8382,7 +8635,7 @@ class TextureAtlasBuilder(QWidget):
         self._schedule_autosave()
 
     def _refresh_canvas(self, *, refresh_preview: bool = True) -> None:
-        if self._preview_kind == "material":
+        if self._preview_kind in ("material", "complexion"):
             self._preview_image.close()
             self._preview_image = None
             self._preview_kind = None
@@ -8444,6 +8697,9 @@ class TextureAtlasBuilder(QWidget):
                 )
         if refresh_preview:
             self._schedule_material_preview()
+        if (self._inspector.currentIndex() == self._character_skin_tab_index
+                and self._complexion_preview.isChecked()):
+            self._show_complexion_preview()
 
     @staticmethod
     def _show_error(title: str, error: Exception) -> None:

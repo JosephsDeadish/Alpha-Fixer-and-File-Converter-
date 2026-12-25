@@ -8320,6 +8320,13 @@ _REGISTERED_CONTROL_TIPS.update({
     "atlas_brush_feather": ("Apply additional Gaussian feathering to the brush mask, in atlas pixels.", "Soften the brush edge by this many pixels.", "Add extra pixel feathering around the stroke."),
     "atlas_brush_source": ("Alt-click an unlocked canvas area to sample; the source remains fixed while painting and is cleared when a different atlas loads.", "Alt-click to pick the source. It stays put while you paint and clears when you load another atlas.", "Alt-click an unlocked pixel to sample; loading another atlas clears the source."),
     "atlas_brush_adaptation": ("Tune local color, brightness, shading, contrast, and grain matching for healing, seam-paint, and stamp strokes.", "Adjust how adaptive strokes match nearby color, light, shading, contrast, and texture grain.", "Tune local color, light, shading, contrast, and grain matching for adaptive strokes."),
+    "atlas_skin_color": ("Choose an RGB base complexion tone. Source luminance and atlas alpha are preserved when shading preservation is enabled.", "Pick a base complexion color; source light and dark details can stay visible.", "Choose the base color; shading can remain while the atlas alpha stays untouched."),
+    "atlas_skin_scope": ("Apply complexion to the selected unlocked region or every unlocked region in the active atlas.", "Choose one unlocked region or all unlocked regions in this atlas.", "Pick the selected region or every unlocked region on this atlas."),
+    "atlas_skin_strength": ("Blend the new complexion tone over the source color; 0% leaves pixels unchanged.", "Lower strength keeps more of the original colors.", "Set tint strength; zero leaves the atlas alone."),
+    "atlas_skin_shading": ("Retain source luminance variation so folds, highlights, and shadows remain visible.", "Keep the original light/dark shading while changing complexion.", "Keep folds and highlights visible instead of flattening all those damn pixels."),
+    "atlas_skin_preview": ("Show a live, non-destructive complexion preview; Apply records the edit in atlas undo history.", "Preview the tone on the canvas first; nothing changes until Apply.", "Preview is temporary; Apply makes one undoable atlas edit."),
+    "atlas_skin_apply": ("Apply the selected complexion to editable region masks while preserving alpha, locked areas, UV placement, and unrelated pixels.", "Apply the tone only to unlocked selected shapes; alpha and unrelated pixels stay.", "Apply to unlocked region shapes; alpha, UVs, and unrelated pixels stay put."),
+    "atlas_skin_workspace_match": ("Reuse workspace reference-region transfer, checked/saved links, material mapping, destination protection, and shared durable undo to match body-region texture across atlases.", "Choose a workspace reference skin region and linked targets; the existing shared transaction protects alpha and locked regions.", "Reuse the workspace material transfer to match a reference body region across linked targets without inventing anatomy."),
 })
 
 for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTROL_TIPS.items():
@@ -8768,6 +8775,111 @@ _VULGAR["atlas_brush_adaptation"] = [
     "Tune how the sampled patch matches nearby color, light, shading, and contrast.",
     "Keep more source grain or borrow more of the target's local texture.",
     "Make the stamp fit the material instead of looking pasted on, damn it.",
+]
+_NORMAL["atlas_skin_color"] = [
+    "Choose a solid base complexion RGB color; shading preservation scales it by each region's original luminance.",
+    "Tone edits are clipped to selected region masks and never modify the source image.",
+    "Set a skin, stylized-character, creature, or other surface tone without requiring a 3D model.",
+]
+_DUMBED["atlas_skin_color"] = [
+    "Pick the base color for your character surface.",
+    "The same color works for realistic, stylized, or nonhuman art.",
+    "The source image stays untouched; Apply edits the atlas copy.",
+]
+_VULGAR["atlas_skin_color"] = [
+    "Pick the base complexion color; the atlas source file stays the hell alone.",
+    "Human, stylized, creature—choose the color yourself. No anatomy guessing.",
+    "Shading can stay on top of the color instead of being painted flat.",
+]
+_NORMAL["atlas_skin_scope"] = [
+    "Use a selected unlocked region for localized complexion editing.",
+    "All unlocked regions applies one tone to each region mask; locked overlaps remain protected.",
+    "Scope stays in the active atlas; use the workspace action for cross-atlas targets.",
+]
+_DUMBED["atlas_skin_scope"] = [
+    "Choose the selected shape or all unlocked shapes in this atlas.",
+    "Locked regions are never included.",
+    "Cross-atlas matching uses the workspace action below.",
+]
+_VULGAR["atlas_skin_scope"] = [
+    "Pick one region or all unlocked regions in this atlas.",
+    "Locked shapes stay protected, no matter how much they overlap.",
+    "Need another atlas? Use the workspace reference action, not this local scope.",
+]
+_NORMAL["atlas_skin_strength"] = [
+    "Adjust how strongly the target tone replaces source color.",
+    "At full strength, the chosen complexion replaces color while retaining original luminance.",
+    "At 0%, output pixels are identical to the source.",
+]
+_DUMBED["atlas_skin_strength"] = [
+    "Lower the amount to keep more of the original color.",
+    "Full strength uses the new tone; light and dark values can stay.",
+    "Zero strength changes nothing.",
+]
+_VULGAR["atlas_skin_strength"] = [
+    "Set how much new tone blends into the original colors.",
+    "Full strength changes color; zero doesn't touch the damn pixels.",
+    "Shading preservation is a separate option right below.",
+]
+_NORMAL["atlas_skin_shading"] = [
+    "Scale the chosen RGB tone against each region's mean source luminance, retaining original light/dark folds.",
+    "The source luminance field controls highlights and shading; alpha remains unchanged.",
+    "Disable this to apply a more uniform flat color within the region mask.",
+]
+_DUMBED["atlas_skin_shading"] = [
+    "Keep folds and highlights by reusing each pixel's original brightness.",
+    "The atlas's transparency stays unchanged.",
+    "Turn it off for a flatter solid-color fill.",
+]
+_VULGAR["atlas_skin_shading"] = [
+    "Keep each pixel's light and dark detail under the chosen tone.",
+    "That helps preserve folds, highlights, and shadows.",
+    "Uncheck to flatten the surface color if that's what you want.",
+]
+_NORMAL["atlas_skin_preview"] = [
+    "Preview edits on the same canvas; disable this to return to the editable atlas.",
+    "Live preview recomputes from the current base atlas and does not add history.",
+    "Apply commits the operation as one normal atlas undo step.",
+]
+_DUMBED["atlas_skin_preview"] = [
+    "See the color before committing it.",
+    "Preview does not change the atlas.",
+    "Apply creates an undoable edit.",
+]
+_VULGAR["atlas_skin_preview"] = [
+    "Preview the damn tone before it touches the working atlas.",
+    "Changing controls updates the temporary canvas preview.",
+    "Apply commits one undoable change; preview alone changes nothing.",
+]
+_NORMAL["atlas_skin_apply"] = [
+    "Apply the previewed tone to selected editable masks and record one undo step.",
+    "Atlas source files, dimensions, alpha, UV positions, locked areas and outside pixels remain unchanged.",
+    "Saved project/recovery settings retain the selected complexion controls.",
+]
+_DUMBED["atlas_skin_apply"] = [
+    "Commit the tone to the chosen unlocked regions.",
+    "Undo reverses the edit; alpha and outside pixels stay the same.",
+    "Original image files and atlas size do not change.",
+]
+_VULGAR["atlas_skin_apply"] = [
+    "Apply the complexion as one undoable edit.",
+    "No repacking, no resizing, and no messing with alpha or locked pixels.",
+    "The original file stays untouched; you're editing the atlas project.",
+]
+_NORMAL["atlas_skin_workspace_match"] = [
+    "Choose a workspace region as the reference and select linked or explicit targets.",
+    "The current mapping and shading controls feed the existing multi-atlas preview/transaction path.",
+    "Shared workspace undo/redo and recovery handle the multi-project commit.",
+]
+_DUMBED["atlas_skin_workspace_match"] = [
+    "Pick a source region and the body regions that should match it.",
+    "The existing workspace flow applies the texture and protects target alpha.",
+    "One shared workspace undo can reverse the transfer.",
+]
+_VULGAR["atlas_skin_workspace_match"] = [
+    "Use a workspace body region as the texture reference, then pick linked targets.",
+    "The current mapping does the fitting; locked and unrelated pixels stay out.",
+    "It's the existing workspace transaction under the hood—no duplicate history system.",
 ]
 _NORMAL["atlas_workspace_mirror"] = [
     "Mirror the selected workspace source region horizontally before applying it to checked targets.",
