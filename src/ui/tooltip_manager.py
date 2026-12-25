@@ -8702,6 +8702,21 @@ _VULGAR["atlas_workspace_linked_details"] = [
     "No target image or mask gets replaced; placement and mesh conformation stay put.",
     "Preview first; shared undo backs the whole batch out.",
 ]
+_NORMAL["atlas_workspace_linked_detail_pixels"] = [
+    "Fit the selected layer's pixels and mask to each outgoing linked region, then commit with synchronized preview and shared undo.",
+    "The target silhouette mask clips the transferred layer; base-atlas alpha and locked pixels remain protected.",
+    "Source crop, target fit, and settings are part of the same workspace transaction.",
+]
+_DUMBED["atlas_workspace_linked_detail_pixels"] = [
+    "Copy the selected detail picture and mask into linked target shapes.",
+    "The preview shows every linked atlas before applying.",
+    "Target transparency, locked areas, and other pixels stay safe; one undo reverses it.",
+]
+_VULGAR["atlas_workspace_linked_detail_pixels"] = [
+    "Copy the selected layer's actual pixels and mask into its linked regions, not just the style knobs.",
+    "The target shape clips the copy, and locked bits/atlas alpha stay untouched.",
+    "Preview the whole batch; one undo backs it out across files.",
+]
 _NORMAL["atlas_workspace_layout"] = [
     "Save or restore the selected stable-ID region layout, each target's perspective landmarks and mirror state, plus the complete material mapping settings.",
     "Templates are workspace-specific and require the same source and selected targets when loaded.",

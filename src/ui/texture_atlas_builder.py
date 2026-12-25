@@ -51,7 +51,9 @@ from ..core.texture_atlas_presets import (
 from ..core.texture_atlas_workspace import (
     MAX_WORKSPACE_BYTES, migrate_legacy_projects, read_workspace, reconcile_atlas,
     read_correspondence_template, read_workspace_layout_template,
+    read_workspace_layout_template_for_rebinding,
     resolve_region_ids,
+    rebind_workspace_layout_template,
     read_workspace_links, write_correspondence_template, write_workspace,
     write_workspace_layout_template, write_workspace_links,
 )
@@ -64,8 +66,9 @@ from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
-    import_layer, import_layer_mask, mirror_layer, render_details, resize_layers,
-    region_signature, sample_surrounding_profile, validate_layers,
+    import_layer, import_layer_mask, mirror_layer, reframe_layer_to_region,
+    render_details, resize_layers, region_signature, sample_surrounding_profile,
+    validate_layers,
 )
 
 logger = logging.getLogger(__name__)
@@ -1088,6 +1091,18 @@ class TextureAtlasBuilder(QWidget):
                 linked_style, "atlas_workspace_linked_details",
             )
         linked_style_row.addWidget(linked_style)
+        linked_pixels = QPushButton("Sync Linked Pixels + Style")
+        linked_pixels.setAccessibleName(
+            "Copy selected Details pixels and style to linked regions"
+        )
+        linked_pixels.clicked.connect(
+            lambda: self._sync_detail_style_to_workspace_links(copy_pixels=True)
+        )
+        if self._tooltip_manager is not None:
+            self._tooltip_manager.register(
+                linked_pixels, "atlas_workspace_linked_detail_pixels",
+            )
+        linked_style_row.addWidget(linked_pixels)
         layout.addLayout(linked_style_row)
         mask_row = QHBoxLayout()
         for text, slot in (("Import Mask…", self._import_detail_mask),
@@ -1228,7 +1243,7 @@ class TextureAtlasBuilder(QWidget):
         self._set_status(message)
         self._schedule_autosave()
 
-    def _sync_detail_style_to_workspace_links(self) -> None:
+    def _sync_detail_style_to_workspace_links(self, *, copy_pixels=False) -> None:
         if (self._workspace_atlas_id is None or not self._atlas_workspace_path
                 or not 0 <= self._selected < len(self._regions)):
             self._set_status("Open a workspace and select a linked region first.")
@@ -1310,6 +1325,10 @@ class TextureAtlasBuilder(QWidget):
                         )
                     target_layer = layers[matching[0]]
                     target_layer.update(copy.deepcopy(shared_values))
+                    if copy_pixels:
+                        target_layer.update(reframe_layer_to_region(
+                            source_layer, source_region, region,
+                        ))
                     layers = validate_layers(layers)
                     settings = copy.deepcopy(project["settings"])
                     settings["details"] = layers
@@ -1343,6 +1362,10 @@ class TextureAtlasBuilder(QWidget):
                         previews, len(targets),
                         title="Synchronized Linked Details Preview",
                         message=(
+                            "Detail pixels and masks are fitted into each target "
+                            "region; target alpha, locked regions and unrelated "
+                            "pixels remain protected."
+                            if copy_pixels else
                             "Only shared appearance settings are copied. Each "
                             "target keeps its own detail pixels, mask, placement "
                             "and conformation."
@@ -1352,8 +1375,11 @@ class TextureAtlasBuilder(QWidget):
                     workspace_path, before_manifest, before_projects, outputs,
                     settings_overrides=settings_overrides,
                     status_message=(
-                        "Synchronized Details appearance across linked workspace "
-                        "regions as one undoable transaction."
+                        ("Copied Details pixels and style to linked workspace "
+                         "regions as one undoable transaction."
+                         if copy_pixels else
+                         "Synchronized Details appearance across linked workspace "
+                         "regions as one undoable transaction.")
                     ),
                 )
             finally:
@@ -5847,6 +5873,85 @@ class TextureAtlasBuilder(QWidget):
         finally:
             image.close()
 
+    def _prompt_layout_region_rebinding(
+            self, normalized, workspace, source_ref, target_refs):
+        if source_ref is None:
+            raise ValueError(
+                "Choose the current workspace source region before rebinding."
+            )
+        available = []
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        for atlas in workspace["atlases"]:
+            for region_id, region in resolve_region_ids(
+                    workspace_path, atlas["id"]):
+                if region.get("locked", False):
+                    continue
+                reference = (atlas["id"], region_id)
+                available.append((
+                    reference,
+                    f"{atlas['project']} · {region.get('name', 'Region')}",
+                ))
+        references = [normalized["source"]] + [
+            target["region"] for target in normalized["targets"]
+        ]
+        if len(available) < len(references):
+            raise ValueError("Not enough unlocked destination regions to rebind.")
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Rebind Workspace Layout Regions")
+        dialog.resize(640, 440)
+        layout = QVBoxLayout(dialog)
+        intro = QLabel(
+            "This layout belongs to another workspace. Map every source and "
+            "target region explicitly to an unlocked region in the current "
+            "workspace. The mapping is accepted only if it matches the current "
+            "source and selected targets."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        form = QFormLayout(content)
+        combos = {}
+        for old_reference in references:
+            combo = QComboBox()
+            combo.addItem("Choose destination region…", None)
+            for reference, label in available:
+                combo.addItem(label, reference)
+            combo.setCurrentIndex(0)
+            form.addRow(
+                f"Template region {old_reference[1][:8]}…", combo,
+            )
+            combos[old_reference] = combo
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            raise ValueError("Workspace layout rebinding was cancelled.")
+        mapping = {
+            old_reference: combo.currentData()
+            for old_reference, combo in combos.items()
+        }
+        if any(value is None for value in mapping.values()):
+            raise ValueError("Map every template region before continuing.")
+        if (mapping[normalized["source"]] != tuple(source_ref)
+                or {
+                    mapping[target["region"]]
+                    for target in normalized["targets"]
+                } != set(target_refs)):
+            raise ValueError(
+                "Rebinding must map the template to the current source and "
+                "selected target regions."
+            )
+        return mapping
+
     def _edit_workspace_perspective_landmarks(
             self, targets, *, source_ref=None, mirrored_targets=None):
         workspace_path = Path(self._atlas_workspace_path).absolute()
@@ -6051,7 +6156,20 @@ class TextureAtlasBuilder(QWidget):
                 return
             try:
                 workspace = read_workspace(workspace_path)
-                document = read_workspace_layout_template(path, workspace)
+                try:
+                    document = read_workspace_layout_template(path, workspace)
+                except ValueError:
+                    raw_document, normalized = (
+                        read_workspace_layout_template_for_rebinding(path)
+                    )
+                    if raw_document["workspace_id"] == workspace["id"]:
+                        raise
+                    reference_map = self._prompt_layout_region_rebinding(
+                        normalized, workspace, source_ref, references,
+                    )
+                    document = rebind_workspace_layout_template(
+                        raw_document, workspace, reference_map,
+                    )
                 if (document["source"] != source_ref
                         or {item["region"] for item in document["targets"]}
                         != set(references)):

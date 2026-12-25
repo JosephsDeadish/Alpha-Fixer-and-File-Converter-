@@ -285,22 +285,26 @@ def read_workspace_links(path, workspace):
 def _validate_workspace_layout_template(document, workspace):
     from .texture_atlas_presets import validate_material_settings
 
-    validate_workspace(workspace)
+    if workspace is not None:
+        validate_workspace(workspace)
     if (type(document) is not dict or set(document) != {
             "format", "version", "workspace_id", "source", "targets", "mapping"
     } or document["format"] != "formatomancer-atlas-workspace-layout"
             or type(document["version"]) is not int or document["version"] != 1
-            or document["workspace_id"] != workspace["id"]):
+            or not _is_uuid(document["workspace_id"])
+            or (workspace is not None
+                and document["workspace_id"] != workspace["id"])):
         raise ValueError("Invalid or mismatched workspace layout template")
-    region_refs = {
+    region_refs = ({
         (atlas["id"], region_id)
         for atlas in workspace["atlases"] for region_id in atlas["region_ids"]
-    }
+    } if workspace is not None else None)
 
     def reference(value):
         if (type(value) is not list or len(value) != 2
                 or any(type(part) is not str for part in value)
-                or tuple(value) not in region_refs):
+                or any(not _is_uuid(part) for part in value)
+                or (region_refs is not None and tuple(value) not in region_refs)):
             raise ValueError("Workspace layout contains an unknown region")
         return tuple(value)
 
@@ -369,6 +373,69 @@ def read_workspace_layout_template(path, workspace):
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid workspace layout template JSON") from error
     return _validate_workspace_layout_template(document, workspace)
+
+
+def read_workspace_layout_template_for_rebinding(path):
+    """Read layout data without binding its stable IDs to a destination workspace."""
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_WORKSPACE_LAYOUT_BYTES + 1)
+    if len(payload) > MAX_WORKSPACE_LAYOUT_BYTES:
+        raise ValueError("Workspace layout template is too large")
+    try:
+        document = json.loads(payload, object_pairs_hook=_unique_object)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid workspace layout template JSON") from error
+    normalized = _validate_workspace_layout_template(document, None)
+    return document, normalized
+
+
+def rebind_workspace_layout_template(document, destination_workspace, mapping):
+    """Rebind every template region only through an explicit one-to-one mapping."""
+    from .texture_atlas_presets import validate_material_settings
+
+    validate_workspace(destination_workspace)
+    normalized = _validate_workspace_layout_template(document, None)
+    required = {normalized["source"]} | {
+        target["region"] for target in normalized["targets"]
+    }
+    if type(mapping) is not dict or set(mapping) != required:
+        raise ValueError("Template rebinding must map every referenced region")
+    available = {
+        (atlas["id"], region_id)
+        for atlas in destination_workspace["atlases"]
+        for region_id in atlas["region_ids"]
+    }
+    rebound = {}
+    for old_reference, new_reference in mapping.items():
+        if (type(old_reference) is not tuple or len(old_reference) != 2
+                or type(new_reference) is not tuple or len(new_reference) != 2
+                or any(type(part) is not str for part in (*old_reference, *new_reference))
+                or new_reference not in available):
+            raise ValueError("Template rebinding contains an unknown stable region")
+        rebound[old_reference] = new_reference
+    if len(set(rebound.values())) != len(rebound):
+        raise ValueError("Template rebinding must use unique destination regions")
+    source = rebound[normalized["source"]]
+    targets = [{
+        "region": rebound[target["region"]],
+        "mirror": target["mirror"],
+        "landmarks": target["landmarks"],
+    } for target in normalized["targets"]]
+    mapping_settings = validate_material_settings(normalized["mapping"])
+    result = {
+        "format": "formatomancer-atlas-workspace-layout",
+        "version": 1,
+        "workspace_id": destination_workspace["id"],
+        "source": list(source),
+        "targets": [{
+            "region": list(target["region"]),
+            "mirror": target["mirror"],
+            "landmarks": target["landmarks"],
+        } for target in targets],
+        "mapping": mapping_settings,
+    }
+    _validate_workspace_layout_template(result, destination_workspace)
+    return result
 
 
 def _read_legacy_project(path):

@@ -20,7 +20,9 @@ from src.core.texture_atlas_workspace import (
     write_workspace_links,
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
-from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
+from src.ui.atlas_details import (
+    _decode, _decode_mask, import_layer, import_layer_mask,
+)
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
@@ -561,6 +563,87 @@ def test_persistent_workspace_links_apply_target_specific_mirroring(
     assert [path.read_bytes() for path in projects] == after_apply
     builder._material.close()
     builder._material = None
+
+
+def test_linked_details_copy_pixels_and_mask_as_one_protected_transaction(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "linked-details"
+    workspace_dir.mkdir()
+    detail_path = tmp_path / "detail.png"
+    detail_pixels = np.zeros((4, 4, 4), dtype=np.uint8)
+    detail_pixels[:] = (205, 35, 25, 230)
+    Image.fromarray(detail_pixels, "RGBA").save(detail_path)
+    source_layer = import_layer(detail_path)
+    source_layer["name"] = "Fabric detail"
+    source_layer["x"] = 1
+    source_layer["y"] = 1
+    target_layer = {
+        **source_layer, "png": source_layer["png"], "x": 0, "y": 0,
+    }
+
+    projects = []
+    for name in ("source", "target"):
+        path = workspace_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (8, 6), (50, 70, 90, 127))
+        if name == "target":
+            image.putpixel((2, 2), (50, 70, 90, 0))
+        region = {
+            "name": name, "x": 1, "y": 1, "width": 4, "height": 4,
+            "mask_runs": [[y, 0, 3] for y in range(4)],
+            "locked": False, "group": "",
+        }
+        save_project(
+            path, f"/assets/{name}.png", image.size, [region],
+            {"details": [source_layer if name == "source" else target_layer]},
+            image,
+        )
+        image.close()
+        projects.append(path)
+
+    workspace_path = workspace_dir / "project.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace(projects, workspace_path)
+    source_atlas, target_atlas = workspace["atlases"]
+    write_workspace_links(
+        workspace_path.with_name(workspace_path.name + ".links.json"),
+        {
+            "format": "formatomancer-texture-atlas-workspace-links",
+            "version": 1, "workspace_id": workspace["id"],
+            "links": [{
+                "id": str(uuid.uuid4()),
+                "source": [source_atlas["id"], source_atlas["region_ids"][0]],
+                "target": [target_atlas["id"], target_atlas["region_ids"][0]],
+                "mirror": False,
+            }],
+        },
+        workspace,
+    )
+    builder._open_workspace_member(str(workspace_path), source_atlas["id"])
+    builder._selected = 0
+    builder._detail_layers = [source_layer]
+    builder._refresh_details(0)
+    with patch.object(builder, "_confirm_workspace_material_preview", return_value=True):
+        with patch.object(builder, "_show_error") as show_error:
+            builder._sync_detail_style_to_workspace_links(copy_pixels=True)
+    show_error.assert_not_called()
+
+    target_project = load_project(projects[1])
+    target_saved_layer = target_project["settings"]["details"][0]
+    with _decode(target_saved_layer) as pixels, _decode_mask(
+            target_saved_layer, (4, 4)) as mask:
+        assert pixels.getpixel((1, 1)) == (205, 35, 25, 230)
+        assert mask.getpixel((1, 1)) == 255
+        assert mask.getpixel((3, 1)) == 0
+    with decode_project_image(target_project) as target_image:
+        assert target_image.getpixel((2, 2))[3] == 0
+        assert target_image.getpixel((7, 5)) == (50, 70, 90, 127)
+    builder.undo()
+    undone = load_project(projects[1])
+    assert undone["settings"]["details"][0]["png"] == target_layer["png"]
+    builder.redo()
+    redone = load_project(projects[1])
+    assert redone["settings"]["details"][0]["x"] == 1
+    assert redone["settings"]["details"][0]["mask_png"] != target_layer["mask_png"]
 
 
 def test_linked_details_style_sync_preserves_target_content_and_is_undoable(

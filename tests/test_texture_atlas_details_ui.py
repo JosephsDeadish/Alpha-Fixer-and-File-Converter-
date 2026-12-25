@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 from unittest.mock import patch
 
@@ -11,7 +13,9 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from src.core.settings_manager import SettingsManager
-from src.ui.atlas_details import render_details
+from src.ui.atlas_details import (
+    _decode, _decode_mask, render_details, reframe_layer_to_region,
+)
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
 
@@ -43,6 +47,44 @@ def import_image(builder, path):
 def pixels(builder):
     with render_details(builder._working_image, builder._regions, builder._detail_layers) as image:
         return np.array(image)
+
+
+def test_reframe_detail_pixels_to_linked_shape_preserves_mask_and_alpha():
+    source_pixels = np.zeros((4, 4, 4), dtype=np.uint8)
+    source_pixels[:, :] = (210, 30, 20, 220)
+    source_layer_path = Image.fromarray(source_pixels, "RGBA")
+    with io.BytesIO() as buffer:
+        source_layer_path.save(buffer, format="PNG")
+        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    source_layer_path.close()
+    layer = {
+        "name": "fabric", "png": encoded, "mask_png": "",
+        "blend_mode": "normal", "visible": True, "opacity": 100,
+        "x": 1, "y": 2, "scale": 100, "rotation": 0,
+        "match_strength": 0, "match_color": None, "feather": 0,
+        "match_contrast": 0, "match_lighting": 0, "match_grain": 0,
+        "match_profile": None, "conform": None, "brightness": 0, "warmth": 0,
+    }
+    source_region = {"x": 0, "y": 0, "width": 6, "height": 6}
+    target_region = {
+        "x": 8, "y": 5, "width": 4, "height": 4,
+        "mask_runs": [[0, 0, 2], [1, 0, 2], [2, 0, 2], [3, 0, 2]],
+    }
+
+    transferred = reframe_layer_to_region(
+        layer, source_region, target_region,
+    )
+    with _decode(transferred) as image, _decode_mask(
+            transferred, (4, 4)) as mask:
+        assert image.size == (4, 4)
+        assert image.getpixel((1, 2)) == (210, 30, 20, 220)
+        assert image.getpixel((3, 1))[3] == 0
+        assert mask.getpixel((1, 2)) == 255
+        assert mask.getpixel((3, 1)) == 0
+    assert transferred["x"] == 8
+    assert transferred["y"] == 5
+    assert transferred["scale"] == 100
+    assert transferred["rotation"] == 0
 
 
 def test_detail_workflow_undo_redo_and_embedded_project_recovery(builder, tmp_path):

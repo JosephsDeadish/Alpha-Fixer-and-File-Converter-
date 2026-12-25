@@ -19,6 +19,7 @@ from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, MESH_MAX_PIXEL_TESTS, build_silhouette_mapping_triangles,
     silhouette_contour_vertices, validate_material_sampling_mesh,
+    _region_shape_mask,
 )
 
 MAX_LAYERS = 16
@@ -67,6 +68,12 @@ def _decode_mask(layer, size):
             return image.convert("L")
     except (TypeError, binascii.Error, OSError, Image.DecompressionBombError) as error:
         raise ValueError("Invalid embedded detail mask") from error
+
+
+def _encode_png(image):
+    with io.BytesIO() as buffer:
+        image.save(buffer, format="PNG")
+        return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def validate_layers(layers):
@@ -366,6 +373,97 @@ def mirror_layer(layer, canvas_width):
     mirrored["rotation"] = -layer["rotation"]
     mirrored["name"] = layer["name"][:248] + " (mirror)"
     return mirrored
+
+
+def reframe_layer_to_region(layer, source_region, target_region):
+    """Copy a detail layer's visible pixels from one region into another.
+
+    The source is transformed using its saved canvas placement, then fitted to
+    the target region. Its mask is combined with the target's actual region
+    shape; the target's atlas alpha and protected pixels remain the renderer's
+    responsibility.
+    """
+    width, height = target_region["width"], target_region["height"]
+    if width * height > MAX_LAYER_PIXELS:
+        raise ValueError("Linked detail target exceeds the layer pixel limit")
+    output = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    output_mask = Image.new("L", (width, height), 0)
+    try:
+        with _decode(layer) as image, _decode_mask(layer, image.size) as mask:
+            size = _transformed_size(image.size, layer)
+            scaled = image.resize(size, Image.Resampling.LANCZOS)
+            scaled_mask = mask.resize(size, Image.Resampling.LANCZOS)
+            try:
+                rotated = scaled.rotate(
+                    -layer["rotation"], resample=Image.Resampling.BICUBIC,
+                    expand=True,
+                )
+                rotated_mask = scaled_mask.rotate(
+                    -layer["rotation"], resample=Image.Resampling.LANCZOS,
+                    expand=True,
+                )
+                try:
+                    source_left = source_region["x"]
+                    source_top = source_region["y"]
+                    left = max(source_left, layer["x"], 0)
+                    top = max(source_top, layer["y"], 0)
+                    right = min(
+                        source_region["x"] + source_region["width"],
+                        layer["x"] + rotated.width,
+                    )
+                    bottom = min(
+                        source_region["y"] + source_region["height"],
+                        layer["y"] + rotated.height,
+                    )
+                    if right > left and bottom > top:
+                        crop_box = (
+                            left - layer["x"], top - layer["y"],
+                            right - layer["x"], bottom - layer["y"],
+                        )
+                        with rotated.crop(crop_box) as detail_crop, \
+                                rotated_mask.crop(crop_box) as mask_crop:
+                            output.paste(
+                                detail_crop,
+                                (left - source_left, top - source_top),
+                            )
+                            output_mask.paste(
+                                mask_crop,
+                                (left - source_left, top - source_top),
+                            )
+                finally:
+                    rotated.close()
+                    rotated_mask.close()
+            finally:
+                scaled.close()
+                scaled_mask.close()
+        resized = output.resize((width, height), Image.Resampling.LANCZOS)
+        resized_mask = output_mask.resize(
+            (width, height), Image.Resampling.LANCZOS,
+        )
+        try:
+            shape = _region_shape_mask((width, height), target_region)
+            if shape is not None:
+                try:
+                    constrained = ImageChops.multiply(resized_mask, shape)
+                    resized_mask.close()
+                    resized_mask = constrained
+                finally:
+                    shape.close()
+            result = copy.deepcopy(layer)
+            result.update({
+                "png": _encode_png(resized),
+                "mask_png": _encode_png(resized_mask),
+                "x": target_region["x"], "y": target_region["y"],
+                "scale": 100, "rotation": 0, "conform": None,
+            })
+            validate_layers([result])
+            return result
+        finally:
+            resized.close()
+            resized_mask.close()
+    finally:
+        output.close()
+        output_mask.close()
 
 
 def sample_surrounding_color(base, regions, layer):

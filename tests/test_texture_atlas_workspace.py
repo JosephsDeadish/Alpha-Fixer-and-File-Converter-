@@ -14,6 +14,8 @@ from src.core.texture_atlas_workspace import (
     read_workspace_layout_template,
     read_workspace_links,
     read_workspace,
+    rebind_workspace_layout_template,
+    read_workspace_layout_template_for_rebinding,
     resolve_region_ids,
     validate_workspace,
     write_correspondence_template,
@@ -168,6 +170,72 @@ def test_workspace_layout_template_roundtrips_mapping_landmarks_and_link_state(
             }],
         }, workspace)
     assert path.read_bytes() == saved
+
+
+def test_workspace_layout_rebind_requires_complete_explicit_unique_region_map(
+        tmp_path):
+    source_path = tmp_path / "source.atlas.json"
+    target_path = tmp_path / "target.atlas.json"
+    _legacy_project(source_path, "/assets/source.png", [
+        {"name": "Source", "x": 0, "y": 0, "width": 4, "height": 4},
+    ])
+    _legacy_project(target_path, "/assets/target.png", [
+        {"name": "Target", "x": 4, "y": 0, "width": 4, "height": 4},
+    ])
+    workspace = migrate_legacy_projects([
+        (source_path, "source.atlas.json"),
+        (target_path, "target.atlas.json"),
+    ])
+    source_atlas, target_atlas = workspace["atlases"]
+    template = {
+        "format": "formatomancer-atlas-workspace-layout",
+        "version": 1, "workspace_id": workspace["id"],
+        "source": [source_atlas["id"], source_atlas["region_ids"][0]],
+        "targets": [{
+            "region": [target_atlas["id"], target_atlas["region_ids"][0]],
+            "mirror": True, "landmarks": [[0, 0], [1, 0], [1, 1], [0, 1]],
+        }],
+        "mapping": {
+            **MATERIAL_PRESET_DEFAULTS, "material_mapping": "perspective",
+        },
+    }
+    path = tmp_path / "template.atlas-layout.json"
+    write_workspace_layout_template(path, template, workspace)
+    document, normalized = read_workspace_layout_template_for_rebinding(path)
+    refs = {normalized["source"], normalized["targets"][0]["region"]}
+
+    destination = migrate_legacy_projects([
+        (source_path, "source.atlas.json"),
+        (target_path, "target.atlas.json"),
+    ])
+    destination["id"] = str(uuid.uuid4())
+    source_new, target_new = destination["atlases"]
+    mapping = {
+        normalized["source"]: (source_new["id"], source_new["region_ids"][0]),
+        normalized["targets"][0]["region"]: (
+            target_new["id"], target_new["region_ids"][0],
+        ),
+    }
+    assert set(mapping) == refs
+    rebound = rebind_workspace_layout_template(
+        document, destination, mapping,
+    )
+    assert rebound["workspace_id"] == destination["id"]
+    assert rebound["source"] == list(mapping[normalized["source"]])
+    assert rebound["targets"][0]["region"] == list(
+        mapping[normalized["targets"][0]["region"]]
+    )
+    assert rebound["targets"][0]["mirror"] is True
+
+    with pytest.raises(ValueError, match="every referenced region"):
+        rebind_workspace_layout_template(
+            document, destination, {normalized["source"]: mapping[normalized["source"]]},
+        )
+    with pytest.raises(ValueError, match="unique destination"):
+        rebind_workspace_layout_template(
+            document, destination,
+            {ref: mapping[normalized["source"]] for ref in refs},
+        )
 
 
 def test_migration_builds_deterministic_multifile_manifest_without_rewriting(tmp_path):
