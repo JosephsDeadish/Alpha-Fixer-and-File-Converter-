@@ -26,6 +26,7 @@ from src.core.texture_atlas import (
     resize_region_mask_runs,
     save_extractions,
     save_project,
+    split_region_by_seed,
     tiled_preview,
 )
 
@@ -809,6 +810,47 @@ def test_resize_atlas_remaps_shapes_and_preserves_exact_alpha_values():
             resized.close()
         if nearest is not None:
             nearest.close()
+        image.close()
+
+
+def test_split_touching_opaque_region_by_seed_is_disjoint_and_preserves_source():
+    pixels = np.empty((4, 8, 4), dtype=np.uint8)
+    pixels[:, :4] = (40, 180, 70, 173)
+    pixels[:, 4:] = (160, 90, 35, 91)
+    image = Image.fromarray(pixels, "RGBA")
+    parent = {
+        "name": "touching", "group": "props", "locked": False,
+        "x": 0, "y": 0, "width": 8, "height": 4,
+    }
+    try:
+        remainder, child = split_region_by_seed(
+            image, parent, (1, 1), color_tolerance=0,
+        )
+        assert (child["x"], child["y"], child["width"], child["height"]) == (0, 0, 4, 4)
+        assert (remainder["x"], remainder["y"],
+                remainder["width"], remainder["height"]) == (0, 0, 8, 4)
+        assert child["group"] == remainder["group"] == "props"
+        assert child["locked"] is False
+        child_pixels = {
+            (child["x"] + x, child["y"] + y)
+            for y, left, right in child["mask_runs"]
+            for x in range(left, right)
+        }
+        remaining_pixels = {
+            (remainder["x"] + x, remainder["y"] + y)
+            for y, left, right in remainder["mask_runs"]
+            for x in range(left, right)
+        }
+        assert child_pixels.isdisjoint(remaining_pixels)
+        assert child_pixels | remaining_pixels == {
+            (x, y) for y in range(4) for x in range(8)
+        }
+        assert np.array_equal(np.asarray(image), pixels)
+        with pytest.raises(ValueError, match="inside the selected region"):
+            split_region_by_seed(image, parent, (9, 1))
+        with pytest.raises(ValueError, match="entire region"):
+            split_region_by_seed(image, parent, (1, 1), color_tolerance=255)
+    finally:
         image.close()
 
 

@@ -6,11 +6,12 @@ import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog, QListWidget
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import load_project, save_project
 from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
+from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
 
@@ -226,6 +227,83 @@ def test_atlas_resize_remaps_details_shapes_alpha_and_project_undo_redo(
     finally:
         reopened.close()
         sip.delete(reopened)
+
+
+def test_multi_atlas_workspace_browses_members_and_rejects_stale_region_ids(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    projects = []
+    for index, name in enumerate(("body", "trim")):
+        path = projects_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (8, 6), (40 + index, 70, 100, 173))
+        regions = [{
+            "name": name, "x": index, "y": 1, "width": 3, "height": 2,
+        }]
+        save_project(path, f"/assets/{name}.png", image.size, regions, {}, image)
+        image.close()
+        projects.append(path)
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    document = builder._create_atlas_workspace(projects, workspace_path)
+    assert len(document["atlases"]) == 2
+    assert all(
+        (projects_dir / atlas["project"]).is_file()
+        for atlas in document["atlases"]
+    )
+
+    selected = document["atlases"][1]
+    def open_second_member(dialog):
+        dialog.findChild(QListWidget).setCurrentRow(1)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(QDialog, "exec", new=open_second_member):
+        builder._show_atlas_workspace(str(workspace_path))
+    assert builder._regions[0]["name"] == "trim"
+    assert builder._working_image.size == (8, 6)
+    assert "stable region IDs verified" in builder._status.text()
+    current = builder._working_image.copy()
+    changed_regions = [{"name": "renamed", "x": 1, "y": 1, "width": 3, "height": 2}]
+    replacement = Image.new("RGBA", (8, 6), (200, 30, 40, 255))
+    save_project(
+        projects[1], "/assets/trim.png", replacement.size,
+        changed_regions, {}, replacement,
+    )
+    replacement.close()
+    with patch.object(builder, "_show_error") as show_error:
+        builder._open_workspace_member(str(workspace_path), selected["id"])
+    show_error.assert_called_once()
+    assert builder._working_image.tobytes() == current.tobytes()
+    current.close()
+
+
+def test_builder_splits_touching_regions_through_seed_dialog_undoably(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((4, 8, 4), dtype=np.uint8)
+    pixels[:, :4] = (40, 180, 70, 173)
+    pixels[:, 4:] = (160, 90, 35, 91)
+    load_pixels(builder, pixels, tmp_path / "touching.png")
+    add_polygon(builder, "props", 0, 0, 8, 4,
+                [[0, 0], [7, 0], [7, 3], [0, 3]])
+    builder._selected = 0
+
+    def accept_with_seed(dialog):
+        dialog._seed = (1, 1)
+        dialog.color_tolerance.setValue(0)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(SeedColorRegionDialog, "exec", new=accept_with_seed):
+        builder._split_region_by_seed()
+    assert len(builder._regions) == 2
+    assert builder._regions[0]["name"] == "props"
+    assert builder._regions[1]["name"] == "props part"
+    assert builder._regions[1]["mask_runs"]
+    assert builder._status.text().startswith("Split props into disjoint")
+    builder.undo()
+    assert len(builder._regions) == 1
+    builder.redo()
+    assert len(builder._regions) == 2
 
 
 def test_batch_replacement_rejects_ambiguous_region_names(atlas_builder, tmp_path):

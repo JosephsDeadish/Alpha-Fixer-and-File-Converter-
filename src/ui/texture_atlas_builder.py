@@ -27,6 +27,7 @@ from ..core.texture_atlas import (
     detect_regions, extract_regions, load_project,
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_atlas, resize_region_contours, resize_region_mask_runs,
+    split_region_by_seed as split_region_geometry,
     save_extractions, save_project,
     silhouette_contour_vertices, suggest_curved_material_flow, suggest_material_direction,
     suggest_material_flow_handles, tiled_preview,
@@ -38,6 +39,9 @@ from ..core.texture_atlas_presets import (
     MATERIAL_PRESET_DEFAULTS,
     normalize_material_presets, save_material_presets,
     validate_material_settings,
+)
+from ..core.texture_atlas_workspace import (
+    migrate_legacy_projects, read_workspace, resolve_region_ids, write_workspace,
 )
 from ..core.alpha_processor import load_image, prepare_reference_alpha
 from ..core.atomic_output import staged_output_path
@@ -737,6 +741,7 @@ class TextureAtlasBuilder(QWidget):
         self._tooltip_manager = None
         self._source_path = ""
         self._source_dimensions = None
+        self._atlas_workspace_path = ""
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
         self._regions: list[dict] = []
@@ -808,11 +813,14 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_detect, "atlas_detect"),
             (self._btn_rectangle, "atlas_select"),
             (self._btn_seed_region, "atlas_seed_region"),
+            (self._btn_split_region, "atlas_split_region"),
             (self._btn_undo, "atlas_undo"),
             (self._btn_redo, "atlas_redo"),
             (self._btn_open_project, "atlas_open_project"),
             (self._btn_save_project, "atlas_save_project"),
             (self._btn_resize_atlas, "atlas_resize"),
+            (self._btn_create_workspace, "atlas_workspace_create"),
+            (self._btn_open_workspace, "atlas_workspace_open"),
             (self._replacement_reference_path, "atlas_reference_alpha"),
             (self._btn_reference_alpha, "atlas_reference_alpha"),
             (self._replacement_reference_placement, "atlas_reference_alpha_placement"),
@@ -955,6 +963,8 @@ class TextureAtlasBuilder(QWidget):
                 ("open_project", "Open Project…", self._open_project),
                 ("save_project", "Save Project…", self._save_project_dialog),
                 ("resize_atlas", "Resize Atlas…", self._resize_atlas_dialog),
+                ("create_workspace", "Create Multi-Atlas Workspace…", self._create_atlas_workspace_dialog),
+                ("open_workspace", "Open Multi-Atlas Workspace…", self._open_atlas_workspace_dialog),
                 ("recover", "Recovery", self._recover),
             ),
         )
@@ -1369,6 +1379,9 @@ class TextureAtlasBuilder(QWidget):
         layout.addWidget(selection_hint)
         self._btn_seed_region = self._button(
             "Select connected color region…", self._select_seed_color_region, layout,
+        )
+        self._btn_split_region = self._button(
+            "Split selected region by seed…", self._split_region_by_seed, layout,
         )
         self._contour_editing = QCheckBox("Edit region contours")
         self._contour_editing.setToolTip(
@@ -2549,6 +2562,60 @@ class TextureAtlasBuilder(QWidget):
                 dialog.reject()
             dialog.deleteLater()
 
+    def _split_region_by_seed(self) -> None:
+        if (not self._require_image()
+                or not 0 <= self._selected < len(self._regions)):
+            return
+        parent = self._regions[self._selected]
+        if parent.get("locked", False):
+            self._set_status("Unlock the selected region before splitting it.")
+            return
+        dialog = SeedColorRegionDialog(self)
+        finished = False
+        try:
+            dialog.load_button.setEnabled(False)
+            dialog.set_image(self._working_image)
+            dialog.setWindowTitle(f"Split {parent['name']} by Seed")
+            dialog.status.setText(
+                "Click a pixel inside the selected region. Only its connected color "
+                "component will become a new region."
+            )
+            result = dialog.exec()
+            finished = True
+            if result != QDialog.DialogCode.Accepted:
+                return
+            seed = dialog._seed
+            if seed is None:
+                return
+            updated_parent, child = split_region_geometry(
+                self._working_image, parent, seed,
+                color_tolerance=dialog.color_tolerance.value(),
+                alpha_tolerance=dialog.alpha_tolerance.value(),
+                gradient_tolerance=(
+                    dialog.gradient_tolerance.value()
+                    if dialog.gradient_mode.isChecked() else None
+                ),
+            )
+            child["name"] = f"{parent['name']} part"
+            base_name = child["name"]
+            suffix = 2
+            names = {item["name"].casefold() for item in self._regions}
+            while child["name"].casefold() in names:
+                child["name"] = f"{base_name} {suffix}"
+                suffix += 1
+            self._regions[self._selected] = updated_parent
+            self._regions.append(child)
+            self._selected = len(self._regions) - 1
+            self._after_region_change(
+                f"Split {parent['name']} into disjoint connected regions."
+            )
+        except Exception as error:
+            self._show_error("Cannot split atlas region", error)
+        finally:
+            if not finished:
+                dialog.reject()
+            dialog.deleteLater()
+
     def _select_region(self, index: int) -> None:
         self._selected = index if 0 <= index < len(self._regions) else -1
         self._update_region_controls()
@@ -2588,6 +2655,7 @@ class TextureAtlasBuilder(QWidget):
         self._region_locked.setChecked(bool(region.get("locked", False)))
         self._updating_region_fields = False
         editable = active and not region.get("locked", False)
+        self._btn_split_region.setEnabled(editable)
         self._contour_editing.setEnabled(
             editable and any(
                 isinstance(region.get(key), list)
@@ -4917,6 +4985,125 @@ class TextureAtlasBuilder(QWidget):
     def _save_template_dialog(self) -> None:
         self._save_project_dialog_impl(template=True)
 
+    def _create_atlas_workspace_dialog(self) -> None:
+        projects, _ = QFileDialog.getOpenFileNames(
+            self, "Select Atlas Projects for Workspace", "",
+            "Atlas projects (*.atlas.json)",
+        )
+        if not projects:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Create Multi-Atlas Workspace", "",
+            "Atlas workspace (*.atlas-workspace.json)",
+        )
+        if not path:
+            return
+        if not path.endswith(".atlas-workspace.json"):
+            path += ".atlas-workspace.json"
+        try:
+            self._create_atlas_workspace(projects, path)
+            self._set_status(
+                f"Created workspace with {len(projects)} atlas project(s). "
+                "Each project retains its own edit and undo history."
+            )
+            self._show_atlas_workspace(path)
+        except Exception as error:
+            self._show_error("Cannot create atlas workspace", error)
+
+    def _create_atlas_workspace(self, projects, workspace_path):
+        manifest = Path(workspace_path).absolute()
+        root = manifest.parent.resolve()
+        inputs = []
+        for path in projects:
+            project = Path(path).absolute().resolve()
+            try:
+                reference = project.relative_to(root).as_posix()
+            except ValueError as error:
+                raise ValueError(
+                    "Workspace projects must be inside the workspace folder."
+                ) from error
+            inputs.append((project, reference))
+        document = migrate_legacy_projects(inputs)
+        write_workspace(manifest, document)
+        self._atlas_workspace_path = str(manifest)
+        return document
+
+    def _open_atlas_workspace_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Multi-Atlas Workspace", "",
+            "Atlas workspaces (*.atlas-workspace.json)",
+        )
+        if path:
+            self._show_atlas_workspace(path)
+
+    def _show_atlas_workspace(self, path: str) -> None:
+        document = read_workspace(path)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Multi-Atlas Workspace")
+        dialog.resize(620, 420)
+        layout = QVBoxLayout(dialog)
+        intro = QLabel(
+            "Workspace members retain stable atlas and region IDs. Open a member "
+            "to edit it in Atlas Builder; shared transactions and cross-atlas "
+            "undo are not available yet."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        members = QListWidget()
+        members.setAccessibleName("Workspace atlas projects")
+        for atlas in document["atlases"]:
+            try:
+                resolved = resolve_region_ids(path, atlas["id"])
+                state = f"{len(resolved)} regions · IDs verified"
+            except (OSError, ValueError) as error:
+                state = f"Unavailable or changed · {error}"
+            item = QListWidgetItem(f"{atlas['project']}  —  {state}")
+            item.setData(Qt.ItemDataRole.UserRole, atlas["id"])
+            members.addItem(item)
+        if members.count():
+            members.setCurrentRow(0)
+        if self._tooltip_manager is not None:
+            self._tooltip_manager.register(members, "atlas_workspace_members")
+        layout.addWidget(members, 1)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Open
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        open_button = buttons.button(QDialogButtonBox.StandardButton.Open)
+        open_button.setEnabled(bool(members.count()))
+        open_button.setAccessibleName("Open selected workspace atlas")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            current = members.currentItem()
+            if current is not None:
+                self._open_workspace_member(path, current.data(Qt.ItemDataRole.UserRole))
+
+    def _open_workspace_member(self, workspace_path: str, atlas_id: str) -> None:
+        try:
+            document = read_workspace(workspace_path)
+            atlas = next(
+                (entry for entry in document["atlases"] if entry["id"] == atlas_id),
+                None,
+            )
+            if atlas is None:
+                raise ValueError("Selected atlas is no longer in the workspace.")
+            resolved = resolve_region_ids(workspace_path, atlas_id)
+            root = Path(workspace_path).absolute().parent.resolve()
+            project = (root / atlas["project"]).resolve()
+            if not project.is_relative_to(root):
+                raise ValueError("Workspace project resolves outside the workspace.")
+            if not self._load_project(str(project)):
+                return
+            self._atlas_workspace_path = str(Path(workspace_path).absolute())
+            self._set_status(
+                f"Opened workspace member {atlas['project']} · "
+                f"{len(resolved)} stable region IDs verified."
+            )
+        except Exception as error:
+            self._show_error("Cannot open workspace atlas", error)
+
     def _save_project_dialog_impl(self, *, template: bool) -> None:
         if not self._require_image():
             return
@@ -4994,8 +5181,10 @@ class TextureAtlasBuilder(QWidget):
             self._restore_project_settings(document["settings"])
             self._after_region_change("Opened saved atlas project/template.", clear_links=False)
             self._autosave_timer.stop()
+            return True
         except Exception as error:
             self._show_error("Cannot open atlas project", error)
+            return False
         finally:
             if image is not None:
                 image.close()

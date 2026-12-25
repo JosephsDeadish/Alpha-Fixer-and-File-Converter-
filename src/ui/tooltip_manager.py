@@ -8564,6 +8564,90 @@ _VULGAR["atlas_resize_resampling"] = [
     "Alpha stays exact either way.",
     "If the new size breaks a region, the operation bails without changing anything.",
 ]
+_NORMAL["atlas_workspace_create"] = [
+    "Group existing Atlas Builder projects in a versioned multi-atlas manifest.",
+    "Projects must be stored inside the selected workspace folder; source files are not rewritten.",
+    "Atlas and region IDs are deterministic for legacy project migration.",
+    "The manifest verifies region definitions before resolving stable IDs.",
+    "Member projects still open and edit independently; shared transactions are not yet provided.",
+]
+_DUMBED["atlas_workspace_create"] = [
+    "Make a workspace that lists several saved atlas projects.",
+    "Keep the project files inside the workspace folder.",
+    "Creating the list does not change those project files.",
+    "The list checks that each region still matches its saved definition.",
+    "Each atlas still has its own editing history.",
+]
+_VULGAR["atlas_workspace_create"] = [
+    "Group saved atlas projects in one workspace list.",
+    "Keep those files under the workspace folder; no outside paths.",
+    "The projects stay untouched while their manifest gets made.",
+    "Region IDs are checked so edits don't get silently rebound.",
+    "The atlases still don't share undo or transactions.",
+]
+_NORMAL["atlas_workspace_open"] = [
+    "Browse the atlas projects grouped by a workspace manifest.",
+    "Members with changed region definitions are shown as stale and cannot resolve old IDs.",
+    "Opening a member loads its saved image and settings in the existing Builder.",
+    "The manifest remains separate from legacy v1 atlas projects.",
+    "Editing remains per-atlas; cross-file undo and shared material application are still outstanding.",
+]
+_DUMBED["atlas_workspace_open"] = [
+    "Open a list of atlas projects in one workspace.",
+    "Changed region layouts are marked and their old IDs are not reused.",
+    "Choose a project to open it in the Builder.",
+    "The older project files stay compatible.",
+    "Each project still has its own editing and undo history.",
+]
+_VULGAR["atlas_workspace_open"] = [
+    "Open the list of atlas projects.",
+    "Changed regions show stale; the app won't quietly reuse their old IDs.",
+    "Pick one atlas to load into the Builder.",
+    "Legacy atlas project files remain separate and readable.",
+    "This isn't shared cross-file editing or undo yet.",
+]
+_NORMAL["atlas_workspace_members"] = [
+    "Select a workspace atlas to validate its stable region IDs and open its project.",
+    "Unavailable or edited projects remain listed but fail closed when selected.",
+    "Project paths are resolved relative to the workspace and cannot escape its folder.",
+    "Opening a member replaces the current Builder image as with Open Project.",
+    "Each member retains a separate project and history.",
+]
+_DUMBED["atlas_workspace_members"] = [
+    "Choose an atlas from this workspace list.",
+    "Missing or changed projects stay visible but cannot open with old IDs.",
+    "Project files must stay inside the workspace folder.",
+    "The chosen atlas replaces the one currently open.",
+    "Undo history is separate for each project.",
+]
+_VULGAR["atlas_workspace_members"] = [
+    "Pick a project from the workspace list.",
+    "Missing or changed members won't get old IDs slapped on them.",
+    "Projects can't escape the workspace folder.",
+    "Opening one replaces the current atlas in the Builder.",
+    "Undo still belongs to each project separately.",
+]
+_NORMAL["atlas_split_region"] = [
+    "Split an editable region into a seed-connected selection and its remainder.",
+    "The seed selection is restricted to the selected region's shape mask.",
+    "Color and alpha tolerances plus optional neighbor-gradient growth refine the split.",
+    "Both outputs retain original atlas pixels and are saved as editable masks.",
+    "Ambiguous boundaries may need a second split or contour correction.",
+]
+_DUMBED["atlas_split_region"] = [
+    "Click one connected color area to separate it from the selected region.",
+    "The selection cannot escape the region's existing shape.",
+    "Adjust color/alpha tolerance or allow small neighbor color changes.",
+    "The image pixels do not change; only the region masks do.",
+    "You can undo the split or edit the region outline.",
+]
+_VULGAR["atlas_split_region"] = [
+    "Split a selected region by clicking a connected color patch.",
+    "The selection stays inside the current region shape.",
+    "Tune color/alpha tolerance or let it cross small neighboring color steps.",
+    "Only masks change; source pixels and alpha stay put.",
+    "If boundaries are messy, refine the contours or split again.",
+]
 
 _NORMAL["sa_reference_alpha_apply"] = [
     "When enabled, Apply restores the reference's exact alpha values over painted, enabled, unlocked zones.",

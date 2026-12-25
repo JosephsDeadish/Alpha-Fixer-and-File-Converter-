@@ -21,6 +21,7 @@ from .contour_triangulation import (
     MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,
     insert_interior_vertices, triangulate_contours, triangulate_mask,
 )
+from .seed_color_region import detect_seed_color_region
 
 MAX_ATLAS_PIXELS = 16_000_000
 MAX_REGIONS = 4096
@@ -706,6 +707,87 @@ def _region_shape_mask(
     for y, left, right in runs:
         draw.rectangle((left, y, right - 1, y), fill=255)
     return mask
+
+
+def split_region_by_seed(
+    image: Image.Image,
+    region: dict,
+    seed: tuple[int, int],
+    *,
+    color_tolerance: int = 0,
+    alpha_tolerance: int = 255,
+    gradient_tolerance: int | None = None,
+) -> tuple[dict, dict]:
+    """Split an editable region into a seed-connected child and its remainder."""
+    _validate_atlas(image)
+    box = _region_box(region, image.size)
+    x0, y0, x1, y1 = box
+    if (type(seed) is not tuple or len(seed) != 2
+            or any(type(value) is not int for value in seed)
+            or not (x0 <= seed[0] < x1 and y0 <= seed[1] < y1)):
+        raise ValueError("Seed must lie inside the selected region")
+    shape = _region_shape_mask((x1 - x0, y1 - y0), region)
+    cropped = image.crop(box).convert("RGBA")
+    try:
+        if shape is None:
+            parent_mask = Image.new("L", cropped.size, 255)
+        else:
+            parent_mask = shape.copy()
+        try:
+            pixels = np.asarray(cropped).copy()
+            parent = np.asarray(parent_mask) > 0
+            pixels[:, :, 3][~parent] = 0
+            bounded = Image.fromarray(pixels, "RGBA")
+            try:
+                selected = detect_seed_color_region(
+                    bounded, (seed[0] - x0, seed[1] - y0),
+                    color_tolerance=color_tolerance,
+                    alpha_tolerance=alpha_tolerance,
+                    gradient_tolerance=gradient_tolerance,
+                )
+            finally:
+                bounded.close()
+        finally:
+            parent_mask.close()
+    finally:
+        cropped.close()
+        if shape is not None:
+            shape.close()
+    if selected is None:
+        raise ValueError("The selected seed is transparent or outside the region shape")
+    child_mask = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    sx, sy = selected["x"], selected["y"]
+    for row, left, right in selected["mask_runs"]:
+        child_mask[sy + row, sx + left:sx + right] = True
+    remainder = parent & ~child_mask
+    if not remainder.any():
+        raise ValueError("Seed selection consumes the entire region; nothing to split")
+    child = {
+        key: copy.deepcopy(region[key])
+        for key in ("name", "group") if key in region
+    }
+    child.update(
+        x=x0 + sx, y=y0 + sy,
+        width=selected["width"], height=selected["height"],
+        locked=False,
+        mask_runs=selected["mask_runs"],
+    )
+    remainder_image = Image.fromarray(remainder.astype(np.uint8) * 255, "L")
+    try:
+        remainder_runs = mask_runs_from_image(remainder_image)
+    finally:
+        remainder_image.close()
+    parent_result = {
+        key: copy.deepcopy(value)
+        for key, value in region.items()
+        if key not in ("points", "mask_runs", "contours")
+    }
+    parent_result["mask_runs"] = remainder_runs
+    _region_box(parent_result, image.size)
+    _region_box(child, image.size)
+    _validate_region_shape(parent_result)
+    _validate_region_shape(child)
+    return parent_result, child
 
 
 def suggest_material_direction(region: dict) -> float | None:
