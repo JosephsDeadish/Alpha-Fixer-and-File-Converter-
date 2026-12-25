@@ -5111,9 +5111,9 @@ class TextureAtlasBuilder(QWidget):
         layout = QVBoxLayout(dialog)
         intro = QLabel(
             "Workspace members retain stable atlas and region IDs. Open a member "
-            "to edit it in Atlas Builder. Checked-region material application "
-            "uses shared in-session undo; other cross-atlas edits and workspace "
-            "recovery are not available yet."
+            "to edit it in Atlas Builder. Selected material and seam operations "
+            "share durable undo; autosaved unsaved edits can be restored for the "
+            "active workspace member."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -5195,6 +5195,7 @@ class TextureAtlasBuilder(QWidget):
                 f"Opened workspace member {atlas['project']} · "
                 f"{len(resolved)} stable region IDs verified."
             )
+            self._btn_recover.setVisible(self._recovery_path.is_file())
         except Exception as error:
             self._show_error("Cannot open workspace atlas", error)
 
@@ -6183,10 +6184,47 @@ class TextureAtlasBuilder(QWidget):
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
             self._workspace_member_dirty = False
+            self._remove_workspace_recovery()
             return True
         except Exception as error:
             self._show_error("Cannot save workspace atlas", error)
             return False
+
+    def _workspace_recovery_settings(self) -> dict | None:
+        if self._workspace_atlas_id is None or not self._atlas_workspace_path:
+            return None
+        workspace_path = Path(self._atlas_workspace_path).absolute()
+        workspace = read_workspace(workspace_path)
+        if not any(
+                atlas["id"] == self._workspace_atlas_id
+                for atlas in workspace["atlases"]):
+            raise ValueError("Active atlas is no longer in the workspace")
+        region_ids = [
+            self._workspace_region_ids_by_token.get(self._region_token(region))
+            for region in self._regions
+        ]
+        return {
+            "workspace": str(workspace_path.resolve()),
+            "workspace_id": workspace["id"],
+            "atlas_id": self._workspace_atlas_id,
+            "base_fingerprint": self._workspace_project_fingerprint,
+            "region_ids": region_ids,
+        }
+
+    def _remove_workspace_recovery(self) -> None:
+        if not self._recovery_path.is_file():
+            return
+        try:
+            recovery = load_project(self._recovery_path)
+            metadata = recovery["settings"].get("workspace_recovery")
+            if (type(metadata) is dict
+                    and metadata.get("workspace")
+                    == str(Path(self._atlas_workspace_path).resolve())
+                    and metadata.get("atlas_id") == self._workspace_atlas_id):
+                self._recovery_path.unlink(missing_ok=True)
+                self._btn_recover.setVisible(False)
+        except (OSError, ValueError, TypeError):
+            return
 
     def _save_project_dialog_impl(self, *, template: bool) -> None:
         if not self._require_image():
@@ -6604,9 +6642,13 @@ class TextureAtlasBuilder(QWidget):
             return
         try:
             self._recovery_path.parent.mkdir(parents=True, exist_ok=True)
+            settings = self._project_settings()
+            workspace_recovery = self._workspace_recovery_settings()
+            if workspace_recovery is not None:
+                settings["workspace_recovery"] = workspace_recovery
             save_project(
                 self._recovery_path, self._source_path, self._working_image.size,
-                self._regions, self._project_settings(), self._working_image,
+                self._regions, settings, self._working_image,
             )
             self._btn_recover.setVisible(True)
             if self._workspace_atlas_id is not None:
@@ -6619,10 +6661,94 @@ class TextureAtlasBuilder(QWidget):
             return
         response = QMessageBox.question(
             self, "Recover Texture Atlas",
-            "Open the last autosaved Texture Atlas Builder session?",
+            "Restore the last autosaved Texture Atlas Builder session?",
         )
         if response == QMessageBox.StandardButton.Yes:
-            self._load_project(str(self._recovery_path))
+            try:
+                recovery = load_project(self._recovery_path)
+                metadata = recovery["settings"].get("workspace_recovery")
+                if metadata is not None:
+                    self._restore_workspace_recovery(recovery, metadata)
+                else:
+                    self._load_project(str(self._recovery_path))
+            except Exception as error:
+                self._show_error("Cannot recover Texture Atlas Builder session", error)
+
+    def _restore_workspace_recovery(self, recovery, metadata) -> bool:
+        expected_fields = {
+            "workspace", "workspace_id", "atlas_id",
+            "base_fingerprint", "region_ids",
+        }
+        if type(metadata) is not dict or set(metadata) != expected_fields:
+            raise ValueError("Invalid workspace recovery metadata")
+        if (type(metadata["workspace"]) is not str
+                or type(metadata["workspace_id"]) is not str
+                or type(metadata["atlas_id"]) is not str
+                or type(metadata["base_fingerprint"]) is not str):
+            raise ValueError("Invalid workspace recovery identity")
+        workspace_path = Path(metadata["workspace"]).absolute()
+        workspace = read_workspace(workspace_path)
+        if workspace["id"] != metadata["workspace_id"]:
+            raise ValueError("Workspace recovery belongs to a different project")
+        atlas = next(
+            (entry for entry in workspace["atlases"]
+             if entry["id"] == metadata["atlas_id"]),
+            None,
+        )
+        if atlas is None:
+            raise ValueError("Workspace recovery atlas is no longer available")
+        if (self._workspace_atlas_id is not None
+                and (self._atlas_workspace_path != str(workspace_path)
+                     or self._workspace_atlas_id != atlas["id"])
+                and not self._save_workspace_member()):
+            return False
+        self._load_workspace_history(workspace_path, workspace["id"])
+        root = workspace_path.parent.resolve()
+        project_path = (root / atlas["project"]).resolve()
+        if not project_path.is_relative_to(root):
+            raise ValueError("Workspace recovery project escapes its directory")
+        current = load_project(project_path)
+        if (self._workspace_project_digest(project_path)
+                != metadata["base_fingerprint"]):
+            raise ValueError(
+                "Workspace member changed after autosave; refusing to overwrite "
+                "the newer project"
+            )
+        if (recovery["source"] != current["source"]
+                or recovery["size"] != current["size"]):
+            raise ValueError(
+                "Autosaved workspace atlas source or dimensions no longer match"
+            )
+        resolved_ids = set(atlas["region_ids"])
+        region_ids = metadata["region_ids"]
+        if (type(region_ids) is not list
+                or len(region_ids) != len(recovery["regions"])
+                or any(region_id is not None and
+                       (type(region_id) is not str or region_id not in resolved_ids)
+                       for region_id in region_ids)
+                or len([value for value in region_ids if value is not None])
+                != len(set(value for value in region_ids if value is not None))):
+            raise ValueError("Autosaved workspace region identity data is invalid")
+        if not self._load_project(str(self._recovery_path)):
+            return False
+        self._atlas_workspace_path = str(workspace_path)
+        self._workspace_atlas_id = atlas["id"]
+        self._workspace_history_path = self._workspace_history_file(workspace_path)
+        self._workspace_region_ids_by_token = {
+            self._region_token(region): region_id
+            for region, region_id in zip(self._regions, region_ids)
+            if region_id is not None
+        }
+        self._workspace_project_fingerprint = metadata["base_fingerprint"]
+        self._workspace_member_dirty = True
+        self._btn_workspace_material.setEnabled(True)
+        self._btn_workspace_seams.setEnabled(True)
+        self._btn_recover.setVisible(True)
+        self._set_status(
+            f"Recovered unsaved edits for {atlas['project']}; save the workspace "
+            "member to publish them."
+        )
+        return True
 
     def _reset_history(self) -> None:
         self._clear_history()

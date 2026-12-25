@@ -644,6 +644,89 @@ def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
         sip.delete(reopened)
 
 
+def test_workspace_autosave_recovers_unsaved_member_edits_and_stable_ids(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    project_path = tmp_path / "recoverable.atlas.json"
+    original = Image.new("RGBA", (6, 6), (30, 50, 70, 193))
+    save_project(
+        project_path, "/assets/recoverable.png", original.size,
+        [{"name": "body", "x": 1, "y": 1, "width": 4, "height": 4,
+          "locked": False, "group": ""}], {}, original,
+    )
+    original.close()
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project_path], workspace_path)
+    atlas = manifest["atlases"][0]
+    original_region_id = atlas["region_ids"][0]
+    builder._open_workspace_member(str(workspace_path), atlas["id"])
+    builder._working_image.putpixel((2, 2), (220, 40, 60, 137))
+    builder._regions[0]["name"] = "edited body"
+    builder._schedule_autosave()
+    builder._autosave()
+
+    recovery = load_project(builder._recovery_path)
+    metadata = recovery["settings"]["workspace_recovery"]
+    assert metadata["atlas_id"] == atlas["id"]
+    assert metadata["region_ids"] == [original_region_id]
+    assert project_path.read_bytes() != builder._recovery_path.read_bytes()
+
+    assert builder._restore_workspace_recovery(recovery, metadata)
+    assert builder._atlas_workspace_path == str(workspace_path.absolute())
+    assert builder._workspace_member_dirty
+    assert builder._workspace_region_ids_by_token[
+        builder._region_token(builder._regions[0])
+    ] == original_region_id
+    assert builder._working_image.getpixel((2, 2)) == (220, 40, 60, 137)
+    assert builder._regions[0]["name"] == "edited body"
+
+    assert builder._save_workspace_member()
+    saved = load_project(project_path)
+    with decode_project_image(saved) as image:
+        assert image.getpixel((2, 2)) == (220, 40, 60, 137)
+    assert resolve_region_ids(workspace_path, atlas["id"])[0][0] == original_region_id
+    assert not builder._recovery_path.exists()
+
+
+def test_workspace_autosave_refuses_recovery_after_external_member_change(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    project_path = tmp_path / "external.atlas.json"
+    original = Image.new("RGBA", (4, 4), (30, 50, 70, 255))
+    save_project(
+        project_path, "/assets/external.png", original.size,
+        [{"name": "body", "x": 0, "y": 0, "width": 4, "height": 4,
+          "locked": False, "group": ""}], {}, original,
+    )
+    original.close()
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project_path], workspace_path)
+    atlas = manifest["atlases"][0]
+    builder._open_workspace_member(str(workspace_path), atlas["id"])
+    builder._working_image.putpixel((1, 1), (200, 30, 40, 255))
+    builder._autosave()
+    recovery = load_project(builder._recovery_path)
+
+    external = load_project(project_path)
+    with decode_project_image(external) as image:
+        image.putpixel((0, 0), (12, 34, 56, 255))
+        changed = image.copy()
+    try:
+        save_project(
+            project_path, external["source"], changed.size, external["regions"],
+            external["settings"], changed,
+        )
+    finally:
+        changed.close()
+    external_bytes = project_path.read_bytes()
+
+    with pytest.raises(ValueError, match="changed after autosave"):
+        builder._restore_workspace_recovery(
+            recovery, recovery["settings"]["workspace_recovery"],
+        )
+    assert project_path.read_bytes() == external_bytes
+
+
 @pytest.mark.parametrize(
     "mapping", ["planar", "radial", "perspective", "mesh", "silhouette_mesh"],
 )

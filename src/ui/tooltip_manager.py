@@ -8590,42 +8590,42 @@ _NORMAL["atlas_workspace_open"] = [
     "Members with changed region definitions are shown as stale and cannot resolve old IDs.",
     "Opening a member loads its saved image and settings in the existing Builder.",
     "The manifest remains separate from legacy v1 atlas projects.",
-    "Checked-region material application shares one in-session transaction; other cross-atlas edits and workspace recovery remain outstanding.",
+    "Material and seam operations use durable shared history; autosaved unsaved edits can be restored for the active member.",
 ]
 _DUMBED["atlas_workspace_open"] = [
     "Open a list of atlas projects in one workspace.",
     "Changed region layouts are marked and their old IDs are not reused.",
     "Choose a project to open it in the Builder.",
     "The older project files stay compatible.",
-    "Each project still has its own editing and undo history.",
+    "Workspace edits share durable undo; autosaved changes can be restored for the active atlas.",
 ]
 _VULGAR["atlas_workspace_open"] = [
     "Open the list of atlas projects.",
     "Changed regions show stale; the app won't quietly reuse their old IDs.",
     "Pick one atlas to load into the Builder.",
     "Legacy atlas project files remain separate and readable.",
-    "This isn't shared cross-file editing or undo yet.",
+    "Material and seam edits share saved undo; autosaved work can be recovered for the active member.",
 ]
 _NORMAL["atlas_workspace_members"] = [
     "Select a workspace atlas to validate its stable region IDs and open its project.",
     "Unavailable or edited projects remain listed but fail closed when selected.",
     "Project paths are resolved relative to the workspace and cannot escape its folder.",
     "Opening a member replaces the current Builder image as with Open Project.",
-    "Selected-region material operations can be undone across members in this session.",
+    "Material and seam edits share durable undo; use Recover to restore autosaved edits to this member.",
 ]
 _DUMBED["atlas_workspace_members"] = [
     "Choose an atlas from this workspace list.",
     "Missing or changed projects stay visible but cannot open with old IDs.",
     "Project files must stay inside the workspace folder.",
     "The chosen atlas replaces the one currently open.",
-    "Undo history is separate for each project.",
+    "Workspace operations share saved undo; recover the active atlas's autosaved changes if needed.",
 ]
 _VULGAR["atlas_workspace_members"] = [
     "Pick a project from the workspace list.",
     "Missing or changed members won't get old IDs slapped on them.",
     "Projects can't escape the workspace folder.",
     "Opening one replaces the current atlas in the Builder.",
-    "Selected-region material edits share undo while this Builder stays open.",
+    "Shared material/seam undo persists; the active member's autosaved edits can be recovered.",
 ]
 _NORMAL["atlas_workspace_material"] = [
     "Apply a material or transfer a region texture to checked targets; locked regions stay out, alpha is preserved, and the edit is undoable.",

@@ -779,10 +779,12 @@ replacements for completed mapping, region, Details, or seam work.
   workspace history now persists its undo/redo cursor and transaction snapshots;
   a write-ahead pending snapshot lets reopening the workspace roll back an
   interrupted material or seam commit when files still match the journal. The
-  normal 1.5-second autosave refreshes this history sidecar. This is not a
-  general multi-atlas working-copy checkpoint: preserving unsaved edits for
-  every member across a crash and persistent/live linked-region synchronization
-  remain open.
+  normal 1.5-second autosave refreshes this history sidecar and checkpoints
+  the active member's unsaved project, region definitions and stable-ID mapping.
+  Recover validates workspace identity and the saved project fingerprint before
+  restoring that working copy; each prior member is already persisted when
+  switching members. This does not checkpoint simultaneous working copies for
+  every member, and persistent/live linked-region synchronization remains open.
 - [x] Integrate checked-region material application into Atlas Builder across
   workspace members. Explicit atlas/region selections use planar, radial,
   perspective, fixed-mesh, or silhouette-mesh mapping; locked targets are
@@ -816,6 +818,11 @@ replacements for completed mapping, region, Details, or seam work.
   current basic transfer uses an unlocked source region and the active mapping
   controls for checked targets; unmatched regions, original placement, locked
   pixels and destination alpha are preserved.
+- [x] Add crash recovery for the active workspace-member working copy. Autosave
+  records workspace/atlas identity, the base project fingerprint, current
+  region-to-stable-ID mapping, settings and image. Recovery refuses changed
+  source projects and reinstates the member as dirty so the user explicitly
+  publishes it; earlier members remain saved on member switch.
 - [ ] Complete healing, cloning, seam painting, adaptive detail stamps,
   configurable symmetry and clothing/fabric replacement while retaining folds
   and shading. Reuse Details layers, masks and material matching.
