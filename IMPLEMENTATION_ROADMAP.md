@@ -103,9 +103,12 @@ working feature or focused test result does not complete a stage.
   `test_video_workspace.py::test_compact_inspector_focus_is_not_clipped`
   failed at 87%: under a 32px application font, its focused audio slider mapped
   to y=4607 outside a 450x4280 splitter. It failed identically when rerun alone
-  (0.38 seconds), so retain it as a separate deterministic layout failure, not
-  evidence of the cumulative hang. Neither this bounded run nor collection
-  identifies the historical hanging test/teardown.
+  (0.38 seconds), a separate deterministic layout failure and not evidence of
+  the cumulative hang. The focus reveal now expands the vertical workspace
+  controls pane if its focused descendant still exceeds that pane after the
+  inspector itself grows. The focused Video workspace/layout suites now pass
+  (38 tests), including the compact-font case. Neither this bounded run nor
+  collection identifies the historical hanging test/teardown.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
