@@ -2828,7 +2828,7 @@ class TextureAtlasBuilder(QWidget):
         if parent.get("locked", False):
             self._set_status("Unlock the selected region before splitting it.")
             return
-        dialog = SeedColorRegionDialog(self)
+        dialog = SeedColorRegionDialog(self, allow_manual_correction=False)
         finished = False
         try:
             dialog.load_button.setEnabled(False)
@@ -2884,6 +2884,8 @@ class TextureAtlasBuilder(QWidget):
             (dialog.alpha_tolerance, "atlas_seed_alpha_tolerance"),
             (dialog.gradient_mode, "atlas_seed_gradient_mode"),
             (dialog.gradient_tolerance, "atlas_seed_gradient_tolerance"),
+            (dialog.manual_mode, "atlas_seed_manual_mode"),
+            (dialog.manual_brush, "atlas_seed_manual_brush"),
         ):
             self._tooltip_manager.register(widget, key)
 

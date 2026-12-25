@@ -9,8 +9,8 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QListWidget, QDoubleSpinBox,
-    QPushButton,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QListWidget,
+    QDoubleSpinBox, QPushButton,
 )
 
 from src.core.settings_manager import SettingsManager
@@ -1558,6 +1558,17 @@ def test_connected_color_selection_does_not_cross_locked_regions(
     def select(dialog):
         dialog._select_seed(1, 1)
         assert dialog.selected_region()["width"] == 3
+        dialog.manual_brush.setValue(1)
+        dialog._paint_correction(3, 1)
+        corrected = dialog.selected_region()
+        assert corrected["width"] > 3
+        for row, left, right in corrected["mask_runs"]:
+            absolute_y = corrected["y"] + row
+            assert not (
+                absolute_y == 1
+                and corrected["x"] + left <= 3 < corrected["x"] + right
+            )
+        dialog._select_seed(1, 1)
         dialog._select_seed(3, 1)
         assert dialog.selected_region() is None
         dialog._select_seed(1, 1)
@@ -1570,6 +1581,64 @@ def test_connected_color_selection_does_not_cross_locked_regions(
     np.testing.assert_array_equal(np.asarray(builder._working_image), data)
     builder.undo()
     assert len(builder._regions) == 1
+
+
+def test_seed_selection_manual_correction_is_bounded_and_non_destructive(app):
+    source = Image.new("RGBA", (7, 5), (80, 90, 100, 177))
+    for y in range(5):
+        for x in range(3, 7):
+            source.putpixel((x, y), (190, 40, 50, 177))
+    source.putpixel((4, 2), (190, 40, 50, 0))
+    original = source.tobytes()
+    dialog = SeedColorRegionDialog()
+    try:
+        dialog.manual_brush.setValue(1)
+        dialog.set_image(source)
+        dialog._select_seed(1, 2)
+        dialog._start_correction(5, 2)
+        dialog._paint_correction(6, 2)
+        dialog._finish_correction()
+        dialog._paint_correction(4, 2)
+        dialog._finish_correction()
+        dialog.manual_mode.setCurrentIndex(1)
+        dialog._paint_correction(1, 2)
+        region = dialog.selected_region()
+
+        assert region is not None
+        membership = set()
+        for row, left, right in region["mask_runs"]:
+            for x in range(left, right):
+                membership.add((region["x"] + x, region["y"] + row))
+        assert (5, 2) in membership
+        assert (6, 2) in membership
+        assert (4, 2) not in membership
+        assert (1, 2) not in membership
+        assert source.tobytes() == original
+        assert dialog._image.getpixel((4, 2))[3] == 0
+    finally:
+        dialog.close()
+        source.close()
+
+
+def test_seed_manual_correction_reports_run_limit_without_losing_valid_preview(app):
+    source = Image.new("RGBA", (16_387, 1), (70, 80, 90, 255))
+    dialog = SeedColorRegionDialog()
+    try:
+        dialog.set_image(source)
+        dialog._select_seed(0, 0)
+        valid_region = dialog.selected_region()
+        for x in range(1, source.width, 2):
+            dialog._manual_erase.putpixel((x, 0), 255)
+        dialog._update_selection()
+
+        assert dialog.selected_region() == valid_region
+        assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+        assert "complexity limit" in dialog.status.text()
+        dialog._select_seed(0, 0)
+        assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+    finally:
+        dialog.close()
+        source.close()
 
 
 def test_builder_splits_touching_regions_through_seed_dialog_undoably(

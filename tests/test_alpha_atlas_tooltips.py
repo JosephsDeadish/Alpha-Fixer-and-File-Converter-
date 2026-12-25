@@ -121,6 +121,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_resize": ("_btn_resize_atlas",),
         "atlas_workspace_create": ("_btn_create_workspace",),
         "atlas_workspace_open": ("_btn_open_workspace",),
+        "atlas_workspace_member_save": ("_btn_save_workspace_member",),
         "atlas_canvas": ("_canvas",), "atlas_selection_mode": ("_selection_mode",),
         "atlas_region_list": ("_region_list",), "atlas_region_name": ("_region_name",),
         "atlas_region_group": ("_region_group",), "atlas_region_locked": ("_region_locked",),
@@ -303,6 +304,8 @@ def test_seed_region_dialog_registers_independent_cycling_help(app):
             "atlas_seed_alpha_tolerance": dialog.alpha_tolerance,
             "atlas_seed_gradient_mode": dialog.gradient_mode,
             "atlas_seed_gradient_tolerance": dialog.gradient_tolerance,
+            "atlas_seed_manual_mode": dialog.manual_mode,
+            "atlas_seed_manual_brush": dialog.manual_brush,
         }
         assert all(manager._widget_keys[id(widget)] == key
                    for key, widget in controls.items())

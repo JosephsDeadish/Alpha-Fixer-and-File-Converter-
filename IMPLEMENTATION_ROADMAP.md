@@ -769,9 +769,12 @@ replacements for completed mapping, region, Details, or seam work.
   brushes; adjustable sensitivity, correction and protected regions. Reuse
   the existing connected-color selection and region masks instead of replacing
   them. Connected-color region selection now treats locked shapes as barriers,
-  without altering the underlying atlas; broader material-aware selection and
-  segmentation remain open. Do not split repeating internal patterns into
-  regions by default.
+  without altering the underlying atlas. It now also supports Shift-drag
+  include/remove correction with a bounded brush, clipped to selectable
+  nontransparent pixels; this corrects a selected mask but is not yet a full
+  pattern/material-aware segmentation workflow. Broader material-aware
+  selection and segmentation remain open. Do not split repeating internal
+  patterns into regions by default.
 - [ ] Complete cylindrical, contour, radial, perspective, tiled and directional
   material replacement with adjustable preservation of shading, highlights,
   structural detail, grain, transparency and original atlas placement. Existing
@@ -846,11 +849,14 @@ replacements for completed mapping, region, Details, or seam work.
   template region to the currently selected destination regions. General
   non-perspective layout capture remains open. Linked operations now support
   material/texture application and both Details appearance and pixel/mask edits.
-- [x] Add crash recovery for the active workspace-member working copy. Autosave
-  records workspace/atlas identity, the base project fingerprint, current
-  region-to-stable-ID mapping, settings and image. Recovery refuses changed
-  source projects and reinstates the member as dirty so the user explicitly
-  publishes it; earlier members remain saved on member switch.
+- [x] Add durable recovery for simultaneous unsaved workspace members.
+  Autosave/checkpoint records each member's workspace identity, base project
+  fingerprint, region-to-stable-ID mapping, settings and image. Member
+  switching checkpoints without publishing; recovery lists drafts across the
+  workspace and restores one member at a time. Recovery refuses changed source
+  projects and reinstates each member as dirty so the user explicitly
+  publishes it. Coordinated operations refuse to overwrite participating
+  non-active member drafts.
 - [ ] Complete healing, cloning, seam painting, adaptive detail stamps,
   configurable symmetry and clothing/fabric replacement while retaining folds
   and shading. Reuse Details layers, masks and material matching.

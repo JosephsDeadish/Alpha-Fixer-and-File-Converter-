@@ -8933,6 +8933,48 @@ _VULGAR["atlas_seed_gradient_tolerance"] = [
     "This does nothing unless gradient mode is on.",
     "The overlay updates as you tweak it.",
 ]
+_NORMAL["atlas_seed_manual_mode"] = [
+    "Shift-drag on the preview to add pixels or remove them from the detected mask.",
+    "Manual additions cannot include fully transparent or protected pixels.",
+    "The correction remains a selection mask; it does not paint or alter atlas pixels.",
+    "Choose Remove pixels to trim an overgrown component around a hard edge.",
+    "Re-click a seed to reset corrections before selecting another component.",
+]
+_DUMBED["atlas_seed_manual_mode"] = [
+    "Hold Shift and drag to add pixels or erase them from the selection.",
+    "Clear and protected pixels cannot be added.",
+    "This edits only the selection, not the image.",
+    "Erase bits that the automatic selection grabbed by mistake.",
+    "Click a new seed to start over.",
+]
+_VULGAR["atlas_seed_manual_mode"] = [
+    "Shift-drag to add pixels or knock them out of the selected mask.",
+    "Fully clear and protected pixels stay out of any manual additions.",
+    "You're correcting the selection, not painting on the atlas.",
+    "Use Remove to trim bits that shouldn't have been selected.",
+    "Pick a new seed to wipe these corrections and start fresh.",
+]
+_NORMAL["atlas_seed_manual_brush"] = [
+    "Set the radius, in image pixels, of Shift-drag manual corrections.",
+    "A smaller brush follows narrow edges; a larger brush covers broad gaps.",
+    "Added pixels remain clipped to nontransparent, selectable image content.",
+    "The preview refreshes after each brush stamp.",
+    "This brush changes the selection mask only.",
+]
+_DUMBED["atlas_seed_manual_brush"] = [
+    "Choose how wide the correction brush is.",
+    "Small brushes fit narrow spots; big brushes cover more.",
+    "The brush cannot add clear or protected pixels.",
+    "The preview updates as you paint.",
+    "Only the selection changes.",
+]
+_VULGAR["atlas_seed_manual_brush"] = [
+    "Set the correction brush radius in actual image pixels.",
+    "Small is precise; larger fills more ground per stroke.",
+    "Clear and protected pixels won't get added.",
+    "The overlay refreshes while you work.",
+    "This changes the damn selection, not your atlas pixels.",
+]
 
 _NORMAL["sa_reference_alpha_apply"] = [
     "When enabled, Apply restores the reference's exact alpha values over painted, enabled, unlocked zones.",
