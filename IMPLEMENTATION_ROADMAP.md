@@ -185,7 +185,9 @@ working feature or focused test result does not complete a stage.
   timeout, without identifying the scanned commit or scope. The required
   post-commit scan for the Details change did not start because the tool's
   budget was exhausted and instructed not to retry. Current code therefore
-  remains unverified by CodeQL.
+  remains unverified by CodeQL. The final radial-preview scan after
+  `1ad2eef` also timed out and explicitly instructed not to retry; it did not
+  return an alert result.
 - [ ] Current Windows validation, packaged executable verification, and
   whole-application acceptance remain outstanding. On latest code `508fbec`,
   [Windows build 51525115709](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525115709)
@@ -211,10 +213,10 @@ working feature or focused test result does not complete a stage.
   [51610690545](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51610690545)
   at `e86a731` also require action; the latter had zero jobs. Neither validates
   the later Details changes.
-  Current radial-preview commits `959e576` and `70afbe8` have Windows build
-  run [51714258021](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51714258021)
+  Current radial-preview commit `1ad2eef` has Windows build run
+  [51717696998](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51717696998)
   and fresh-machine run
-  [51714257981](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51714257981)
+  [51717697002](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51717697002)
   in `action_required` with zero jobs; no workflow logs or validation results
   are available.
   Approval is not a passing result; the previous `51493960912` and
