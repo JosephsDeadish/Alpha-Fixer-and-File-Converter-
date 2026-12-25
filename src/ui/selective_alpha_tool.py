@@ -40,11 +40,12 @@ from PIL import Image, ImageDraw
 from ..core.settings_manager import SELECTIVE_ALPHA_UI_ZONE_COUNT
 
 from PyQt6.QtCore import (
-    Qt, QEvent, QPoint, QPointF, QRectF, QTimer, pyqtSignal,
+    Qt, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QTimer, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QColor, QFont, QFontMetrics, QImage, QPainter, QPen,
-    QBrush, QKeySequence, QShortcut, QPixmap, QIcon,
+    QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen,
+    QBrush, QKeySequence, QShortcut, QPixmap, QIcon, QIconEngine,
+    QPalette, QPolygonF,
 )
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QGridLayout, QLayout,
@@ -72,6 +73,94 @@ from ..core.selective_alpha_processor import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _PainterToolIconEngine(QIconEngine):
+    """Draw a theme-aware vector icon for one Alpha Painter tool."""
+
+    def __init__(self, tool: str, normal_color: QColor, checked_color: QColor) -> None:
+        super().__init__()
+        self._tool = tool
+        self._normal_color = QColor(normal_color)
+        self._checked_color = QColor(checked_color)
+
+    def clone(self):
+        return _PainterToolIconEngine(
+            self._tool, self._normal_color, self._checked_color
+        )
+
+    def pixmap(self, size: QSize, mode, state) -> QPixmap:
+        image = QPixmap(size)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        self.paint(
+            painter, QRect(0, 0, size.width(), size.height()), mode, state
+        )
+        painter.end()
+        return image
+
+    def paint(self, painter, rect, mode, state) -> None:
+        painter.save()
+        painter.translate(rect.x(), rect.y())
+        painter.scale(rect.width() / 24.0, rect.height() / 24.0)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = QColor(
+            self._checked_color if state == QIcon.State.On else self._normal_color
+        )
+        if mode == QIcon.Mode.Disabled:
+            color.setAlpha(120)
+        pen = QPen(color, 2.0, Qt.PenStyle.SolidLine,
+                   Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+
+        if self._tool == "freehand":
+            path = QPainterPath(QPointF(4, 19))
+            path.cubicTo(8, 16, 8, 8, 14, 8)
+            path.cubicTo(17, 8, 18, 10, 20, 5)
+            painter.drawPath(path)
+            painter.drawLine(QPointF(4, 19), QPointF(8, 19))
+        elif self._tool == "line":
+            painter.drawLine(QPointF(4, 20), QPointF(20, 4))
+        elif self._tool == "rect":
+            painter.drawRect(QRectF(4, 5, 16, 14))
+        elif self._tool == "ellipse":
+            painter.drawEllipse(QRectF(4, 5, 16, 14))
+        elif self._tool == "fill":
+            path = QPainterPath(QPointF(5, 10))
+            path.lineTo(12, 4)
+            path.lineTo(20, 12)
+            path.lineTo(14, 18)
+            path.closeSubpath()
+            painter.drawPath(path)
+            painter.drawLine(QPointF(8, 9), QPointF(15, 16))
+            painter.drawLine(QPointF(5, 19), QPointF(19, 19))
+            painter.drawPoint(QPointF(18, 7))
+        elif self._tool == "polygon":
+            painter.drawPolygon(QPolygonF([
+                QPointF(12, 3), QPointF(20, 9), QPointF(17, 19),
+                QPointF(7, 19), QPointF(4, 9),
+            ]))
+        elif self._tool == "eraser":
+            painter.drawPolygon(QPolygonF([
+                QPointF(8, 4), QPointF(20, 12), QPointF(12, 20),
+                QPointF(4, 14),
+            ]))
+            painter.drawLine(QPointF(8, 7), QPointF(16, 15))
+            painter.drawLine(QPointF(7, 19), QPointF(18, 19))
+        elif self._tool == "transform":
+            painter.drawLine(QPointF(12, 4), QPointF(12, 20))
+            painter.drawLine(QPointF(4, 12), QPointF(20, 12))
+            painter.drawLine(QPointF(12, 4), QPointF(9, 7))
+            painter.drawLine(QPointF(12, 4), QPointF(15, 7))
+            painter.drawLine(QPointF(20, 12), QPointF(17, 9))
+            painter.drawLine(QPointF(20, 12), QPointF(17, 15))
+            painter.drawLine(QPointF(12, 20), QPointF(9, 17))
+            painter.drawLine(QPointF(12, 20), QPointF(15, 17))
+            painter.drawLine(QPointF(4, 12), QPointF(7, 9))
+            painter.drawLine(QPointF(4, 12), QPointF(7, 15))
+        painter.restore()
+
 
 # ---------------------------------------------------------------------------
 # Small helpers
@@ -2097,6 +2186,9 @@ class SelectiveAlphaTool(QWidget):
         self._result_history: list[Image.Image] = []
         # Flag set during settings restoration to suppress spurious auto-saves.
         self._restoring: bool = False
+        self._canvas_only = False
+        self._canvas_only_state = None
+        self._last_workspace_focus_ref = None
         # Remember the last non-eraser tool so pressing E twice toggles back.
         self._prev_non_eraser_tool: str = "freehand"
         # Zone clipboard: stores a single uint8 ndarray (the most recent
@@ -2127,11 +2219,15 @@ class SelectiveAlphaTool(QWidget):
         self._context_toolbar = QWidget()
         self._context_toolbar.setAccessibleName("Alpha Painter contextual toolbar")
         self._context_toolbar.setAccessibleDescription(
-            "Contains image actions and the active drawing-tool guidance."
+            "Contains image actions, active-tool guidance, brush and eraser sizes, and edge snapping."
         )
-        toolbar_layout = QHBoxLayout(self._context_toolbar)
+        toolbar_layout = QVBoxLayout(self._context_toolbar)
         toolbar_layout.setContentsMargins(4, 2, 4, 2)
         toolbar_layout.setSpacing(6)
+        toolbar_main = QHBoxLayout()
+        toolbar_main.setContentsMargins(0, 0, 0, 0)
+        toolbar_main.setSpacing(6)
+        self._toolbar_main = toolbar_main
         self._tool_context_lbl = QLabel("Brush · choose a tool to begin")
         self._tool_context_lbl.setAccessibleName("Active painting tool")
         self._tool_context_lbl.setAccessibleDescription(
@@ -2139,8 +2235,30 @@ class SelectiveAlphaTool(QWidget):
         )
         self._tool_context_lbl.setMinimumWidth(0)
         self._tool_context_lbl.setWordWrap(True)
-        toolbar_layout.addStretch(1)
-        toolbar_layout.addWidget(self._tool_context_lbl)
+        self._tool_context_lbl.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._canvas_only_btn = QToolButton()
+        self._canvas_only_btn.setText("Canvas only")
+        self._canvas_only_btn.setCheckable(True)
+        self._canvas_only_btn.setMinimumWidth(0)
+        self._canvas_only_btn.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
+        )
+        self._canvas_only_btn.setAccessibleName("Toggle canvas-only mode")
+        self._canvas_only_btn.setAccessibleDescription(
+            "Hide the tool palette and inspector for an expanded canvas; toggle again to restore them."
+        )
+        self._canvas_only_btn.setIcon(self._tool_icon_for(self._canvas_only_btn, "rect"))
+        self._canvas_only_btn.setIconSize(QSize(18, 18))
+        self._canvas_only_btn.setStyleSheet(
+            "QToolButton:checked { border: 2px solid palette(highlight); "
+            "background-color: palette(highlight); color: palette(highlighted-text); }"
+        )
+        toolbar_main.addStretch(1)
+        toolbar_main.addWidget(self._tool_context_lbl, 1)
+        toolbar_main.addWidget(self._canvas_only_btn)
+        toolbar_layout.addLayout(toolbar_main)
         root.addWidget(self._context_toolbar)
         self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self._main_splitter.setChildrenCollapsible(False)
@@ -2192,6 +2310,7 @@ class SelectiveAlphaTool(QWidget):
 
         # Row 1: Open image
         self._btn_open = QPushButton("Open…")
+        self._open_full_text = self._btn_open.text()
         self._btn_open.setMinimumHeight(26)
         self._btn_open.setToolTip("Open an image in Alpha Painter so you have something to paint (Ctrl+O).")
         self._btn_open.setAccessibleName("Open image for Alpha Painter")
@@ -2252,6 +2371,7 @@ class SelectiveAlphaTool(QWidget):
 
         # Row 2: Save — alpha zones are applied automatically on save
         self._btn_save = QPushButton("\U0001f4be Save\u2026")
+        self._save_full_text = self._btn_save.text()
         self._btn_save.setMinimumHeight(26)
         self._btn_save.setToolTip(
             "Apply the painted zones and save the result to disk (Ctrl+S)\n"
@@ -2267,7 +2387,7 @@ class SelectiveAlphaTool(QWidget):
         image_actions.addWidget(self._btn_save)
         wf_lay.insertLayout(0, image_actions)
         wf_lay.removeItem(image_actions)
-        toolbar_layout.insertLayout(0, image_actions)
+        toolbar_main.insertLayout(0, image_actions)
 
         # Row 3: Clear All Zones
         self._btn_clear_all = QPushButton("Clear All")
@@ -2288,34 +2408,62 @@ class SelectiveAlphaTool(QWidget):
         # ── Drawing tools ─────────────────────────────────────────────────
         tools_box = QGroupBox("Drawing Tools")
         self._tools_box = tools_box
+        self._tools_box.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._tools_box_full_title = "Drawing Tools"
         tools_box.setAccessibleName("Alpha Painter drawing tools")
         tools_box.setAccessibleDescription(
             "Contains the brush, line, shape, fill, erase, and move tools used to edit alpha zones."
         )
-        tg = QGridLayout(tools_box)
+        tools_layout = QVBoxLayout(tools_box)
+        tools_layout.setContentsMargins(4, 4, 4, 4)
+        tools_layout.setSpacing(4)
+        tool_header = QHBoxLayout()
+        tool_header.setContentsMargins(0, 0, 0, 0)
+        tool_header.addStretch(1)
+        self._tool_labels_toggle = QToolButton()
+        self._tool_labels_toggle.setText("Labels")
+        self._tool_labels_toggle.setCheckable(True)
+        self._tool_labels_toggle.setChecked(False)
+        self._tool_labels_toggle.setAccessibleName("Show drawing-tool labels")
+        self._tool_labels_toggle.setAccessibleDescription(
+            "Show or hide tool names beside the scalable icons."
+        )
+        self._tool_labels_toggle.setStyleSheet(
+            "QToolButton:checked { border: 2px solid palette(highlight); "
+            "background-color: palette(alternate-base); }"
+        )
+        tool_header.addWidget(self._tool_labels_toggle)
+        tools_layout.addLayout(tool_header)
+        tg = QGridLayout()
         tg.setSpacing(4)
+        tools_layout.addLayout(tg)
 
         self._tool_btns: dict[str, QPushButton] = {}
         tool_defs = [
-            ("freehand",   "✏  Brush",     0, 0),
-            ("line",       "╱  Line",      0, 1),
-            ("rect",       "▭  Rectangle", 1, 0),
-            ("ellipse",    "◯  Ellipse",   1, 1),
-            ("fill",       "🪣  Fill",      2, 0),
-            ("polygon",    "⬠  Polygon",   2, 1),
-            ("eraser",     "⌫  Erase",     3, 0),
-            ("transform",  "✥  Move",      3, 1),
+            ("freehand",   "Brush",     0, 0),
+            ("line",       "Line",      0, 1),
+            ("rect",       "Rectangle", 1, 0),
+            ("ellipse",    "Ellipse",   1, 1),
+            ("fill",       "Fill",      2, 0),
+            ("polygon",    "Polygon",   2, 1),
+            ("eraser",     "Erase",     3, 0),
+            ("transform",  "Move",      3, 1),
         ]
         self._tool_group = QButtonGroup(self)
         self._tool_group.setExclusive(True)
 
         for key, label, row, col in tool_defs:
-            btn = QPushButton(label)
+            btn = QPushButton(label if self._tool_labels_toggle.isChecked() else "")
             btn.setCheckable(True)
             btn.setMinimumHeight(24)
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            btn.setIconSize(QSize(18, 18))
+            btn.setIcon(self._tool_icon_for(btn, key))
             btn.setToolTip(self._tool_tooltip(key))
-            btn.setAccessibleName(f"{label.split('  ', 1)[-1]} tool")
+            btn.setAccessibleName(f"{label} tool")
             btn.setAccessibleDescription(btn.toolTip())
             self._tool_btns[key] = btn
             tg.addWidget(btn, row, col)
@@ -2324,18 +2472,15 @@ class SelectiveAlphaTool(QWidget):
         self._tool_labels = {
             key: label for key, label, _row, _col in tool_defs
         }
-        self._tool_icons = {
-            key: label.split("  ", 1)[0]
-            for key, label, _row, _col in tool_defs
-        }
-        self._tool_icons_compact = False
-
+        self._tool_icons_compact = not self._tool_labels_toggle.isChecked()
+        if self._tool_icons_compact:
+            self._tools_box.setTitle("Tools")
         # Default tool
         self._tool_btns["freehand"].setChecked(True)
 
         # Close Polygon button
-        self._btn_close_poly = QPushButton("⬠ Close Polygon")
-        self._btn_close_poly_full_text = "⬠ Close Polygon"
+        self._btn_close_poly = QPushButton("Close Polygon")
+        self._btn_close_poly_full_text = "Close Polygon"
         self._btn_close_poly.setToolTip("Close and fill the in-progress polygon")
         self._btn_close_poly.setAccessibleName("Close polygon shape")
         self._btn_close_poly.setAccessibleDescription(
@@ -2344,16 +2489,22 @@ class SelectiveAlphaTool(QWidget):
         self._btn_close_poly.setMinimumHeight(28)
         self._btn_close_poly.setVisible(False)
         self._btn_close_poly.clicked.connect(self._on_close_polygon)
+        self._btn_close_poly.setIconSize(QSize(18, 18))
+        self._btn_close_poly.setIcon(self._tool_icon_for(self._btn_close_poly, "polygon"))
         tg.addWidget(self._btn_close_poly, 4, 0, 1, 2)
 
-        lv.addWidget(tools_box)
-
-        # Tool sizes + Auto-correct grouped together
+        # Brush and eraser sizing stays in the palette; edge snapping is a
+        # frequent contextual action kept directly in the top toolbar.
         size_box = QGroupBox("Tool Size")
         self._size_box = size_box
+        self._size_box.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        size_box.setMinimumWidth(0)
+        size_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         size_box.setAccessibleName("Alpha Painter tool size settings")
         size_box.setAccessibleDescription(
-            "Contains brush size and auto-correct controls for the active drawing tool."
+            "Contains brush and eraser sizes for the active drawing tool."
         )
         sg = QGridLayout(size_box)
         sg.setSpacing(4)
@@ -2375,7 +2526,7 @@ class SelectiveAlphaTool(QWidget):
         eraser_label = QLabel("Eraser (px):")
         eraser_label.setAccessibleName("Eraser size label")
         eraser_label.setAccessibleDescription("Label for the eraser size control.")
-        sg.addWidget(eraser_label, 1, 0)
+        sg.addWidget(eraser_label, 0, 2)
         self._eraser_spin = QSpinBox()
         eraser_label.setBuddy(self._eraser_spin)
         self._eraser_spin.setAccessibleName("Eraser radius (image pixels)")
@@ -2386,13 +2537,16 @@ class SelectiveAlphaTool(QWidget):
         self._eraser_spin.valueChanged.connect(
             lambda v: self._canvas.set_eraser_size(v)
         )
-        sg.addWidget(self._eraser_spin, 1, 1)
+        sg.addWidget(self._eraser_spin, 0, 3)
 
         # Auto-correct sits inside the Tool Size group so it is clearly
         # associated with the drawing tools and is never hidden by the
         # zone list scrolling out of view.
         self._autocorrect_chk = QCheckBox("Snap to edges")
         self._autocorrect_full_text = "Snap to edges"
+        self._autocorrect_chk.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
         self._autocorrect_chk.setToolTip(
             "When checked, freehand and line strokes snap toward nearby strong edges after you release.\n"
             "Use it to make rough strokes hug object boundaries without painstaking tracing."
@@ -2404,8 +2558,7 @@ class SelectiveAlphaTool(QWidget):
         self._autocorrect_chk.toggled.connect(
             lambda v: self._canvas.set_autocorrect(v)
         )
-        sg.addWidget(self._autocorrect_chk, 2, 0, 1, 2)
-        lv.addWidget(size_box)
+        toolbar_main.insertWidget(0, self._autocorrect_chk)
 
         # Zoom controls
         # Zoom controls are in a floating overlay on the canvas (see _zoom_overlay below).
@@ -2578,6 +2731,7 @@ class SelectiveAlphaTool(QWidget):
             lambda row, _column, _prev_row, _prev_column:
             self._select_zone_from_layer_row(row)
         )
+        self._size_zone_layer_rows()
         zv.addWidget(self._zone_layers)
         self._btn_zone_duplicate = QPushButton("Duplicate into next empty layer")
         self._zone_duplicate_full_text = "Duplicate into next empty layer"
@@ -2670,6 +2824,9 @@ class SelectiveAlphaTool(QWidget):
         self._ze_cur_idx: int = 0
 
         ze_frame = QFrame()
+        ze_frame.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         ze_frame.setStyleSheet("QFrame { border: 1px solid #444; border-radius: 4px; padding: 2px; }")
         ze_vlay = QVBoxLayout(ze_frame)
         ze_vlay.setSpacing(4)
@@ -2748,6 +2905,7 @@ class SelectiveAlphaTool(QWidget):
         ze_vlay.addLayout(ze_row3)
 
         sizing_label = QLabel("Paste sizing:")
+        sizing_label.setWordWrap(True)
         self._paste_sizing_combo = QComboBox()
         sizing_label.setBuddy(self._paste_sizing_combo)
         self._paste_sizing_combo.setAccessibleName("Paste sizing")
@@ -3252,10 +3410,7 @@ class SelectiveAlphaTool(QWidget):
 
         lv.addStretch()
 
-        # Split the existing controls into a compact palette and the zone
-        # inspector. The same widgets and signal handlers are retained.
-        lv.removeWidget(tools_box)
-        lv.removeWidget(size_box)
+        # Split the compact tool palette from the zone inspector.
         palette_panel = QWidget()
         palette_layout = QVBoxLayout(palette_panel)
         palette_layout.setContentsMargins(2, 2, 2, 2)
@@ -3270,7 +3425,7 @@ class SelectiveAlphaTool(QWidget):
         palette_scroll.setObjectName("painterToolPalette")
         palette_scroll.setAccessibleName("Alpha Painter tool palette")
         palette_scroll.setAccessibleDescription(
-            "Choose a drawing tool and adjust its brush or eraser size."
+            "Choose a drawing tool from the compact icon palette."
         )
         palette_scroll.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
@@ -3278,7 +3433,7 @@ class SelectiveAlphaTool(QWidget):
         palette_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        palette_scroll.setMinimumWidth(112)
+        palette_scroll.setMinimumWidth(190)
         palette_scroll.setMaximumWidth(190)
         self._palette_scroll = palette_scroll
 
@@ -3314,6 +3469,8 @@ class SelectiveAlphaTool(QWidget):
         self._adapt_timer = QTimer(self)
         self._adapt_timer.setSingleShot(True)
         self._adapt_timer.timeout.connect(self._adapt_controls)
+        self._tool_labels_toggle.toggled.connect(self._on_tool_labels_toggled)
+        self._canvas_only_btn.toggled.connect(self._set_canvas_only)
         left_scroll.viewport().installEventFilter(self)
         palette_scroll.viewport().installEventFilter(self)
         palette_panel.installEventFilter(self)
@@ -3321,6 +3478,9 @@ class SelectiveAlphaTool(QWidget):
         for control in left_panel.findChildren(QWidget):
             control.installEventFilter(self)
         for control in palette_panel.findChildren(QWidget):
+            control.installEventFilter(self)
+        self._size_box.installEventFilter(self)
+        for control in self._size_box.findChildren(QWidget):
             control.installEventFilter(self)
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
@@ -3534,24 +3694,58 @@ class SelectiveAlphaTool(QWidget):
             return
         width = self._controls_scroll.viewport().width()
         panel = self._controls_scroll.widget()
+        for group in panel.findChildren(QGroupBox):
+            if group.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Ignored:
+                group.setSizePolicy(
+                    QSizePolicy.Policy.Ignored,
+                    group.sizePolicy().verticalPolicy(),
+                )
+        self._size_zone_layer_rows()
+        large_font = self.font().pixelSize() >= 20
+        compact_toolbar = large_font or self.width() < 820
+        self._toolbar_main.setDirection(QBoxLayout.Direction.LeftToRight)
+        self._btn_open.setText("Open" if compact_toolbar else self._open_full_text)
+        self._btn_save.setText("Save" if compact_toolbar else self._save_full_text)
+        self._tool_context_lbl.setVisible(not compact_toolbar)
+        self._canvas_only_btn.setText(
+            "" if large_font else
+            ("Show" if self._canvas_only else "Canvas")
+            if compact_toolbar else
+            ("Show panels" if self._canvas_only else "Canvas only")
+        )
+        self._autocorrect_chk.setText(
+            "Snap" if compact_toolbar else self._autocorrect_full_text
+        )
         compact_layer_headers = width < 420 or self.font().pixelSize() >= 20
-        self._zone_layers.setHorizontalHeaderLabels(
+        header_labels = (
             ["Zone", "V", "L", "G"] if compact_layer_headers
             else ["Layer", "View", "Lock", "Group"]
         )
-        self._btn_zone_duplicate.setText(
-            "Duplicate" if compact_layer_headers else self._zone_duplicate_full_text
+        if any(
+            self._zone_layers.horizontalHeaderItem(column).text() != text
+            for column, text in enumerate(header_labels)
+        ):
+            self._zone_layers.setHorizontalHeaderLabels(header_labels)
+        duplicate_text = (
+            "Duplicate" if compact_layer_headers
+            else self._zone_duplicate_full_text
         )
+        if self._btn_zone_duplicate.text() != duplicate_text:
+            self._btn_zone_duplicate.setText(duplicate_text)
         for column, section_width in (
                 ((1, 30), (2, 30), (3, 42)) if compact_layer_headers
                 else ((1, 44), (2, 44), (3, 56))):
-            self._zone_layers.setColumnWidth(column, section_width)
+            if self._zone_layers.columnWidth(column) != section_width:
+                self._zone_layers.setColumnWidth(column, section_width)
 
         def available_for(layout, scroll=None):
-            scroll = scroll or self._controls_scroll
-            width = scroll.viewport().width()
-            panel = scroll.widget()
             layout.activate()
+            if scroll is None:
+                panel = layout.parentWidget()
+                width = panel.width()
+            else:
+                width = scroll.viewport().width()
+                panel = scroll.widget()
             # Use the space actually consumed by the row's ancestors, including
             # style-dependent group/frame margins, rather than a fixed allowance.
             margins = layout.contentsMargins()
@@ -3572,40 +3766,47 @@ class SelectiveAlphaTool(QWidget):
                 changed = True
         buttons = list(self._tool_btns.values())
         available = available_for(self._tools_grid, self._palette_scroll)
+        show_labels = self._tool_labels_toggle.isChecked()
+        full_button_width = max(
+            button.fontMetrics().horizontalAdvance(self._tool_labels[key])
+            + button.iconSize().width() + 28
+            for key, button in self._tool_btns.items()
+        )
+        compact_icons = not show_labels or available < full_button_width
         for key, button in self._tool_btns.items():
-            if self._tool_icons_compact:
-                button.setText(self._tool_labels[key])
-        full_button_width = max(button.sizeHint().width() for button in buttons)
-        if self._tool_icons_compact:
-            for key, button in self._tool_btns.items():
-                button.setText(self._tool_icons[key])
-        compact_icons = available < full_button_width
+            text = "" if compact_icons else self._tool_labels[key]
+            if button.text() != text:
+                button.setText(text)
         if compact_icons != self._tool_icons_compact:
             self._tools_box.setTitle(
                 "Tools" if compact_icons else self._tools_box_full_title
             )
-            for key, button in self._tool_btns.items():
-                button.setText(
-                    self._tool_icons[key] if compact_icons
-                    else self._tool_labels[key]
-                )
-            self._btn_close_poly.setText(
-                "⬠" if compact_icons else self._btn_close_poly_full_text
-            )
             self._tool_icons_compact = compact_icons
             changed = True
-        button_width = max(button.sizeHint().width() for button in buttons)
-        columns = max(1, min(4, (available + self._tools_grid.spacing()) //
-                             (button_width + self._tools_grid.spacing())))
+        close_text = "" if compact_icons else self._btn_close_poly_full_text
+        if self._btn_close_poly.text() != close_text:
+            self._btn_close_poly.setText(close_text)
+            changed = True
+        button_width = max(
+            max(button.sizeHint().width(), button.minimumSizeHint().width(), 64)
+            for button in buttons
+        )
+        columns = (
+            1 if self.width() < 820 else
+            max(1, min(4, (available + self._tools_grid.spacing()) //
+                       (button_width + self._tools_grid.spacing())))
+        )
         if columns != self._tool_columns:
             for index, button in enumerate(buttons):
                 self._tools_grid.addWidget(button, index // columns, index % columns)
             self._tools_grid.addWidget(self._btn_close_poly, (len(buttons) + columns - 1) // columns, 0, 1, columns)
             self._tool_columns = columns
             changed = True
-        size_needed = (max(label.sizeHint().width() for label in self._size_labels) +
-                       max(self._brush_spin.sizeHint().width(), self._eraser_spin.sizeHint().width()) +
-                       self._size_grid.spacing())
+        size_needed = (
+            max(label.sizeHint().width() for label in self._size_labels)
+            + max(self._brush_spin.sizeHint().width(), self._eraser_spin.sizeHint().width())
+            + self._size_grid.spacing()
+        )
         size_compact = size_needed > available_for(self._size_grid, self._palette_scroll)
         if size_compact != self._size_compact:
             for index, (label, spin) in enumerate(zip(
@@ -3618,15 +3819,98 @@ class SelectiveAlphaTool(QWidget):
                     label.setText(self._size_label_texts[index])
                     self._size_grid.addWidget(label, index, 0)
                     self._size_grid.addWidget(spin, index, 1)
-            self._autocorrect_chk.setText(
-                "Snap" if size_compact else self._autocorrect_full_text
-            )
-            self._size_grid.addWidget(self._autocorrect_chk, 4 if size_compact else 2, 0,
-                                      1, 1 if size_compact else 2)
             self._size_compact = size_compact
             changed = True
         if changed:
             QTimer.singleShot(0, self._reveal_focused_control)
+
+    def _size_zone_layer_rows(self) -> None:
+        if not hasattr(self, "_zone_layers"):
+            return
+        font_height = self._zone_layers.fontMetrics().height()
+        icon_extent = max(32, min(56, font_height))
+        icon_size = QSize(icon_extent, icon_extent)
+        if self._zone_layers.iconSize() != icon_size:
+            self._zone_layers.setIconSize(icon_size)
+        row_height = max(icon_extent + 8, font_height + 8)
+        for row in range(self._zone_layers.rowCount()):
+            if self._zone_layers.rowHeight(row) != row_height:
+                self._zone_layers.setRowHeight(row, row_height)
+
+    def _sync_zone_layer_alternate_color(self) -> None:
+        palette = self._zone_layers.palette()
+        base = palette.color(QPalette.ColorRole.Base)
+        if palette.color(QPalette.ColorRole.AlternateBase) != base:
+                palette.setColor(QPalette.ColorRole.AlternateBase, base)
+                self._zone_layers.setPalette(palette)
+
+    def _on_tool_labels_toggled(self, _visible: bool) -> None:
+        self._palette_scroll.setMinimumWidth(196 if _visible else 190)
+        self._palette_scroll.setMaximumWidth(230 if _visible else 190)
+        self._adapt_timer.start(0)
+        self._save_settings()
+
+    def _update_canvas_only_button_text(self) -> None:
+        large_font = self.font().pixelSize() >= 20
+        compact = large_font or self.width() < 820
+        if large_font:
+            text = ""
+        elif compact:
+            text = "Show" if self._canvas_only else "Canvas"
+        else:
+            text = "Show panels" if self._canvas_only else "Canvas only"
+        self._canvas_only_btn.setText(text)
+
+    def _set_canvas_only(self, enabled: bool) -> None:
+        if enabled == self._canvas_only:
+            return
+        self._canvas_only = enabled
+        if enabled:
+            focus_ref = self._last_workspace_focus_ref
+            self._canvas_only_state = {
+                "palette_hidden": self._palette_scroll.isHidden(),
+                "inspector_hidden": self._controls_scroll.isHidden(),
+                "splitter_sizes": self._main_splitter.sizes(),
+                "focus_ref": focus_ref,
+            }
+            self._palette_scroll.hide()
+            self._controls_scroll.hide()
+            self._update_canvas_only_button_text()
+            self._canvas.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            return
+
+        state = self._canvas_only_state or {}
+        self._palette_scroll.setVisible(not state.get("palette_hidden", False))
+        self._controls_scroll.setVisible(not state.get("inspector_hidden", False))
+        self._update_canvas_only_button_text()
+        sizes = state.get("splitter_sizes")
+        if sizes and any(sizes):
+            QTimer.singleShot(0, lambda sizes=sizes: self._main_splitter.setSizes(sizes))
+        self._canvas_only_state = None
+
+        def restore_focus():
+            focus_ref = state.get("focus_ref")
+            target = focus_ref() if focus_ref is not None else None
+            if target is not None and target.isVisible() and target.isEnabled():
+                target.setFocus(Qt.FocusReason.OtherFocusReason)
+            else:
+                self._canvas.setFocus(Qt.FocusReason.OtherFocusReason)
+        QTimer.singleShot(0, restore_focus)
+
+    def _tool_icon_for(self, widget: QWidget, key: str) -> QIcon:
+        palette = widget.palette()
+        normal = palette.color(QPalette.ColorRole.ButtonText)
+        checked = palette.color(QPalette.ColorRole.HighlightedText)
+        if checked == normal:
+            checked = palette.color(QPalette.ColorRole.Highlight)
+        return QIcon(_PainterToolIconEngine(key, normal, checked))
+
+    def _refresh_tool_icons(self) -> None:
+        for key, button in getattr(self, "_tool_btns", {}).items():
+            button.setIcon(self._tool_icon_for(button, key))
+        close_button = getattr(self, "_btn_close_poly", None)
+        if close_button is not None:
+            close_button.setIcon(self._tool_icon_for(close_button, "polygon"))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -3745,6 +4029,9 @@ class SelectiveAlphaTool(QWidget):
             self._refresh_zone_display_names()
             self._brush_spin.setValue(int(self._settings.get("sa_brush_size", 10)))
             self._eraser_spin.setValue(int(self._settings.get("sa_eraser_size", 10)))
+            self._tool_labels_toggle.setChecked(
+                bool(self._settings.get("sa_tool_labels", False))
+            )
             # Restore autocorrect toggle
             self._autocorrect_chk.setChecked(bool(self._settings.get("sa_autocorrect", False)))
             # Restore show-zero-alpha toggle (now in history overlay)
@@ -3791,6 +4078,7 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set("sa_brush_size",  self._brush_spin.value())
         self._settings.set("sa_eraser_size", self._eraser_spin.value())
         self._settings.set("sa_autocorrect", self._autocorrect_chk.isChecked())
+        self._settings.set("sa_tool_labels", self._tool_labels_toggle.isChecked())
         self._settings.set("sa_show_zero_alpha", self._history_overlay.highlight_checked())
         self._settings.set("sa_show_alpha_labels", self._history_overlay.labels_checked())
         self._settings.set("sa_alpha_label_size", self._alpha_label_size_spin.value())
@@ -3817,6 +4105,8 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_open,            "sa_open_btn")
         mgr.register(self._btn_show_highlights, "sa_show_highlights")
         mgr.register(self._btn_save,            "sa_save_btn")
+        mgr.register(self._tool_labels_toggle,  "sa_tool_labels")
+        mgr.register(self._canvas_only_btn,     "sa_canvas_only")
         mgr.register(self._tool_btns["freehand"], "sa_tool_freehand")
         mgr.register(self._tool_btns["line"],     "sa_tool_line")
         mgr.register(self._tool_btns["rect"],     "sa_tool_rect")
@@ -5405,7 +5695,9 @@ class SelectiveAlphaTool(QWidget):
             if mask is None:
                 mask = np.zeros((1, 1), dtype=np.uint8)
             item.setText(self._zone_display_names[index])
-            item.setIcon(QIcon(_mask_preview_pixmap(mask, max_size=40)))
+            item.setIcon(QIcon(_mask_preview_pixmap(
+                mask, max_size=self._zone_layers.iconSize().width()
+            )))
             visible_item = self._zone_layers.item(index, 1)
             visible_item.setCheckState(
                 Qt.CheckState.Checked if self._canvas._zone_visible[index]
@@ -5445,7 +5737,9 @@ class SelectiveAlphaTool(QWidget):
             if mask is None:
                 mask = np.zeros((1, 1), dtype=np.uint8)
             item = self._zone_layer_items[zone_idx]
-            item.setIcon(QIcon(_mask_preview_pixmap(mask, max_size=40)))
+            item.setIcon(QIcon(_mask_preview_pixmap(
+                mask, max_size=self._zone_layers.iconSize().width()
+            )))
             self._update_zone_duplicate_enabled(self._canvas.get_active_zone())
 
     def _select_zone_from_layer_row(self, row: int) -> None:
@@ -5679,6 +5973,12 @@ class SelectiveAlphaTool(QWidget):
 
     def eventFilter(self, obj, event) -> bool:
         """Keep canvas overlays pinned and focused sidebar controls reachable."""
+        if (obj is self._zone_layers
+                and event.type() in (
+                    QEvent.Type.StyleChange, QEvent.Type.PaletteChange,
+                    QEvent.Type.ApplicationPaletteChange,
+                )):
+            QTimer.singleShot(0, self._sync_zone_layer_alternate_color)
         if obj is self._controls_scroll.viewport() and event.type() == QEvent.Type.Resize:
             self._adapt_timer.start(0)
         if obj is self._palette_scroll.viewport() and event.type() == QEvent.Type.Resize:
@@ -5694,11 +5994,23 @@ class SelectiveAlphaTool(QWidget):
                     QEvent.Type.StyleChange,
                 )):
             self._adapt_timer.start(0)
+        if (obj is self._tools_box or obj in self._tool_btns.values()
+                or obj is getattr(self, "_btn_close_poly", None)):
+            if event.type() in (
+                    QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange,
+                    QEvent.Type.StyleChange):
+                self._refresh_tool_icons()
         if (obj is self._controls_scroll.widget()
                 and event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange)):
             self._adapt_timer.start(0)
-        if event.type() == QEvent.Type.FocusIn and self._controls_scroll.widget().isAncestorOf(obj):
-            QTimer.singleShot(0, self._reveal_focused_control)
+        if event.type() == QEvent.Type.FocusIn and isinstance(obj, QWidget):
+            if (obj is self._canvas
+                    or self._controls_scroll.widget().isAncestorOf(obj)
+                    or self._palette_scroll.widget().isAncestorOf(obj)
+                    or self._size_box.isAncestorOf(obj)):
+                self._last_workspace_focus_ref = weakref.ref(obj)
+            if self._controls_scroll.widget().isAncestorOf(obj):
+                QTimer.singleShot(0, self._reveal_focused_control)
         if obj is getattr(self, "_canvas", None) and event.type() == QEvent.Type.Resize:
             self._zoom_overlay.reposition(event.size())
             self._zoom_overlay.raise_()

@@ -452,6 +452,8 @@ class SettingsManager:
         "sa_alpha_label_selected_only": False,
         # Last-used drawing tool key
         "sa_last_tool": "freehand",
+        # Whether to display text labels beside the Alpha Painter tool icons
+        "sa_tool_labels": False,
         # Customizable keyboard shortcuts (item 20): JSON dict of {shortcut_id: key_sequence_str}
         "custom_shortcuts": "{}",
         # Hold-click effects (item 48)
@@ -918,7 +920,7 @@ class SettingsManager:
         "sa_zone_alphas", "sa_zone_colors", "sa_brush_size", "sa_eraser_size",
         "sa_autocorrect", "sa_show_zero_alpha", "sa_show_alpha_labels",
         "sa_alpha_label_size", "sa_alpha_label_background", "sa_alpha_label_selected_only",
-        "sa_last_tool",
+        "sa_last_tool", "sa_tool_labels",
     ]
 
     def export_settings(self, path: str) -> None:

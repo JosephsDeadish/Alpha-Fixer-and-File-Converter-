@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSize, Qt
+from PyQt6.QtGui import QFont, QIcon, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QLabel, QMessageBox, QPushButton,
@@ -119,6 +119,108 @@ def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
     assert "%" in painter._status_lbl.text()
 
 
+@pytest.mark.parametrize("theme_name", ["Panda Dark", "Panda Light"])
+def test_icon_palette_and_tool_labels_work_with_builtin_theme(painter, app, theme_name):
+    from src.ui.theme_engine import PRESET_THEMES, build_stylesheet
+
+    painter.setStyleSheet(build_stylesheet(PRESET_THEMES[theme_name]))
+    painter.resize(1280, 800)
+    painter.show()
+    app.processEvents()
+
+    assert not painter._tool_labels_toggle.isChecked()
+    assert painter._canvas_only_btn.isVisible()
+    assert painter._canvas_only_btn.width() > 0
+    assert "Canvas" in painter._canvas_only_btn.text()
+    assert (
+        painter._zone_layers.palette().color(QPalette.ColorRole.AlternateBase)
+        == painter._zone_layers.palette().color(QPalette.ColorRole.Base)
+    )
+    other_theme = "Panda Light" if theme_name == "Panda Dark" else "Panda Dark"
+    painter.setStyleSheet(build_stylesheet(PRESET_THEMES[other_theme]))
+    app.processEvents()
+    assert (
+        painter._zone_layers.palette().color(QPalette.ColorRole.AlternateBase)
+        == painter._zone_layers.palette().color(QPalette.ColorRole.Base)
+    )
+    for button in painter._tool_btns.values():
+        assert button.text() == ""
+        assert button.accessibleName()
+        for state in (QIcon.State.Off, QIcon.State.On):
+            pixmap = button.icon().pixmap(
+                button.iconSize(), QIcon.Mode.Normal, state
+            )
+            assert not pixmap.isNull()
+            image = pixmap.toImage()
+            assert image.pixelColor(0, 0).alpha() == 0
+            ink = [
+                image.pixelColor(x, y)
+                for x in range(image.width())
+                for y in range(image.height())
+                if image.pixelColor(x, y).alpha()
+            ]
+            assert 4 < len(ink) < 150
+            foreground = button.palette().color(
+                QPalette.ColorRole.HighlightedText
+                if state == QIcon.State.On
+                else QPalette.ColorRole.ButtonText
+            )
+            if (state == QIcon.State.On
+                    and foreground == button.palette().color(QPalette.ColorRole.ButtonText)):
+                foreground = button.palette().color(QPalette.ColorRole.Highlight)
+            assert any(
+                pixel.red() == foreground.red()
+                and pixel.green() == foreground.green()
+                and pixel.blue() == foreground.blue()
+                for pixel in ink
+            )
+
+    painter._tool_btns["line"].click()
+    assert painter._tool_btns["line"].isChecked()
+    assert painter._canvas._tool == "line"
+    for _ in range(10):
+        app.processEvents()
+    adapt_events = []
+    painter._adapt_timer.timeout.connect(lambda: adapt_events.append(True))
+    painter._tool_labels_toggle.click()
+    for _ in range(15):
+        app.processEvents()
+    assert painter._tool_labels_toggle.isChecked()
+    assert painter._tool_btns["line"].text() == "Line"
+    assert painter._tool_btns["line"].accessibleName() == "Line tool"
+    assert len(adapt_events) < 12
+    settled_count = len(adapt_events)
+    QTest.qWait(40)
+    assert len(adapt_events) == settled_count
+
+
+def test_canvas_only_mode_restores_panel_visibility_sizes_and_focus(painter, app):
+    painter.resize(1280, 800)
+    painter.show()
+    painter._brush_spin.setFocus()
+    app.processEvents()
+    focus_before = app.focusWidget()
+    sizes_before = painter._main_splitter.sizes()
+    assert painter._palette_scroll.isVisible()
+    assert painter._controls_scroll.isVisible()
+
+    painter._canvas_only_btn.click()
+    app.processEvents()
+    assert painter._canvas_only
+    assert painter._palette_scroll.isHidden()
+    assert painter._controls_scroll.isHidden()
+    assert app.focusWidget() is painter._canvas
+
+    painter._canvas_only_btn.click()
+    for _ in range(5):
+        app.processEvents()
+    assert not painter._canvas_only
+    assert painter._palette_scroll.isVisible()
+    assert painter._controls_scroll.isVisible()
+    assert painter._main_splitter.sizes() == sizes_before
+    assert app.focusWidget() is focus_before
+
+
 def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path):
     open_image(painter, tmp_path)
     canvas = painter._canvas
@@ -166,6 +268,8 @@ def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path)
     painter._on_paste_mask(0)
     np.testing.assert_array_equal(canvas._masks[0], before)
     assert painter._zone_layers.rowCount() == 7
+    assert painter._zone_layers.iconSize().width() >= 32
+    assert painter._zone_layers.rowHeight(0) >= painter._zone_layers.fontMetrics().height()
 
 
 @pytest.mark.parametrize("pixels", [13, 24, 32])
@@ -192,6 +296,8 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     assert painter._main_splitter.accessibleName() == "Alpha Painter workspace layout"
     assert painter._ze_alpha_spin.accessibleName() == "Active zone alpha (0–255)"
     assert painter._ze_alpha_spin.font().pixelSize() == pixels
+    assert painter._zone_layers.rowHeight(0) >= painter._zone_layers.fontMetrics().height()
+    assert painter._zone_layers.iconSize().width() >= 32
 
     # Real Tab traversal must reveal off-screen primary numeric editors.
     painter._btn_open.setFocus()

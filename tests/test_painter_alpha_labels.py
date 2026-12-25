@@ -199,21 +199,29 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     assert widget._alpha_label_size_spin.value() == 10
     assert not widget._alpha_label_background_chk.isChecked()
     assert not widget._alpha_label_selected_chk.isChecked()
+    assert not widget._tool_labels_toggle.isChecked()
     widget._history_overlay.set_labels_checked(True)
     widget._alpha_label_size_spin.setValue(18)
     widget._alpha_label_background_chk.setChecked(True)
     widget._alpha_label_selected_chk.setChecked(True)
+    widget._tool_labels_toggle.setChecked(True)
     backup = tmp_path / "backup.json"
     settings.export_settings(str(backup))
     widget._history_overlay.set_labels_checked(False)
     widget._alpha_label_size_spin.setValue(8)
     widget._alpha_label_background_chk.setChecked(False)
     widget._alpha_label_selected_chk.setChecked(False)
+    widget._tool_labels_toggle.setChecked(False)
     settings.import_settings(str(backup))
     widget._restore_settings()
     c = widget._canvas
     assert c._show_alpha_labels and c._alpha_label_size == 18
     assert c._alpha_label_background and c._alpha_label_selected_only
+    assert widget._tool_labels_toggle.isChecked()
+    assert settings.get("sa_tool_labels") is True
+    reloaded_settings = SettingsManager()
+    assert reloaded_settings.get("sa_tool_labels") is True
+    reloaded_settings.sync()
     backup.write_text(json.dumps({"sa_alpha_label_size": 25}), encoding="utf-8")
     with pytest.raises(ValueError):
         settings.import_settings(str(backup))
