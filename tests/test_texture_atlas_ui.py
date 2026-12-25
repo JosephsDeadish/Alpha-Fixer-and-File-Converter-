@@ -369,6 +369,8 @@ def test_detection_controls_forward_defaults_and_adjusted_values(atlas_builder):
             builder._working_image, min_size=4, alpha_threshold=8,
             seam_tolerance=0.98, opaque_gutters=True,
             opaque_color_tolerance=0,
+            opaque_background_seeded=False, opaque_background_tolerance=48,
+            opaque_gradient_tolerance=16,
         )
         builder._detect_min.setValue(7)
         builder._detect_alpha.setValue(180)
@@ -380,6 +382,8 @@ def test_detection_controls_forward_defaults_and_adjusted_values(atlas_builder):
             builder._working_image, min_size=7, alpha_threshold=180,
             seam_tolerance=0.985, opaque_gutters=False,
             opaque_color_tolerance=4,
+            opaque_background_seeded=False, opaque_background_tolerance=48,
+            opaque_gradient_tolerance=16,
         )
 
 
@@ -430,6 +434,41 @@ def test_opaque_color_tolerance_control_changes_real_scan_results(
     builder._detect()
     assert [(region["x"], region["y"], region["width"], region["height"])
             for region in builder._regions] == [(2, 2, 7, 6)]
+
+
+def test_border_seeded_controls_detect_gradient_background_and_persist(
+        atlas_builder, tmp_path, monkeypatch):
+    builder = atlas_builder
+    height, width = 24, 28
+    y, x = np.indices((height, width))
+    pixels = np.empty((height, width, 4), dtype=np.uint8)
+    pixels[:, :, 0] = 18 + x // 3
+    pixels[:, :, 1] = 32 + y // 3
+    pixels[:, :, 2] = 48 + (x + y) // 6
+    pixels[:, :, 3] = 255
+    pixels[5:17, 7:19, :3] = (180, 90, 45)
+    builder._load_atlas(str(tmp_path / "gradient.png"), Image.fromarray(pixels, "RGBA"))
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    builder._detect()
+    assert builder._regions == []
+    builder._detect_advanced_group.setChecked(True)
+    builder._detect_background_tolerance.setValue(24)
+    builder._detect_gradient_tolerance.setValue(4)
+    builder._detect()
+    assert [(region["x"], region["y"], region["width"], region["height"])
+            for region in builder._regions] == [(7, 5, 12, 12)]
+
+    settings = builder._project_settings()
+    assert settings["opaque_background_seeded"]
+    assert settings["opaque_background_tolerance"] == 24
+    assert settings["opaque_gradient_tolerance"] == 4
+    builder._detect_border_seeded.setChecked(False)
+    builder._restore_project_settings(settings)
+    assert builder._detect_border_seeded.isChecked()
+    assert builder._detect_background_tolerance.value() == 24
+    assert builder._detect_gradient_tolerance.value() == 4
 
 
 @pytest.mark.parametrize("template", [False, True])

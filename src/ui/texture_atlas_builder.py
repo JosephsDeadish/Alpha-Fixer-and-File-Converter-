@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QGroupBox, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.texture_atlas import (
@@ -777,10 +777,12 @@ class TextureAtlasBuilder(QWidget):
         self._autosave_timer.timeout.connect(self._autosave)
         for control in (
             self._detect_min, self._detect_alpha, self._detect_tolerance,
-            self._detect_color_tolerance,
+            self._detect_color_tolerance, self._detect_background_tolerance,
+            self._detect_gradient_tolerance,
         ):
             control.valueChanged.connect(self._schedule_autosave)
         self._detect_opaque_gutters.toggled.connect(self._schedule_autosave)
+        self._detect_border_seeded.toggled.connect(self._schedule_autosave)
         self._material_mapping.currentIndexChanged.connect(self._schedule_autosave)
         self._material_mesh_custom.toggled.connect(self._schedule_autosave)
         self._material_mesh_rows.valueChanged.connect(self._schedule_autosave)
@@ -825,6 +827,9 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_tolerance, "atlas_detect_gutter_tolerance"),
             (self._detect_opaque_gutters, "atlas_detect_opaque_gutters"),
             (self._detect_color_tolerance, "atlas_detect_color_tolerance"),
+            (self._detect_border_seeded, "atlas_detect_border_seeded"),
+            (self._detect_background_tolerance, "atlas_detect_background_tolerance"),
+            (self._detect_gradient_tolerance, "atlas_detect_gradient_tolerance"),
             (self._material_preset_combo, "atlas_material_preset"),
             (self._btn_load_material, "atlas_load_material"),
             (self._btn_continuous_material, "atlas_continuous_material"),
@@ -1420,6 +1425,26 @@ class TextureAtlasBuilder(QWidget):
             "Maximum per-channel RGB variation allowed along an opaque atlas border; "
             "0 requires an exact color match."
         )
+        self._detect_border_seeded = QCheckBox(
+            "Try border-seeded textured-background detection"
+        )
+        self._detect_border_seeded.setToolTip(
+            "Conservatively flood-fill background from the opaque atlas border across "
+            "local color changes. Ambiguous regions remain for manual correction."
+        )
+        self._detect_background_tolerance = QSpinBox()
+        self._detect_background_tolerance.setRange(0, 255)
+        self._detect_background_tolerance.setValue(48)
+        self._detect_background_tolerance.setToolTip(
+            "Maximum per-channel color drift from the median border color."
+        )
+        self._detect_gradient_tolerance = QSpinBox()
+        self._detect_gradient_tolerance.setRange(0, 255)
+        self._detect_gradient_tolerance.setValue(16)
+        self._detect_gradient_tolerance.setToolTip(
+            "Maximum per-channel color change between neighboring pixels as the "
+            "border background grows into the atlas."
+        )
         form = QFormLayout()
         form.addRow("Minimum region size (px)", self._detect_min)
         form.addRow("Alpha threshold", self._detect_alpha)
@@ -1427,6 +1452,28 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("", self._detect_opaque_gutters)
         form.addRow("Opaque color tolerance", self._detect_color_tolerance)
         layout.addLayout(form)
+        self._detect_advanced_group = QGroupBox("Advanced opaque detection")
+        self._detect_advanced_group.setCheckable(True)
+        self._detect_advanced_group.setChecked(False)
+        self._detect_advanced_content = QWidget()
+        advanced_form = QFormLayout(self._detect_advanced_content)
+        advanced_form.addRow("", self._detect_border_seeded)
+        advanced_form.addRow("Background color range", self._detect_background_tolerance)
+        advanced_form.addRow("Neighbor edge sensitivity", self._detect_gradient_tolerance)
+        self._detect_advanced_content.setVisible(False)
+        self._detect_advanced_group.toggled.connect(self._detect_advanced_content.setVisible)
+        self._detect_advanced_group.toggled.connect(self._detect_border_seeded.setChecked)
+        self._detect_border_seeded.toggled.connect(self._detect_advanced_group.setChecked)
+        self._detect_background_tolerance.setEnabled(False)
+        self._detect_gradient_tolerance.setEnabled(False)
+        self._detect_border_seeded.toggled.connect(
+            self._detect_background_tolerance.setEnabled
+        )
+        self._detect_border_seeded.toggled.connect(
+            self._detect_gradient_tolerance.setEnabled
+        )
+        layout.addWidget(self._detect_advanced_group)
+        layout.addWidget(self._detect_advanced_content)
         hint = QLabel("Settings apply when Detect Regions is clicked.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -2292,6 +2339,9 @@ class TextureAtlasBuilder(QWidget):
                 seam_tolerance=self._detect_tolerance.value() / 100,
                 opaque_gutters=self._detect_opaque_gutters.isChecked(),
                 opaque_color_tolerance=self._detect_color_tolerance.value(),
+                opaque_background_seeded=self._detect_border_seeded.isChecked(),
+                opaque_background_tolerance=self._detect_background_tolerance.value(),
+                opaque_gradient_tolerance=self._detect_gradient_tolerance.value(),
             )
             for region in regions:
                 region.update(group="", locked=False)
@@ -4329,6 +4379,9 @@ class TextureAtlasBuilder(QWidget):
             "seam_tolerance": int(tolerance) if tolerance.is_integer() else tolerance,
             "opaque_gutters": self._detect_opaque_gutters.isChecked(),
             "opaque_color_tolerance": self._detect_color_tolerance.value(),
+            "opaque_background_seeded": self._detect_border_seeded.isChecked(),
+            "opaque_background_tolerance": self._detect_background_tolerance.value(),
+            "opaque_gradient_tolerance": self._detect_gradient_tolerance.value(),
             "wrap_horizontal": self._wrap_horizontal.isChecked(),
             "wrap_vertical": self._wrap_vertical.isChecked(),
             "blend_width": self._seam_width.value(),
@@ -4491,6 +4544,21 @@ class TextureAtlasBuilder(QWidget):
             color_tolerance
             if type(color_tolerance) is int and 0 <= color_tolerance <= 255
             else 0
+        )
+        self._detect_border_seeded.setChecked(
+            settings.get("opaque_background_seeded") is True
+        )
+        background_tolerance = settings.get("opaque_background_tolerance")
+        self._detect_background_tolerance.setValue(
+            background_tolerance
+            if type(background_tolerance) is int and 0 <= background_tolerance <= 255
+            else 48
+        )
+        gradient_tolerance = settings.get("opaque_gradient_tolerance")
+        self._detect_gradient_tolerance.setValue(
+            gradient_tolerance
+            if type(gradient_tolerance) is int and 0 <= gradient_tolerance <= 255
+            else 16
         )
         for key, control in (
             ("blend_width", self._seam_width),

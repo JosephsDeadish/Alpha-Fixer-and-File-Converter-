@@ -111,6 +111,9 @@ def detect_regions(
     seam_tolerance: float = 0.985,
     opaque_gutters: bool = True,
     opaque_color_tolerance: int = 0,
+    opaque_background_seeded: bool = False,
+    opaque_background_tolerance: int = 48,
+    opaque_gradient_tolerance: int = 16,
 ) -> list[dict]:
     """Detect grid cells first, then bounded alpha or opaque-background islands.
 
@@ -123,7 +126,12 @@ def detect_regions(
             or type(alpha_threshold) is not int or not 0 <= alpha_threshold <= 255
             or not math.isfinite(seam_tolerance) or not 0 <= seam_tolerance <= 1
             or type(opaque_color_tolerance) is not int
-            or not 0 <= opaque_color_tolerance <= 255):
+            or not 0 <= opaque_color_tolerance <= 255
+            or type(opaque_background_seeded) is not bool
+            or type(opaque_background_tolerance) is not int
+            or not 0 <= opaque_background_tolerance <= 255
+            or type(opaque_gradient_tolerance) is not int
+            or not 0 <= opaque_gradient_tolerance <= 255):
         raise ValueError("Invalid atlas detection settings")
     rgba = image.convert("RGBA")
     try:
@@ -145,6 +153,11 @@ def detect_regions(
             opaque_regions = _detect_opaque_background_islands(
                 pixels, min_size, alpha_threshold, opaque_color_tolerance,
             )
+            if not opaque_regions and opaque_background_seeded:
+                opaque_regions = _detect_border_seeded_opaque_regions(
+                    pixels, min_size, alpha_threshold,
+                    opaque_background_tolerance, opaque_gradient_tolerance,
+                )
     finally:
         rgba.close()
     if boxes:
@@ -159,6 +172,92 @@ def detect_regions(
     for index, region in enumerate(regions):
         region["name"] = f"Region {index + 1}"
     return regions
+
+
+def _detect_border_seeded_opaque_regions(
+    pixels: np.ndarray,
+    min_size: int,
+    alpha_threshold: int,
+    background_tolerance: int,
+    gradient_tolerance: int,
+) -> list[dict]:
+    """Segment foreground only when a bounded color field reaches every border.
+
+    All border pixels must be opaque and remain within the configured RGB range
+    of the robust border median. A bounded four-connected flood then grows the
+    background from the border across local color steps. Unreached opaque pixels
+    become candidate foreground, preserving holes not connected to the border.
+    """
+    height, width = pixels.shape[:2]
+    border = np.concatenate((
+        pixels[0, :, :3], pixels[-1, :, :3],
+        pixels[1:-1, 0, :3], pixels[1:-1, -1, :3],
+    )).astype(np.int16)
+    if (not len(border) or np.any(pixels[0, :, 3] != 255)
+            or np.any(pixels[-1, :, 3] != 255)
+            or np.any(pixels[:, 0, 3] != 255)
+            or np.any(pixels[:, -1, 3] != 255)):
+        return []
+    reference = np.median(border, axis=0).astype(np.int16)
+    if np.any(np.max(np.abs(border - reference), axis=1) > background_tolerance):
+        return []
+
+    rgb = pixels[:, :, :3].astype(np.int16)
+    eligible = (
+        (pixels[:, :, 3] > alpha_threshold)
+        & (np.max(np.abs(rgb - reference), axis=2) <= background_tolerance)
+    )
+    background = np.zeros((height, width), dtype=bool)
+    queue = np.empty(width * height, dtype=np.int32)
+    tail = 0
+
+    def seed(row: int, column: int) -> None:
+        nonlocal tail
+        if eligible[row, column] and not background[row, column]:
+            background[row, column] = True
+            queue[tail] = row * width + column
+            tail += 1
+
+    for column in range(width):
+        seed(0, column)
+        seed(height - 1, column)
+    for row in range(1, height - 1):
+        seed(row, 0)
+        seed(row, width - 1)
+
+    head = 0
+    while head < tail:
+        position = int(queue[head])
+        head += 1
+        row, column = divmod(position, width)
+        current = rgb[row, column]
+        for next_row, next_column in (
+            (row - 1, column), (row + 1, column),
+            (row, column - 1), (row, column + 1),
+        ):
+            if (not 0 <= next_row < height or not 0 <= next_column < width
+                    or background[next_row, next_column]
+                    or not eligible[next_row, next_column]):
+                continue
+            if np.max(np.abs(rgb[next_row, next_column] - current)) > gradient_tolerance:
+                continue
+            background[next_row, next_column] = True
+            queue[tail] = next_row * width + next_column
+            tail += 1
+
+    foreground = (pixels[:, :, 3] > alpha_threshold) & ~background
+    if not np.any(foreground):
+        return []
+    foreground_alpha = Image.fromarray(foreground.astype(np.uint8) * 255, "L")
+    foreground_image = Image.new("RGBA", (width, height))
+    try:
+        foreground_image.putalpha(foreground_alpha)
+        return detect_islands(
+            foreground_image, min_size=min_size, alpha_threshold=0,
+        )
+    finally:
+        foreground_image.close()
+        foreground_alpha.close()
 
 
 def _detect_opaque_background_islands(

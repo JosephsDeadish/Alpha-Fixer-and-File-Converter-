@@ -273,6 +273,79 @@ def test_opaque_fallback_detects_flat_irregular_objects(monkeypatch):
         image.close()
 
 
+def test_border_seeded_opaque_fallback_handles_gradient_texture_and_irregular_edges(monkeypatch):
+    height, width = 32, 36
+    y, x = np.indices((height, width))
+    pixels = np.empty((height, width, 4), dtype=np.uint8)
+    pixels[:, :, 0] = 18 + x // 3
+    pixels[:, :, 1] = 32 + y // 3
+    pixels[:, :, 2] = 48 + (x + y) // 6
+    pixels[:, :, 3] = 255
+    object_mask = (
+        ((x >= 7) & (x < 21) & (y >= 7) & (y < 13))
+        | ((x >= 7) & (x < 13) & (y >= 13) & (y < 25))
+    )
+    pixels[object_mask, :3] = (180, 90, 45)
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        assert detect_regions(image) == []
+        regions = detect_regions(
+            image, opaque_background_seeded=True,
+            opaque_background_tolerance=24, opaque_gradient_tolerance=4,
+        )
+        assert [(region["x"], region["y"], region["width"], region["height"])
+                for region in regions] == [(7, 7, 14, 18)]
+        extracted = extract_region(image, regions[0])
+        try:
+            assert extracted.getpixel((0, 0))[3] == 255
+            assert extracted.getpixel((13, 17))[3] == 0
+        finally:
+            extracted.close()
+    finally:
+        image.close()
+
+
+def test_border_seeded_fallback_rejects_ambiguous_border_and_respects_gradient_edge(monkeypatch):
+    pixels = np.full((18, 18, 4), (20, 30, 40, 255), dtype=np.uint8)
+    pixels[5:13, 5:13] = (140, 80, 35, 255)
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        # A saturated border outlier exceeds the conservative global range.
+        image.putpixel((0, 8), (250, 1, 200, 255))
+        assert detect_regions(
+            image, opaque_background_seeded=True,
+            opaque_background_tolerance=24, opaque_gradient_tolerance=8,
+        ) == []
+        image.putpixel((0, 8), (20, 30, 40, 255))
+        assert detect_regions(
+            image, opaque_background_seeded=True,
+            opaque_background_tolerance=24, opaque_gradient_tolerance=8,
+        )[0]["width"] == 8
+    finally:
+        image.close()
+
+
+def test_border_seeded_detection_settings_are_validated():
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 255))
+    try:
+        for kwargs in (
+            {"opaque_background_seeded": 1},
+            {"opaque_background_tolerance": True},
+            {"opaque_background_tolerance": 256},
+            {"opaque_gradient_tolerance": -1},
+        ):
+            with pytest.raises(ValueError, match="detection settings"):
+                detect_regions(image, **kwargs)
+    finally:
+        image.close()
+
+
 def test_opaque_fallback_detects_majority_foreground_object_with_hole(monkeypatch):
     pixels = np.full((12, 12, 4), (7, 11, 13, 255), dtype=np.uint8)
     pixels[1:11, 1:11] = (200, 40, 30, 255)

@@ -7422,6 +7422,21 @@ _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
         "Choose how much RGB color can vary along an opaque gutter before it stops counting as a match.",
         "Set the allowed per-channel RGB variation for opaque gutters; 0 means exact match, no wiggle room.",
     ),
+    "atlas_detect_border_seeded": (
+        "Enable a bounded, conservative background flood from an opaque atlas border for textured or gradient backgrounds; ambiguous pixels are left for manual correction.",
+        "Try finding the background from the image border when it has a gentle gradient or texture.",
+        "Try border-seeded background detection for gentle gradients or texture; uncertain regions are not guessed.",
+    ),
+    "atlas_detect_background_tolerance": (
+        "Limit cumulative per-channel background drift from the median border color.",
+        "Set how far the background may gradually vary from its border color.",
+        "Limit how much the background color can drift from the border.",
+    ),
+    "atlas_detect_gradient_tolerance": (
+        "Limit per-channel color steps between neighboring pixels during the border-seeded background flood.",
+        "Set the largest local color step treated as background.",
+        "Set the maximum neighboring-pixel color step for the background flood.",
+    ),
     "atlas_material_preset": (
         "Choose saved material-mapping settings. Presets are stored independently of the current atlas, regions, and material image.",
         "Pick reusable material settings saved separately from this atlas and its image.",
