@@ -511,6 +511,8 @@ def test_persistent_workspace_links_apply_target_specific_mirroring(
     )
     builder._material_repeat.setChecked(False)
     builder._material_shading.setChecked(False)
+    assert builder._save_workspace_member()
+    before_apply = [path.read_bytes() for path in projects]
     synchronized_previews = []
 
     def accept_preview(tiles, total):
@@ -535,6 +537,7 @@ def test_persistent_workspace_links_apply_target_specific_mirroring(
     show_error.assert_not_called()
     assert len(synchronized_previews) == 2
     assert synchronized_previews[0][1] != synchronized_previews[1][1]
+    after_apply = [path.read_bytes() for path in projects]
     outputs = [load_project(path) for path in projects]
     with decode_project_image(outputs[0]) as source_image, \
             decode_project_image(outputs[1]) as target_image:
@@ -551,6 +554,10 @@ def test_persistent_workspace_links_apply_target_specific_mirroring(
             source_crop.close()
             target_crop.close()
             mirrored_crop.close()
+    builder.undo()
+    assert [path.read_bytes() for path in projects] == before_apply
+    builder.redo()
+    assert [path.read_bytes() for path in projects] == after_apply
     builder._material.close()
     builder._material = None
 
@@ -950,6 +957,8 @@ def test_workspace_transfer_dialog_works_without_loaded_material(
     assert builder._btn_workspace_material.isEnabled()
 
     def accept_transfer(dialog):
+        if dialog.windowTitle().startswith("Synchronized Workspace Material Preview"):
+            return QDialog.DialogCode.Accepted
         source_toggle = next(
             control for control in dialog.findChildren(QCheckBox)
             if control.text() == "Use a workspace region as the texture source"
@@ -1005,6 +1014,8 @@ def test_workspace_transfer_mirrors_latest_active_source_before_applying(
         return original_apply(targets, **kwargs)
 
     def accept(dialog):
+        if dialog.windowTitle().startswith("Synchronized Workspace Material Preview"):
+            return QDialog.DialogCode.Accepted
         mirror = next(
             widget for widget in dialog.findChildren(QCheckBox)
             if widget.accessibleName() == "Mirror workspace texture source"
@@ -1056,6 +1067,8 @@ def test_workspace_correspondence_selection_roundtrips_and_applies(
     template = tmp_path / "outfit.atlas-correspondence.json"
 
     def save_then_load(dialog):
+        if dialog.windowTitle().startswith("Synchronized Workspace Material Preview"):
+            return QDialog.DialogCode.Accepted
         items = next(
             control for control in dialog.findChildren(QListWidget)
             if control.accessibleName() == "Workspace material target regions"

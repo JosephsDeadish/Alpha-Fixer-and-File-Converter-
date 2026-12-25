@@ -787,8 +787,11 @@ replacements for completed mapping, region, Details, or seam work.
   the active member's unsaved project, region definitions and stable-ID mapping.
   Recover validates workspace identity and the saved project fingerprint before
   restoring that working copy; each prior member is already persisted when
-  switching members. This does not checkpoint simultaneous working copies for
-  every member, and persistent/live linked-region synchronization remains open.
+  switching members. Versioned workspace-side links now pin source/target pairs
+  to stable IDs, can mirror individual targets, and expand into the same shared
+  material/texture transaction. The apply dialog previews selected outputs
+  together before commit (up to 24 target thumbnails). Simultaneous unsaved
+  working copies for every member and linked Details edits remain open.
 - [x] Integrate checked-region material application into Atlas Builder across
   workspace members. Explicit atlas/region selections use planar, radial,
   perspective, fixed-mesh, or silhouette-mesh mapping; locked targets are
@@ -822,14 +825,14 @@ replacements for completed mapping, region, Details, or seam work.
   Perspective transfers now provide a focused editor for four normalized
   landmarks per checked target; a reusable single-target perspective mapping
   template can be saved and loaded onto another target. Other mappings still
-  use the shared controls. A workspace source region may be mirrored horizontally
-  before coordinated application; this is a one-shot transfer, not a persistent
-  mirrored link. The current transfer uses an unlocked source region, and
-  unmatched regions, original placement, locked pixels and destination alpha
-  are preserved. Explicit source/target stable-ID selections and the mirror
-  choice can now be saved and loaded as a workspace-specific correspondence
-  template. It does not create live links, persist landmarks or remap to
-  another workspace.
+  use the shared controls. In addition to one-shot source mirroring, a bounded
+  workspace-side stable-ID link registry persists directed source/target pairs
+  and per-target mirroring. Linked targets join coordinated texture/material
+  application and appear in a shared pre-commit preview; writes remain one
+  undoable workspace transaction. Existing correspondence templates remain
+  limited to their originating workspace, while full reusable multi-region
+  layouts and persistent landmark sets remain open. Linked operations currently
+  cover material/texture application, not Details changes.
 - [x] Add crash recovery for the active workspace-member working copy. Autosave
   records workspace/atlas identity, the base project fingerprint, current
   region-to-stable-ID mapping, settings and image. Recovery refuses changed
