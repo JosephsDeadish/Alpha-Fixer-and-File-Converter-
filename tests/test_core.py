@@ -8829,8 +8829,8 @@ class TestRound46SelectiveAlphaUIFixes(unittest.TestCase):
         tool._canvas.get_active_zone.return_value = 3
         tool._canvas.set_mask_from_array.return_value = True
         tool._sound = None
-        tool._paste_single_zone = lambda *args: SelectiveAlphaTool._paste_single_zone(
-            tool, *args
+        tool._paste_single_zone = lambda *args, **kwargs: SelectiveAlphaTool._paste_single_zone(
+            tool, *args, **kwargs
         )
 
         SelectiveAlphaTool._on_paste_from_slot(tool, 0)
