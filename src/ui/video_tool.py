@@ -4773,6 +4773,20 @@ class VideoToolDialog(QDialog):
                 inspector.setMinimumHeight(inspector.height() + overflow + self.fontMetrics().height())
                 self._focus_timer.start(0)
                 return
+        workspace = self._workspace_splitter
+        controls = workspace.widget(0)
+        if (workspace.orientation() == Qt.Orientation.Vertical
+                and controls.isAncestorOf(current)):
+            bottom = current.mapTo(
+                workspace, current.rect().bottomRight()
+            ).y()
+            if bottom >= workspace.height():
+                overflow = bottom - workspace.height() + self.fontMetrics().height()
+                controls.setMinimumHeight(
+                    max(controls.minimumHeight(), controls.height()) + overflow
+                )
+                self._focus_timer.start(0)
+                return
         viewport = self._content_scroll.viewport()
         rect = current.rect()
         rect.moveTopLeft(current.mapTo(viewport, rect.topLeft()))
