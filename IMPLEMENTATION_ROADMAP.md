@@ -794,7 +794,9 @@ replacements for completed mapping, region, Details, or seam work.
   working copies for every member remain open. The Details panel can synchronize
   selected appearance settings to a saved link's target regions as a separate
   shared transaction and preview; target detail pixels, masks, placement and
-  conformation remain local.
+  conformation remain local. Full workspace-specific layout templates now save
+  the source/selected stable-ID targets, per-target mirror flags and normalized
+  perspective landmarks together with validated material mapping controls.
 - [x] Integrate checked-region material application into Atlas Builder across
   workspace members. Explicit atlas/region selections use planar, radial,
   perspective, fixed-mesh, or silhouette-mesh mapping; locked targets are
@@ -832,11 +834,12 @@ replacements for completed mapping, region, Details, or seam work.
   workspace-side stable-ID link registry persists directed source/target pairs
   and per-target mirroring. Linked targets join coordinated texture/material
   application and appear in a shared pre-commit preview; writes remain one
-  undoable workspace transaction. Existing correspondence templates remain
-  limited to their originating workspace, while full reusable multi-region
-  layouts and persistent landmark sets remain open. Linked operations currently
-  support material/texture application plus shared Details appearance settings;
-  persistent per-target landmarks and full mapping/layout templates remain open.
+  undoable workspace transaction. Perspective layouts now persist all selected
+  target landmarks and mapping controls in one validated workspace-specific
+  template. It requires the same stable-ID source and target selection when
+  loaded; cross-workspace rebinding and general non-perspective layout capture
+  remain open. Linked operations support material/texture application plus
+  shared Details appearance settings, not linked layer-pixel editing.
 - [x] Add crash recovery for the active workspace-member working copy. Autosave
   records workspace/atlas identity, the base project fingerprint, current
   region-to-stable-ID mapping, settings and image. Recovery refuses changed

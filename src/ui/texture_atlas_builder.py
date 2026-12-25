@@ -50,9 +50,10 @@ from ..core.texture_atlas_presets import (
 )
 from ..core.texture_atlas_workspace import (
     MAX_WORKSPACE_BYTES, migrate_legacy_projects, read_workspace, reconcile_atlas,
-    read_correspondence_template, resolve_region_ids,
+    read_correspondence_template, read_workspace_layout_template,
+    resolve_region_ids,
     read_workspace_links, write_correspondence_template, write_workspace,
-    write_workspace_links,
+    write_workspace_layout_template, write_workspace_links,
 )
 from ..core.texture_atlas_workspace_history import (
     MAX_TRANSACTION_BYTES, MAX_TRANSACTIONS, read_history, write_history,
@@ -1323,7 +1324,7 @@ class TextureAtlasBuilder(QWidget):
                             f"{entry['project']} · {region.get('name', 'Region')}",
                             thumb,
                         ))
-                        outputs[project_path] = preview.copy()
+                        outputs[project_path] = image.copy()
                     finally:
                         image.close()
                         if preview is not None:
@@ -5775,7 +5776,10 @@ class TextureAtlasBuilder(QWidget):
                     )
                     return
                 landmarks = (
-                    self._edit_workspace_perspective_landmarks(targets)
+                    self._edit_workspace_perspective_landmarks(
+                        targets, source_ref=source_region.currentData(),
+                        mirrored_targets=mirrored_targets,
+                    )
                     if self._material_mapping.currentData() == "perspective"
                     else {}
                 )
@@ -5843,7 +5847,8 @@ class TextureAtlasBuilder(QWidget):
         finally:
             image.close()
 
-    def _edit_workspace_perspective_landmarks(self, targets):
+    def _edit_workspace_perspective_landmarks(
+            self, targets, *, source_ref=None, mirrored_targets=None):
         workspace_path = Path(self._atlas_workspace_path).absolute()
         workspace = read_workspace(workspace_path)
         region_labels = {}
@@ -5981,6 +5986,98 @@ class TextureAtlasBuilder(QWidget):
         template_row.addWidget(save_template)
         template_row.addWidget(load_template)
         layout.addLayout(template_row)
+
+        layout_row = QHBoxLayout()
+        save_layout = QPushButton("Save full workspace layout…")
+        load_layout = QPushButton("Load workspace layout…")
+        save_layout.setAccessibleName("Save full workspace material layout")
+        load_layout.setAccessibleName("Load full workspace material layout")
+        if self._tooltip_manager is not None:
+            for button in (save_layout, load_layout):
+                self._tooltip_manager.register(button, "atlas_workspace_layout")
+
+        def capture_all_targets():
+            capture_current(target_combo.currentData())
+            for reference in references:
+                points_by_target.setdefault(reference, defaults)
+
+        def save_layout_template():
+            if source_ref is None:
+                self._set_status(
+                    "Choose a workspace source before saving a full layout."
+                )
+                return
+            capture_all_targets()
+            path, _ = QFileDialog.getSaveFileName(
+                dialog, "Save Full Workspace Material Layout", "",
+                "Atlas workspace layouts (*.atlas-layout.json)",
+            )
+            if not path:
+                return
+            if not path.endswith(".atlas-layout.json"):
+                path += ".atlas-layout.json"
+            try:
+                workspace = read_workspace(workspace_path)
+                mapping = self._material_history_snapshot()
+                mapping.pop("blend_width", None)
+                document = {
+                    "format": "formatomancer-atlas-workspace-layout",
+                    "version": 1,
+                    "workspace_id": workspace["id"],
+                    "source": list(source_ref),
+                    "targets": [{
+                        "region": list(reference),
+                        "mirror": (
+                            reference[1] in mirrored_targets
+                            if mirrored_targets is not None else False
+                        ),
+                        "landmarks": [
+                            [point[0], point[1]]
+                            for point in points_by_target[reference]
+                        ],
+                    } for reference in references],
+                    "mapping": mapping,
+                }
+                write_workspace_layout_template(path, document, workspace)
+            except (OSError, ValueError, TypeError) as error:
+                self._show_error("Cannot save workspace layout", error)
+
+        def load_layout_template():
+            path, _ = QFileDialog.getOpenFileName(
+                dialog, "Load Full Workspace Material Layout", "",
+                "Atlas workspace layouts (*.atlas-layout.json)",
+            )
+            if not path:
+                return
+            try:
+                workspace = read_workspace(workspace_path)
+                document = read_workspace_layout_template(path, workspace)
+                if (document["source"] != source_ref
+                        or {item["region"] for item in document["targets"]}
+                        != set(references)):
+                    raise ValueError(
+                        "Layout source and target regions must match this selection"
+                    )
+                self._restore_material_history_snapshot(document["mapping"])
+                if mirrored_targets is not None:
+                    mirrored_targets.clear()
+                    mirrored_targets.update(
+                        item["region"][1] for item in document["targets"]
+                        if item["mirror"]
+                    )
+                for item in document["targets"]:
+                    points_by_target[item["region"]] = tuple(
+                        tuple(point) for point in item["landmarks"]
+                    )
+                show_target(target_combo.currentIndex())
+            except (OSError, ValueError, TypeError) as error:
+                self._show_error("Cannot load workspace layout", error)
+
+        save_layout.clicked.connect(save_layout_template)
+        load_layout.clicked.connect(load_layout_template)
+        layout_row.addWidget(save_layout)
+        layout_row.addWidget(load_layout)
+        layout.addLayout(layout_row)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Apply
             | QDialogButtonBox.StandardButton.Cancel

@@ -8702,6 +8702,21 @@ _VULGAR["atlas_workspace_linked_details"] = [
     "No target image or mask gets replaced; placement and mesh conformation stay put.",
     "Preview first; shared undo backs the whole batch out.",
 ]
+_NORMAL["atlas_workspace_layout"] = [
+    "Save or restore the selected stable-ID region layout, each target's perspective landmarks and mirror state, plus the complete material mapping settings.",
+    "Templates are workspace-specific and require the same source and selected targets when loaded.",
+    "The template stores mapping controls and references, not atlas pixels or material image files.",
+]
+_DUMBED["atlas_workspace_layout"] = [
+    "Save these regions, their corners, mirror choices and material settings together.",
+    "Load it when the same workspace source and target regions are selected.",
+    "The template doesn't copy atlas pictures or the material image itself.",
+]
+_VULGAR["atlas_workspace_layout"] = [
+    "Save the selected regions, perspective corners, per-target flips and mapping controls as one layout.",
+    "Wrong workspace or changed region IDs? The layout refuses to load.",
+    "No atlas pixels or material image are packed into the template.",
+]
 _NORMAL["atlas_landmark_template"] = [
     "Save or load the current target's normalized perspective landmarks as a reusable mapping template.",
     "Templates contain four corner coordinates, not image pixels or workspace region links.",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import uuid
@@ -26,6 +27,7 @@ MAX_WORKSPACE_REGIONS = texture_atlas.MAX_REGIONS
 MAX_CORRESPONDENCE_BYTES = 256 * 1024
 MAX_WORKSPACE_LINKS = 4096
 MAX_WORKSPACE_LINK_BYTES = 1024 * 1024
+MAX_WORKSPACE_LAYOUT_BYTES = 2 * 1024 * 1024
 _MIGRATION_NAMESPACE = uuid.UUID("13f70cf7-3e5a-5e7d-b5ef-2a0450d8be16")
 
 
@@ -278,6 +280,95 @@ def read_workspace_links(path, workspace):
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid workspace region links JSON") from error
     return _validate_workspace_links(document, workspace)
+
+
+def _validate_workspace_layout_template(document, workspace):
+    from .texture_atlas_presets import validate_material_settings
+
+    validate_workspace(workspace)
+    if (type(document) is not dict or set(document) != {
+            "format", "version", "workspace_id", "source", "targets", "mapping"
+    } or document["format"] != "formatomancer-atlas-workspace-layout"
+            or type(document["version"]) is not int or document["version"] != 1
+            or document["workspace_id"] != workspace["id"]):
+        raise ValueError("Invalid or mismatched workspace layout template")
+    region_refs = {
+        (atlas["id"], region_id)
+        for atlas in workspace["atlases"] for region_id in atlas["region_ids"]
+    }
+
+    def reference(value):
+        if (type(value) is not list or len(value) != 2
+                or any(type(part) is not str for part in value)
+                or tuple(value) not in region_refs):
+            raise ValueError("Workspace layout contains an unknown region")
+        return tuple(value)
+
+    source = reference(document["source"])
+    targets = document["targets"]
+    if type(targets) is not list or not 1 <= len(targets) <= MAX_WORKSPACE_REGIONS:
+        raise ValueError("Invalid workspace layout targets")
+    normalized_targets = []
+    seen = set()
+    for target in targets:
+        if (type(target) is not dict or set(target) != {
+                "region", "mirror", "landmarks"
+        } or type(target["mirror"]) is not bool):
+            raise ValueError("Invalid workspace layout target")
+        region = reference(target["region"])
+        if region in seen:
+            raise ValueError("Duplicate workspace layout target")
+        seen.add(region)
+        landmarks = target["landmarks"]
+        if landmarks is not None:
+            if (type(landmarks) is not list or len(landmarks) != 4
+                    or any(type(point) is not list or len(point) != 2
+                           or any(type(value) not in (int, float)
+                                  or isinstance(value, bool)
+                                  or not math.isfinite(value)
+                                  or not 0 <= value <= 1
+                                  for value in point)
+                           for point in landmarks)):
+                raise ValueError("Invalid workspace layout landmarks")
+            landmarks = [
+                [float(value) for value in point] for point in landmarks
+            ]
+        normalized_targets.append({
+            "region": region, "mirror": target["mirror"],
+            "landmarks": landmarks,
+        })
+    mapping = validate_material_settings(document["mapping"])
+    return {
+        "source": source, "targets": normalized_targets, "mapping": mapping,
+    }
+
+
+def write_workspace_layout_template(path, document, workspace):
+    """Atomically save a reusable workspace-specific region and mapping layout."""
+    _validate_workspace_layout_template(document, workspace)
+    payload = json.dumps(
+        document, ensure_ascii=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    if len(payload) > MAX_WORKSPACE_LAYOUT_BYTES:
+        raise ValueError("Workspace layout template is too large")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def read_workspace_layout_template(path, workspace):
+    """Read a bounded layout, rejecting stale IDs or a different workspace."""
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_WORKSPACE_LAYOUT_BYTES + 1)
+    if len(payload) > MAX_WORKSPACE_LAYOUT_BYTES:
+        raise ValueError("Workspace layout template is too large")
+    try:
+        document = json.loads(payload, object_pairs_hook=_unique_object)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid workspace layout template JSON") from error
+    return _validate_workspace_layout_template(document, workspace)
 
 
 def _read_legacy_project(path):

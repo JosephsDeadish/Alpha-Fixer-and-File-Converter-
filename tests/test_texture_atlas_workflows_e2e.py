@@ -612,6 +612,9 @@ def test_linked_details_style_sync_preserves_target_content_and_is_undoable(
     assert builder._save_workspace_member()
     target_before = load_project(paths[1])
     target_before_layer = copy.deepcopy(target_before["settings"]["details"][0])
+    target_base_before = decode_project_image(target_before)
+    target_base_pixels = np.asarray(target_base_before).copy()
+    target_base_before.close()
     before_bytes = [path.read_bytes() for path in paths]
     previews = []
 
@@ -633,6 +636,13 @@ def test_linked_details_style_sync_preserves_target_content_and_is_undoable(
     assert synced["match_contrast"] == 70
     for key in ("png", "mask_png", "x", "y", "scale", "rotation", "conform"):
         assert synced[key] == target_before_layer[key]
+    target_base_after = decode_project_image(load_project(paths[1]))
+    try:
+        np.testing.assert_array_equal(
+            np.asarray(target_base_after), target_base_pixels,
+        )
+    finally:
+        target_base_after.close()
     after_bytes = [path.read_bytes() for path in paths]
     builder.undo()
     assert [path.read_bytes() for path in paths] == before_bytes
@@ -1220,6 +1230,8 @@ def test_workspace_perspective_transfer_edits_landmarks_per_target(
             material.putpixel((x, y), (x * 25, y * 25, (x + y) * 12, 255))
     builder._material = material
 
+    mirrored_targets = {references[1][1]}
+
     def edit_landmarks(dialog):
         combo = next(
             widget for widget in dialog.findChildren(QComboBox)
@@ -1248,10 +1260,34 @@ def test_workspace_perspective_transfer_edits_landmarks_per_target(
             load_button.click()
         assert controls["Top left landmark x"].value() == pytest.approx(0.1)
         controls["Top left landmark x"].setValue(0.35)
+        layout_template = tmp_path / "outfit.atlas-layout.json"
+        save_layout = next(
+            widget for widget in dialog.findChildren(QPushButton)
+            if widget.accessibleName() == "Save full workspace material layout"
+        )
+        load_layout = next(
+            widget for widget in dialog.findChildren(QPushButton)
+            if widget.accessibleName() == "Load full workspace material layout"
+        )
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+                   return_value=(str(layout_template), "")):
+            save_layout.click()
+        controls["Top left landmark x"].setValue(0.6)
+        builder._material_opacity.setValue(30)
+        mirrored_targets.clear()
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+                   return_value=(str(layout_template), "")):
+            load_layout.click()
+        assert controls["Top left landmark x"].value() == pytest.approx(0.35)
+        assert builder._material_opacity.value() == 100
+        assert mirrored_targets == {references[1][1]}
         return QDialog.DialogCode.Accepted
 
     with patch.object(QDialog, "exec", new=edit_landmarks):
-        landmarks = builder._edit_workspace_perspective_landmarks(references)
+        landmarks = builder._edit_workspace_perspective_landmarks(
+            references, source_ref=references[0],
+            mirrored_targets=mirrored_targets,
+        )
     assert landmarks[references[0]][0][0] == pytest.approx(0.1)
     assert landmarks[references[1]][0][0] == pytest.approx(0.35)
     assert builder._apply_workspace_material(

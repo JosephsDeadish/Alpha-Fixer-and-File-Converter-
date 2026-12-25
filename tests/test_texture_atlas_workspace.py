@@ -11,14 +11,17 @@ from src.core.texture_atlas_workspace import (
     migrate_legacy_projects,
     reconcile_atlas,
     read_correspondence_template,
+    read_workspace_layout_template,
     read_workspace_links,
     read_workspace,
     resolve_region_ids,
     validate_workspace,
     write_correspondence_template,
+    write_workspace_layout_template,
     write_workspace_links,
     write_workspace,
 )
+from src.core.texture_atlas_presets import MATERIAL_PRESET_DEFAULTS
 from src.core.texture_atlas_workspace_history import read_history, write_history
 
 
@@ -101,7 +104,6 @@ def test_workspace_region_links_validate_stable_endpoints_and_mirroring(tmp_path
             ],
         }, workspace)
     assert path.read_bytes() == saved
-
     with pytest.raises(ValueError, match="mismatched"):
         read_workspace_links(path, dict(workspace, id=str(uuid.uuid4())))
     with pytest.raises(ValueError, match="unknown region"):
@@ -112,6 +114,60 @@ def test_workspace_region_links_validate_stable_endpoints_and_mirroring(tmp_path
                 "target": [target[0], str(uuid.uuid4())],
             }],
         }, workspace)
+
+
+def test_workspace_layout_template_roundtrips_mapping_landmarks_and_link_state(
+        tmp_path):
+    source_path = tmp_path / "source.atlas.json"
+    target_path = tmp_path / "target.atlas.json"
+    _legacy_project(source_path, "/assets/source.png", [
+        {"name": "Source", "x": 0, "y": 0, "width": 4, "height": 4},
+    ])
+    _legacy_project(target_path, "/assets/target.png", [
+        {"name": "Target", "x": 4, "y": 0, "width": 4, "height": 4},
+    ])
+    workspace = migrate_legacy_projects([
+        (source_path, "source.atlas.json"),
+        (target_path, "target.atlas.json"),
+    ])
+    source_atlas, target_atlas = workspace["atlases"]
+    source = [source_atlas["id"], source_atlas["region_ids"][0]]
+    target = [target_atlas["id"], target_atlas["region_ids"][0]]
+    template = {
+        "format": "formatomancer-atlas-workspace-layout",
+        "version": 1, "workspace_id": workspace["id"], "source": source,
+        "targets": [{
+            "region": target, "mirror": True,
+            "landmarks": [[0.1, 0.0], [1.0, 0.1], [0.9, 1.0], [0.0, 0.9]],
+        }],
+        "mapping": {
+            **MATERIAL_PRESET_DEFAULTS,
+            "material_mapping": "perspective",
+        },
+    }
+    path = tmp_path / "layout.atlas-layout.json"
+    write_workspace_layout_template(path, template, workspace)
+    loaded = read_workspace_layout_template(path, workspace)
+    assert loaded["source"] == tuple(source)
+    assert loaded["targets"] == [{
+        "region": tuple(target), "mirror": True,
+        "landmarks": [[0.1, 0.0], [1.0, 0.1], [0.9, 1.0], [0.0, 0.9]],
+    }]
+    assert loaded["mapping"]["material_mapping"] == "perspective"
+    saved = path.read_bytes()
+    with pytest.raises(ValueError, match="mismatched"):
+        read_workspace_layout_template(
+            path, dict(workspace, id=str(uuid.uuid4())),
+        )
+    with pytest.raises(ValueError, match="landmarks"):
+        write_workspace_layout_template(path, {
+            **template,
+            "targets": [{
+                **template["targets"][0],
+                "landmarks": [[0, 0], [1.2, 0], [1, 1], [0, 1]],
+            }],
+        }, workspace)
+    assert path.read_bytes() == saved
 
 
 def test_migration_builds_deterministic_multifile_manifest_without_rewriting(tmp_path):
