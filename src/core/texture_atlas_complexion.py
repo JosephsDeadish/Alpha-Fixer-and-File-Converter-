@@ -32,7 +32,7 @@ def apply_complexion_tone(
         raise ValueError("Invalid complexion controls")
     if type(region_indices) not in (list, tuple) or not region_indices:
         raise ValueError("Select at least one region for complexion editing")
-    if (type(regions) not in (list, tuple)
+    if (type(regions) is not list
             or any(type(region) is not dict for region in regions)
             or any(type(index) is not int or not 0 <= index < len(regions)
                    for index in region_indices)

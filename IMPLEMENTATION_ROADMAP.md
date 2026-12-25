@@ -857,6 +857,9 @@ replacements for completed mapping, region, Details, or seam work.
   template region to the currently selected destination regions. General
   non-perspective layout capture remains open. Linked operations now support
   material/texture application and both Details appearance and pixel/mask edits.
+  The integrated Character & Skin panel now reuses this reference/target/link
+  flow for cross-atlas complexion texture matching instead of creating another
+  workspace transaction or texture-transfer implementation.
 - [x] Add durable recovery for simultaneous unsaved workspace members.
   Autosave/checkpoint records each member's workspace identity, base project
   fingerprint, region-to-stable-ID mapping, settings and image. Member
@@ -875,11 +878,31 @@ replacements for completed mapping, region, Details, or seam work.
   They do not yet paint directly into Details layers, provide symmetry,
   recognize clothing/material boundaries, or deform replacement textures to
   folds.
+- [ ] Add integrated Character & Skin workflows for complexion creation and
+  reference matching, editable anatomical landmarks/body-layout presets, and
+  adaptive anatomical detail libraries without assuming a model or UV layout.
+  The new Character & Skin tab creates an editable RGB tone, previews and
+  applies it to selected or all unlocked irregular region masks, and can retain
+  source luminance variation for folds/highlights. Strength and tone persist
+  in project/recovery; alpha, source images, region placement, locked overlaps
+  and unrelated pixels are protected. For cross-atlas reference matching, its
+  guided action reuses workspace source/target/link selection, existing mapping
+  and shared durable undo. Editable anatomical landmarks, reusable human/
+  stylized/nonhuman body layouts, reference-color sampling, symmetry and
+  semantic anatomy remain open.
+- [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
+  and direction-aware preservation. Existing material mapping, shading
+  preservation, Details masks, mesh conformation, and adaptive brushes remain
+  available as editable 2D building blocks; they do not yet infer clothing
+  boundaries, material direction or folds.
 - [ ] Extend reusable material, detail, brush, mask and preset libraries with
   categories, favorites, thumbnails and offline user imports. Current material
   presets, imported Details layers/masks, and sampled atlas brush sources remain
-  separate workflows rather than a unified reusable asset library; retain
-  existing material presets and their project compatibility.
+  separate workflows rather than a unified reusable asset library; the
+  complexion tone and reference action are project controls, not a categorized
+  skin asset library. Retain existing material presets and their project
+  compatibility. Advanced patterned/material-aware segmentation and manual
+  correction beyond connected-color masks also remain open.
 - [ ] Add texture-variant generation, LOD synchronization and game-texture
   export protections without silently changing source files or dimensions.
 

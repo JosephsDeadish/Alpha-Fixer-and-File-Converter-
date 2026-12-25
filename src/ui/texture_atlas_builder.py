@@ -1105,10 +1105,10 @@ class TextureAtlasBuilder(QWidget):
             self._build_character_skin_panel(), "Character & Skin"
         )
         self._brush_tab_index = self._inspector.addTab(
-            self._build_brush_panel(), "Details & Retouching"
+            self._build_brush_panel(), "Brushes"
         )
         self._details_tab_index = self._inspector.addTab(
-            self._build_details_panel(), "Details"
+            self._build_details_panel(), "Details & Retouching"
         )
         self._inspector.currentChanged.connect(self._material_tab_changed)
         self._workspace.addWidget(self._inspector)
@@ -1475,6 +1475,9 @@ class TextureAtlasBuilder(QWidget):
         if self._working_image is None:
             self._set_status("Open an atlas before editing complexion.")
             return
+        if self._complexion_strength.value() == 0:
+            self._set_status("Complexion strength is 0%; no atlas pixels were changed.")
+            return
         output = None
         try:
             output = self._render_complexion()
@@ -1497,11 +1500,14 @@ class TextureAtlasBuilder(QWidget):
 
     def _match_workspace_complexion(self) -> None:
         previous = self._material_shading.isChecked()
+        previous_opacity = self._material_opacity.value()
         self._material_shading.setChecked(True)
+        self._material_opacity.setValue(100)
         try:
             self._apply_material_to_workspace_dialog(prefer_workspace_source=True)
         finally:
             self._material_shading.setChecked(previous)
+            self._material_opacity.setValue(previous_opacity)
 
     def _set_brush_source(self, x: float, y: float) -> None:
         if self._working_image is None:
