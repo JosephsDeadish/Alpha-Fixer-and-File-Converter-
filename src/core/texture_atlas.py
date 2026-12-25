@@ -1385,6 +1385,7 @@ def _material_map(
             if repeat:
                 sample_x = (
                     np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi) * tile.width
+                    - 0.5
                 )
                 sample_y = radius / radial_scale * tile.height
             else:
