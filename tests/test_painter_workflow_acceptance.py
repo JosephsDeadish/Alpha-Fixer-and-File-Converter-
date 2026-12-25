@@ -131,6 +131,7 @@ def test_icon_palette_and_tool_labels_work_with_builtin_theme(painter, app, them
 
     assert not painter._tool_labels_toggle.isChecked()
     assert painter._canvas_only_btn.isVisible()
+    assert painter._tool_settings_btn.isVisible()
     assert painter._canvas_only_btn.width() > 0
     assert "Canvas" in painter._canvas_only_btn.text()
     button = painter._canvas_only_btn
@@ -209,7 +210,7 @@ def test_icon_palette_and_tool_labels_work_with_builtin_theme(painter, app, them
 def test_canvas_only_mode_restores_panel_visibility_sizes_and_focus(painter, app):
     painter.resize(1280, 800)
     painter.show()
-    painter._brush_spin.setFocus()
+    painter._tool_settings_btn.setFocus()
     app.processEvents()
     focus_before = app.focusWidget()
     sizes_before = painter._main_splitter.sizes()
@@ -364,8 +365,14 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
         app.processEvents()
     else:
         pytest.fail("active zone alpha was not reachable by Tab")
+    for tab_index in range(painter._inspector_tabs.count()):
+        painter._inspector_tabs.setCurrentIndex(tab_index)
+        app.processEvents()
+        assert painter._active_zone_card.isVisible()
+        assert painter._ze_alpha_spin.isVisible()
     assert not painter._slot_combo.isVisible()
     assert not painter._btn_az_slot_clear.isVisible()
+    painter._inspector_tabs.setCurrentIndex(2)
     painter._single_slots_toggle.click()
     painter._layout_slots_toggle.click()
     app.processEvents()
@@ -381,6 +388,10 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     QTest.keyClick(painter._btn_slot_add, Qt.Key.Key_Space)
     app.processEvents()
     assert painter._slot_combo.count() == slot_count + 1
+    painter._inspector_tabs.setCurrentIndex(1)
+    painter._import_toggle.click()
+    app.processEvents()
+    assert painter._btn_import_shared.isVisible()
 
     # Widening and shrinking must not rebuild controls or discard undo/redo.
     painter.resize(1100, 800)
@@ -392,6 +403,9 @@ def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter,
     QTest.qWait(50)
     assert (painter.width(), painter.height()) == size
     assert painter._main_splitter.orientation() == Qt.Orientation.Vertical
+    painter._inspector_tabs.setCurrentIndex(2)
+    painter._btn_slot_add.setFocus()
+    app.processEvents()
     focused_rect = QRect(painter._btn_slot_add.mapTo(scroll.viewport(), QPoint()),
                          painter._btn_slot_add.size())
     assert scroll.viewport().rect().intersects(focused_rect)
@@ -411,13 +425,17 @@ def test_sections_reflow_without_horizontal_scrolling(painter, app, pixels, size
     app.processEvents()
     assert not painter._slot_combo.isVisible()
     assert not painter._btn_import_shared.isVisible()
-    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle,
-                   painter._import_toggle):
+    painter._inspector_tabs.setCurrentIndex(2)
+    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle):
         toggle.click()
+    painter._inspector_tabs.setCurrentIndex(1)
+    painter._import_toggle.click()
     for _ in range(3):
         app.processEvents()
-    assert painter._slot_combo.isVisible()
+    assert not painter._slot_combo.isVisible()
     assert painter._btn_import_shared.isVisible()
+    painter._inspector_tabs.setCurrentIndex(2)
+    assert painter._slot_combo.isVisible()
     assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
 
 
@@ -433,9 +451,11 @@ def test_open_sections_fit_and_keyboard_reaches_actions_and_confirmation(
     painter.resize(*size)
     painter.show()
     app.processEvents()
-    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle,
-                   painter._import_toggle):
+    painter._inspector_tabs.setCurrentIndex(2)
+    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle):
         toggle.click()
+    painter._inspector_tabs.setCurrentIndex(1)
+    painter._import_toggle.click()
     painter._on_save_to_slot_current()
     painter.receive_shared_zones([(64, np.ones((24, 32), dtype=np.uint8))])
     painter._on_import_to_az_slot()
@@ -458,25 +478,42 @@ def test_open_sections_fit_and_keyboard_reaches_actions_and_confirmation(
             assert widget.width() >= widget.minimumSizeHint().width(), widget.accessibleName()
 
     assert "copied to the zone clipboard" in painter._import_shared_status.text()
-    targets = {
+    saved_targets = {
         painter._slot_combo, painter._btn_slot_add, painter._btn_slot_paste,
         painter._btn_slot_clear, painter._az_slot_combo, painter._btn_copy_all_zones,
         painter._btn_paste_all_zones, painter._btn_az_slot_clear,
-        painter._btn_import_shared, painter._btn_import_to_az_slot,
-        painter._btn_import_zone_to_clipboard,
     }
+    painter._inspector_tabs.setCurrentIndex(2)
     painter._single_slots_toggle.setFocus()
     for _ in range(200):
         focused = app.focusWidget()
-        if focused in targets:
+        if focused in saved_targets:
             rect = QRect(focused.mapTo(scroll.viewport(), QPoint()), focused.size())
             assert scroll.viewport().rect().contains(rect), focused.accessibleName()
-            targets.remove(focused)
-            if not targets:
+            saved_targets.remove(focused)
+            if not saved_targets:
                 break
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         app.processEvents()
-    assert not targets, [widget.accessibleName() for widget in targets]
+    assert not saved_targets, [widget.accessibleName() for widget in saved_targets]
+
+    import_targets = {
+        painter._btn_import_shared, painter._btn_import_to_az_slot,
+        painter._btn_import_zone_to_clipboard,
+    }
+    painter._inspector_tabs.setCurrentIndex(1)
+    painter._import_toggle.setFocus()
+    for _ in range(120):
+        focused = app.focusWidget()
+        if focused in import_targets:
+            rect = QRect(focused.mapTo(scroll.viewport(), QPoint()), focused.size())
+            assert scroll.viewport().rect().contains(rect), focused.accessibleName()
+            import_targets.remove(focused)
+            if not import_targets:
+                break
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        app.processEvents()
+    assert not import_targets, [widget.accessibleName() for widget in import_targets]
 
     focused = app.focusWidget()
     if focused is not None:
@@ -494,9 +531,11 @@ def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
     painter.resize(480, 400)
     painter.show()
     app.processEvents()
-    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle,
-                   painter._import_toggle):
+    painter._inspector_tabs.setCurrentIndex(2)
+    for toggle in (painter._single_slots_toggle, painter._layout_slots_toggle):
         toggle.click()
+    painter._inspector_tabs.setCurrentIndex(1)
+    painter._import_toggle.click()
 
     def settle():
         for _ in range(10):
@@ -520,10 +559,10 @@ def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
     assert painter._tool_columns == 1
     painter.resize(900, 700)
     settle()
-    assert painter._size_compact
+    assert painter._tool_settings_btn.isVisible()
     painter.resize(1100, 800)
     settle()
-    assert painter._size_compact
+    assert painter._tool_settings_btn.isVisible()
     assert slot_row.direction() == QBoxLayout.Direction.TopToBottom
     painter.resize(480, 400)
     settle()
@@ -578,7 +617,11 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
     assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
     assert row.direction() == QBoxLayout.Direction.TopToBottom
     assert painter._tool_columns == 1
-    assert painter._size_compact
+    painter._tool_settings_btn.click()
+    app.processEvents()
+    assert painter._brush_spin.isVisible()
+    assert painter._eraser_spin.isVisible()
+    painter._tool_settings_menu.hide()
     for layout in (row, painter._tools_grid, painter._size_grid):
         parent = layout.parentWidget()
         for i in range(layout.count()):

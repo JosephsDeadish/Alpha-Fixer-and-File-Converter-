@@ -55,7 +55,7 @@ from PyQt6.QtWidgets import (
     QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox, QSplitter,
     QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication, QToolButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget,
-    QDialog, QDialogButtonBox,
+    QDialog, QDialogButtonBox, QWidgetAction,
 )
 
 from ..core.selective_alpha_processor import (
@@ -2233,6 +2233,7 @@ class SelectiveAlphaTool(QWidget):
 
     def _setup_ui(self) -> None:
         root = QVBoxLayout(self)
+        root.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
         self._context_toolbar = QWidget()
@@ -2414,6 +2415,7 @@ class SelectiveAlphaTool(QWidget):
 
         # Row 3: Clear All Zones
         self._btn_clear_all = QPushButton("Clear All")
+        self._clear_all_full_text = self._btn_clear_all.text()
         self._btn_clear_all.setMinimumHeight(26)
         self._btn_clear_all.setToolTip("Erase all painted zones and start over.")
         self._btn_clear_all.setAccessibleName("Clear all zones")
@@ -2611,7 +2613,31 @@ class SelectiveAlphaTool(QWidget):
         tool_header.removeWidget(self._tool_labels_toggle)
         tools_layout.removeItem(tool_header)
         context_settings_layout.addWidget(self._tool_labels_toggle)
-        toolbar_layout.addWidget(context_settings)
+        self._tool_settings_menu = QMenu(self)
+        tool_settings_action = QWidgetAction(self._tool_settings_menu)
+        tool_settings_action.setDefaultWidget(context_settings)
+        self._tool_settings_menu.addAction(tool_settings_action)
+        self._tool_settings_btn = QToolButton()
+        self._tool_settings_btn.setText("Tool settings")
+        self._tool_settings_btn.setAccessibleName("Active tool settings")
+        self._tool_settings_btn.setAccessibleDescription(
+            "Open brush size, eraser size, edge snapping, and tool-label controls."
+        )
+        self._tool_settings_btn.setIcon(
+            self._tool_icon_for(self._tool_settings_btn, "freehand")
+        )
+        self._tool_settings_btn.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._tool_settings_btn.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self._tool_settings_btn.setMenu(self._tool_settings_menu)
+        self._tool_settings_btn.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
+        )
+        self._tool_settings_btn.setMinimumWidth(0)
+        toolbar_main.addWidget(self._tool_settings_btn)
 
         # Zoom controls
         # Zoom controls are in a floating overlay on the canvas (see _zoom_overlay below).
@@ -3523,6 +3549,7 @@ class SelectiveAlphaTool(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         active_zone_card.setMinimumWidth(0)
+        self._active_zone_card = active_zone_card
         active_zone_layout = QVBoxLayout(active_zone_card)
         active_zone_layout.setContentsMargins(4, 4, 4, 4)
         active_zone_layout.setSpacing(2)
@@ -3636,6 +3663,7 @@ class SelectiveAlphaTool(QWidget):
         self._tool_labels_toggle.toggled.connect(self._on_tool_labels_toggled)
         self._canvas_only_btn.toggled.connect(self._set_canvas_only)
         self._canvas_only_btn.installEventFilter(self)
+        self._tool_settings_btn.installEventFilter(self)
         left_scroll.viewport().installEventFilter(self)
         palette_scroll.viewport().installEventFilter(self)
         palette_panel.installEventFilter(self)
@@ -3880,6 +3908,13 @@ class SelectiveAlphaTool(QWidget):
         self._toolbar_main.setDirection(QBoxLayout.Direction.LeftToRight)
         self._btn_open.setText("Open" if compact_toolbar else self._open_full_text)
         self._btn_save.setText("Save" if compact_toolbar else self._save_full_text)
+        self._btn_clear_all.setText(
+            "Clear" if compact_toolbar else self._clear_all_full_text
+        )
+        self._tool_settings_btn.setText(
+            "" if large_font else
+            "Settings" if compact_toolbar else "Tool settings"
+        )
         self._tool_context_lbl.setVisible(not compact_toolbar)
         self._canvas_only_btn.setText(
             "" if large_font else
@@ -3984,9 +4019,10 @@ class SelectiveAlphaTool(QWidget):
             + self._tool_labels_toggle.sizeHint().width()
             + 2 * self._context_settings_layout.spacing()
         )
+        context_available = max(200, self.width() - 24)
         context_direction = (
             QBoxLayout.Direction.LeftToRight
-            if context_needed <= self._context_settings_widget.width()
+            if context_needed <= context_available
             else QBoxLayout.Direction.TopToBottom
         )
         if self._context_settings_layout.direction() != context_direction:
@@ -6285,6 +6321,7 @@ class SelectiveAlphaTool(QWidget):
             self._adapt_timer.start(0)
         if event.type() == QEvent.Type.FocusIn and isinstance(obj, QWidget):
             if (obj is self._canvas
+                    or obj is self._tool_settings_btn
                     or self._controls_scroll.widget().isAncestorOf(obj)
                     or self._palette_scroll.widget().isAncestorOf(obj)
                     or self._size_box.isAncestorOf(obj)):
