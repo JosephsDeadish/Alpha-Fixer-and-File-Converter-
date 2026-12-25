@@ -717,6 +717,90 @@ def suggest_material_direction(region: dict) -> float | None:
         shape.close()
 
 
+def suggest_material_flow_handles(
+    region: dict, count: int = 3,
+) -> list[tuple[float, float]]:
+    """Suggest editable interior mesh handles along a region's dominant flow.
+
+    Suggestions follow the sampled mask's transverse median rather than
+    changing the region silhouette. Shape analysis is bounded to a 128-by-128
+    sample of regions up to four megapixels; ambiguous shapes return no points.
+    """
+    if type(region) is not dict:
+        raise ValueError("Region must be an object")
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or width * height > MAX_MATERIAL_PIXELS):
+        raise ValueError("Region dimensions exceed the flow-analysis limit")
+    if type(count) is not int or not 1 <= count <= 16:
+        raise ValueError("Flow handle count must be between 1 and 16")
+    _validate_region_shape(region)
+    shape = _region_shape_mask((width, height), region)
+    if shape is None:
+        variance_x = (width * width - 1) / 12
+        variance_y = (height * height - 1) / 12
+        if max(variance_x, variance_y) < max(1.0, min(variance_x, variance_y)) * 1.15:
+            return []
+        if variance_x > variance_y:
+            return [
+                (round((index + 1) * (width - 1) / (count + 1), 3),
+                 round((height - 1) / 2, 3))
+                for index in range(count)
+            ]
+        return [
+            (round((width - 1) / 2, 3),
+             round((index + 1) * (height - 1) / (count + 1), 3))
+            for index in range(count)
+        ]
+    try:
+        shape.thumbnail((128, 128), Image.Resampling.NEAREST)
+        ys, xs = np.nonzero(np.asarray(shape, dtype=np.uint8))
+        if len(xs) < 2:
+            return []
+        coordinates = np.column_stack((
+            (xs + 0.5) * width / shape.width,
+            (ys + 0.5) * height / shape.height,
+        ))
+        covariance = np.cov(coordinates, rowvar=False, bias=True)
+        eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+        minor, major = max(0.0, float(eigenvalues[0])), max(0.0, float(eigenvalues[1]))
+        if major <= max(1.0, minor) * 1.15:
+            return []
+        axis = eigenvectors[:, 1]
+        primary_axis = 0 if abs(axis[0]) >= abs(axis[1]) else 1
+        if axis[primary_axis] < 0:
+            axis = -axis
+        cross_axis = np.array((-axis[1], axis[0]))
+        along = coordinates @ axis
+        across = coordinates @ cross_axis
+        lower, upper = float(along.min()), float(along.max())
+        span = upper - lower
+        if span < count + 1:
+            return []
+        points = []
+        for index in range(count):
+            target = lower + (index + 1) * span / (count + 1)
+            half_width = span / (2 * (count + 1))
+            candidates = np.flatnonzero(np.abs(along - target) <= half_width)
+            if not len(candidates):
+                candidates = np.array([int(np.argmin(np.abs(along - target)))])
+            across_target = float(np.median(across[candidates]))
+            nearest = candidates[np.lexsort((
+                across[candidates], coordinates[candidates, 0],
+                np.abs(across[candidates] - across_target),
+                np.abs(along[candidates] - target),
+            ))[0]]
+            point = tuple(round(float(value), 3) for value in coordinates[nearest])
+            if all(math.dist(point, previous) >= 1.5 for previous in points):
+                points.append(point)
+        return points
+    except np.linalg.LinAlgError:
+        return []
+    finally:
+        shape.close()
+
+
 def mask_runs_to_contours(
     runs: list, size: tuple[int, int],
 ) -> list[list[list[int]]]:

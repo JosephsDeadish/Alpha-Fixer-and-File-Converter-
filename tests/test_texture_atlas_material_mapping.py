@@ -223,6 +223,36 @@ def test_suggest_material_direction_handles_axis_aligned_rotated_and_ambiguous_r
     }) is None
 
 
+def test_suggest_material_flow_handles_are_deterministic_and_follow_a_curved_mask():
+    runs = []
+    for y in range(40):
+        left = 7 + round(3 * np.sin(y / 8))
+        runs.append([y, left, left + 9])
+    region = {"width": 24, "height": 40, "mask_runs": runs}
+
+    suggestions = texture_atlas.suggest_material_flow_handles(region)
+
+    assert len(suggestions) == 3
+    assert suggestions == texture_atlas.suggest_material_flow_handles(region)
+    assert [point[1] for point in suggestions] == sorted(
+        point[1] for point in suggestions
+    )
+    for x, y in suggestions:
+        row = int(y)
+        assert runs[row][1] <= int(x) < runs[row][2]
+    assert texture_atlas.suggest_material_flow_handles({
+        "width": 20, "height": 20,
+    }) == []
+
+
+@pytest.mark.parametrize("count", [0, 17, True, 1.5])
+def test_suggest_material_flow_handles_rejects_invalid_counts(count):
+    with pytest.raises(ValueError, match="count"):
+        texture_atlas.suggest_material_flow_handles(
+            {"width": 24, "height": 5}, count,
+        )
+
+
 @pytest.mark.parametrize("region", [
     None, {"width": 0, "height": 5}, {"width": True, "height": 5},
     {"width": 2_049, "height": 2_049},

@@ -28,7 +28,8 @@ from ..core.texture_atlas import (
     mask_runs_to_contours, polygon_mask, reconstruct_atlas, replace_region, replace_regions,
     resize_region_contours, resize_region_mask_runs,
     save_extractions, save_project,
-    silhouette_contour_vertices, suggest_material_direction, tiled_preview,
+    silhouette_contour_vertices, suggest_material_direction,
+    suggest_material_flow_handles, tiled_preview,
     validate_material_mesh, validate_material_sampling_mesh,
 )
 from ..core.atlas_protection import build_locked_region_mask
@@ -871,6 +872,7 @@ class TextureAtlasBuilder(QWidget):
             (self._interior_sampling_influence, "atlas_material_interior_handle"),
             (self._btn_delete_interior_sampling, "atlas_material_interior_handle"),
             (self._btn_reset_interior_sampling, "atlas_material_interior_handle"),
+            (self._btn_suggest_flow_handles, "atlas_material_interior_handle"),
             (self._material_live_preview, "atlas_material_preview"),
             (self._btn_apply_material, "atlas_apply_material"),
             (self._linked_first_region, "atlas_link_region"),
@@ -1696,6 +1698,12 @@ class TextureAtlasBuilder(QWidget):
         self._btn_reset_interior_sampling.clicked.connect(
             self._reset_interior_sampling_handles
         )
+        self._btn_suggest_flow_handles = QPushButton("Suggest flow handles")
+        self._btn_suggest_flow_handles.setToolTip(
+            "Place editable free handles along the selected silhouette's dominant "
+            "shape flow without changing its boundary."
+        )
+        self._btn_suggest_flow_handles.clicked.connect(self._suggest_flow_handles)
         self._build_sampling_mesh_controls()
         self._material_mesh_custom.toggled.connect(self._guard_sampling_mesh_toggle)
         self._material_mesh_custom.toggled.connect(self._material_mapping_changed)
@@ -1745,6 +1753,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Local influence", self._interior_sampling_influence)
         form.addRow("", self._btn_delete_interior_sampling)
         form.addRow("", self._btn_reset_interior_sampling)
+        form.addRow("", self._btn_suggest_flow_handles)
         form.addRow("", self._material_shading)
         form.addRow("", self._material_live_preview)
         layout.addLayout(form)
@@ -3147,9 +3156,15 @@ class TextureAtlasBuilder(QWidget):
             for control in (
                 self._interior_sampling_selection, self._interior_sampling_pin,
                 self._interior_sampling_influence, self._btn_delete_interior_sampling,
-                self._btn_reset_interior_sampling,
+                self._btn_reset_interior_sampling, self._btn_suggest_flow_handles,
             ):
                 control.setVisible(self._material_mapping.currentData() == "silhouette_mesh")
+            self._btn_suggest_flow_handles.setEnabled(
+                self._material_mapping.currentData() == "silhouette_mesh"
+                and self._material_scope.currentData() == "selected"
+                and 0 <= self._selected < len(self._regions)
+                and not self._regions[self._selected].get("locked", False)
+            )
             self._canvas._free_material_handle_edit = enabled
             self._refresh_interior_sampling_controls()
 
@@ -3306,6 +3321,73 @@ class TextureAtlasBuilder(QWidget):
             self._push_history()
             self._schedule_material_preview()
             self._schedule_autosave()
+
+    def _suggest_flow_handles(self):
+            if (not 0 <= self._selected < len(self._regions)
+                    or self._regions[self._selected].get("locked", False)
+                    or self._material_scope.currentData() != "selected"):
+                return
+            region = self._regions[self._selected]
+            try:
+                suggestions = suggest_material_flow_handles(region)
+                direction = suggest_material_direction(region)
+            except (TypeError, ValueError, MemoryError) as error:
+                self._set_status(f"Could not suggest material flow handles: {error}")
+                return
+            if not suggestions:
+                self._set_status(
+                    "No clear dominant flow was found; existing handles and direction are unchanged."
+                )
+                return
+            existing = self._interior_sampling_record()
+            candidate = copy.deepcopy(existing["handles"] if existing else [])
+            added_indices = []
+            values = self._current_sampling_base()
+            for suggestion in suggestions:
+                point = [round(suggestion[0], 3), round(suggestion[1], 3)]
+                if any(math.dist(point, handle["point"]) < 1.5 for handle in candidate):
+                    continue
+                uv = self._contour_default_uv(point, region, values)
+                proposed = candidate + [{
+                    "point": point,
+                    "uv": [round(uv[0], 6), round(uv[1], 6)],
+                    "pinned": False,
+                    "influence": 25.0,
+                }]
+                try:
+                    self._validate_interior_handles(region, proposed)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                candidate = proposed
+                added_indices.append(len(candidate) - 1)
+            if not added_indices:
+                self._set_status(
+                    "Suggested flow handles did not fit the current mesh; existing mapping is unchanged."
+                )
+                return
+            try:
+                record = existing or self._interior_sampling_record(create=True)
+            except ValueError as error:
+                self._set_status(str(error))
+                return
+            if record is None:
+                return
+            record["handles"] = candidate
+            if direction is not None:
+                self._material_direction.setValue(direction)
+            self._interior_sampling_edit.setChecked(True)
+            self._refresh_interior_sampling_controls()
+            selected = added_indices[-1]
+            self._interior_sampling_selection.setCurrentIndex(selected)
+            self._canvas.set_free_material_handles(
+                [item["point"] for item in candidate], selected, enabled=True,
+            )
+            self._push_history()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+            self._set_status(
+                f"Added {len(added_indices)} editable flow handle(s); drag them to refine the curve."
+            )
 
     def _contour_overrides(self):
         record = self._contour_record()

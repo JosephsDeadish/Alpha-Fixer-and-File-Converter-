@@ -487,6 +487,15 @@ working feature or focused test result does not complete a stage.
   flow and editable automatic suggestions for branching, radial, and architectural
   regions. Dominant-axis orientation remains a 2D starting suggestion, not
   curved-flow or UV-topology reconstruction.
+- [x] Add an editable flow-handle suggestion action for the selected silhouette.
+  Bounded mask sampling places free handles near transverse medians across the
+  region's dominant axis; ambiguous shapes return no suggestions. The Builder
+  applies the existing orientation suggestion where available, validates each
+  handle against the constrained mesh, and records the result through existing
+  preview, project/recovery, and undo/redo paths. Focused material, mapping UI,
+  triangulation, contour, and tooltip regressions passed (189 tests). These are
+  starting points for manual refinement, not an automatically computed curved
+  UV field; branching, radial, and architectural flow remain open.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.

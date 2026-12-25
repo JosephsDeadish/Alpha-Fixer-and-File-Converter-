@@ -286,6 +286,34 @@ def test_auto_alignment_suggests_editable_direction_and_keeps_value_for_ambiguou
     assert "unchanged" in builder._status.text()
 
 
+def test_suggested_flow_handles_are_editable_and_undoable(builder):
+    original = builder._working_image.tobytes()
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_scope.setCurrentIndex(
+        builder._material_scope.findData("selected")
+    )
+    before = builder._history_index
+
+    builder._btn_suggest_flow_handles.click()
+
+    record = builder._interior_sampling_record()
+    assert record is not None
+    assert len(record["handles"]) >= 1
+    assert builder._interior_sampling_edit.isChecked()
+    assert builder._canvas._free_material_handle_edit
+    assert builder._history_index == before + 1
+    assert "editable flow handle" in builder._status.text()
+    QTest.qWait(150)
+    assert builder._preview_kind == "material"
+    assert builder._working_image.tobytes() == original
+    builder.undo()
+    assert builder._interior_sampling_record() is None
+    builder.redo()
+    assert len(builder._interior_sampling_record()["handles"]) >= 1
+
+
 def test_planar_bend_preview_apply_undo_and_project_roundtrip(builder, tmp_path):
     builder._material.close()
     builder._material = Image.new("RGB", (4, 4))

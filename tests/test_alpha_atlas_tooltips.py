@@ -168,6 +168,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_interior_sampling_edit", "_interior_sampling_selection",
             "_interior_sampling_pin", "_interior_sampling_influence",
             "_btn_delete_interior_sampling", "_btn_reset_interior_sampling",
+            "_btn_suggest_flow_handles",
         ),
         "atlas_material_preview": ("_material_live_preview",),
         "atlas_apply_material": ("_btn_apply_material",),
