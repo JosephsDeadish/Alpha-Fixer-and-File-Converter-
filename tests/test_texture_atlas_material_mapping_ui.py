@@ -106,6 +106,119 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert render.call_args.kwargs["variation"] == 0.6
 
 
+def test_free_interior_handles_are_interactive_persistent_and_undoable(builder):
+    region = {
+        "name": "square", "x": 1, "y": 1, "width": 10, "height": 10,
+        "points": [[0, 0], [9, 0], [9, 9], [0, 9]],
+    }
+    builder._regions = [region]
+    builder._selected = 0
+    builder._reset_history()
+    builder._refresh_region_list()
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._interior_sampling_edit.setChecked(True)
+    builder.show()
+    QTest.qWait(150)
+
+    click = builder._canvas.mapFromScene(QPointF(5.5, 5.5))
+    QTest.mouseClick(builder._canvas.viewport(), Qt.MouseButton.LeftButton, pos=click)
+    record = builder._interior_sampling_record()
+    assert record is not None and len(record["handles"]) == 1, (
+        builder._status.text(), click, builder._canvas._free_material_handle_edit,
+        builder._preview_kind,
+    )
+    assert record["handles"][0]["point"] == pytest.approx([4.5, 4.5], abs=0.1)
+    assert builder._canvas._free_material_handle_edit
+    assert builder._canvas._silhouette_triangle_item is not None
+
+    initial_point = list(record["handles"][0]["point"])
+    builder._move_interior_material_handle(0, 0, 0)
+    assert record["handles"][0]["point"] == initial_point
+    assert "last valid mapping retained" in builder._status.text()
+    builder._move_interior_material_handle(0, 4.5, 4.5)
+    builder._finish_interior_material_drag(0, True)
+    assert record["handles"][0]["point"] == [4.5, 4.5]
+    builder.undo()
+    assert builder._interior_sampling_record()["handles"][0]["point"] == pytest.approx(
+        [4.5, 4.5], abs=0.1
+    )
+    builder.redo()
+    assert builder._interior_sampling_record()["handles"][0]["point"] == [4.5, 4.5]
+
+    builder._interior_sampling_influence.setValue(40)
+    assert builder._interior_sampling_record()["handles"][0]["influence"] == pytest.approx(40)
+    builder._interior_sampling_pin.setChecked(True)
+    pinned_point = builder._interior_sampling_record()["handles"][0]["point"]
+    builder._move_interior_material_handle(0, 5, 5)
+    assert builder._interior_sampling_record()["handles"][0]["point"] == pinned_point
+
+    settings = builder._project_settings()
+    assert settings["material_interior_sampling"][0]["handles"][0]["pinned"]
+    builder._interior_sampling_records = []
+    builder._restore_project_settings(settings)
+    restored = builder._interior_sampling_record()["handles"][0]
+    assert restored["point"] == pinned_point
+    assert restored["pinned"]
+    assert restored["influence"] == pytest.approx(40)
+
+    builder._btn_delete_interior_sampling.click()
+    assert builder._interior_sampling_record() is None
+    builder.undo()
+    assert builder._interior_sampling_record()["handles"][0]["point"] == pinned_point
+    builder._btn_reset_interior_sampling.click()
+    assert builder._interior_sampling_record() is None
+
+
+def test_free_interior_handles_roundtrip_through_material_presets(builder):
+    builder._regions = [{
+        "name": "square", "x": 1, "y": 1, "width": 10, "height": 10,
+        "points": [[0, 0], [9, 0], [9, 9], [0, 9]],
+    }]
+    builder._selected = 0
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._interior_sampling_edit.setChecked(True)
+    builder._add_interior_material_handle(4, 3)
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getText",
+        return_value=("Handled mesh", True),
+    ):
+        builder._save_material_preset()
+    saved = builder._material_preset_combo.currentData()["settings"]
+    assert saved["material_interior_handles"][0][:2] == pytest.approx([4 / 9, 3 / 9])
+
+    builder._interior_sampling_records = []
+    builder._material_mapping.setCurrentIndex(builder._material_mapping.findData("planar"))
+    builder._material_opacity.setValue(62)
+    builder._push_history()
+    builder._apply_material_preset()
+    handle = builder._interior_sampling_record()["handles"][0]
+    assert handle["point"] == pytest.approx([4, 3])
+    assert handle["uv"] == pytest.approx(saved["material_interior_handles"][0][2:4])
+    assert builder._material_mapping.currentData() == "silhouette_mesh"
+    builder.undo()
+    assert builder._material_mapping.currentData() == "planar"
+    assert builder._material_opacity.value() == 62
+    assert builder._interior_sampling_record() is None
+    builder.redo()
+    assert builder._interior_sampling_record()["handles"][0]["point"] == pytest.approx([4, 3])
+
+    empty_settings = dict(saved)
+    empty_settings["material_interior_handles"] = []
+    builder._material_presets.append({"name": "No handles", "settings": empty_settings})
+    builder._refresh_material_preset_list()
+    builder._material_preset_combo.setCurrentIndex(
+        builder._material_preset_combo.findText("No handles")
+    )
+    builder._apply_material_preset()
+    assert builder._interior_sampling_record() is None
+    builder.undo()
+    assert builder._interior_sampling_record()["handles"][0]["point"] == pytest.approx([4, 3])
+
+
 def test_radial_material_controls_preview_apply_and_restore(builder, tmp_path):
     builder._material_mapping.setCurrentIndex(
         builder._material_mapping.findData("radial")

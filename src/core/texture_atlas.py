@@ -1156,6 +1156,7 @@ def build_silhouette_mapping_triangles(
     A handle must identify an explicit contour vertex; at most 256 may be set.
     Interior handles use the same coordinates, but their positions are free
     strictly inside the triangulated silhouette and may not duplicate vertices.
+    Their optional fifth value is a local-pixel radius for smooth UV falloff.
     Existing pixel-cell-edge degeneracies are permitted but cannot worsen.
     """
     width, height = region.get("width"), region.get("height")
@@ -1229,17 +1230,22 @@ def build_silhouette_mapping_triangles(
     if type(interior_sample_points) not in (list, tuple) or len(interior_sample_points) > 256:
         raise ValueError("Invalid or oversized interior sampling handles")
     interior_overrides = {}
+    interior_influences = {}
     for entry in interior_sample_points:
-        if (type(entry) not in (list, tuple) or len(entry) != 4
-                or any(type(v) not in (int, float) for v in entry)
+        if (type(entry) not in (list, tuple) or len(entry) not in (4, 5)
+                or any(type(v) not in (int, float) or isinstance(v, bool)
+                       for v in entry)
                 or not 0 < entry[0] < width - 1
                 or not 0 < entry[1] < height - 1
-                or not 0 <= entry[2] <= 1 or not 0 <= entry[3] <= 1):
+                or not 0 <= entry[2] <= 1 or not 0 <= entry[3] <= 1
+                or (len(entry) == 5 and not 0 <= entry[4] <= max(width, height))
+                or any(not math.isfinite(v) for v in entry)):
             raise ValueError("Interior sampling handles require finite in-region positions and normalized UV coordinates")
         point = (float(entry[0]), float(entry[1]))
         if point in interior_overrides:
             raise ValueError("Interior sampling handle positions must be unique")
         interior_overrides[point] = (float(entry[2]), float(entry[3]))
+        interior_influences[point] = float(entry[4]) if len(entry) == 5 else 0.0
     overrides = {point: uv for point, uv in overrides.items()
                  if uv != sample_uv(*point)}
     mesh = _split_silhouette_boundary_vertices(
@@ -1299,6 +1305,25 @@ def build_silhouette_mapping_triangles(
             max_triangles=MAX_CONTOUR_TRIANGLES,
             max_operations=MAX_CONTOUR_OPERATIONS,
         )
+        for point, uv in interior_overrides.items():
+            radius = interior_influences[point]
+            if radius <= 0:
+                continue
+            baseline_uv = sample_uv(*point)
+            delta = (uv[0] - baseline_uv[0], uv[1] - baseline_uv[1])
+            for y in range(1, mesh_rows - 1):
+                for x in range(1, mesh_columns - 1):
+                    vertex = grid_points[y * mesh_columns + x]
+                    distance = math.hypot(vertex[0] - point[0], vertex[1] - point[1])
+                    if distance >= radius:
+                        continue
+                    t = distance / radius
+                    weight = 1 - 3 * t * t + 2 * t * t * t
+                    base = overrides.get(vertex, sample_uv(*vertex))
+                    overrides[vertex] = (
+                        base[0] + delta[0] * weight,
+                        base[1] + delta[1] * weight,
+                    )
         overrides.update(interior_overrides)
 
     present = {point for triangle in mesh for point in triangle}

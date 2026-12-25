@@ -353,6 +353,26 @@ def test_free_interior_sampling_rejects_invalid_hole_and_folded_handles(handles)
         )
 
 
+def test_free_interior_handle_influence_smoothly_reaches_nearby_mesh_vertices():
+    region = {
+        "x": 0, "y": 0, "width": 22, "height": 22,
+        "points": [[0, 0], [21, 0], [21, 21], [0, 21]],
+    }
+    grid = [[x / 3, y / 3] for y in range(4) for x in range(4)]
+    baseline = texture_atlas.build_silhouette_mapping_triangles(
+        region, grid, 4, 4,
+    )
+    local = texture_atlas.build_silhouette_mapping_triangles(
+        region, grid, 4, 4, interior_sample_points=[[11, 11, .52, .5, 6]],
+    )
+    baseline_uvs = {point: uv for triangle in baseline for point, uv
+                    in zip(triangle[0], triangle[1])}
+    local_uvs = {point: uv for triangle in local for point, uv
+                 in zip(triangle[0], triangle[1])}
+    assert local_uvs[(1 / 3, 1 / 3)] != baseline_uvs[(1 / 3, 1 / 3)]
+    assert local_uvs[(0.0, 0.0)] == baseline_uvs[(0.0, 0.0)]
+
+
 def test_free_interior_sampling_enforces_work_budget_and_mapping_mode(monkeypatch):
     region = {"x": 0, "y": 0, "width": 11, "height": 11}
     grid = [[0, 0], [1, 0], [0, 1], [1, 1]]

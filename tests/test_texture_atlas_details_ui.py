@@ -228,9 +228,26 @@ def test_detail_masks_are_validated_and_legacy_layers_migrate(tmp_path):
     legacy.pop("match_lighting")
     legacy.pop("match_grain")
     legacy.pop("match_profile")
+    legacy["conform"] = {
+        "region_index": 0,
+        "region_signature": "0" * 64,
+        "rows": 2,
+        "columns": 2,
+        "mesh_points": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "contour_points": [],
+    }
     validate_layers([legacy])
     assert legacy["mask_png"] == ""
     assert legacy["blend_mode"] == "normal"
+    assert legacy["conform"]["interior_points"] == []
+
+    malformed_conform = legacy.copy()
+    malformed_conform["conform"] = {
+        **legacy["conform"],
+        "interior_points": [[10 ** 1000, 1, .1, .1]],
+    }
+    with pytest.raises(ValueError, match="interior mapping"):
+        validate_layers([malformed_conform])
 
     malformed = legacy.copy()
     malformed["mask_png"] = "not base64"
@@ -561,10 +578,13 @@ def test_detail_conforms_to_contour_mesh_and_roundtrips(builder, tmp_path):
     )
     builder._material_mesh_rows.setValue(2)
     builder._material_mesh_columns.setValue(2)
+    builder._interior_sampling_edit.setChecked(True)
+    builder._add_interior_material_handle(4, 4)
     click(builder, "Conform to Selected Region Mesh")
     conform = builder._detail_layers[0]["conform"]
     assert conform["region_index"] == 0
     assert conform["contour_points"] == []
+    assert len(conform["interior_points"]) == 1
 
     identity = pixels(builder)
     assert tuple(identity[3, 3]) != tuple(base_array[3, 3])

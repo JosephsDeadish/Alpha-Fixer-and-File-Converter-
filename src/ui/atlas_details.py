@@ -27,6 +27,13 @@ MAX_EMBEDDED_BYTES = 8 * 1024 * 1024
 BLEND_MODES = {"normal", "multiply", "screen", "add"}
 
 
+def _finite_number(value):
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError):
+        return False
+
+
 def _decode(layer):
     try:
         raw = base64.b64decode(layer["png"], validate=True)
@@ -137,9 +144,14 @@ def validate_layers(layers):
                 raise ValueError("Invalid material profile lighting gradient")
         conform = layer["conform"]
         if conform is not None:
-            if type(conform) is not dict or set(conform) != {
+            if (type(conform) is dict and set(conform) == {
                 "region_index", "region_signature", "rows", "columns",
                 "mesh_points", "contour_points",
+            }):
+                conform["interior_points"] = []
+            if type(conform) is not dict or set(conform) != {
+                "region_index", "region_signature", "rows", "columns",
+                "mesh_points", "contour_points", "interior_points",
             }:
                 raise ValueError("Invalid detail conformation settings")
             if type(conform["region_index"]) is not int or not 0 <= conform["region_index"] < 4096:
@@ -163,6 +175,18 @@ def validate_layers(layers):
                         or any(type(value) not in (int, float) or not math.isfinite(value)
                                or not 0 <= value <= 1 for value in entry[2:])):
                     raise ValueError("Invalid detail contour mapping handle")
+            if (type(conform["interior_points"]) is not list
+                    or len(conform["interior_points"]) > 256):
+                raise ValueError("Invalid detail interior mapping handles")
+            for entry in conform["interior_points"]:
+                if (type(entry) is not list or len(entry) not in (4, 5)
+                        or any(type(value) not in (int, float) or isinstance(value, bool)
+                               or not _finite_number(value) for value in entry)
+                        or not 0 < entry[0] < 1_000_000
+                        or not 0 < entry[1] < 1_000_000
+                        or not 0 <= entry[2] <= 1 or not 0 <= entry[3] <= 1
+                        or (len(entry) == 5 and entry[4] < 0)):
+                    raise ValueError("Invalid detail interior mapping handle")
         total += len(layer["png"]) + len(layer["mask_png"])
         if total > (MAX_EMBEDDED_BYTES * 4 // 3 + 4):
             raise ValueError("Detail images exceed the embedded size limit")
@@ -354,7 +378,7 @@ def _warp_detail_to_region(source, source_mask, layer, region, conform):
         raise ValueError("Detail conformation region exceeds its working limit")
     triangles = build_silhouette_mapping_triangles(
         region, conform["mesh_points"], conform["rows"], conform["columns"],
-        conform["contour_points"],
+        conform["contour_points"], conform["interior_points"],
     )
     if width * height * len(triangles) > MESH_MAX_PIXEL_TESTS:
         raise ValueError("Detail warp exceeds the mesh pixel-work limit")

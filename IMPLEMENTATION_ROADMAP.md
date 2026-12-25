@@ -161,6 +161,11 @@ working feature or focused test result does not complete a stage.
   again completed together (93 passed, one platform-dependent skip). This
   repeated bounded result still does not identify or rule out the cumulative
   native crash.
+- 2026-12-25 free-interior Builder checkpoint: the bounded Atlas material,
+  Builder UI, preset, Details, contour, and tooltip regression set passed
+  (234 tests). The MainWindow/builder lifecycle module also passed (18 tests,
+  61.35 seconds); neither result reproduces or diagnoses the cumulative 98%
+  stall.
 - 2026-12-25 cumulative diagnostic on `70afbe8`: after installing the declared
   test dependencies, `QT_QPA_PLATFORM=offscreen PYTHONFAULTHANDLER=1 python
   -m pytest -q` passed the former GIF crash point around 36%, emitted multiple
@@ -462,18 +467,20 @@ working feature or focused test result does not complete a stage.
   Handle changes are not individual undo steps or material presets; raster
   cell-edge clipping can leave degenerate sampling triangles, and at capacity
   the oldest stale contour-history record may be discarded.
-- [ ] Finish arbitrary interior handle placement/removal, localized influence,
-  curved directional flow, and editable automatic suggestions for branching,
-  radial, and architectural regions. The core silhouette sampler now accepts
-  bounded, freely positioned interior handles, inserting them into the existing
-  contour-constrained mesh and rejecting duplicate, outside, boundary, folded,
-  and over-budget geometry. Moving a handle changes only its incident
-  triangles; alpha and the silhouette mask remain unchanged. Core/material/UI/
-  contour/preset/tooltip regressions passed (258 tests). These handles are not
-  yet exposed in Builder, saved in projects or presets, or individually
-  undoable; existing Builder interior handles remain a regular grid.
-  Dominant-axis orientation is still only a 2D starting suggestion, not
-  curved-flow or UV-topology reconstruction.
+- [x] Expose arbitrary interior material handles in Atlas Builder. Canvas clicks
+  add handles; selection, dragging, pinning, deletion, reset, localized influence,
+  live preview, visible constrained-mesh connections, validation rollback, project
+  and recovery persistence, preset reuse, Details-layer conformation, and
+  transactional undo/redo are integrated with the existing contour mesh. Invalid,
+  folded, out-of-region, duplicate, and over-budget mappings retain the last valid
+  state. Original region geometry, alpha, placement, and protected pixels remain
+  unchanged. Focused material, Builder UI, preset, Details, contour, and tooltip
+  regressions passed (234 tests); interactive canvas-add, influence, preset/project
+  round-trip, and undo/redo coverage is included.
+- [ ] Continue arbitrary interior deformation with richer multi-handle falloff,
+  curved directional material flow, and editable automatic suggestions for
+  branching, radial, and architectural regions. Dominant-axis orientation remains
+  a 2D starting suggestion, not curved-flow or UV-topology reconstruction.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.

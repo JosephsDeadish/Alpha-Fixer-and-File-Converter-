@@ -45,6 +45,7 @@ MATERIAL_PRESET_DEFAULTS = {
         y in (0, 3) and x in (0, 3)
         for y in range(4) for x in range(4)
     ],
+    "material_interior_handles": [],
 }
 
 _INTEGER_RANGES = {
@@ -242,6 +243,21 @@ def validate_material_settings(settings: object) -> dict:
     )):
         raise ValueError("Sampling mesh corners must remain pinned")
     validated["material_sampling_mesh_pins"] = list(pins)
+    interior_handles = settings.get("material_interior_handles", [])
+    if type(interior_handles) not in (list, tuple) or len(interior_handles) > 256:
+        raise ValueError("Invalid material preset setting: material_interior_handles")
+    normalized_handles = []
+    for item in interior_handles:
+        if (type(item) not in (list, tuple) or len(item) != 6
+                or any(type(value) not in (int, float) or isinstance(value, bool)
+                       or not _finite_number(value) for value in item[:5])
+                or not all(0 <= value <= 1 for value in item[:4])
+                or not 0 <= item[4] <= 100 or type(item[5]) is not bool):
+            raise ValueError("Invalid material preset setting: material_interior_handles")
+        normalized_handles.append([
+            float(value) for value in item[:5]
+        ] + [item[5]])
+    validated["material_interior_handles"] = normalized_handles
     return validated
 
 

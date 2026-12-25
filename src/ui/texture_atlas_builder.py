@@ -51,6 +51,13 @@ from .atlas_details import (
 logger = logging.getLogger(__name__)
 
 
+def _is_finite_number(value) -> bool:
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError):
+        return False
+
+
 def _pil_to_pixmap(image: Image.Image) -> QPixmap:
     rgba = image.convert("RGBA")
     try:
@@ -69,6 +76,8 @@ class AtlasCanvas(QGraphicsView):
     polygon_finished = pyqtSignal(object)
     material_point_moved = pyqtSignal(int, float, float)
     material_point_selected = pyqtSignal(int)
+    material_point_drag_finished = pyqtSignal(int, bool)
+    material_point_added = pyqtSignal(float, float)
     region_vertex_moved = pyqtSignal(int, int, int, int)
     region_contour_vertex_moved = pyqtSignal(int, int, int, int, int)
     region_vertex_drag_finished = pyqtSignal(bool)
@@ -93,6 +102,9 @@ class AtlasCanvas(QGraphicsView):
         self._selection_path_item = None
         self._region_items = []
         self._material_handles = []
+        self._free_material_handle_start = 0
+        self._free_material_handle_edit = False
+        self._material_drag_changed = False
         self._material_origin = (0, 0)
         self._dragged_material_point = None
         self._selected_material_point = -1
@@ -136,6 +148,7 @@ class AtlasCanvas(QGraphicsView):
         self._scene.clear()
         self._region_items.clear()
         self._material_handles.clear()
+        self._free_material_handle_start = 0
         self._vertex_path_item = None
         self._silhouette_triangle_item = None
         self._vertex_handles.clear()
@@ -280,6 +293,24 @@ class AtlasCanvas(QGraphicsView):
             handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
             handle.setPos(origin[0] + x, origin[1] + y)
             handle.setZValue(5)
+            self._material_handles.append(handle)
+        self._free_material_handle_start = len(self._material_handles)
+
+    def set_free_material_handles(self, points, selected_index: int = -1,
+                                  *, enabled: bool = False) -> None:
+        for handle in self._material_handles[self._free_material_handle_start:]:
+            self._scene.removeItem(handle)
+        del self._material_handles[self._free_material_handle_start:]
+        self._free_material_handle_edit = bool(enabled)
+        for index, (x, y) in enumerate(points):
+            handle = self._scene.addEllipse(
+                -6, -6, 12, 12, QPen(QColor("#20242b")),
+                QColor("#ff8c42" if index == selected_index else "#62d6a8"),
+            )
+            handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            handle.setPos(self._material_origin[0] + x, self._material_origin[1] + y)
+            handle.setZValue(7)
             self._material_handles.append(handle)
 
     def set_detail_handles(self, layers, selected_index: int, *, enabled: bool,
@@ -441,11 +472,25 @@ class AtlasCanvas(QGraphicsView):
                 indices.insert(0, self._selected_material_point)
             for index in indices:
                 handle = self._material_handles[index]
+                if (index >= self._free_material_handle_start
+                        and not self._free_material_handle_edit):
+                    continue
                 position = self.mapFromScene(handle.pos())
                 if (position - event.position().toPoint()).manhattanLength() <= 12:
                     self._dragged_material_point = index
+                    self._material_drag_changed = False
                     self._selected_material_point = index
                     self.material_point_selected.emit(index)
+                    event.accept()
+                    return
+            if self._free_material_handle_edit and not self._selection_enabled:
+                point = self.mapToScene(event.position().toPoint())
+                bounds = self._scene.sceneRect()
+                if bounds.contains(point):
+                    self.material_point_added.emit(
+                        point.x() - self._material_origin[0],
+                        point.y() - self._material_origin[1],
+                    )
                     event.accept()
                     return
             if not self._selection_enabled:
@@ -520,6 +565,7 @@ class AtlasCanvas(QGraphicsView):
             index = self._dragged_material_point
             if index < len(self._material_handles):
                 self._material_handles[index].setPos(point)
+                self._material_drag_changed = True
             self.material_point_moved.emit(
                 index, point.x() - self._material_origin[0], point.y() - self._material_origin[1]
             )
@@ -564,7 +610,14 @@ class AtlasCanvas(QGraphicsView):
             event.accept()
             return
         if self._dragged_material_point is not None and event.button() == Qt.MouseButton.LeftButton:
+            index = self._dragged_material_point
             self._dragged_material_point = None
+            if index >= self._free_material_handle_start:
+                self.material_point_drag_finished.emit(
+                    index - self._free_material_handle_start,
+                    self._material_drag_changed,
+                )
+            self._material_drag_changed = False
             event.accept()
             return
         if (self._selection_start is not None and event.button() == Qt.MouseButton.LeftButton
@@ -687,6 +740,7 @@ class TextureAtlasBuilder(QWidget):
         self._seam_links: list[tuple[int, str, int, str, bool]] = []
         self._selected = -1
         self._contour_sampling_records = []
+        self._interior_sampling_records = []
         self._contour_sampling_vertices = []
         self._contour_vertices_region = None
         self._contour_vertices_identity = None
@@ -695,6 +749,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_region_tokens = []
         self._detail_layers = []
         self._history_details = []
+        self._history_interior_sampling = []
         self._updating_details = False
         self._material: Image.Image | None = None
         self._preview_image: Image.Image | None = None
@@ -707,6 +762,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.timeout.connect(self._show_material_preview)
         self._history: list[tuple[Image.Image, list[dict]]] = []
         self._history_index = -1
+        self._history_material_settings = []
         self._updating_region_fields = False
         self._material_presets = self._read_material_presets()
         self._build_ui()
@@ -803,6 +859,12 @@ class TextureAtlasBuilder(QWidget):
             (self._material_sampling_selection, "atlas_material_mesh_point"),
             (self._material_sampling_pin, "atlas_material_mesh_point"),
             (self._btn_reset_sampling_mesh, "atlas_material_mesh_point"),
+            (self._interior_sampling_edit, "atlas_material_interior_handle"),
+            (self._interior_sampling_selection, "atlas_material_interior_handle"),
+            (self._interior_sampling_pin, "atlas_material_interior_handle"),
+            (self._interior_sampling_influence, "atlas_material_interior_handle"),
+            (self._btn_delete_interior_sampling, "atlas_material_interior_handle"),
+            (self._btn_reset_interior_sampling, "atlas_material_interior_handle"),
             (self._material_live_preview, "atlas_material_preview"),
             (self._btn_apply_material, "atlas_apply_material"),
             (self._linked_first_region, "atlas_link_region"),
@@ -891,6 +953,10 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.selection_finished.connect(self._add_region_from_selection)
         self._canvas.polygon_finished.connect(self._add_region_from_polygon)
         self._canvas.material_point_moved.connect(self._move_material_point)
+        self._canvas.material_point_added.connect(self._add_interior_material_handle)
+        self._canvas.material_point_drag_finished.connect(
+            self._finish_interior_material_drag
+        )
         self._canvas.detail_transform_preview.connect(self._preview_detail_transform)
         self._canvas.detail_transform_finished.connect(self._finish_detail_transform)
         self._canvas.region_vertex_moved.connect(self._move_region_vertex)
@@ -1174,17 +1240,22 @@ class TextureAtlasBuilder(QWidget):
             else self._default_sampling_mesh_values()
         )
         contour_points = self._contour_overrides() if use_active else []
+        interior_points = (
+            self._interior_handle_entries(pixel_influence=True) if use_active else []
+        )
         conform = {
             "region_index": self._selected,
             "region_signature": region_signature(region),
             "rows": rows, "columns": columns,
             "mesh_points": copy.deepcopy(points),
             "contour_points": copy.deepcopy(contour_points),
+            "interior_points": copy.deepcopy(interior_points),
         }
         try:
             from ..core.texture_atlas import build_silhouette_mapping_triangles
             build_silhouette_mapping_triangles(
                 region, conform["mesh_points"], rows, columns, contour_points,
+                interior_points,
             )
             layers = copy.deepcopy(self._detail_layers)
             layers[index]["conform"] = conform
@@ -1545,6 +1616,38 @@ class TextureAtlasBuilder(QWidget):
         self._contour_sampling_selection.currentIndexChanged.connect(self._schedule_material_preview)
         self._contour_sampling_pin.toggled.connect(self._pin_contour_sampling)
         self._contour_sampling_reset.clicked.connect(self._reset_contour_sampling)
+        self._interior_sampling_edit = QCheckBox("Edit free interior handles")
+        self._interior_sampling_edit.setToolTip(
+            "Click inside the selected silhouette to add a handle, then drag it to "
+            "locally reshape the material mapping without changing region geometry."
+        )
+        self._interior_sampling_edit.toggled.connect(self._update_interior_sampling_controls)
+        self._interior_sampling_edit.toggled.connect(self._schedule_material_preview)
+        self._interior_sampling_selection = QComboBox()
+        self._interior_sampling_selection.currentIndexChanged.connect(
+            self._sync_interior_sampling_selection
+        )
+        self._interior_sampling_pin = QCheckBox("Pin selected interior handle")
+        self._interior_sampling_pin.toggled.connect(self._pin_interior_sampling)
+        self._interior_sampling_influence = QDoubleSpinBox()
+        self._interior_sampling_influence.setRange(0, 100)
+        self._interior_sampling_influence.setSuffix(" %")
+        self._interior_sampling_influence.setValue(25)
+        self._interior_sampling_influence.setToolTip(
+            "Smoothly spread the selected handle's UV displacement to nearby "
+            "interior mesh vertices; zero keeps influence on incident triangles."
+        )
+        self._interior_sampling_influence.valueChanged.connect(
+            self._set_interior_sampling_influence
+        )
+        self._btn_delete_interior_sampling = QPushButton("Delete selected handle")
+        self._btn_delete_interior_sampling.clicked.connect(
+            self._delete_interior_sampling_handle
+        )
+        self._btn_reset_interior_sampling = QPushButton("Reset interior handles")
+        self._btn_reset_interior_sampling.clicked.connect(
+            self._reset_interior_sampling_handles
+        )
         self._build_sampling_mesh_controls()
         self._material_mesh_custom.toggled.connect(self._guard_sampling_mesh_toggle)
         self._material_mesh_custom.toggled.connect(self._material_mapping_changed)
@@ -1588,11 +1691,19 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Contour handle", self._contour_sampling_selection)
         form.addRow("", self._contour_sampling_pin)
         form.addRow("", self._contour_sampling_reset)
+        form.addRow("", self._interior_sampling_edit)
+        form.addRow("Interior handle", self._interior_sampling_selection)
+        form.addRow("", self._interior_sampling_pin)
+        form.addRow("Local influence", self._interior_sampling_influence)
+        form.addRow("", self._btn_delete_interior_sampling)
+        form.addRow("", self._btn_reset_interior_sampling)
         form.addRow("", self._material_shading)
         form.addRow("", self._material_live_preview)
         layout.addLayout(form)
         hint = QLabel(
-            "Drag or pin sampling-grid or contour-vertex handles in the live preview. Contour-constrained "
+            "Drag or pin sampling-grid, contour, or free interior handles in the live preview. "
+            "Click inside the selected silhouette while free-handle editing is enabled to add a handle. "
+            "Contour-constrained "
             "triangles follow the selected silhouette while keeping atlas contours and "
             "alpha fixed. Raster fallback uses pixel-cell triangles; complex geometry "
             "may exceed the bounded mesh budget. Handle edits are settings, not separate "
@@ -1626,11 +1737,13 @@ class TextureAtlasBuilder(QWidget):
         self._material_mapping.currentIndexChanged.connect(self._refresh_sampling_mesh_visibility)
         self._material_mapping.currentIndexChanged.connect(self._update_radial_material_controls)
         self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
-        self._canvas.material_point_selected.connect(self._select_sampling_mesh_point)
+        self._material_scope.currentIndexChanged.connect(self._update_interior_sampling_controls)
+        self._canvas.material_point_selected.connect(self._canvas_material_point_selected)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
         self._material_mapping_changed()
         self._update_radial_material_controls()
         self._refresh_sampling_mesh_visibility()
+        self._update_interior_sampling_controls()
         self._refresh_material_preset_list()
         return page
 
@@ -1678,6 +1791,7 @@ class TextureAtlasBuilder(QWidget):
             self._show_error("Material preset already exists", name)
             return
         project_settings = self._project_settings()
+        project_settings["material_interior_handles"] = self._preset_interior_handles()
         try:
             material_settings = validate_material_settings({
                 key: project_settings[key] for key in MATERIAL_PRESET_DEFAULTS
@@ -1701,6 +1815,12 @@ class TextureAtlasBuilder(QWidget):
             return
         try:
             values = validate_material_settings(preset.get("settings"))
+            preset_interior_handles = (
+                preset.get("settings", {}).get("material_interior_handles", [])
+                if type(preset.get("settings")) is dict else []
+            )
+            if preset_interior_handles and values["material_mapping"] != "silhouette_mesh":
+                raise ValueError("Interior handles require silhouette mesh mapping")
             if values["material_mapping"] == "silhouette_mesh" or self._contour_sampling_records:
                 rows, columns = values["material_mesh_rows"], values["material_mesh_columns"]
                 points = (values["material_sampling_mesh_points"]
@@ -1708,9 +1828,49 @@ class TextureAtlasBuilder(QWidget):
                           [[x / (columns - 1), y / (rows - 1)]
                            for y in range(rows) for x in range(columns)])
                 self._validate_sampling_candidate(points, rows, columns, force=True)
+                if preset_interior_handles:
+                    if not 0 <= self._selected < len(self._regions):
+                        raise ValueError("Select a silhouette region before applying interior handles")
+                    region = self._regions[self._selected]
+                    if region.get("locked", False):
+                        raise ValueError("Unlock the selected region before applying interior handles")
+                    existing = self._interior_sampling_record()
+                    if existing is None:
+                        current_identities = {
+                            self._region_token(item): self._contour_region_identity(item)
+                            for item in self._regions
+                        }
+                        active_records = [
+                            record for record in self._interior_sampling_records
+                            if current_identities.get(record["_token"]) == record["region"]
+                        ]
+                        if len(active_records) >= 64:
+                            raise ValueError(
+                                "Too many interior sampling regions; reset one first"
+                            )
+                    candidate = [
+                        {
+                            "point": [
+                                round(item[0] * (region["width"] - 1), 3),
+                                round(item[1] * (region["height"] - 1), 3),
+                            ],
+                            "uv": [item[2], item[3]],
+                            "influence": item[4],
+                            "pinned": item[5],
+                        }
+                        for item in preset_interior_handles
+                    ]
+                    build_silhouette_mapping_triangles(
+                        region, points, rows, columns, self._contour_overrides(),
+                        self._interior_handle_entries_for(candidate, region),
+                    )
         except (TypeError, ValueError, OverflowError) as error:
             self._show_error("Cannot apply material preset", error)
             return
+        if 0 <= self._history_index < len(self._history_material_settings):
+            self._history_material_settings[self._history_index] = (
+                self._material_history_snapshot()
+            )
         for key, control in (
             ("material_opacity", self._material_opacity),
             ("material_scale", self._material_scale),
@@ -1744,6 +1904,9 @@ class TextureAtlasBuilder(QWidget):
             for control, value in zip(controls, point):
                 control.setValue(value)
         self._restore_mesh_settings(values)
+        self._restore_preset_interior_handles(values["material_interior_handles"])
+        self._push_history(material_settings=self._material_history_snapshot())
+        self._schedule_autosave()
         name = preset.get("name", self._material_preset_combo.currentText())
         self._set_status(f"Applied material preset “{name}”; atlas regions were unchanged.")
 
@@ -2101,6 +2264,7 @@ class TextureAtlasBuilder(QWidget):
         self._regions = []
         self._selected = -1
         self._contour_sampling_records = []
+        self._interior_sampling_records = []
         self._region_tokens = []
         self._detail_layers = []
         self._refresh_details()
@@ -2207,7 +2371,9 @@ class TextureAtlasBuilder(QWidget):
     def _select_region(self, index: int) -> None:
         self._selected = index if 0 <= index < len(self._regions) else -1
         self._update_region_controls()
+        self._refresh_interior_sampling_controls()
         self._refresh_canvas()
+        self._schedule_material_preview()
 
     def _refresh_region_list(self) -> None:
         self._region_list.blockSignals(True)
@@ -2751,6 +2917,341 @@ class TextureAtlasBuilder(QWidget):
             return record
         return None
 
+    def _interior_sampling_record(self, create=False):
+            if not 0 <= self._selected < len(self._regions):
+                return None
+            region = self._regions[self._selected]
+            identity = self._contour_region_identity(region)
+            token = self._region_token(region)
+            for record in self._interior_sampling_records:
+                if record["_token"] == token and record["region"] == identity:
+                    return record
+            if not create:
+                return None
+            current = {
+                self._region_token(item): self._contour_region_identity(item)
+                for item in self._regions
+            }
+            self._interior_sampling_records = [
+                record for record in self._interior_sampling_records
+                if current.get(record["_token"]) == record["region"]
+            ]
+            if len(self._interior_sampling_records) >= 64:
+                raise ValueError("Too many interior sampling regions; reset one first")
+            record = {"region": identity, "handles": [], "_token": token}
+            self._interior_sampling_records.append(record)
+            return record
+
+    def _interior_handle_entries(self, *, pixel_influence=False):
+            record = self._interior_sampling_record()
+            if record is None or not 0 <= self._selected < len(self._regions):
+                return []
+            region = self._regions[self._selected]
+            extent = min(region["width"], region["height"])
+            return [
+                [
+                    *handle["point"], *handle["uv"],
+                    handle["influence"] * extent / 100 if pixel_influence else handle["influence"],
+                ]
+                for handle in record["handles"]
+            ]
+
+    def _saved_interior_sampling(self):
+            saved = []
+            for record in self._interior_sampling_records:
+                for index, region in enumerate(self._regions):
+                    if (record["_token"] == self._region_token(region)
+                            and record["region"] == self._contour_region_identity(region)):
+                        saved.append({
+                            "index": index,
+                            "region": copy.deepcopy(record["region"]),
+                            "handles": copy.deepcopy(record["handles"]),
+                        })
+                        break
+            return saved
+
+    def _preset_interior_handles(self):
+            record = self._interior_sampling_record()
+            region = self._regions[self._selected] if 0 <= self._selected < len(self._regions) else None
+            if record is None or region is None:
+                return []
+            width, height = max(1, region["width"] - 1), max(1, region["height"] - 1)
+            return [
+                [
+                    handle["point"][0] / width, handle["point"][1] / height,
+                    *handle["uv"], handle["influence"], handle["pinned"],
+                ]
+                for handle in record["handles"]
+            ]
+
+    def _restore_preset_interior_handles(self, values):
+            if not 0 <= self._selected < len(self._regions):
+                if values:
+                    raise ValueError("Select a silhouette region before applying interior handles")
+                return
+            region = self._regions[self._selected]
+            candidate = [
+                {
+                    "point": [
+                        round(item[0] * (region["width"] - 1), 3),
+                        round(item[1] * (region["height"] - 1), 3),
+                    ],
+                    "uv": [item[2], item[3]],
+                    "influence": item[4],
+                    "pinned": item[5],
+                }
+                for item in values
+            ]
+            if candidate:
+                self._validate_interior_handles(region, candidate)
+            existing = self._interior_sampling_record()
+            if existing is not None:
+                self._interior_sampling_records.remove(existing)
+            if candidate:
+                record = self._interior_sampling_record(create=True)
+                record["handles"] = candidate
+            self._refresh_interior_sampling_controls()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+
+    def _current_sampling_base(self):
+            return (
+                self._material_sampling_values if self._material_mesh_custom.isChecked()
+                else self._default_sampling_mesh_values()
+            )
+
+    def _validate_interior_handles(self, region, handles):
+            from ..core.texture_atlas import build_silhouette_mapping_triangles
+            return build_silhouette_mapping_triangles(
+                region, self._current_sampling_base(),
+                self._material_mesh_rows.value(), self._material_mesh_columns.value(),
+                self._contour_overrides(), self._interior_handle_entries_for(handles, region),
+            )
+
+    @staticmethod
+    def _interior_handle_entries_for(handles, region):
+            extent = min(region["width"], region["height"])
+            return [
+                [*item["point"], *item["uv"], item["influence"] * extent / 100]
+                for item in handles
+            ]
+
+    def _refresh_interior_sampling_controls(self):
+            record = self._interior_sampling_record()
+            handles = record["handles"] if record else []
+            index = min(max(self._interior_sampling_selection.currentIndex(), 0),
+                        len(handles) - 1) if handles else -1
+            previous = self._interior_sampling_selection.blockSignals(True)
+            try:
+                self._interior_sampling_selection.clear()
+                for handle_index, item in enumerate(handles):
+                    x, y = item["point"]
+                    self._interior_sampling_selection.addItem(
+                        f"Handle {handle_index + 1} ({x:g}, {y:g})"
+                    )
+                self._interior_sampling_selection.setCurrentIndex(index)
+            finally:
+                self._interior_sampling_selection.blockSignals(previous)
+            valid = 0 <= index < len(handles)
+            self._updating_interior_sampling = True
+            try:
+                for control, checked in (
+                    (self._interior_sampling_pin, handles[index]["pinned"] if valid else False),
+                ):
+                    previous = control.blockSignals(True)
+                    control.setChecked(checked)
+                    control.blockSignals(previous)
+                previous = self._interior_sampling_influence.blockSignals(True)
+                self._interior_sampling_influence.setValue(
+                    handles[index]["influence"] if valid else 25
+                )
+                self._interior_sampling_influence.blockSignals(previous)
+            finally:
+                self._updating_interior_sampling = False
+            editable = (
+                self._interior_sampling_edit.isChecked()
+                and self._material_mapping.currentData() == "silhouette_mesh"
+                and self._material_scope.currentData() == "selected"
+                and 0 <= self._selected < len(self._regions)
+                and not self._regions[self._selected].get("locked", False)
+            )
+            self._interior_sampling_selection.setEnabled(valid and editable)
+            self._interior_sampling_pin.setEnabled(valid and editable)
+            self._interior_sampling_influence.setEnabled(valid and editable)
+            self._btn_delete_interior_sampling.setEnabled(valid and editable)
+            self._btn_reset_interior_sampling.setEnabled(bool(handles) and editable)
+
+    def _update_interior_sampling_controls(self, *_args):
+            enabled = (
+                self._interior_sampling_edit.isChecked()
+                and self._material_mapping.currentData() == "silhouette_mesh"
+                and self._material_scope.currentData() == "selected"
+                and 0 <= self._selected < len(self._regions)
+                and not self._regions[self._selected].get("locked", False)
+            )
+            for control in (
+                self._interior_sampling_selection, self._interior_sampling_pin,
+                self._interior_sampling_influence, self._btn_delete_interior_sampling,
+                self._btn_reset_interior_sampling,
+            ):
+                control.setVisible(self._material_mapping.currentData() == "silhouette_mesh")
+            self._canvas._free_material_handle_edit = enabled
+            self._refresh_interior_sampling_controls()
+
+    def _canvas_material_point_selected(self, index):
+            if index >= self._canvas._free_material_handle_start:
+                free_index = index - self._canvas._free_material_handle_start
+                if 0 <= free_index < self._interior_sampling_selection.count():
+                    self._interior_sampling_selection.setCurrentIndex(free_index)
+                return
+            self._select_sampling_mesh_point(index)
+
+    def _sync_interior_sampling_selection(self, index):
+            self._refresh_interior_sampling_controls()
+            if index >= 0:
+                self._schedule_material_preview()
+
+    def _add_interior_material_handle(self, x, y):
+            if (not self._interior_sampling_edit.isChecked()
+                    or self._material_mapping.currentData() != "silhouette_mesh"
+                    or not 0 <= self._selected < len(self._regions)):
+                return
+            region = self._regions[self._selected]
+            if region.get("locked", False):
+                return
+            point = [round(x, 3), round(y, 3)]
+            existing = self._interior_sampling_record()
+            if len(existing["handles"] if existing else []) >= 256:
+                self._set_status("Interior mapping supports at most 256 free handles.")
+                return
+            values = self._current_sampling_base()
+            uv = self._contour_default_uv(point, region, values)
+            candidate = copy.deepcopy(existing["handles"] if existing else [])
+            candidate.append({
+                "point": point, "uv": [round(uv[0], 6), round(uv[1], 6)],
+                "pinned": False, "influence": 25.0,
+            })
+            try:
+                self._validate_interior_handles(region, candidate)
+            except (TypeError, ValueError, OverflowError) as error:
+                self._set_status(f"Interior handle rejected: {error}")
+                return
+            try:
+                record = existing or self._interior_sampling_record(create=True)
+            except ValueError as error:
+                self._set_status(str(error))
+                return
+            if record is None:
+                return
+            record["handles"] = candidate
+            self._refresh_interior_sampling_controls()
+            self._interior_sampling_selection.setCurrentIndex(len(candidate) - 1)
+            self._canvas.set_free_material_handles(
+                [item["point"] for item in candidate],
+                len(candidate) - 1,
+                enabled=True,
+            )
+            self._push_history()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+
+    def _move_interior_material_handle(self, index, x, y):
+            record = self._interior_sampling_record()
+            if record is None or not 0 <= index < len(record["handles"]):
+                return
+            handle = record["handles"][index]
+            region = self._regions[self._selected]
+            previous_point = handle["point"]
+            if region.get("locked", False) or handle["pinned"]:
+                canvas_index = self._canvas._free_material_handle_start + index
+                if canvas_index < len(self._canvas._material_handles):
+                    self._canvas._material_handles[canvas_index].setPos(
+                        region["x"] + previous_point[0], region["y"] + previous_point[1]
+                    )
+                return
+            point = [round(x, 3), round(y, 3)]
+            candidate = copy.deepcopy(record["handles"])
+            candidate[index]["point"] = point
+            try:
+                self._validate_interior_handles(region, candidate)
+            except (TypeError, ValueError, OverflowError) as error:
+                canvas_index = self._canvas._free_material_handle_start + index
+                if canvas_index < len(self._canvas._material_handles):
+                    self._canvas._material_handles[canvas_index].setPos(
+                        region["x"] + previous_point[0], region["y"] + previous_point[1]
+                    )
+                self._set_status(f"Interior handle rejected; last valid mapping retained: {error}")
+                return
+            if point != previous_point:
+                record["handles"] = candidate
+                self._interior_drag_changed = True
+                self._refresh_interior_sampling_controls()
+                self._schedule_material_preview()
+                self._schedule_autosave()
+
+    def _finish_interior_material_drag(self, _index, changed):
+            if changed and getattr(self, "_interior_drag_changed", False):
+                self._push_history()
+            self._interior_drag_changed = False
+
+    def _pin_interior_sampling(self, pinned):
+            if getattr(self, "_updating_interior_sampling", False):
+                return
+            record = self._interior_sampling_record()
+            index = self._interior_sampling_selection.currentIndex()
+            if (record is None or not 0 <= index < len(record["handles"])
+                    or self._regions[self._selected].get("locked", False)):
+                return
+            record["handles"][index]["pinned"] = bool(pinned)
+            self._push_history()
+            self._refresh_interior_sampling_controls()
+            self._schedule_autosave()
+
+    def _set_interior_sampling_influence(self, value):
+            if getattr(self, "_updating_interior_sampling", False):
+                return
+            record = self._interior_sampling_record()
+            index = self._interior_sampling_selection.currentIndex()
+            if (record is None or not 0 <= index < len(record["handles"])
+                    or self._regions[self._selected].get("locked", False)):
+                return
+            candidate = copy.deepcopy(record["handles"])
+            candidate[index]["influence"] = float(value)
+            try:
+                self._validate_interior_handles(self._regions[self._selected], candidate)
+            except (TypeError, ValueError, OverflowError) as error:
+                self._set_status(f"Influence rejected; last valid mapping retained: {error}")
+                self._refresh_interior_sampling_controls()
+                return
+            record["handles"] = candidate
+            self._push_history()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+
+    def _delete_interior_sampling_handle(self):
+            record = self._interior_sampling_record()
+            index = self._interior_sampling_selection.currentIndex()
+            if (record is None or not 0 <= index < len(record["handles"])
+                    or self._regions[self._selected].get("locked", False)):
+                return
+            record["handles"].pop(index)
+            if not record["handles"]:
+                self._interior_sampling_records.remove(record)
+            self._refresh_interior_sampling_controls()
+            self._push_history()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+
+    def _reset_interior_sampling_handles(self):
+            record = self._interior_sampling_record()
+            if record is None or self._regions[self._selected].get("locked", False):
+                return
+            self._interior_sampling_records.remove(record)
+            self._refresh_interior_sampling_controls()
+            self._push_history()
+            self._schedule_material_preview()
+            self._schedule_autosave()
+
     def _contour_overrides(self):
         record = self._contour_record()
         return [[*item["point"], *item["uv"]] for item in record["handles"]
@@ -2898,6 +3399,44 @@ class TextureAtlasBuilder(QWidget):
             ]
             self._set_status("Invalid saved contour sampling was discarded.")
 
+    def _sanitize_restored_interior_sampling(self):
+        rejected = set()
+        for record in self._interior_sampling_records:
+            region = next((
+                region for region in self._regions
+                if self._region_token(region) == record["_token"]
+                and self._contour_region_identity(region) == record["region"]
+            ), None)
+            if region is None:
+                rejected.add(record["_token"])
+                continue
+            try:
+                contour = next((
+                    item for item in self._contour_sampling_records
+                    if item["_token"] == record["_token"]
+                    and item["region"] == record["region"]
+                ), None)
+                contour_points = [
+                    [*item["point"], *item["uv"]]
+                    for item in (contour["handles"] if contour else [])
+                    if item["uv"] is not None
+                ]
+                build_silhouette_mapping_triangles(
+                    region, self._current_sampling_base(),
+                    self._material_mesh_rows.value(), self._material_mesh_columns.value(),
+                    contour_points,
+                    self._interior_handle_entries_for(record["handles"], region),
+                )
+            except (TypeError, ValueError, OverflowError):
+                rejected.add(record["_token"])
+        if rejected:
+            self._interior_sampling_records = [
+                record for record in self._interior_sampling_records
+                if record["_token"] not in rejected
+            ]
+            self._set_status("Invalid saved interior mapping handles were discarded.")
+        self._refresh_interior_sampling_controls()
+
     def _resize_mesh_grid(self, *_args) -> None:
         if getattr(self, "_sampling_resize_rejected", False):
             self._sampling_resize_rejected = False
@@ -2980,6 +3519,7 @@ class TextureAtlasBuilder(QWidget):
             for spin in point:
                 spin.setEnabled(mesh and self._material_mesh_custom.isChecked())
         self._refresh_sampling_mesh_visibility()
+        self._update_interior_sampling_controls()
         self._sync_sampling_mesh_selection(
             self._material_sampling_selection.currentIndex()
         )
@@ -2995,6 +3535,12 @@ class TextureAtlasBuilder(QWidget):
             control.setEnabled(radial)
 
     def _move_material_point(self, index: int, x: float, y: float) -> None:
+        if (self._material_mapping.currentData() == "silhouette_mesh"
+                and index >= self._canvas._free_material_handle_start):
+            self._move_interior_material_handle(
+                index - self._canvas._free_material_handle_start, x, y,
+            )
+            return
         if self._material_mapping.currentData() == "silhouette_mesh":
             region = self._regions[self._selected]
             width, height = region["width"] - 1, region["height"] - 1
@@ -3274,6 +3820,10 @@ class TextureAtlasBuilder(QWidget):
                 contour_sample_points=(
                     self._contour_overrides() if mapping == "silhouette_mesh" else None
                 ),
+                interior_sample_points=(
+                    self._interior_handle_entries(pixel_influence=True)
+                    if mapping == "silhouette_mesh" else None
+                ),
             )
             return reconstruct_atlas(self._working_image, [region], {0: material_region})
         finally:
@@ -3323,6 +3873,7 @@ class TextureAtlasBuilder(QWidget):
                 mesh_triangles = build_silhouette_mapping_triangles(
                     region, points, self._material_mesh_rows.value(),
                     self._material_mesh_columns.value(), overrides,
+                    self._interior_handle_entries(pixel_influence=True),
                 )
                 if self._contour_sampling_edit.isChecked():
                     vertices = silhouette_contour_vertices(region)
@@ -3352,7 +3903,23 @@ class TextureAtlasBuilder(QWidget):
                     [(x * (region["width"] - 1), y * (region["height"] - 1))
                      for x, y in points],
                     (region["x"], region["y"]),
-                    selected_index=selected,
+                    selected_index=(
+                        -1 if self._interior_sampling_edit.isChecked() else selected
+                    ),
+                )
+                interior_record = self._interior_sampling_record()
+                interior_handles = (
+                    interior_record["handles"] if interior_record else []
+                )
+                interior_index = self._interior_sampling_selection.currentIndex()
+                self._canvas.set_free_material_handles(
+                    [item["point"] for item in interior_handles],
+                    interior_index,
+                    enabled=(
+                        self._interior_sampling_edit.isChecked()
+                        and self._material_scope.currentData() == "selected"
+                        and not region.get("locked", False)
+                    ),
                 )
                 self._canvas.set_silhouette_triangles(
                     [
@@ -3802,6 +4369,8 @@ class TextureAtlasBuilder(QWidget):
             ],
             "material_sampling_mesh_pins": list(self._material_sampling_pins),
             "material_contour_sampling": self._saved_contour_sampling(),
+            "material_interior_sampling": self._saved_interior_sampling(),
+            "material_interior_handles": self._preset_interior_handles(),
             "tile_columns": self._tile_columns.value(),
             "tile_rows": self._tile_rows.value(),
             "tile_mirror_x": self._tile_mirror_x.isChecked(),
@@ -3812,6 +4381,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _restore_project_settings(self, settings: dict) -> None:
         self._contour_sampling_records = []
+        self._interior_sampling_records = []
         saved_records = settings.get("material_contour_sampling", [])
         if type(saved_records) is list and len(saved_records) <= 64:
             for record in saved_records:
@@ -3852,6 +4422,50 @@ class TextureAtlasBuilder(QWidget):
                     self._contour_sampling_records.append({
                         "region": copy.deepcopy(identity), "handles": copy.deepcopy(handles),
                         "_token": token,
+                    })
+        saved_interior = settings.get("material_interior_sampling", [])
+        if type(saved_interior) is list and len(saved_interior) <= 64:
+            for record in saved_interior:
+                if type(record) is not dict or set(record) != {"index", "region", "handles"}:
+                    continue
+                index, identity, handles = (
+                    record["index"], record["region"], record["handles"]
+                )
+                if (type(index) is not int or not 0 <= index < len(self._regions)
+                        or type(identity) is not dict
+                        or identity != self._contour_region_identity(self._regions[index])
+                        or type(handles) is not list or len(handles) > 256):
+                    continue
+                valid = True
+                seen = set()
+                for item in handles:
+                    if (type(item) is not dict
+                            or set(item) != {"point", "uv", "pinned", "influence"}
+                            or type(item["point"]) is not list or len(item["point"]) != 2
+                            or any(type(value) not in (int, float) or isinstance(value, bool)
+                                   or not _is_finite_number(value) for value in item["point"])
+                            or type(item["uv"]) is not list or len(item["uv"]) != 2
+                            or any(type(value) not in (int, float) or isinstance(value, bool)
+                                   or not _is_finite_number(value) or not 0 <= value <= 1
+                                   for value in item["uv"])
+                            or type(item["pinned"]) is not bool
+                            or type(item["influence"]) not in (int, float)
+                            or isinstance(item["influence"], bool)
+                            or not _is_finite_number(item["influence"])
+                            or not 0 <= item["influence"] <= 100):
+                        valid = False
+                        break
+                    point = tuple(item["point"])
+                    if point in seen:
+                        valid = False
+                        break
+                    seen.add(point)
+                token = self._region_token(self._regions[index])
+                if valid and not any(item["_token"] == token
+                                     for item in self._interior_sampling_records):
+                    self._interior_sampling_records.append({
+                        "region": copy.deepcopy(identity),
+                        "handles": copy.deepcopy(handles), "_token": token,
                     })
         self._seam_links = self._validated_seam_links(settings.get("seam_links"))
         self._refresh_queued_seam_link_list()
@@ -3971,6 +4585,7 @@ class TextureAtlasBuilder(QWidget):
             mesh_settings = validate_material_settings({})
         self._restore_mesh_settings(mesh_settings)
         self._sanitize_restored_contour_sampling()
+        self._sanitize_restored_interior_sampling()
         self._wrap_horizontal.setChecked(settings.get("wrap_horizontal") is True)
         self._wrap_vertical.setChecked(settings.get("wrap_vertical") is True)
         for key, control, default in (
@@ -4026,6 +4641,58 @@ class TextureAtlasBuilder(QWidget):
         if self._working_image is not None:
             self._push_history()
 
+    def _material_history_snapshot(self) -> dict:
+        settings = self._project_settings()
+        return {
+            key: copy.deepcopy(settings[key])
+            for key in MATERIAL_PRESET_DEFAULTS if key in settings
+        }
+
+    def _restore_material_history_snapshot(self, settings: dict) -> None:
+        for key, control in (
+            ("material_opacity", self._material_opacity),
+            ("material_scale", self._material_scale),
+            ("material_rotation", self._material_rotation),
+            ("material_offset_x", self._material_offset_x),
+            ("material_offset_y", self._material_offset_y),
+            ("material_repeat_x", self._material_repeat_x),
+            ("material_repeat_y", self._material_repeat_y),
+            ("material_direction", self._material_direction),
+            ("material_bend_x", self._material_bend_x),
+            ("material_bend_y", self._material_bend_y),
+            ("material_variation", self._material_variation),
+            ("material_radial_center_x", self._material_radial_center_x),
+            ("material_radial_center_y", self._material_radial_center_y),
+            ("material_radial_radius", self._material_radial_radius),
+            ("material_radial_aspect", self._material_radial_aspect),
+            ("material_radial_seam_width", self._material_radial_seam_width),
+        ):
+            control.setValue(settings[key])
+        mapping_index = self._material_mapping.findData(settings["material_mapping"])
+        self._material_mapping.setCurrentIndex(mapping_index)
+        for key, control in (
+            ("material_repeat", self._material_repeat),
+            ("material_shading", self._material_shading),
+            ("material_mirror_x", self._material_mirror_x),
+            ("material_mirror_y", self._material_mirror_y),
+            ("material_custom_points", self._material_custom_points),
+        ):
+            control.setChecked(settings[key])
+        for controls, point in zip(self._material_points, settings["material_points"]):
+            for control, value in zip(controls, point):
+                control.setValue(value)
+        mesh_keys = (
+            "material_mesh_custom", "material_mesh_points",
+            "material_mesh_rows", "material_mesh_columns",
+            "material_mesh_resolution", "material_sampling_mesh_points",
+            "material_sampling_mesh_pins",
+        )
+        self._restore_mesh_settings({
+            key: settings[key] for key in mesh_keys if key in settings
+        })
+        self._update_radial_material_controls()
+        self._update_interior_sampling_controls()
+
     def _clear_history(self) -> None:
         closed = set()
         for image, _regions in self._history:
@@ -4035,9 +4702,11 @@ class TextureAtlasBuilder(QWidget):
         self._history = []
         self._history_region_tokens = []
         self._history_details = []
+        self._history_interior_sampling = []
+        self._history_material_settings = []
         self._history_index = -1
 
-    def _push_history(self) -> None:
+    def _push_history(self, *, material_settings: dict | None = None) -> None:
         if self._working_image is None:
             return
         for image, _regions in self._history[self._history_index + 1:]:
@@ -4046,11 +4715,23 @@ class TextureAtlasBuilder(QWidget):
         self._history = self._history[:self._history_index + 1]
         self._history_region_tokens = self._history_region_tokens[:self._history_index + 1]
         self._history_details = self._history_details[:self._history_index + 1]
+        self._history_interior_sampling = self._history_interior_sampling[
+            :self._history_index + 1
+        ]
+        self._history_material_settings = self._history_material_settings[
+            :self._history_index + 1
+        ]
         tokens = [self._region_token(region) for region in self._regions]
         self._region_tokens = list(zip(self._regions, tokens))
         self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
         self._history_region_tokens.append(tokens)
         self._history_details.append(copy.deepcopy(self._detail_layers))
+        self._history_interior_sampling.append(
+            copy.deepcopy(self._interior_sampling_records)
+        )
+        self._history_material_settings.append(
+            copy.deepcopy(material_settings) if material_settings is not None else None
+        )
         self._history_index = len(self._history) - 1
         max_bytes = MAX_ATLAS_PIXELS * 4 * 3
         while len(self._history) > 2 and sum(
@@ -4059,6 +4740,8 @@ class TextureAtlasBuilder(QWidget):
             image, _regions = self._history.pop(0)
             self._history_region_tokens.pop(0)
             self._history_details.pop(0)
+            self._history_interior_sampling.pop(0)
+            self._history_material_settings.pop(0)
             if image is not self._working_image:
                 image.close()
             self._history_index -= 1
@@ -4079,7 +4762,13 @@ class TextureAtlasBuilder(QWidget):
         self._clear_queued_seam_links()
         self._working_image, saved_regions = self._history[self._history_index]
         self._regions = copy.deepcopy(saved_regions)
+        material_settings = self._history_material_settings[self._history_index]
+        if material_settings is not None:
+            self._restore_material_history_snapshot(material_settings)
         self._detail_layers = copy.deepcopy(self._history_details[self._history_index])
+        self._interior_sampling_records = copy.deepcopy(
+            self._history_interior_sampling[self._history_index]
+        )
         self._refresh_details(min(self._detail_list.currentRow(), len(self._detail_layers) - 1))
         self._region_tokens = list(zip(
             self._regions, self._history_region_tokens[self._history_index]
@@ -4087,6 +4776,8 @@ class TextureAtlasBuilder(QWidget):
         self._selected = min(self._selected, len(self._regions) - 1)
         self._refresh_region_list()
         self._refresh_canvas()
+        self._refresh_interior_sampling_controls()
+        self._schedule_material_preview()
         self._set_status("Restored atlas undo/redo checkpoint.")
         self._schedule_autosave()
 
