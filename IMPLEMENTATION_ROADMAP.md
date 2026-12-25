@@ -805,8 +805,23 @@ remains the home for full atlas editing.
   saving, and hiding a layer hides only its preview overlay, not its applied
   mask. Layer interaction, Apply/visibility, lock/paste, undo, and tooltip
   regressions passed; the 367-test Painter selection includes these checks.
+  Undo and redo can still restore a locked mask; locks do not freeze history.
+- [x] Replace the drawing-tool glyphs with scalable, theme-aware icons and an
+  optional saved-label preference; add a reversible canvas focus mode and
+  larger layer mask thumbnails. A bounded selection after the last theme fixes
+  passed (14 tests); a broader Painter selection passed earlier (88 tests),
+  and the final canvas-focus icon correction passed a further bounded
+  selection (9 tests). An existing public DDS texture was opened and painted
+  in the active [Panda Dark theme at 1280×720](https://github.com/user-attachments/assets/0db9dc62-9bb5-4182-8a1e-ab511fd6cfda)
+  and [Panda Light at 1920×1080](https://github.com/user-attachments/assets/d2a0b161-5ca6-4e8f-806e-32e3a7f6c845);
+  both offscreen screenshots were inspected. Full contextual tool settings,
+  consolidated canvas controls, and a complete inspector redesign remain open.
 - [ ] Consolidate shared zones, clipboard, saved masks, full-layout slots, and
-  paste controls into an organized collapsible panel.
+  paste controls into an organized collapsible panel. Mask and layout slots are
+  currently session-only.
+- [ ] Separate output enablement and overlap priority from overlay visibility
+  and editing locks, and safely support dynamic zones without changing legacy
+  seven-zone behavior. Make compact group selectors readable in active themes.
 - [ ] Complete simple/advanced and canvas-only workspaces, remembered panel
   layouts, responsive scaling, and the remaining brush controls for hardness,
   opacity, flow, spacing, stabilization, symmetry, presets, gradients, and

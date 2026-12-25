@@ -114,7 +114,12 @@ class _PainterToolIconEngine(QIconEngine):
         painter.setPen(pen)
         painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
 
-        if self._tool == "freehand":
+        if self._tool == "canvas":
+            for x, y, dx, dy in ((4, 4, 1, 1), (20, 4, -1, 1),
+                                 (4, 20, 1, -1), (20, 20, -1, -1)):
+                painter.drawLine(QPointF(x, y), QPointF(x + dx * 5, y))
+                painter.drawLine(QPointF(x, y), QPointF(x, y + dy * 5))
+        elif self._tool == "freehand":
             path = QPainterPath(QPointF(4, 19))
             path.cubicTo(8, 16, 8, 8, 14, 8)
             path.cubicTo(17, 8, 18, 10, 20, 5)
@@ -2249,9 +2254,13 @@ class SelectiveAlphaTool(QWidget):
         self._canvas_only_btn.setAccessibleDescription(
             "Hide the tool palette and inspector for an expanded canvas; toggle again to restore them."
         )
-        self._canvas_only_btn.setIcon(self._tool_icon_for(self._canvas_only_btn, "rect"))
-        self._canvas_only_btn.setIconSize(QSize(18, 18))
+        self._canvas_only_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._canvas_only_btn.setIcon(self._tool_icon_for(self._canvas_only_btn, "canvas"))
+        self._canvas_only_btn.setIconSize(QSize(24, 24))
+        self._canvas_only_btn.setMinimumSize(36, 36)
         self._canvas_only_btn.setStyleSheet(
+            "QToolButton { background-color: palette(window); color: palette(window-text); "
+            "border: 1px solid palette(window-text); border-radius: 4px; padding: 4px; }"
             "QToolButton:checked { border: 2px solid palette(highlight); "
             "background-color: palette(highlight); color: palette(highlighted-text); }"
         )
@@ -3471,6 +3480,7 @@ class SelectiveAlphaTool(QWidget):
         self._adapt_timer.timeout.connect(self._adapt_controls)
         self._tool_labels_toggle.toggled.connect(self._on_tool_labels_toggled)
         self._canvas_only_btn.toggled.connect(self._set_canvas_only)
+        self._canvas_only_btn.installEventFilter(self)
         left_scroll.viewport().installEventFilter(self)
         palette_scroll.viewport().installEventFilter(self)
         palette_panel.installEventFilter(self)
@@ -3899,9 +3909,11 @@ class SelectiveAlphaTool(QWidget):
 
     def _tool_icon_for(self, widget: QWidget, key: str) -> QIcon:
         palette = widget.palette()
-        normal = palette.color(QPalette.ColorRole.ButtonText)
+        normal = palette.color(
+            QPalette.ColorRole.WindowText if key == "canvas" else QPalette.ColorRole.ButtonText
+        )
         checked = palette.color(QPalette.ColorRole.HighlightedText)
-        if checked == normal:
+        if checked == normal and key != "canvas":
             checked = palette.color(QPalette.ColorRole.Highlight)
         return QIcon(_PainterToolIconEngine(key, normal, checked))
 
@@ -3911,6 +3923,9 @@ class SelectiveAlphaTool(QWidget):
         close_button = getattr(self, "_btn_close_poly", None)
         if close_button is not None:
             close_button.setIcon(self._tool_icon_for(close_button, "polygon"))
+        canvas_button = getattr(self, "_canvas_only_btn", None)
+        if canvas_button is not None:
+            canvas_button.setIcon(self._tool_icon_for(canvas_button, "canvas"))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -5995,6 +6010,7 @@ class SelectiveAlphaTool(QWidget):
                 )):
             self._adapt_timer.start(0)
         if (obj is self._tools_box or obj in self._tool_btns.values()
+                or obj is self._canvas_only_btn
                 or obj is getattr(self, "_btn_close_poly", None)):
             if event.type() in (
                     QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange,

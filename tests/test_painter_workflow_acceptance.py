@@ -132,6 +132,17 @@ def test_icon_palette_and_tool_labels_work_with_builtin_theme(painter, app, them
     assert painter._canvas_only_btn.isVisible()
     assert painter._canvas_only_btn.width() > 0
     assert "Canvas" in painter._canvas_only_btn.text()
+    button = painter._canvas_only_btn
+    assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    assert button.height() >= 36
+    foreground = button.palette().color(QPalette.ColorRole.WindowText)
+    background = button.palette().color(QPalette.ColorRole.Window)
+    assert abs(foreground.lightness() - background.lightness()) > 100
+    image = button.icon().pixmap(button.iconSize()).toImage()
+    assert any(
+        image.pixelColor(x, y) == foreground
+        for x in range(image.width()) for y in range(image.height())
+    )
     assert (
         painter._zone_layers.palette().color(QPalette.ColorRole.AlternateBase)
         == painter._zone_layers.palette().color(QPalette.ColorRole.Base)
