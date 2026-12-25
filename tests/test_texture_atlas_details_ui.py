@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
+from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QColor
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from src.core.settings_manager import SettingsManager
@@ -427,6 +429,79 @@ def test_surface_detail_edit_roundtrip_workflow(builder, tmp_path, surface):
         builder._save_reconstruction()
     with Image.open(output_path) as output:
         np.testing.assert_array_equal(np.array(output), result)
+
+
+def test_detail_canvas_drag_resize_and_rotation_are_single_undo_steps(builder, tmp_path):
+    app = QApplication.instance()
+    builder._load_atlas(str(tmp_path / "canvas.png"), Image.new("RGBA", (32, 24), (60, 90, 120, 255)))
+    builder._regions = [{
+        "name": "surface", "x": 0, "y": 0, "width": 16, "height": 16,
+        "locked": False,
+    }]
+    builder._reset_history()
+    detail_path = tmp_path / "canvas-detail.png"
+    Image.new("RGBA", (6, 4), (220, 80, 40, 255)).save(detail_path)
+    import_image(builder, detail_path)
+    builder._detail_controls["x"].setValue(4)
+    builder._detail_controls["y"].setValue(5)
+    builder._inspector.setCurrentIndex(builder._inspector.count() - 1)
+    builder.show()
+    app.processEvents()
+
+    canvas = builder._canvas
+
+    def gesture(start, end):
+        QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(canvas.viewport(), end, delay=10)
+        QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+        app.processEvents()
+
+    before_move = dict(builder._detail_layers[0])
+    start = canvas.mapFromScene(QPointF(6, 6))
+    end = canvas.mapFromScene(QPointF(9, 8))
+    gesture(start, end)
+    assert builder._detail_layers[0]["x"] == before_move["x"] + 3
+    assert builder._detail_layers[0]["y"] == before_move["y"] + 2
+    moved = dict(builder._detail_layers[0])
+    builder.undo()
+    assert builder._detail_layers[0]["x"] == before_move["x"]
+    builder.redo()
+    assert builder._detail_layers[0]["x"] == moved["x"]
+
+    builder._detail_snap.setChecked(True)
+    snap_start = canvas.mapFromScene(QPointF(9, 9))
+    snap_end = canvas.mapFromScene(QPointF(12, 12))
+    gesture(snap_start, snap_end)
+    assert builder._detail_layers[0]["x"] == 8
+    assert builder._detail_layers[0]["y"] == 10
+    builder.undo()
+
+    scale_handle = canvas.mapFromScene(canvas._detail_handles[0][1].pos())
+    scale_end = canvas.mapFromScene(canvas.mapToScene(scale_handle) + QPointF(2, 2))
+    old_scale = builder._detail_layers[0]["scale"]
+    gesture(scale_handle, scale_end)
+    assert builder._detail_layers[0]["scale"] > old_scale
+    scaled = builder._detail_layers[0]["scale"]
+    builder.undo()
+    assert builder._detail_layers[0]["scale"] == old_scale
+    builder.redo()
+    assert builder._detail_layers[0]["scale"] == scaled
+
+    rotate_handle = canvas.mapFromScene(canvas._detail_handles[1][1].pos())
+    old_rotation = builder._detail_layers[0]["rotation"]
+    handle_scene = canvas.mapToScene(rotate_handle)
+    center_scene = canvas._detail_rect.center()
+    rotate_end = canvas.mapFromScene(
+        center_scene + QPointF(handle_scene.x() - center_scene.x() + 2,
+                               handle_scene.y() - center_scene.y() + 2)
+    )
+    gesture(rotate_handle, rotate_end)
+    assert builder._detail_layers[0]["rotation"] != old_rotation
+    rotated = builder._detail_layers[0]["rotation"]
+    builder.undo()
+    assert builder._detail_layers[0]["rotation"] == old_rotation
+    builder.redo()
+    assert builder._detail_layers[0]["rotation"] == rotated
 
 
 def test_mirrored_detail_copy_is_opposite_side_and_undoable(builder, tmp_path):

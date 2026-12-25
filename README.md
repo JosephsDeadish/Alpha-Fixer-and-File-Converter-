@@ -77,7 +77,9 @@ does not require a 3D model, internet access, or an external application.
   statistics; contrast, lighting and grain transfer have independent
   strengths. These local image statistics adapt detail shading and texture
   without semantic material recognition or synthesized grain. Direct canvas
-  dragging, deformation, healing and cloning are not yet implemented.
+  dragging moves the selected layer; corner and rotation handles resize or
+  rotate it. An optional snap aligns dragged layers to unlocked region bounds.
+  Deformation, healing and cloning are not yet implemented.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.

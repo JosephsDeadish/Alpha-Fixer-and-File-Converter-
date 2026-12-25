@@ -569,6 +569,12 @@ working feature or focused test result does not complete a stage.
   mask, transform, opacity, visibility and blend mode. The copy is positioned
   across the atlas and remains subject to layer-count, embedded-byte,
   transformed-pixel, locked-region and alpha protections.
+- [x] Add direct canvas movement plus proportional corner resize and rotation
+  handles for the selected Details layer. Optional snapping aligns the dragged
+  bounding box to unlocked region bounds. Each completed gesture creates one
+  undo/redo history entry; project data remains the numeric transform and the
+  renderer still preserves source and atlas alpha. Shape-aware deformation and
+  interactive selection among overlapping layers remain outstanding.
 - [x] Add a first smart-match workflow: sample mean RGB from nearby opaque,
   unlocked atlas pixels or choose a manual RGB target; adjust persisted match
   strength and 0–32 px edge feather; compare the base atlas with the live

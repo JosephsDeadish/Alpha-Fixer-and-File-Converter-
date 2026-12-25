@@ -72,6 +72,8 @@ class AtlasCanvas(QGraphicsView):
     region_vertex_moved = pyqtSignal(int, int, int, int)
     region_contour_vertex_moved = pyqtSignal(int, int, int, int, int)
     region_vertex_drag_finished = pyqtSignal(bool)
+    detail_transform_preview = pyqtSignal(int, object)
+    detail_transform_finished = pyqtSignal(int, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -105,6 +107,15 @@ class AtlasCanvas(QGraphicsView):
         self._vertex_region = -1
         self._dragged_vertex = None
         self._vertex_drag_changed = False
+        self._detail_outline = None
+        self._detail_handles = []
+        self._detail_drag = None
+        self._detail_layer_index = -1
+        self._detail_layer = None
+        self._detail_rect = QRectF()
+        self._detail_source_size = None
+        self._detail_snap = False
+        self._detail_snap_regions = []
 
     def set_selection_mode(self, mode: str) -> None:
         if mode not in ("rectangle", "polygon", "freehand"):
@@ -128,6 +139,8 @@ class AtlasCanvas(QGraphicsView):
         self._vertex_path_item = None
         self._silhouette_triangle_item = None
         self._vertex_handles.clear()
+        self._detail_outline = None
+        self._detail_handles.clear()
         self._vertex_points = []
         self._vertex_contours = []
         self._dragged_vertex = None
@@ -269,6 +282,133 @@ class AtlasCanvas(QGraphicsView):
             handle.setZValue(5)
             self._material_handles.append(handle)
 
+    def set_detail_handles(self, layers, selected_index: int, *, enabled: bool,
+                           regions=(), snap: bool = False) -> None:
+        self._detail_outline = None
+        self._detail_handles.clear()
+        self._detail_layer_index = -1
+        self._detail_layer = None
+        self._detail_source_size = None
+        self._detail_snap = bool(snap)
+        self._detail_snap_regions = [
+            region for region in regions if not region.get("locked", False)
+        ]
+        if not enabled or not 0 <= selected_index < len(layers):
+            return
+        layer = layers[selected_index]
+        if not layer["visible"]:
+            return
+        from .atlas_details import _decode, _transformed_size
+        with _decode(layer) as image:
+            self._detail_source_size = image.size
+            width, height = _transformed_size(image.size, layer)
+        angle = math.radians(layer["rotation"])
+        bounds_width = math.ceil(abs(width * math.cos(angle)) + abs(height * math.sin(angle))) + 2
+        bounds_height = math.ceil(abs(height * math.cos(angle)) + abs(width * math.sin(angle))) + 2
+        x, y = layer["x"], layer["y"]
+        rect = QRectF(x, y, bounds_width, bounds_height)
+        self._detail_layer_index = selected_index
+        self._detail_layer = copy.deepcopy(layer)
+        self._detail_rect = rect
+        pen = QPen(QColor("#ffe066"), 0)
+        pen.setCosmetic(True)
+        self._detail_outline = self._scene.addRect(rect, pen)
+        self._detail_outline.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._detail_outline.setZValue(7)
+        center_x, center_y = rect.center().x(), rect.center().y()
+        positions = (
+            ("scale", QPointF(rect.right(), rect.bottom()), "#ff8c42"),
+            ("rotate", QPointF(center_x, rect.top() - 18), "#71e6cf"),
+        )
+        for kind, point, color in positions:
+            handle = self._scene.addEllipse(-5, -5, 10, 10, QPen(QColor("#20242b")), QColor(color))
+            handle.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            handle.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            handle.setPos(point)
+            handle.setZValue(8)
+            self._detail_handles.append((kind, handle))
+
+    @staticmethod
+    def _detail_bounds(layer, size, x=None, y=None, scale=None, rotation=None):
+        scale = layer["scale"] if scale is None else scale
+        rotation = layer["rotation"] if rotation is None else rotation
+        x = layer["x"] if x is None else x
+        y = layer["y"] if y is None else y
+        width = max(1, round(size[0] * scale / 100))
+        height = max(1, round(size[1] * scale / 100))
+        angle = math.radians(rotation)
+        return (
+            x, y,
+            math.ceil(abs(width * math.cos(angle)) + abs(height * math.sin(angle))) + 2,
+            math.ceil(abs(height * math.cos(angle)) + abs(width * math.sin(angle))) + 2,
+        )
+
+    def _start_detail_drag(self, index, kind, point, layer, source_size):
+        x, y, width, height = self._detail_bounds(layer, source_size)
+        center = QPointF(x + width / 2, y + height / 2)
+        vector = point - center
+        self._detail_drag = {
+            "index": index, "kind": kind, "start": point, "center": center,
+            "x": layer["x"], "y": layer["y"], "scale": layer["scale"],
+            "rotation": layer["rotation"], "size": source_size,
+            "distance": max(1.0, math.hypot(vector.x(), vector.y())),
+            "angle": math.degrees(math.atan2(vector.y(), vector.x())),
+            "values": {key: layer[key] for key in ("x", "y", "scale", "rotation")},
+        }
+
+    def _update_detail_drag(self, point):
+        drag = self._detail_drag
+        if drag is None:
+            return
+        values = dict(drag["values"])
+        if drag["kind"] == "move":
+            values["x"] = round(drag["x"] + point.x() - drag["start"].x())
+            values["y"] = round(drag["y"] + point.y() - drag["start"].y())
+            values["x"] = min(32768, max(-32768, values["x"]))
+            values["y"] = min(32768, max(-32768, values["y"]))
+            if self._detail_snap and self._detail_snap_regions:
+                _, _, width, height = self._detail_bounds(
+                    {"scale": drag["scale"], "rotation": drag["rotation"],
+                     "x": drag["x"], "y": drag["y"]},
+                    drag["size"],
+                )
+                x_edges, y_edges = [], []
+                for region in self._detail_snap_regions:
+                    rx, ry = region["x"], region["y"]
+                    rw, rh = region["width"], region["height"]
+                    x_edges.extend((rx, rx + rw, rx - width, rx + rw - width))
+                    y_edges.extend((ry, ry + rh, ry - height, ry + rh - height))
+                near_x = min(x_edges, key=lambda edge: abs(edge - values["x"]))
+                near_y = min(y_edges, key=lambda edge: abs(edge - values["y"]))
+                if abs(near_x - values["x"]) <= 5:
+                    values["x"] = near_x
+                if abs(near_y - values["y"]) <= 5:
+                    values["y"] = near_y
+        elif drag["kind"] == "scale":
+            vector = point - drag["center"]
+            distance = max(1.0, math.hypot(vector.x(), vector.y()))
+            values["scale"] = min(400, max(1, round(drag["scale"] * distance / drag["distance"])))
+        elif drag["kind"] == "rotate":
+            vector = point - drag["center"]
+            angle = math.degrees(math.atan2(vector.y(), vector.x()))
+            delta = angle - drag["angle"]
+            while delta > 180:
+                delta -= 360
+            while delta < -180:
+                delta += 360
+            values["rotation"] = min(180, max(-180, round(drag["rotation"] + delta)))
+        if drag["kind"] in ("scale", "rotate"):
+            _, _, width, height = self._detail_bounds(
+                {"scale": drag["scale"], "rotation": drag["rotation"],
+                 "x": drag["x"], "y": drag["y"]},
+                drag["size"], scale=values["scale"], rotation=values["rotation"],
+            )
+            values["x"] = round(drag["center"].x() - width / 2)
+            values["y"] = round(drag["center"].y() - height / 2)
+        if values != drag["values"]:
+            drag["values"] = values
+            self.detail_transform_preview.emit(drag["index"], values)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._pixmap_item is not None:
@@ -276,6 +416,25 @@ class AtlasCanvas(QGraphicsView):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._detail_layer is not None:
+                for kind, handle in self._detail_handles:
+                    position = self.mapFromScene(handle.pos())
+                    if (position - event.position().toPoint()).manhattanLength() <= 14:
+                        self._start_detail_drag(
+                            self._detail_layer_index, kind,
+                            self.mapToScene(event.position().toPoint()),
+                            self._detail_layer, self._detail_source_size,
+                        )
+                        event.accept()
+                        return
+                point = self.mapToScene(event.position().toPoint())
+                if self._detail_rect.contains(point):
+                    self._start_detail_drag(
+                        self._detail_layer_index, "move", point,
+                        self._detail_layer, self._detail_source_size,
+                    )
+                    event.accept()
+                    return
             indices = list(range(len(self._material_handles)))
             if self._selected_material_point in indices:
                 indices.remove(self._selected_material_point)
@@ -324,6 +483,10 @@ class AtlasCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._detail_drag is not None:
+            self._update_detail_drag(self.mapToScene(event.position().toPoint()))
+            event.accept()
+            return
         if self._dragged_vertex is not None:
             point = self.mapToScene(event.position().toPoint())
             x = min(max(round(point.x() - self._vertex_origin[0]), 0),
@@ -384,6 +547,15 @@ class AtlasCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._detail_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            drag = self._detail_drag
+            self._detail_drag = None
+            if drag["values"] != {
+                key: drag[key] for key in ("x", "y", "scale", "rotation")
+            }:
+                self.detail_transform_finished.emit(drag["index"], drag["values"])
+            event.accept()
+            return
         if self._dragged_vertex is not None and event.button() == Qt.MouseButton.LeftButton:
             self._dragged_vertex = None
             changed = self._vertex_drag_changed
@@ -706,6 +878,8 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.selection_finished.connect(self._add_region_from_selection)
         self._canvas.polygon_finished.connect(self._add_region_from_polygon)
         self._canvas.material_point_moved.connect(self._move_material_point)
+        self._canvas.detail_transform_preview.connect(self._preview_detail_transform)
+        self._canvas.detail_transform_finished.connect(self._finish_detail_transform)
         self._canvas.region_vertex_moved.connect(self._move_region_vertex)
         self._canvas.region_contour_vertex_moved.connect(
             self._move_region_contour_vertex
@@ -782,6 +956,10 @@ class TextureAtlasBuilder(QWidget):
         self._detail_before_after.setAccessibleName("Show original atlas before detail layers")
         self._detail_before_after.toggled.connect(self._show_details_original)
         layout.addWidget(self._detail_before_after)
+        self._detail_snap = QCheckBox("Snap dragged details to unlocked region bounds")
+        self._detail_snap.setAccessibleName("Snap details to region bounds")
+        self._detail_snap.toggled.connect(self._refresh_canvas)
+        layout.addWidget(self._detail_snap)
         form = QFormLayout()
         self._detail_visible = QCheckBox("Visible")
         self._detail_visible.toggled.connect(self._detail_changed)
@@ -818,6 +996,39 @@ class TextureAtlasBuilder(QWidget):
         self._refresh_details()
         return page
 
+    def _preview_detail_transform(self, index: int, values: dict) -> None:
+        if not 0 <= index < len(self._detail_layers):
+            return
+        layers = copy.deepcopy(self._detail_layers)
+        layers[index].update(values)
+        try:
+            with render_details(self._working_image, self._regions, layers) as composite:
+                self._canvas.set_image(composite, self._regions, self._selected)
+                self._canvas.set_detail_handles(
+                    layers, index,
+                    enabled=self._inspector.currentIndex() == self._inspector.count() - 1,
+                    regions=self._regions, snap=self._detail_snap.isChecked(),
+                )
+        except Exception as error:
+            self._set_status(f"Detail transform preview unavailable: {error}")
+
+    def _finish_detail_transform(self, index: int, values: dict) -> None:
+        if not 0 <= index < len(self._detail_layers):
+            return
+        layers = copy.deepcopy(self._detail_layers)
+        layers[index].update(values)
+        try:
+            validate_layers(layers)
+        except ValueError as error:
+            self._set_status(str(error))
+            self._refresh_canvas()
+            return
+        if layers != self._detail_layers:
+            self._detail_layers = layers
+            self._detail_commit(index, "Detail moved or transformed on the canvas.")
+        else:
+            self._refresh_canvas()
+
     def _detail_selection_changed(self, index: int) -> None:
         self._updating_details = True
         try:
@@ -838,6 +1049,8 @@ class TextureAtlasBuilder(QWidget):
                     control.setValue(layer[key])
         finally:
             self._updating_details = False
+        if self._working_image is not None and self._preview_image is None:
+            self._refresh_canvas()
 
     def _refresh_details(self, selected: int = -1) -> None:
         self._detail_list.blockSignals(True)
@@ -2807,6 +3020,8 @@ class TextureAtlasBuilder(QWidget):
             self._schedule_material_preview()
         elif self._preview_kind == "material":
             self._restore_atlas_view()
+        elif self._working_image is not None:
+            self._refresh_canvas()
 
     def _schedule_material_preview(self, *_args) -> None:
         if (not hasattr(self, "_inspector") or not hasattr(self, "_material_live_preview")
@@ -3728,6 +3943,14 @@ class TextureAtlasBuilder(QWidget):
             except Exception as error:
                 self._canvas.set_image(self._working_image, self._regions, self._selected)
                 self._set_status(f"Detail preview unavailable: {error}")
+            self._canvas.set_detail_handles(
+                self._detail_layers, self._detail_list.currentRow(),
+                enabled=(
+                    self._inspector.currentIndex() == self._inspector.count() - 1
+                    and not self._detail_before_after.isChecked()
+                ),
+                regions=self._regions, snap=self._detail_snap.isChecked(),
+            )
             region = (
                 self._regions[self._selected]
                 if 0 <= self._selected < len(self._regions) else {}
