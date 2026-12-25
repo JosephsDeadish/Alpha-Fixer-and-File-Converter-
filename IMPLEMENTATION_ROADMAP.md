@@ -90,11 +90,22 @@ working feature or focused test result does not complete a stage.
   bounded selections passed: Painter/safe-save/seed-region (328), Video
   precise-frame/audio (234 passed, one skipped), and Video timing/layout/
   undo/workspace/cancellation (83 passed, one skipped, seven subtests).
-  None substitutes for a passing full suite or identifies the 98% stall. The
-  latest collection-only attempt found 5,244 tests but stopped with an
-  environment error because `tests/test_windows_version_info.py` imports
-  unavailable `PyInstaller.compat`; it did not execute the suite or identify
-  the historical hanging test/teardown.
+  None substitutes for a passing full suite or identifies the 98% stall. An
+  initial collection-only attempt found 5,244 tests but stopped because the
+  environment lacked `PyInstaller.compat`; after installing the already
+  declared `requirements-dev.txt` dependency, collection completed for 5,246
+  tests in 1.27 seconds. Collection did not execute tests or identify the
+  historical hanging test/teardown.
+  A bounded ordered suffix of 215 cases (Video preview/audio through XNB) ran
+  with verbose identities and a 45-second repeating Python faulthandler dump;
+  it completed in 10.91 seconds with 210 passed, four skipped, seven subtests
+  passed, and one failure, without a thread dump or reproducing the stall.
+  `test_video_workspace.py::test_compact_inspector_focus_is_not_clipped`
+  failed at 87%: under a 32px application font, its focused audio slider mapped
+  to y=4607 outside a 450x4280 splitter. It failed identically when rerun alone
+  (0.38 seconds), so retain it as a separate deterministic layout failure, not
+  evidence of the cumulative hang. Neither this bounded run nor collection
+  identifies the historical hanging test/teardown.
 - [ ] Resolve the order-dependent native abort without skipping tests. The
   saved core resolves through `pthread_kill -> raise -> abort -> Qt
   qt_assert`; its retained pytest evaluation context includes the active
