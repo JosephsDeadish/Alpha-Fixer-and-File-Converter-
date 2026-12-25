@@ -54,7 +54,7 @@ from PyQt6.QtWidgets import (
     QFileDialog, QMessageBox, QScrollArea, QSizePolicy,
     QButtonGroup, QFrame, QColorDialog, QMenu, QComboBox, QSplitter,
     QAbstractSpinBox, QInputDialog, QSlider, QLineEdit, QStyle, QApplication, QToolButton,
-    QTableWidget, QTableWidgetItem, QHeaderView,
+    QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget,
     QDialog, QDialogButtonBox,
 )
 
@@ -2227,6 +2227,7 @@ class SelectiveAlphaTool(QWidget):
         self._zone_custom_names: list[Optional[str]] = [None] * NUM_ZONES
         self._setup_ui()
         self._restore_settings()
+        self._adapt_timer.start(0)
 
     # ----------------------------------------------------------------- setup
 
@@ -2420,7 +2421,8 @@ class SelectiveAlphaTool(QWidget):
             "Erases every painted zone and starts over."
         )
         self._btn_clear_all.clicked.connect(self._on_clear_all)
-        wf_lay.addWidget(self._btn_clear_all)
+        wf_lay.removeWidget(self._btn_clear_all)
+        toolbar_main.addWidget(self._btn_clear_all)
 
         lv.addWidget(wf_box)
 
@@ -2580,7 +2582,36 @@ class SelectiveAlphaTool(QWidget):
         self._autocorrect_chk.toggled.connect(
             lambda v: self._canvas.set_autocorrect(v)
         )
-        toolbar_main.insertWidget(0, self._autocorrect_chk)
+        context_settings = QWidget()
+        context_settings_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        context_settings_layout.setContentsMargins(2, 0, 2, 0)
+        context_settings_layout.setSpacing(6)
+        context_settings_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        context_settings.setLayout(context_settings_layout)
+        context_settings.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        context_settings.setAccessibleName("Active tool settings")
+        context_settings.setAccessibleDescription(
+            "Brush and eraser size, edge snapping, and tool-label display."
+        )
+        self._context_settings_widget = context_settings
+        self._context_settings_layout = context_settings_layout
+        size_box.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self._autocorrect_chk.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._tool_labels_toggle.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        context_settings_layout.addWidget(size_box)
+        context_settings_layout.addWidget(self._autocorrect_chk)
+        tool_header.removeWidget(self._tool_labels_toggle)
+        tools_layout.removeItem(tool_header)
+        context_settings_layout.addWidget(self._tool_labels_toggle)
+        toolbar_layout.addWidget(context_settings)
 
         # Zoom controls
         # Zoom controls are in a floating overlay on the canvas (see _zoom_overlay below).
@@ -3456,13 +3487,12 @@ class SelectiveAlphaTool(QWidget):
 
         lv.addStretch()
 
-        # Split the compact tool palette from the zone inspector.
+        # Split the icon rail from the zone inspector.
         palette_panel = QWidget()
         palette_layout = QVBoxLayout(palette_panel)
-        palette_layout.setContentsMargins(2, 2, 2, 2)
-        palette_layout.setSpacing(5)
+        palette_layout.setContentsMargins(1, 2, 1, 2)
+        palette_layout.setSpacing(3)
         palette_layout.addWidget(tools_box)
-        palette_layout.addWidget(size_box)
         palette_layout.addStretch(1)
         palette_scroll = QScrollArea()
         palette_scroll.setWidget(palette_panel)
@@ -3471,7 +3501,7 @@ class SelectiveAlphaTool(QWidget):
         palette_scroll.setObjectName("painterToolPalette")
         palette_scroll.setAccessibleName("Alpha Painter tool palette")
         palette_scroll.setAccessibleDescription(
-            "Choose a drawing tool from the compact icon palette."
+            "Choose a drawing tool from the narrow icon toolbar."
         )
         palette_scroll.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
@@ -3479,24 +3509,112 @@ class SelectiveAlphaTool(QWidget):
         palette_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        palette_scroll.setMinimumWidth(190)
-        palette_scroll.setMaximumWidth(190)
+        palette_scroll.setMinimumWidth(60)
+        palette_scroll.setMaximumWidth(68)
         self._palette_scroll = palette_scroll
 
-        # ── Keep inspector controls scrollable when the workspace is compact.
+        # Keep the active zone and alpha visible while the inspector tabs change.
+        inspector_panel = QWidget()
+        inspector_layout = QVBoxLayout(inspector_panel)
+        inspector_layout.setContentsMargins(2, 2, 2, 2)
+        inspector_layout.setSpacing(4)
+        active_zone_card = QGroupBox("Active Zone")
+        active_zone_card.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        active_zone_card.setMinimumWidth(0)
+        active_zone_layout = QVBoxLayout(active_zone_card)
+        active_zone_layout.setContentsMargins(4, 4, 4, 4)
+        active_zone_layout.setSpacing(2)
+        zv.removeItem(az_sel_row)
+        ze_vlay.removeItem(ze_row1)
+        active_zone_layout.addLayout(az_sel_row)
+        active_zone_layout.addLayout(ze_row1)
+        inspector_layout.addWidget(active_zone_card)
+        zv.removeWidget(ze_frame)
+        zv.removeWidget(label_options)
+        wf_lay.removeItem(_ov_row)
+
+        inspector_tabs = QTabWidget()
+        inspector_tabs.setObjectName("painterInspectorTabs")
+        inspector_tabs.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
+        )
+        inspector_tabs.setMinimumSize(0, 0)
+        inspector_tabs.setAccessibleName("Alpha Painter inspector sections")
+        inspector_tabs.setAccessibleDescription(
+            "Switch among Zones, Clipboard, Saved Masks and Layouts, and View settings."
+        )
+        self._inspector_tabs = inspector_tabs
+        zones_page = QWidget()
+        zones_layout = QVBoxLayout(zones_page)
+        zones_layout.setContentsMargins(4, 4, 4, 4)
+        zones_layout.setSpacing(4)
+        zones_layout.addWidget(self._zone_section_toggle)
+        zones_layout.addWidget(zones_box)
+        zones_layout.addStretch(1)
+        inspector_tabs.addTab(zones_page, "Zones")
+
+        clipboard_page = QWidget()
+        clipboard_layout = QVBoxLayout(clipboard_page)
+        clipboard_layout.setContentsMargins(4, 4, 4, 4)
+        clipboard_layout.setSpacing(4)
+        clipboard_layout.addWidget(ze_frame)
+        clipboard_layout.addWidget(self._import_toggle)
+        clipboard_layout.addWidget(import_box)
+        clipboard_layout.addStretch(1)
+        inspector_tabs.addTab(clipboard_page, "Clipboard")
+        self._clipboard_page = clipboard_page
+
+        saved_page = QWidget()
+        saved_layout = QVBoxLayout(saved_page)
+        saved_layout.setContentsMargins(4, 4, 4, 4)
+        saved_layout.setSpacing(4)
+        saved_layout.addWidget(self._single_slots_toggle)
+        saved_layout.addWidget(slots_box)
+        saved_layout.addWidget(self._layout_slots_toggle)
+        saved_layout.addWidget(all_zones_box)
+        saved_layout.addStretch(1)
+        inspector_tabs.addTab(saved_page, "Saved")
+        inspector_tabs.setTabToolTip(2, "Saved Masks/Layouts")
+
+        view_page = QWidget()
+        view_layout = QVBoxLayout(view_page)
+        view_layout.setContentsMargins(4, 4, 4, 4)
+        view_layout.setSpacing(4)
+        view_layout.addWidget(label_options)
+        view_layout.addLayout(_ov_row)
+        view_layout.addStretch(1)
+        inspector_tabs.addTab(view_page, "View")
+        for page in (zones_page, clipboard_page, saved_page, view_page):
+            page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        inspector_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        inspector_layout.addWidget(inspector_tabs, 1)
+        lv.removeWidget(wf_box)
+        self._session_status_lbl.setParent(self)
+        self._next_step_lbl.setParent(self)
+        wf_box.deleteLater()
+        left_panel.deleteLater()
+
+        # ── Keep the inspector reachable with a single scroll surface.
         left_scroll = QScrollArea()
-        left_scroll.setWidget(left_panel)
+        left_scroll.setWidget(inspector_panel)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         left_scroll.setObjectName("painterControlsScroll")
         left_scroll.setAccessibleName("Alpha Painter controls")
         left_scroll.setAccessibleDescription(
-            "Scroll to reach image, alpha-zone, saved-layout, and shared-zone controls."
+            "Contains a pinned active-zone alpha control and organized Painter inspector tabs."
         )
         left_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         left_scroll.setMinimumWidth(0)
+        left_scroll.setMinimumHeight(0)
         left_scroll.setMaximumWidth(360)
+        left_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self._controls_scroll = left_scroll
+        self._inspector_panel = inspector_panel
         self._import_reveal_timer = QTimer(self)
         self._import_reveal_timer.setSingleShot(True)
         self._import_reveal_timer.timeout.connect(self._reveal_import_status)
@@ -3521,8 +3639,10 @@ class SelectiveAlphaTool(QWidget):
         left_scroll.viewport().installEventFilter(self)
         palette_scroll.viewport().installEventFilter(self)
         palette_panel.installEventFilter(self)
-        left_panel.installEventFilter(self)
-        for control in left_panel.findChildren(QWidget):
+        inspector_panel.installEventFilter(self)
+        context_settings.installEventFilter(self)
+        self._tool_labels_toggle.installEventFilter(self)
+        for control in inspector_panel.findChildren(QWidget):
             control.installEventFilter(self)
         for control in palette_panel.findChildren(QWidget):
             control.installEventFilter(self)
@@ -3737,6 +3857,7 @@ class SelectiveAlphaTool(QWidget):
         return toggle
 
     def _reveal_import_status(self):
+        self._inspector_tabs.setCurrentWidget(self._clipboard_page)
         self._controls_scroll.ensureWidgetVisible(self._import_shared_status, 0, 0)
 
     def _adapt_controls(self):
@@ -3753,6 +3874,9 @@ class SelectiveAlphaTool(QWidget):
         self._size_zone_layer_rows()
         large_font = self.font().pixelSize() >= 20
         compact_toolbar = large_font or self.width() < 820
+        self._inspector_tabs.setTabText(
+            2, "Saved" if compact_toolbar else "Saved Masks/Layouts"
+        )
         self._toolbar_main.setDirection(QBoxLayout.Direction.LeftToRight)
         self._btn_open.setText("Open" if compact_toolbar else self._open_full_text)
         self._btn_save.setText("Save" if compact_toolbar else self._save_full_text)
@@ -3817,7 +3941,7 @@ class SelectiveAlphaTool(QWidget):
                 row.setDirection(direction)
                 changed = True
         buttons = list(self._tool_btns.values())
-        available = available_for(self._tools_grid, self._palette_scroll)
+        available = max(1, self._palette_scroll.viewport().width() - 8)
         show_labels = self._tool_labels_toggle.isChecked()
         full_button_width = max(
             button.fontMetrics().horizontalAdvance(self._tool_labels[key])
@@ -3854,12 +3978,26 @@ class SelectiveAlphaTool(QWidget):
             self._tools_grid.addWidget(self._btn_close_poly, (len(buttons) + columns - 1) // columns, 0, 1, columns)
             self._tool_columns = columns
             changed = True
+        context_needed = (
+            self._size_box.sizeHint().width()
+            + self._autocorrect_chk.sizeHint().width()
+            + self._tool_labels_toggle.sizeHint().width()
+            + 2 * self._context_settings_layout.spacing()
+        )
+        context_direction = (
+            QBoxLayout.Direction.LeftToRight
+            if context_needed <= self._context_settings_widget.width()
+            else QBoxLayout.Direction.TopToBottom
+        )
+        if self._context_settings_layout.direction() != context_direction:
+            self._context_settings_layout.setDirection(context_direction)
+            changed = True
         size_needed = (
             max(label.sizeHint().width() for label in self._size_labels)
             + max(self._brush_spin.sizeHint().width(), self._eraser_spin.sizeHint().width())
             + self._size_grid.spacing()
         )
-        size_compact = size_needed > available_for(self._size_grid, self._palette_scroll)
+        size_compact = size_needed > available_for(self._size_grid)
         if size_compact != self._size_compact:
             for index, (label, spin) in enumerate(zip(
                     self._size_labels, (self._brush_spin, self._eraser_spin))):
@@ -3897,8 +4035,11 @@ class SelectiveAlphaTool(QWidget):
                 self._zone_layers.setPalette(palette)
 
     def _on_tool_labels_toggled(self, _visible: bool) -> None:
-        self._palette_scroll.setMinimumWidth(196 if _visible else 190)
-        self._palette_scroll.setMaximumWidth(230 if _visible else 190)
+        self._palette_scroll.setMinimumWidth(144 if _visible else 60)
+        self._palette_scroll.setMaximumWidth(190 if _visible else 68)
+        if _visible:
+            for key, button in self._tool_btns.items():
+                button.setText(self._tool_labels[key])
         self._adapt_timer.start(0)
         self._save_settings()
 
@@ -6125,11 +6266,6 @@ class SelectiveAlphaTool(QWidget):
         if obj is self._controls_scroll.viewport() and event.type() == QEvent.Type.Resize:
             self._adapt_timer.start(0)
         if obj is self._palette_scroll.viewport() and event.type() == QEvent.Type.Resize:
-            self._adapt_timer.start(0)
-        if obj is self._controls_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
-            self._adapt_timer.start(0)
-            QTimer.singleShot(0, self._reveal_focused_control)
-        if obj is self._palette_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
             self._adapt_timer.start(0)
         if (obj in (self._tools_box, self._size_box)
                 and event.type() in (
