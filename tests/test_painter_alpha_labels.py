@@ -238,6 +238,7 @@ def test_keyboard_and_compact_large_font_controls(painter, app, point_size, size
         app.setFont(font)
         widget.resize(*size)
         widget.show()
+        widget._inspector_tabs.setCurrentIndex(3)
         widget._label_options_toggle.setFocus()
         QTest.keyClick(widget._label_options_toggle, Qt.Key.Key_Space)
         QTest.qWait(60)

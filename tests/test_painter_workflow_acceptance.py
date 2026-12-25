@@ -587,6 +587,7 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
     painter.setStyleSheet("QWidget { font-size: 13px; }")
     painter.resize(480, 400)
     painter.show()
+    painter._inspector_tabs.setCurrentIndex(2)
     painter._single_slots_toggle.click()
     for _ in range(10):
         app.processEvents()
@@ -605,24 +606,14 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
     tools_needed = button_width
     tools_margin = (tools.geometry().width() - tools_needed) // 2 + 1
     tools.setContentsMargins(tools_margin, 0, tools_margin, 0)
-    sizes = painter._size_grid
-    size_needed = (max(label.sizeHint().width() for label in painter._size_labels)
-                   + max(painter._brush_spin.sizeHint().width(),
-                         painter._eraser_spin.sizeHint().width()) + sizes.spacing())
-    size_margin = (sizes.geometry().width() - size_needed) // 2 + 1
-    sizes.setContentsMargins(size_margin, 0, size_margin, 0)
     for _ in range(15):
         app.processEvents()
 
     assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
     assert row.direction() == QBoxLayout.Direction.TopToBottom
     assert painter._tool_columns == 1
-    painter._tool_settings_btn.click()
-    app.processEvents()
-    assert painter._brush_spin.isVisible()
-    assert painter._eraser_spin.isVisible()
-    painter._tool_settings_menu.hide()
-    for layout in (row, painter._tools_grid, painter._size_grid):
+    assert painter._tool_settings_btn.isVisible()
+    for layout in (row, painter._tools_grid):
         parent = layout.parentWidget()
         for i in range(layout.count()):
             item = layout.itemAt(i)
