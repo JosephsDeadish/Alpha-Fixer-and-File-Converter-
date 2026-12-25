@@ -7898,6 +7898,28 @@ for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTR
         f"{_unfiltered_tip}\nCongratulations, the tooltip has done its damn job.",
     ]
 
+_NORMAL["atlas_smart_apply"] = [
+    "Choose an unlocked region and a material image to prepare a fitted preview.",
+    "Smart Apply suggests a direction from the region shape; review it before applying.",
+    "Curved silhouettes may receive editable flow handles when the mesh is valid.",
+    "The preview preserves source alpha and shading; atlas pixels change only on Apply.",
+    "Adjust the suggested mapping in the material controls, then apply it as an undoable edit.",
+]
+_DUMBED["atlas_smart_apply"] = [
+    "Pick an unlocked shape and a picture to use as its new material.",
+    "The app suggests a direction for the material. You can change it.",
+    "Some curved shapes get handles you can move to improve the fit.",
+    "Look at the preview first: the atlas does not change until you apply it.",
+    "The original transparency and shading stay visible. Apply when you like the result.",
+]
+_VULGAR["atlas_smart_apply"] = [
+    "Pick an unlocked region and a material image; let's dress the damn thing.",
+    "It suggests a direction from the shape, not a psychic reading of your fucking UVs.",
+    "Some curves get movable flow handles. Tweak them if the fit looks like crap.",
+    "Preview first; your atlas pixels stay the hell alone until you hit Apply.",
+    "Alpha and shading stay put. Adjust the mapping, apply, and undo if it sucks.",
+]
+
 _SETTINGS_TAB_TIP_VARIANTS = {
     "settings_theme_tab": (
         (

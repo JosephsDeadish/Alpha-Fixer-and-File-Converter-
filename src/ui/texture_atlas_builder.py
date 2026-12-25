@@ -834,6 +834,7 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_gradient_tolerance, "atlas_detect_gradient_tolerance"),
             (self._material_preset_combo, "atlas_material_preset"),
             (self._btn_load_material, "atlas_load_material"),
+            (self._btn_smart_apply, "atlas_smart_apply"),
             (self._btn_continuous_material, "atlas_continuous_material"),
             (self._btn_apply_material_preset, "atlas_apply_preset"),
             (self._btn_save_material_preset, "atlas_save_preset"),
@@ -1491,6 +1492,10 @@ class TextureAtlasBuilder(QWidget):
         self._btn_smart_apply.setToolTip(
             "Choose an unlocked region and material, then preview an automatically "
             "fitted mapping. Adjust the controls before applying."
+        )
+        self._btn_smart_apply.setAccessibleDescription(
+            "Choose an unlocked region and a material, then review and adjust "
+            "the fitted preview before applying it."
         )
         self._btn_continuous_material = self._button(
             "Continuous material across image copies…",
@@ -2700,6 +2705,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_rotation.setValue(0)
         self._material_offset_x.setValue(0)
         self._material_offset_y.setValue(0)
+        self._material_bend_x.setValue(0)
+        self._material_bend_y.setValue(0)
         self._material_repeat.setChecked(False)
         self._material_variation.setValue(0)
         self._material_shading.setChecked(True)
@@ -2725,13 +2732,15 @@ class TextureAtlasBuilder(QWidget):
         self._material_live_preview.setChecked(True)
         self._inspector.setCurrentIndex(1)
 
-        if curved_flow:
-            self._auto_fit_curved_flow()
-        self._show_material_preview()
-        self._set_status(
-            "Smart Apply preview ready. Adjust the mapping if needed, then apply "
-            "to commit this reversible atlas edit."
-        )
+        flow_message = ""
+        if curved_flow and not self._auto_fit_curved_flow():
+            flow_message = f" {self._status.text()}"
+        self._material_preview_timer.stop()
+        if self._show_material_preview():
+            self._set_status(
+                "Smart Apply preview ready. Adjust the mapping if needed, then apply "
+                "to commit this reversible atlas edit." + flow_message
+            )
 
     @staticmethod
     def _default_material_points(region: dict) -> tuple:
@@ -3491,16 +3500,16 @@ class TextureAtlasBuilder(QWidget):
                     or self._material_scope.currentData() != "selected"
                     or not 0 <= self._selected < len(self._regions)
                     or self._regions[self._selected].get("locked", False)):
-                return
+                return False
             region = self._regions[self._selected]
             try:
                 suggestions = suggest_curved_material_flow(region)
             except (TypeError, ValueError, MemoryError) as error:
                 self._set_status(f"Could not analyze curved flow: {error}")
-                return
+                return False
             if not suggestions:
                 self._set_status("No clear curved flow found; mapping is unchanged.")
-                return
+                return False
             existing = self._interior_sampling_record()
             original = copy.deepcopy(existing["handles"] if existing else [])
             if len(original) + len(suggestions) > 256 or any(
@@ -3510,7 +3519,7 @@ class TextureAtlasBuilder(QWidget):
                 self._set_status(
                     "Curved flow overlaps existing handles or exceeds the limit; mapping is unchanged."
                 )
-                return
+                return False
             values = self._current_sampling_base()
             candidate = None
             for strength, influence in (
@@ -3537,14 +3546,14 @@ class TextureAtlasBuilder(QWidget):
                 self._set_status(
                     "Curved flow would produce an invalid mesh; mapping is unchanged."
                 )
-                return
+                return False
             try:
                 record = existing or self._interior_sampling_record(create=True)
             except ValueError as error:
                 self._set_status(str(error))
-                return
+                return False
             if record is None:
-                return
+                return False
             record["handles"] = candidate
             self._interior_sampling_edit.setChecked(True)
             self._refresh_interior_sampling_controls()
@@ -3555,6 +3564,7 @@ class TextureAtlasBuilder(QWidget):
             self._set_status(
                 "Curved flow fitted. Review the preview and adjust handles before applying."
             )
+            return True
 
     def _contour_overrides(self):
         record = self._contour_record()
@@ -4145,11 +4155,11 @@ class TextureAtlasBuilder(QWidget):
             if material_region is not None:
                 material_region.close()
 
-    def _show_material_preview(self) -> None:
+    def _show_material_preview(self) -> bool:
         if (self._inspector.currentIndex() != 1 or not self._material_live_preview.isChecked()
                 or self._working_image is None or self._material is None
                 or not self._material_targets_available()):
-            return
+            return False
         try:
             with self._render_material() as material_preview:
                 preview = render_details(material_preview, self._regions, self._detail_layers)
@@ -4243,10 +4253,12 @@ class TextureAtlasBuilder(QWidget):
                     (region["x"], region["y"]),
                 )
             self._set_status("Material preview only; choose Apply to change the atlas.")
+            return True
         except Exception as error:
             if self._preview_kind == "material":
                 self._restore_atlas_view()
             self._set_status(f"Material preview unavailable: {error}")
+            return False
 
     def _apply_material(self) -> None:
         if not self._require_image() or self._material is None:

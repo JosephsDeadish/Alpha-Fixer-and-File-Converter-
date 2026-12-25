@@ -132,6 +132,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_detect_background_tolerance": ("_detect_background_tolerance",),
         "atlas_detect_gradient_tolerance": ("_detect_gradient_tolerance",),
         "atlas_load_material": ("_btn_load_material",),
+        "atlas_smart_apply": ("_btn_smart_apply",),
         "atlas_continuous_material": ("_btn_continuous_material",),
         "atlas_material_preset": ("_material_preset_combo",),
         "atlas_apply_preset": ("_btn_apply_material_preset",),
@@ -249,6 +250,47 @@ def test_atlas_registered_help_respects_off_mode(app):
         with patch.object(QToolTip, "showText") as show:
             assert manager.eventFilter(builder._material_mesh_custom, event)
         show.assert_not_called()
+    finally:
+        builder.close()
+        builder.deleteLater()
+        app.processEvents()
+
+
+def test_smart_apply_tooltip_cycles_and_switches_modes_immediately(app):
+    settings = Mock()
+    mode = ["Normal"]
+    settings.get.side_effect = lambda key, default=None: (
+        mode[0] if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    builder = TextureAtlasBuilder()
+    try:
+        builder.register_tooltips(manager)
+        button = builder._btn_smart_apply
+        assert button.accessibleDescription()
+        assert not button.toolTip()
+        for selected_mode in ("Normal", "Beginner", "No Filter 🤬"):
+            mode[0] = selected_mode
+            variants = _MODE_TIPS[selected_mode][0]["atlas_smart_apply"]
+            assert len(variants) == len(set(variants)) == 5
+            shown = []
+            for _ in range(5):
+                manager.eventFilter(
+                    builder._btn_load_material,
+                    QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint()),
+                )
+                event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+                with patch.object(QToolTip, "showText") as show:
+                    assert manager.eventFilter(button, event)
+                shown.append(show.call_args.args[1])
+            assert set(shown) == set(variants)
+        mode[0] = "Off"
+        with patch.object(QToolTip, "showText") as show:
+            assert manager.eventFilter(
+                button, QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+            )
+        show.assert_not_called()
+        assert button.accessibleDescription()
     finally:
         builder.close()
         builder.deleteLater()

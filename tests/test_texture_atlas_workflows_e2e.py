@@ -4,6 +4,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 from PyQt6 import sip
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from src.core.settings_manager import SettingsManager
@@ -193,7 +195,7 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
     assert builder._material_mapping.currentData() == "silhouette_mesh"
     assert not builder._material_repeat.isChecked()
     assert builder._material_shading.isChecked()
-    assert builder._preview_kind == "material"
+    assert builder._preview_kind == "material", builder._status.text()
     assert "Smart Apply preview ready" in builder._status.text()
     np.testing.assert_array_equal(np.asarray(builder._working_image), original)
     assert np.array_equal(
@@ -206,6 +208,95 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
     np.testing.assert_array_equal(applied[:, :, 3], original[:, :, 3])
     builder.undo()
     np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+
+
+def test_smart_apply_button_uses_straight_fit_and_preserves_cancelled_setup(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((16, 20, 4), (90, 90, 90, 180), dtype=np.uint8)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    builder._add_region_from_selection(2, 3, 12, 6)
+    builder._inspector.setCurrentIndex(1)
+    builder._material_bend_x.setValue(60)
+    builder._material_bend_y.setValue(-50)
+    builder.show()
+    builder._btn_smart_apply.ensurePolished()
+
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getItem",
+        return_value=("1: Region 1", True),
+    ), patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=("", ""),
+    ):
+        QTest.mouseClick(builder._btn_smart_apply, Qt.MouseButton.LeftButton)
+    assert builder._material is None
+    assert builder._material_bend_x.value() == 60
+    assert builder._material_bend_y.value() == -50
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+    material_path = tmp_path / "material.png"
+    with Image.new("RGB", (4, 4), (200, 80, 40)) as material:
+        material.save(material_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getItem",
+        return_value=("1: Region 1", True),
+    ), patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(material_path), "Images"),
+    ):
+        QTest.mouseClick(builder._btn_smart_apply, Qt.MouseButton.LeftButton)
+    assert builder._material_mapping.currentData() == "planar"
+    assert builder._material_bend_x.value() == builder._material_bend_y.value() == 0
+    assert builder._preview_kind == "material"
+    assert builder._material_shading.isChecked()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+    QTest.mouseClick(builder._btn_apply_material, Qt.MouseButton.LeftButton)
+    assert not np.array_equal(np.asarray(builder._working_image), pixels)
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+
+def test_smart_apply_reports_failed_flow_and_preview(atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((22, 30, 4), (90, 90, 90, 180), dtype=np.uint8)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "Region 1", 4, 4, 18, 13, [
+        [0, 5], [3, 2], [8, 1], [12, 3], [16, 2], [17, 5],
+        [14, 7], [17, 9], [13, 11], [8, 10], [4, 12], [1, 9],
+    ])
+    material_path = tmp_path / "material.png"
+    with Image.new("RGB", (4, 4), (200, 80, 40)) as material:
+        material.save(material_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getItem",
+        return_value=("1: Region 1", True),
+    ), patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(material_path), "Images"),
+    ), patch(
+        "src.ui.texture_atlas_builder.suggest_curved_material_flow",
+        return_value=[(5, 2, 1, 0)],
+    ), patch.object(
+        builder, "_validate_interior_handles", side_effect=ValueError("invalid mesh"),
+    ):
+        builder._smart_apply_material()
+    assert builder._preview_kind == "material", builder._status.text()
+    assert "invalid mesh" in builder._status.text().lower()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getItem",
+        return_value=("1: Region 1", True),
+    ), patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(material_path), "Images"),
+    ), patch.object(
+        builder, "_render_material", side_effect=ValueError("preview failure"),
+    ):
+        builder._smart_apply_material()
+    assert "Material preview unavailable: preview failure" in builder._status.text()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
 
 
 def test_irregular_building_wood_material_stays_inside_selected_silhouette(
