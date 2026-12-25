@@ -778,20 +778,28 @@ replacements for completed mapping, region, Details, or seam work.
   provides one rollback-safe cross-file transaction. A bounded adjacent
   workspace history now persists its undo/redo cursor and transaction snapshots;
   a write-ahead pending snapshot lets reopening the workspace roll back an
-  interrupted material commit when files still match the journal. The normal
-  1.5-second autosave refreshes this history sidecar. This is not a general
-  multi-atlas working-copy checkpoint: preserving unsaved edits for every
-  member across a crash, linked-region synchronization, cross-file seams and
-  texture transfer remain open.
+  interrupted material or seam commit when files still match the journal. The
+  normal 1.5-second autosave refreshes this history sidecar. This is not a
+  general multi-atlas working-copy checkpoint: preserving unsaved edits for
+  every member across a crash and persistent/live linked-region synchronization
+  remain open.
 - [x] Integrate checked-region material application into Atlas Builder across
-  workspace members. Explicit atlas/region selections use the current planar or
-  radial material mapping; locked targets are unavailable, source alpha and
-  unrelated pixels are preserved, and the stable-ID manifest remains valid
-  because the transaction changes pixels only. Project writes roll back
-  together on failure, while durable workspace undo/redo restores all
-  participating project files. Focused end-to-end tests cover two-atlas apply,
-  alpha/locked-pixel preservation, process-reopen undo/redo, interrupted
-  transaction recovery, external-change refusal and failure rollback.
+  workspace members. Explicit atlas/region selections use planar, radial,
+  perspective, fixed-mesh, or silhouette-mesh mapping; locked targets are
+  protected, destination alpha and unrelated pixels are preserved, and stable
+  region IDs remain valid because the transaction changes pixels only. An
+  unlocked workspace region can also serve as the texture source for selected
+  targets using the active mapping controls. Project writes roll back together
+  on failure, while durable workspace undo/redo restores participating
+  projects. Focused end-to-end tests cover multi-atlas apply and region texture
+  transfer, alpha/locked-pixel preservation, process-reopen undo/redo,
+  interrupted transaction recovery, external-change refusal and rollback.
+- [x] Integrate queued cross-atlas seam correction into Atlas Builder. Users
+  choose stable-ID region-edge pairs and edit alignment, reversal, offset/wrap,
+  blend strength, color tolerance, and connected-corner behavior. Existing
+  linked-edge correction is reused with locked-region and region-shape masks;
+  results are committed through shared durable workspace history. Persistent
+  seam graphs and synchronized live previews remain open.
 - [x] Integrate manifest-backed multi-atlas creation and browsing in Atlas
   Builder. Users can migrate selected legacy projects into a workspace, browse
   members, verify stable region IDs, and open a chosen project. Changed
@@ -803,9 +811,11 @@ replacements for completed mapping, region, Details, or seam work.
   workspace transaction history; other member edits remain independent.
   Cross-file seam graphs and workspace-wide recovery of arbitrary unsaved
   working copies remain open.
-- [ ] Add atlas-to-atlas transfer between corresponding regions with editable
-  landmarks and reusable layout templates, protecting unmatched regions,
-  original placement and alpha by default.
+- [ ] Extend workspace region texture transfer with persistent correspondence
+  links, per-target editable landmarks and reusable layout templates. The
+  current basic transfer uses an unlocked source region and the active mapping
+  controls for checked targets; unmatched regions, original placement, locked
+  pixels and destination alpha are preserved.
 - [ ] Complete healing, cloning, seam painting, adaptive detail stamps,
   configurable symmetry and clothing/fabric replacement while retaining folds
   and shading. Reuse Details layers, masks and material matching.

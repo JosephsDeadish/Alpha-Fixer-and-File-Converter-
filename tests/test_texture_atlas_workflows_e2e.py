@@ -6,7 +6,7 @@ import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QListWidget
+from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog, QListWidget
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import decode_project_image, load_project, save_project
@@ -683,10 +683,118 @@ def test_workspace_material_supports_existing_mapping_modes(
     builder._material = None
 
 
-def test_workspace_material_transaction_rolls_back_all_files_on_manifest_failure(
+def test_workspace_region_texture_transfer_preserves_alpha_and_undoes(
         atlas_builder, tmp_path):
-    from src.ui import texture_atlas_builder as builder_module
+    builder = atlas_builder
+    projects_dir = tmp_path / "workspace"
+    projects_dir.mkdir()
+    source_path = projects_dir / "source.atlas.json"
+    source = Image.new("RGBA", (6, 6), (15, 25, 35, 255))
+    for y in range(2, 5):
+        for x in range(2, 5):
+            source.putpixel((x, y), (210, 40 + y, 30 + x, 255))
+    save_project(
+        source_path, "/assets/source.png", source.size,
+        [{"name": "source", "x": 2, "y": 2, "width": 3, "height": 3,
+          "locked": False, "group": ""}], {}, source,
+    )
+    source.close()
+    target_path = projects_dir / "target.atlas.json"
+    target = Image.new("RGBA", (6, 6), (70, 80, 90, 255))
+    target.putpixel((1, 1), (70, 80, 90, 127))
+    target.putpixel((2, 1), (70, 80, 90, 0))
+    save_project(
+        target_path, "/assets/target.png", target.size,
+        [
+            {"name": "target", "x": 1, "y": 1, "width": 4, "height": 3,
+             "locked": False, "group": ""},
+            {"name": "guard", "x": 3, "y": 1, "width": 1, "height": 3,
+             "locked": True, "group": ""},
+        ], {}, target,
+    )
+    target.close()
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(
+        [source_path, target_path], workspace_path,
+    )
+    source_entry, target_entry = manifest["atlases"]
+    builder._open_workspace_member(str(workspace_path), source_entry["id"])
+    before_target = target_path.read_bytes()
+    source_texture = builder._workspace_region_texture(
+        workspace_path, (source_entry["id"], source_entry["region_ids"][0]),
+    )
+    builder._material = source_texture
+    builder._material_shading.setChecked(False)
+    assert builder._apply_workspace_material([
+        (target_entry["id"], target_entry["region_ids"][0]),
+    ])
 
+    saved = load_project(target_path)
+    with decode_project_image(saved) as result:
+        assert result.getpixel((1, 1))[3] == 127
+        assert result.getpixel((2, 1))[3] == 0
+        assert result.getpixel((3, 1)) == (70, 80, 90, 255)
+        assert result.getpixel((1, 2))[:3] != (70, 80, 90)
+        assert result.getpixel((0, 0)) == (70, 80, 90, 255)
+
+    builder.undo()
+    assert target_path.read_bytes() == before_target
+    builder.redo()
+    assert target_path.read_bytes() != before_target
+    builder._material.close()
+    builder._material = None
+
+
+def test_workspace_transfer_dialog_works_without_loaded_material(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    paths = []
+    for name, color, alpha in (
+            ("source", (205, 45, 30), 255),
+            ("target", (25, 65, 105), 83)):
+        path = tmp_path / f"{name}.atlas.json"
+        image = Image.new("RGBA", (5, 5), (*color, alpha))
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 1, "y": 1, "width": 3, "height": 3,
+              "locked": False, "group": ""}], {}, image,
+        )
+        image.close()
+        paths.append(path)
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(paths, workspace_path)
+    source_entry, target_entry = manifest["atlases"]
+    builder._open_workspace_member(str(workspace_path), source_entry["id"])
+    assert builder._material is None
+    assert builder._btn_workspace_material.isEnabled()
+
+    def accept_transfer(dialog):
+        source_toggle = next(
+            control for control in dialog.findChildren(QCheckBox)
+            if control.text() == "Use a workspace region as the texture source"
+        )
+        assert source_toggle.isChecked()
+        members = next(
+            control for control in dialog.findChildren(QListWidget)
+            if control.accessibleName() == "Workspace material target regions"
+        )
+        for index in range(members.count()):
+            item = members.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == (
+                    target_entry["id"], target_entry["region_ids"][0]):
+                item.setCheckState(Qt.CheckState.Checked)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(QDialog, "exec", new=accept_transfer):
+        builder._apply_material_to_workspace_dialog()
+    saved = load_project(paths[1])
+    with decode_project_image(saved) as result:
+        assert result.getpixel((2, 2))[:3] != (25, 65, 105)
+        assert result.getpixel((2, 2))[3] == 83
+
+
+def test_workspace_material_transaction_rolls_back_all_files_on_history_failure(
+        atlas_builder, tmp_path):
     builder = atlas_builder
     projects_dir = tmp_path / "workspace"
     projects_dir.mkdir()
@@ -712,18 +820,18 @@ def test_workspace_material_transaction_rolls_back_all_files_on_manifest_failure
     assert builder._save_workspace_member()
     before_projects = [path.read_bytes() for path in projects]
     before_manifest = workspace_path.read_bytes()
-    real_reconcile = builder_module.reconcile_atlas
+    real_persist = builder._persist_workspace_history
     calls = []
 
-    def fail_second_reconcile(*args, **kwargs):
+    def fail_second_persist(*args, **kwargs):
         calls.append(1)
         if len(calls) == 2:
-            raise OSError("manifest write failed")
-        return real_reconcile(*args, **kwargs)
+            raise OSError("history write failed")
+        return real_persist(*args, **kwargs)
 
     with patch.object(
-            builder_module, "reconcile_atlas",
-            side_effect=fail_second_reconcile):
+            builder, "_persist_workspace_history",
+            side_effect=fail_second_persist):
         with patch.object(builder, "_show_error") as show_error:
             assert not builder._apply_workspace_material(targets)
     show_error.assert_called_once()

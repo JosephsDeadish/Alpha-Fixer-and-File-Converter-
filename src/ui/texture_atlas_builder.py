@@ -1643,9 +1643,9 @@ class TextureAtlasBuilder(QWidget):
             "Apply material to selected regions across the atlas workspace"
         )
         self._btn_workspace_material.setAccessibleDescription(
-            "Select unlocked regions from multiple workspace atlases, then apply "
-            "the current planar, radial, perspective, mesh, or contour-mesh "
-            "mapping as one undoable edit."
+            "Apply a loaded material or transfer a workspace region's texture "
+            "to selected unlocked regions using the current mapping as one "
+            "shared undoable edit."
         )
         self._btn_workspace_material.setEnabled(False)
         preset_form = QFormLayout()
@@ -5189,7 +5189,7 @@ class TextureAtlasBuilder(QWidget):
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
             self._workspace_member_dirty = False
-            self._btn_workspace_material.setEnabled(self._material is not None)
+            self._btn_workspace_material.setEnabled(True)
             self._btn_workspace_seams.setEnabled(True)
             self._set_status(
                 f"Opened workspace member {atlas['project']} · "
@@ -5301,14 +5301,8 @@ class TextureAtlasBuilder(QWidget):
             raise
 
     def _apply_material_to_workspace_dialog(self) -> None:
-        if (self._workspace_atlas_id is None or not self._atlas_workspace_path
-                or self._material is None):
-            self._set_status("Open a workspace and load a material first.")
-            return
-        if self._material_mapping.currentData() not in ("planar", "radial"):
-            self._set_status(
-                "Workspace material application currently supports planar and radial mapping."
-            )
+        if self._workspace_atlas_id is None or not self._atlas_workspace_path:
+            self._set_status("Open a workspace first.")
             return
 
         try:
@@ -5318,13 +5312,46 @@ class TextureAtlasBuilder(QWidget):
             dialog.resize(520, 480)
             layout = QVBoxLayout(dialog)
             intro = QLabel(
-                "Select unlocked regions from one or more atlases. The current "
-                "planar, radial, perspective, mesh, or contour-mesh mapping is "
-                "applied in one shared transaction; source "
+                "Select unlocked regions from one or more atlases. Apply the "
+                "loaded material or transfer a workspace region's texture using "
+                "the current mapping in one shared transaction. Destination "
                 "alpha, placement, locked regions, and unrelated pixels are preserved."
             )
             intro.setWordWrap(True)
             layout.addWidget(intro)
+            transfer_source = QCheckBox(
+                "Use a workspace region as the texture source"
+            )
+            transfer_source.setToolTip(
+                "Fit a selected unlocked workspace region into the checked targets "
+                "using the active mapping controls."
+            )
+            if self._tooltip_manager is not None:
+                self._tooltip_manager.register(
+                    transfer_source, "atlas_workspace_material"
+                )
+            transfer_source.setChecked(self._material is None)
+            source_region = QComboBox()
+            source_region.setAccessibleName("Workspace texture source region")
+            if self._tooltip_manager is not None:
+                self._tooltip_manager.register(
+                    source_region, "atlas_workspace_material"
+                )
+            for atlas in workspace["atlases"]:
+                for region_id, region in resolve_region_ids(
+                        self._atlas_workspace_path, atlas["id"]):
+                    if region.get("locked", False):
+                        continue
+                    source_region.addItem(
+                        f"{atlas['project']}  ·  {region.get('name', 'Region')}",
+                        (atlas["id"], region_id),
+                    )
+            if source_region.count() == 0:
+                transfer_source.setEnabled(False)
+            source_region.setEnabled(transfer_source.isChecked())
+            transfer_source.toggled.connect(source_region.setEnabled)
+            layout.addWidget(transfer_source)
+            layout.addWidget(source_region)
             members = QListWidget()
             members.setAccessibleName("Workspace material target regions")
             for atlas in workspace["atlases"]:
@@ -5368,9 +5395,77 @@ class TextureAtlasBuilder(QWidget):
             if not targets:
                 self._set_status("Select at least one unlocked workspace region.")
                 return
-            self._apply_workspace_material(targets)
+            previous_material = self._material
+            source_material = None
+            try:
+                if transfer_source.isChecked():
+                    source_material = self._workspace_region_texture(
+                        self._atlas_workspace_path,
+                        source_region.currentData(),
+                    )
+                    self._material = source_material
+                elif self._material is None:
+                    self._set_status(
+                        "Load a material or select a workspace source region."
+                    )
+                    return
+                self._apply_workspace_material(targets)
+            finally:
+                self._material = previous_material
+                if source_material is not None:
+                    source_material.close()
         except Exception as error:
-            self._show_error("Cannot select workspace material targets", error)
+            self._show_error("Cannot apply workspace texture", error)
+
+    def _workspace_region_texture(self, workspace_path, source_ref):
+        if (type(source_ref) is not tuple or len(source_ref) != 2
+                or any(type(value) is not str for value in source_ref)):
+            raise ValueError("Select a valid workspace source region")
+        workspace_path = Path(workspace_path).absolute()
+        workspace = read_workspace(workspace_path)
+        atlas = next(
+            (entry for entry in workspace["atlases"]
+             if entry["id"] == source_ref[0]),
+            None,
+        )
+        if atlas is None:
+            raise ValueError("Texture source atlas is no longer in the workspace")
+        regions = dict(resolve_region_ids(workspace_path, source_ref[0]))
+        region = regions.get(source_ref[1])
+        if region is None or region.get("locked", False):
+            raise ValueError("Texture source region is locked or unavailable")
+        project_path = (workspace_path.parent.resolve() / atlas["project"]).resolve()
+        if not project_path.is_relative_to(workspace_path.parent.resolve()):
+            raise ValueError("Workspace project resolves outside the workspace")
+        project = load_project(project_path)
+        image = self._workspace_project_image(project)
+        try:
+            box = (
+                region["x"], region["y"],
+                region["x"] + region["width"],
+                region["y"] + region["height"],
+            )
+            cropped = image.crop(box).convert("RGBA")
+            mask = _region_shape_mask(
+                (region["width"], region["height"]), region,
+            )
+            if mask is None:
+                return cropped
+            try:
+                alpha = cropped.getchannel("A")
+                try:
+                    masked_alpha = ImageChops.multiply(alpha, mask)
+                    try:
+                        cropped.putalpha(masked_alpha)
+                    finally:
+                        masked_alpha.close()
+                finally:
+                    alpha.close()
+                return cropped
+            finally:
+                mask.close()
+        finally:
+            image.close()
 
     def _open_workspace_seam_dialog(self) -> None:
         if self._workspace_atlas_id is None or not self._atlas_workspace_path:
@@ -5997,7 +6092,7 @@ class TextureAtlasBuilder(QWidget):
         }
         self._workspace_project_fingerprint = self._workspace_project_digest(project_path)
         self._workspace_member_dirty = False
-        self._btn_workspace_material.setEnabled(self._material is not None)
+        self._btn_workspace_material.setEnabled(True)
 
     @staticmethod
     def _workspace_project_bytes(path: Path) -> bytes:

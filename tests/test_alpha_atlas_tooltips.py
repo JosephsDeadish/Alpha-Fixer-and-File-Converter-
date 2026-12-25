@@ -335,6 +335,14 @@ def test_atlas_help_explains_critical_limits(mode):
         assert all(concept in text for concept in concepts), key
 
 
+def test_workspace_transfer_help_cycles_in_every_mode():
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        variants = _MODE_TIPS[mode][0]["atlas_workspace_material"]
+        assert len(variants) >= 3
+        assert len(set(variants)) == len(variants)
+        assert "transfer" in " ".join(variants).lower()
+
+
 def test_atlas_registered_help_respects_off_mode(app):
     settings = Mock()
     settings.get.side_effect = lambda key, default=None: "Off" if key == "tooltip_mode" else default

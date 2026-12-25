@@ -8628,25 +8628,25 @@ _VULGAR["atlas_workspace_members"] = [
     "Selected-region material edits share undo while this Builder stays open.",
 ]
 _NORMAL["atlas_workspace_material"] = [
-    "Apply planar, radial, perspective, fixed-mesh, or contour-mesh mapping to checked unlocked regions across workspace members while preserving alpha as one undoable transaction.",
+    "Apply a material or transfer a region texture to checked targets; locked regions stay out, alpha is preserved, and the edit is undoable.",
     "Locked regions are excluded; the atlas material operation preserves source alpha, UV placement, and pixels outside selected masks.",
-    "Each project and the stable-ID manifest are updated together; a failed member write rolls the operation back.",
+    "Project changes commit together without changing stable region IDs; a failed member write rolls back.",
     "Select corresponding regions explicitly; names are not used to guess cross-atlas matches.",
-    "Workspace undo/redo persists in a bounded adjacent history file and can be recovered after interruption.",
+    "The multi-region edit is one undoable transaction; history persists beside the workspace for recovery.",
 ]
 _DUMBED["atlas_workspace_material"] = [
-    "Check unlocked regions across atlases and apply planar, radial, perspective, or mesh mapping together; alpha stays unchanged and undo works.",
+    "Apply a material or transfer a region texture; locked regions stay out, alpha stays, and undo works.",
     "Locked regions are unavailable; alpha, placement, and other pixels stay the same.",
-    "If saving one atlas fails, the changes are rolled back.",
+    "The stable region IDs do not change; a failed atlas write rolls back the batch.",
     "Pick each region yourself; matching names are not guessed.",
-    "Undo history is saved beside the workspace and can be restored after a crash.",
+    "All targets change in one undoable transaction; history is saved for crash recovery.",
 ]
 _VULGAR["atlas_workspace_material"] = [
-    "Pick unlocked regions across atlases and apply planar, radial, perspective, or mesh mapping; alpha stays put and undo works.",
+    "Apply a material or transfer a region's texture; locked ones stay out, alpha stays, and undo works.",
     "Locked regions stay out; alpha, UV placement, and unrelated pixels remain untouched.",
-    "If one project save fails, the whole operation backs out.",
+    "Stable region IDs stay the same; a failed project write backs out the batch.",
     "Choose the matching regions yourself; no name-based guessing.",
-    "Undo history is durably saved beside the workspace for recovery after a crash.",
+    "All targets share one undoable transaction, with history saved beside the workspace.",
 ]
 _NORMAL["atlas_workspace_seams"] = [
     "Queue region-edge links across workspace atlases and correct them together from one shared snapshot; locked pixels and alpha are protected, and connected corners can be unified.",
