@@ -523,7 +523,12 @@ working feature or focused test result does not complete a stage.
   (53 material tests and 28 seam-dialog tests). Reloading either source clears
   the seam queue; these separate two-image projects do not integrate with the
   Builder workspace or undo history and do not provide a general multi-file
-  graph or per-link masks. Full cross-file workflows remain incomplete.
+  graph or per-link masks. In the primary Builder, radial mapping now also
+  uses one atlas-coordinate center/radius across all unlocked regions, with
+  shared repetition, rotation, ellipse and seam settings; preview/apply is
+  transactional and honors protected masks and alpha. The expanded focused
+  Atlas core/material/UI/continuity/preset/tooltip suite passed (230 tests).
+  Full cross-file workflows and the integrated workspace remain incomplete.
 - [x] Add independent horizontal/vertical repeat-frequency factors to the
   standalone cross-file material API and preview dialog; factors are bounded
   to 1–32 and saved in its JSON project. Existing v1 projects without these
@@ -576,10 +581,12 @@ working feature or focused test result does not complete a stage.
   angular/radial repetition, rotation, and circular seam blending through the
   existing mask, shading, and deformation paths. The controls persist in
   Builder projects/recovery and reusable presets; seam blending reuses the
-  existing wrapping correction. The bounded Atlas core/material/UI/preset/
-  tooltip suites passed (217 tests). This completes the radial material/seam
-  slice, not the broader wrapping, linked-region/cross-file continuity,
-  reusable-library, or multi-file workspace requirements.
+  existing wrapping correction. The all-unlocked Builder scope additionally
+  shares radial sampling coordinates across multiple atlas regions and supports
+  preview/apply/undo while preserving gaps, masks and alpha. The focused Atlas
+  core/material/UI/continuity/preset/tooltip suites passed (230 tests). Cross-file
+  material continuity, linked seam graphs, reusable libraries, and the
+  integrated multi-file workspace remain incomplete.
 - [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
   seam correction without making core use depend on 3D packages, external
   applications, or online services. The current Atlas workflow is 2D only and
