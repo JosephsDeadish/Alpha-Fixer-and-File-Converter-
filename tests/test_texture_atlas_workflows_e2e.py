@@ -144,6 +144,70 @@ def test_curved_creature_material_changes_sampling_without_changing_shape(atlas_
     builder._material.close()
 
 
+def test_smart_apply_guides_region_material_preview_apply_and_undo(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((22, 30, 4), dtype=np.uint8)
+    pixels[:] = (90, 90, 90, 130)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    points = [[0, 5], [3, 2], [8, 1], [12, 3], [16, 2], [17, 5],
+              [14, 7], [17, 9], [13, 11], [8, 10], [4, 12], [1, 9]]
+    builder._regions = [
+        {
+            "name": "Protected",
+            "group": "",
+            "locked": True,
+            "x": 1,
+            "y": 1,
+            "width": 3,
+            "height": 3,
+        },
+        {
+            "name": "Curved body",
+            "group": "",
+            "locked": False,
+            "x": 4,
+            "y": 4,
+            "width": 18,
+            "height": 13,
+            "points": points,
+        },
+    ]
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._reset_history()
+    material_path = tmp_path / "material.png"
+    Image.new("RGB", (6, 6), (210, 80, 35)).save(material_path)
+    original = np.asarray(builder._working_image).copy()
+
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getItem",
+        return_value=("2: Curved body", True),
+    ), patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(material_path), "Images"),
+    ):
+        builder._smart_apply_material()
+
+    assert builder._selected == 1
+    assert builder._material_mapping.currentData() == "silhouette_mesh"
+    assert not builder._material_repeat.isChecked()
+    assert builder._material_shading.isChecked()
+    assert builder._preview_kind == "material"
+    assert "Smart Apply preview ready" in builder._status.text()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+    assert np.array_equal(
+        np.asarray(builder._preview_image)[:, :, 3], original[:, :, 3]
+    )
+
+    builder._apply_material()
+    applied = np.asarray(builder._working_image).copy()
+    assert not np.array_equal(applied[:, :, :3], original[:, :, :3])
+    np.testing.assert_array_equal(applied[:, :, 3], original[:, :, 3])
+    builder.undo()
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+
+
 def test_irregular_building_wood_material_stays_inside_selected_silhouette(
         atlas_builder, tmp_path):
     builder = atlas_builder

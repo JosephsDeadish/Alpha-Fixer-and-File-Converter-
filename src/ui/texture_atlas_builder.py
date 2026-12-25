@@ -1485,6 +1485,13 @@ class TextureAtlasBuilder(QWidget):
 
     def _build_material_panel(self) -> QWidget:
         page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
+        self._btn_smart_apply = self._button(
+            "Smart Apply…", self._smart_apply_material, layout,
+        )
+        self._btn_smart_apply.setToolTip(
+            "Choose an unlocked region and material, then preview an automatically "
+            "fitted mapping. Adjust the controls before applying."
+        )
         self._btn_continuous_material = self._button(
             "Continuous material across image copies…",
             self._open_continuous_material_dialog, layout,
@@ -2629,6 +2636,9 @@ class TextureAtlasBuilder(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Load Material Texture", "", "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)")
         if not path:
             return
+        self._load_material_path(path)
+
+    def _load_material_path(self, path: str) -> bool:
         try:
             with Image.open(path) as image:
                 if image.width * image.height > MAX_ATLAS_PIXELS:
@@ -2641,8 +2651,87 @@ class TextureAtlasBuilder(QWidget):
             self._material_name.setText(f"{Path(path).name} · {material.width} × {material.height}")
             self._set_status("Material loaded. Select an island to preview and apply.")
             self._schedule_material_preview()
+            return True
         except Exception as error:
             self._show_error("Cannot open material", error)
+            return False
+
+    def _smart_apply_material(self) -> None:
+        if not self._require_image():
+            return
+        selectable = [
+            (index, region)
+            for index, region in enumerate(self._regions)
+            if not region.get("locked", False)
+        ]
+        if not selectable:
+            self._set_status("Add or unlock an atlas region before using Smart Apply.")
+            return
+        labels = [
+            f"{index + 1}: {region.get('name') or f'Region {index + 1}'}"
+            for index, region in selectable
+        ]
+        selected_label, accepted = QInputDialog.getItem(
+            self, "Smart Apply · Select region", "Unlocked atlas region",
+            labels, next(
+                (position for position, (index, _region) in enumerate(selectable)
+                 if index == self._selected), 0,
+            ), False,
+        )
+        if not accepted:
+            return
+        position = labels.index(selected_label)
+        region_index, region = selectable[position]
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Smart Apply · Choose material", "",
+            "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)",
+        )
+        if not path:
+            return
+        if not self._load_material_path(path):
+            return
+
+        self._region_list.setCurrentRow(region_index)
+        self._material_scope.setCurrentIndex(
+            self._material_scope.findData("selected")
+        )
+        self._material_opacity.setValue(100)
+        self._material_scale.setValue(1.0)
+        self._material_rotation.setValue(0)
+        self._material_offset_x.setValue(0)
+        self._material_offset_y.setValue(0)
+        self._material_repeat.setChecked(False)
+        self._material_variation.setValue(0)
+        self._material_shading.setChecked(True)
+        self._material_mirror_x.setChecked(False)
+        self._material_mirror_y.setChecked(False)
+        self._material_direction.setValue(0)
+
+        try:
+            direction = suggest_material_direction(region)
+        except (TypeError, ValueError, MemoryError):
+            direction = None
+        if direction is not None:
+            self._material_direction.setValue(direction)
+
+        try:
+            curved_flow = suggest_curved_material_flow(region)
+        except (TypeError, ValueError, MemoryError):
+            curved_flow = []
+        mapping = "silhouette_mesh" if curved_flow else "planar"
+        self._material_mapping.setCurrentIndex(
+            self._material_mapping.findData(mapping)
+        )
+        self._material_live_preview.setChecked(True)
+        self._inspector.setCurrentIndex(1)
+
+        if curved_flow:
+            self._auto_fit_curved_flow()
+        self._show_material_preview()
+        self._set_status(
+            "Smart Apply preview ready. Adjust the mapping if needed, then apply "
+            "to commit this reversible atlas edit."
+        )
 
     @staticmethod
     def _default_material_points(region: dict) -> tuple:
