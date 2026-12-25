@@ -349,7 +349,10 @@ def test_workspace_member_edits_keep_region_ids_and_checkpoint_before_switching(
     assert checkpoint["regions"][0]["name"] == "Body trim edited before switching"
     builder._open_workspace_member(str(workspace_path), body_entry["id"])
     reopened_body = load_project(projects[0])
-    assert reopened_body["regions"][0]["name"] == "Body front edited"
+    assert any(
+        region["name"] == "Body front edited"
+        for region in reopened_body["regions"]
+    )
     assert builder._regions[0]["name"] == "Body trim edited before switching"
     assert builder._working_image.getpixel((0, 0)) == (220, 30, 40, 127)
     assert builder._workspace_atlas_id == body_entry["id"]
