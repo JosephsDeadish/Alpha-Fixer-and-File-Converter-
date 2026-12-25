@@ -45,7 +45,7 @@ from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
     import_layer, import_layer_mask, mirror_layer, render_details,
-    sample_surrounding_color, validate_layers,
+    sample_surrounding_profile, validate_layers,
 )
 
 logger = logging.getLogger(__name__)
@@ -796,6 +796,9 @@ class TextureAtlasBuilder(QWidget):
         self._detail_controls = {}
         for key, label, low, high, suffix in (
             ("match_strength", "Color match strength", 0, 100, "%"),
+            ("match_contrast", "Contrast match strength", 0, 100, "%"),
+            ("match_lighting", "Lighting match strength", 0, 100, "%"),
+            ("match_grain", "Texture grain strength", 0, 100, "%"),
             ("feather", "Edge feather", 0, 32, " px"),
             ("opacity", "Opacity", 0, 100, "%"),
             ("x", "X", -32768, 32768, " px"),
@@ -894,11 +897,14 @@ class TextureAtlasBuilder(QWidget):
             return
         try:
             layers = copy.deepcopy(self._detail_layers)
-            layers[index]["match_color"] = sample_surrounding_color(
-                self._working_image, self._regions, layers[index]
-            )
+            profile = sample_surrounding_profile(self._working_image, self._regions, layers[index])
+            layers[index]["match_profile"] = profile
+            layers[index]["match_color"] = profile["color"]
             if not layers[index]["match_strength"]:
                 layers[index]["match_strength"] = 75
+            for key in ("match_contrast", "match_lighting", "match_grain"):
+                if not layers[index][key]:
+                    layers[index][key] = 60
             validate_layers(layers)
         except Exception as error:
             self._show_error("Cannot sample nearby color", error)

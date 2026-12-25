@@ -62,16 +62,29 @@ def validate_layers(layers):
     legacy = {"name", "png", "visible", "opacity", "x", "y", "scale", "rotation"}
     expected = legacy | {
         "mask_png", "blend_mode", "match_strength", "match_color", "feather",
+        "match_contrast", "match_lighting", "match_grain", "match_profile",
     }
     intermediate = legacy | {"mask_png", "blend_mode"}
+    sampled = intermediate | {
+        "match_strength", "match_color", "feather",
+    }
+    extended = sampled | {
+        "match_contrast", "match_lighting", "match_grain", "match_profile",
+    }
     for layer in layers:
-        if type(layer) is not dict or set(layer) not in (legacy, intermediate, expected):
+        if type(layer) is not dict or set(layer) not in (
+            legacy, intermediate, sampled, extended, expected,
+        ):
             raise ValueError("Invalid detail layer fields")
         layer.setdefault("mask_png", "")
         layer.setdefault("blend_mode", "normal")
         layer.setdefault("match_strength", 0)
         layer.setdefault("match_color", None)
         layer.setdefault("feather", 0)
+        layer.setdefault("match_contrast", 0)
+        layer.setdefault("match_lighting", 0)
+        layer.setdefault("match_grain", 0)
+        layer.setdefault("match_profile", None)
         if (type(layer["name"]) is not str or not 1 <= len(layer["name"]) <= 256
                 or type(layer["png"]) is not str or type(layer["mask_png"]) is not str
                 or type(layer["blend_mode"]) is not str or layer["blend_mode"] not in BLEND_MODES
@@ -80,7 +93,8 @@ def validate_layers(layers):
         for key, lower, upper in (("opacity", 0, 100), ("x", -32768, 32768),
                                   ("y", -32768, 32768), ("scale", 1, 400),
                                   ("rotation", -180, 180), ("match_strength", 0, 100),
-                                  ("feather", 0, 32)):
+                                  ("feather", 0, 32), ("match_contrast", 0, 100),
+                                  ("match_lighting", 0, 100), ("match_grain", 0, 100)):
             if type(layer[key]) is not int or not lower <= layer[key] <= upper:
                 raise ValueError(f"Invalid detail {key}")
         target = layer["match_color"]
@@ -89,6 +103,27 @@ def validate_layers(layers):
             or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target)
         ):
             raise ValueError("Invalid detail match color")
+        profile = layer["match_profile"]
+        if profile is not None:
+            if type(profile) is not dict or set(profile) != {
+                "color", "luminance_std", "gradient_rgb", "grain_std",
+            }:
+                raise ValueError("Invalid material match profile fields")
+            if (type(profile["color"]) is not list or len(profile["color"]) != 3
+                    or any(type(value) is not int or not 0 <= value <= 255 for value in profile["color"])):
+                raise ValueError("Invalid material profile color")
+            if (type(profile["luminance_std"]) is not int
+                    or not 0 <= profile["luminance_std"] <= 128
+                    or type(profile["grain_std"]) is not int
+                    or not 0 <= profile["grain_std"] <= 128):
+                raise ValueError("Invalid material profile statistics")
+            gradient = profile["gradient_rgb"]
+            if (type(gradient) is not list or len(gradient) != 3
+                    or any(type(pair) is not list or len(pair) != 2
+                           or any(type(value) not in (int, float) or not math.isfinite(value)
+                                  or not -128 <= value <= 128 for value in pair)
+                           for pair in gradient)):
+                raise ValueError("Invalid material profile lighting gradient")
         total += len(layer["png"]) + len(layer["mask_png"])
         if total > (MAX_EMBEDDED_BYTES * 4 // 3 + 4):
             raise ValueError("Detail images exceed the embedded size limit")
@@ -126,7 +161,9 @@ def import_layer(path):
     layer = {"name": Path(path).name[:256] or "Detail", "png": base64.b64encode(raw).decode("ascii"),
              "mask_png": "", "blend_mode": "normal", "visible": True, "opacity": 100,
              "x": 0, "y": 0, "scale": 100, "rotation": 0,
-             "match_strength": 0, "match_color": None, "feather": 0}
+             "match_strength": 0, "match_color": None, "feather": 0,
+             "match_contrast": 0, "match_lighting": 0, "match_grain": 0,
+             "match_profile": None}
     validate_layers([layer])
     return layer
 
@@ -160,6 +197,12 @@ def mirror_layer(layer, canvas_width):
                 with io.BytesIO() as buffer:
                     flipped_mask.save(buffer, format="PNG")
                     mirrored["mask_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    if layer["match_profile"] is not None:
+        profile = dict(layer["match_profile"])
+        profile["gradient_rgb"] = [
+            [-pair[0], pair[1]] for pair in profile["gradient_rgb"]
+        ]
+        mirrored["match_profile"] = profile
     width, height = _transformed_size(source_size, layer)
     angle = math.radians(layer["rotation"])
     rotated_width = math.ceil(abs(width * math.cos(angle)) + abs(height * math.sin(angle)))
@@ -170,7 +213,12 @@ def mirror_layer(layer, canvas_width):
 
 
 def sample_surrounding_color(base, regions, layer):
-    """Return the mean nearby opaque, unlocked RGB color for a placed detail."""
+    """Return the robust local RGB target for a placed detail."""
+    return sample_surrounding_profile(base, regions, layer)["color"]
+
+
+def sample_surrounding_profile(base, regions, layer):
+    """Measure bounded local color, contrast, lighting slope, and texture grain."""
     with _decode(layer) as image:
         width, height = _transformed_size(image.size, layer)
     angle = math.radians(layer["rotation"])
@@ -204,8 +252,39 @@ def sample_surrounding_color(base, regions, layer):
     valid &= ring_pixels
     if not np.any(valid):
         raise ValueError("No opaque, unlocked pixels surround this detail")
-    color = np.rint(rgba[:, :, :3][valid].mean(axis=0)).astype(np.uint8)
-    return [int(channel) for channel in color]
+    rgb = rgba[:, :, :3][valid].astype(np.float32)
+    color = np.median(rgb, axis=0)
+    luminance = rgb @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    luminance_std = int(np.clip(round(float(np.std(luminance))), 0, 128))
+    sample_y, sample_x = np.nonzero(valid)
+    stride = max(1, math.ceil(sample_x.size / 4096))
+    sample_x, sample_y = sample_x[::stride], sample_y[::stride]
+    sample_x = sample_x.astype(np.float32) + left
+    sample_y = sample_y.astype(np.float32) + top
+    center_x = x + bounds_width / 2
+    center_y = y + bounds_height / 2
+    design = np.column_stack((
+        np.ones(sample_x.size, dtype=np.float32),
+        (sample_x - center_x) / 100,
+        (sample_y - center_y) / 100,
+    ))
+    if sample_x.size >= 3:
+        coefficients = np.linalg.lstsq(design, rgb, rcond=None)[0]
+        gradient = coefficients[1:, :].T
+    else:
+        gradient = np.zeros((3, 2), dtype=np.float32)
+    # Estimate grain as the local high-frequency luminance residual.
+    rgba_luma = (rgba[:, :, :3] @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32))
+    with Image.fromarray(np.clip(rgba_luma, 0, 255).astype(np.uint8)) as luma_image:
+        with luma_image.filter(ImageFilter.GaussianBlur(1.0)) as low_frequency:
+            residual = rgba_luma[valid] - np.asarray(low_frequency, dtype=np.float32)[valid]
+    grain_std = int(np.clip(round(float(np.std(residual))), 0, 128))
+    return {
+        "color": [int(channel) for channel in np.clip(np.rint(color), 0, 255)],
+        "luminance_std": luminance_std,
+        "gradient_rgb": np.round(np.clip(gradient, -128, 128), 3).tolist(),
+        "grain_std": grain_std,
+    }
 
 
 def _match_detail_color(image, target, strength):
@@ -226,11 +305,59 @@ def _match_detail_color(image, target, strength):
             return matched.copy()
 
 
+def _match_material_features(image, profile, contrast_strength, lighting_strength, grain_strength, x, y):
+    if profile is None or not (contrast_strength or lighting_strength or grain_strength):
+        return image.copy()
+    with image.convert("RGBA") as rgba:
+        pixels = np.asarray(rgba, dtype=np.float32).copy()
+    rgb = pixels[:, :, :3]
+    luminance = rgb @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    valid = pixels[:, :, 3] > 0
+    if not np.any(valid):
+        return image.copy()
+    if contrast_strength:
+        current_std = float(np.std(luminance[valid]))
+        target_std = float(profile["luminance_std"])
+        if current_std > 1e-3:
+            ratio = float(np.clip(target_std / current_std, 0.25, 4.0))
+            factor = 1.0 + (ratio - 1.0) * contrast_strength / 100
+            mean = float(np.mean(luminance[valid]))
+            rgb[:] = np.clip(mean + (rgb - mean) * factor, 0, 255)
+            luminance = rgb @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    if lighting_strength:
+        yy, xx = np.mgrid[0:image.height, 0:image.width].astype(np.float32)
+        gradient = np.asarray(profile["gradient_rgb"], dtype=np.float32)
+        centered_x = xx + x - image.width / 2
+        centered_y = yy + y - image.height / 2
+        delta = (
+            centered_x[:, :, None] * gradient[:, 0]
+            + centered_y[:, :, None] * gradient[:, 1]
+        ) / 100
+        alpha_weight = lighting_strength / 100
+        rgb[:] = np.clip(rgb + delta * alpha_weight, 0, 255)
+    if grain_strength:
+        with Image.fromarray(np.clip(luminance, 0, 255).astype(np.uint8)) as luma_image:
+            with luma_image.filter(ImageFilter.GaussianBlur(1.0)) as low_frequency:
+                residual = luminance - np.asarray(low_frequency, dtype=np.float32)
+        current_grain = float(np.std(residual[valid]))
+        target_grain = float(profile["grain_std"])
+        if current_grain > 1e-3:
+            ratio = float(np.clip(target_grain / current_grain, 0.25, 4.0))
+            amount = (ratio - 1.0) * grain_strength / 100
+            rgb[:] = np.clip(rgb + residual[:, :, None] * amount, 0, 255)
+    with Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)) as adjusted:
+        return adjusted
+
+
 def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
     with ExitStack() as stack:
         left, top, right, bottom = box
         crop_box = (left - x, top - y, right - x, bottom - y)
-        part = stack.enter_context(rotated.crop(crop_box))
+        transformed = stack.enter_context(_match_material_features(
+            rotated, layer["match_profile"], layer["match_contrast"],
+            layer["match_lighting"], layer["match_grain"], x, y,
+        ))
+        part = stack.enter_context(transformed.crop(crop_box))
         alpha = stack.enter_context(part.getchannel("A"))
         mask_image = stack.enter_context(_decode_mask(layer, image.size))
         mask_size = _transformed_size(mask_image.size, layer)

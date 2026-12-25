@@ -139,6 +139,10 @@ working feature or focused test result does not complete a stage.
   93 passed, one platform-dependent drag test skipped. A separate lifecycle-
   then-stylesheet sequence passed (2). These bounded sequences did not reproduce
   the crash and are not the historical 1,780-test prefix or proof of resolution.
+- 2026-12-25 repeat: the predecessor UX module, GIF module and lifecycle stress
+  again completed together (93 passed, one platform-dependent skip). This
+  repeated bounded result still does not identify or rule out the cumulative
+  native crash.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -568,15 +572,22 @@ working feature or focused test result does not complete a stage.
 - [x] Add a first smart-match workflow: sample mean RGB from nearby opaque,
   unlocked atlas pixels or choose a manual RGB target; adjust persisted match
   strength and 0–32 px edge feather; compare the base atlas with the live
-  composite. Tests cover sampling, color matching, feather effects, undo/redo,
-  project save/load and exact base-alpha preservation. This is a color-average
-  shift that retains detail-local pixel variation, not material-specific
-  undertone, contrast, shading or grain analysis.
+  composite.
+- [x] Extend Match Nearby with robust local median RGB, luminance spread,
+  bounded per-channel lighting gradients and high-frequency luminance grain
+  statistics. Contrast, lighting and grain transfer have independent,
+  persisted strengths; matching is deterministic and bounded by existing
+  layer/render pixel limits. Mirror Copy reflects the sampled horizontal
+  lighting gradients. Tests cover each transfer independently, invalid
+  profiles, deterministic rendering, project/history round trips, and exact
+  atlas alpha preservation. This transfers local statistical properties; it
+  is not semantic material recognition and does not synthesize grain.
 - [ ] Provide editable matching of detail color, undertones, brightness,
   contrast, shading, grain, and transparency with live previews, plus
   configurable symmetry axes/linked-region mirroring, healing, cloning,
-  localized blending and correction. The current match/feather/mirror slice
-  does not satisfy this broader requirement.
+  localized blending and correction. Material-aware statistics are available,
+  but separate undertone/brightness/transparency controls and the remaining
+  tools in this criterion are still outstanding.
 - [ ] Support selective clothing and armor recoloring, fabric and surface
   replacement, and pattern wrapping while retaining folds and lighting.
   Supply reusable offline detail/material libraries, presets, and region

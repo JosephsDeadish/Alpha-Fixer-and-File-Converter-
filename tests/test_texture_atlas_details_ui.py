@@ -222,6 +222,10 @@ def test_detail_masks_are_validated_and_legacy_layers_migrate(tmp_path):
     legacy.pop("match_strength")
     legacy.pop("match_color")
     legacy.pop("feather")
+    legacy.pop("match_contrast")
+    legacy.pop("match_lighting")
+    legacy.pop("match_grain")
+    legacy.pop("match_profile")
     validate_layers([legacy])
     assert legacy["mask_png"] == ""
     assert legacy["blend_mode"] == "normal"
@@ -280,6 +284,8 @@ def test_detail_sample_actions_and_before_after_preview(builder, tmp_path):
     assert builder._detail_layers[0]["match_color"] is None
     builder.redo()
     assert builder._detail_layers[0]["match_color"] == [40, 80, 120]
+    assert builder._detail_layers[0]["match_profile"] is not None
+    assert builder._detail_layers[0]["match_contrast"] == 60
 
     builder._detail_before_after.setChecked(True)
     canvas = builder._canvas._pixmap_item.pixmap().toImage()
@@ -299,6 +305,128 @@ def test_detail_sample_actions_and_before_after_preview(builder, tmp_path):
     builder._load_project(str(project))
     assert builder._detail_layers[0]["match_color"] == [12, 34, 56]
     assert builder._detail_layers[0]["match_strength"] == 75
+    assert builder._detail_layers[0]["match_profile"] is not None
+
+
+def test_material_profile_matches_contrast_lighting_and_grain_independently(tmp_path):
+    from src.ui.atlas_details import import_layer, mirror_layer, sample_surrounding_profile, validate_layers
+
+    base_pixels = np.zeros((12, 12, 4), dtype=np.uint8)
+    for y in range(12):
+        for x in range(12):
+            grain = 24 if (x + y) % 2 else -24
+            base_pixels[y, x] = (
+                np.clip(90 + x * 5 + grain, 0, 255),
+                np.clip(100 + y * 4 + grain, 0, 255),
+                np.clip(110 + x * 2 + y * 2 + grain, 0, 255),
+                255,
+            )
+    base = Image.fromarray(base_pixels)
+    detail_path = tmp_path / "detail.png"
+    detail_pixels = np.zeros((4, 4, 4), dtype=np.uint8)
+    for y in range(4):
+        for x in range(4):
+            detail_pixels[y, x] = (180 + x * 4, 80 + y * 3, 60, 255)
+    Image.fromarray(detail_pixels).save(detail_path)
+    layer = import_layer(detail_path)
+    layer.update(x=4, y=4, match_strength=50, match_contrast=0, match_lighting=0, match_grain=0)
+    layer["match_profile"] = sample_surrounding_profile(base, [], layer)
+    layer["match_color"] = layer["match_profile"]["color"]
+    validate_layers([layer])
+    profile = layer["match_profile"]
+    assert profile["luminance_std"] > 0
+    assert profile["grain_std"] > 0
+    assert any(abs(slope) > 0 for pair in profile["gradient_rgb"] for slope in pair)
+
+    with render_details(base, [], [layer]) as base_render:
+        baseline = np.array(base_render)
+    layer["match_contrast"] = 100
+    with render_details(base, [], [layer]) as contrast_render:
+        contrast = np.array(contrast_render)
+    layer["match_contrast"] = 0
+    layer["match_lighting"] = 100
+    with render_details(base, [], [layer]) as lighting_render:
+        lighting = np.array(lighting_render)
+    layer["match_lighting"] = 0
+    layer["match_grain"] = 100
+    with render_details(base, [], [layer]) as grain_render:
+        grain = np.array(grain_render)
+    assert not np.array_equal(contrast[:, :, :3], baseline[:, :, :3])
+    assert not np.array_equal(lighting[:, :, :3], baseline[:, :, :3])
+    assert not np.array_equal(grain[:, :, :3], baseline[:, :, :3])
+    np.testing.assert_array_equal(contrast[:, :, 3], base_pixels[:, :, 3])
+    np.testing.assert_array_equal(lighting[:, :, 3], base_pixels[:, :, 3])
+    np.testing.assert_array_equal(grain[:, :, 3], base_pixels[:, :, 3])
+
+    layer["match_lighting"] = 100
+    with render_details(base, [], [layer]) as first:
+        first_pixels = np.array(first)
+    with render_details(base, [], [layer]) as second:
+        np.testing.assert_array_equal(np.array(second), first_pixels)
+    mirrored = mirror_layer(layer, base.width)
+    for original, reflected in zip(profile["gradient_rgb"], mirrored["match_profile"]["gradient_rgb"]):
+        assert reflected == [-original[0], original[1]]
+    malformed = layer.copy()
+    malformed["match_profile"] = dict(profile, gradient_rgb=[[float("nan"), 0]] * 3)
+    with pytest.raises(ValueError, match="gradient"):
+        validate_layers([malformed])
+
+
+@pytest.mark.parametrize("surface", ["character", "fabric", "environment"])
+def test_surface_detail_edit_roundtrip_workflow(builder, tmp_path, surface):
+    yy, xx = np.mgrid[0:12, 0:12]
+    noise = ((xx + yy) % 2) * 18
+    if surface == "character":
+        rgb = np.stack((150 + xx * 2 + noise, 92 + yy + noise, 70 + noise), axis=2)
+    elif surface == "fabric":
+        rgb = np.stack((45 + xx * 6 + noise, 80 + yy * 4 + noise, 130 + xx * 2 + noise), axis=2)
+    else:
+        rgb = np.stack((82 + xx * 3 + noise, 110 + yy * 5 + noise, 56 + xx + yy + noise), axis=2)
+    base = np.dstack((np.clip(rgb, 0, 255).astype(np.uint8), np.full((12, 12), 255, dtype=np.uint8)))
+    builder._load_atlas(str(tmp_path / f"{surface}-atlas.png"), Image.fromarray(base))
+    builder._regions = [{
+        "name": surface, "x": 1, "y": 1, "width": 10, "height": 10,
+        "locked": False, "mask_runs": [[row, 0, 9] for row in range(10)],
+    }]
+    builder._reset_history()
+
+    detail_path = tmp_path / f"{surface}-detail.png"
+    detail = Image.new("RGBA", (4, 4), (220, 30, 90, 210))
+    detail.putpixel((0, 0), (220, 30, 90, 0))
+    detail.save(detail_path)
+    import_image(builder, detail_path)
+    builder._detail_controls["x"].setValue(4)
+    builder._detail_controls["y"].setValue(4)
+    click(builder, "Match Nearby")
+    builder._detail_controls["match_contrast"].setValue(80)
+    builder._detail_controls["match_lighting"].setValue(65)
+    builder._detail_controls["match_grain"].setValue(70)
+    builder._detail_controls["feather"].setValue(1)
+    mask_path = tmp_path / f"{surface}-mask.png"
+    Image.new("L", (4, 4), 220).save(mask_path)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(mask_path), "")):
+        click(builder, "Import Mask…")
+    builder._detail_blend.setCurrentIndex(builder._detail_blend.findData("multiply"))
+    result = pixels(builder)
+    np.testing.assert_array_equal(result[:, :, 3], base[:, :, 3])
+    assert not np.array_equal(result[:, :, :3], base[:, :, :3])
+
+    builder.undo()
+    builder.redo()
+    np.testing.assert_array_equal(pixels(builder), result)
+    project_path = tmp_path / f"{surface}.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project_path), "")):
+        builder._save_project_dialog()
+    builder._load_project(str(project_path))
+    np.testing.assert_array_equal(pixels(builder), result)
+    output_path = tmp_path / f"{surface}-output.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output_path), "")):
+        builder._save_reconstruction()
+    with Image.open(output_path) as output:
+        np.testing.assert_array_equal(np.array(output), result)
 
 
 def test_mirrored_detail_copy_is_opposite_side_and_undoable(builder, tmp_path):
