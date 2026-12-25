@@ -562,6 +562,7 @@ def test_body_layout_template_ui_roundtrip_and_conformed_mesh_placement(
     builder._detail_layers = [layer]
     builder._refresh_details(0)
     original_mesh = copy.deepcopy(layer["conform"])
+    builder._push_history()
     builder._detail_list.setCurrentRow(0)
     builder._body_landmark_list.setCurrentRow(0)
     builder._place_detail_at_landmark()
@@ -572,6 +573,11 @@ def test_body_layout_template_ui_roundtrip_and_conformed_mesh_placement(
     assert builder._detail_layers[0]["conform"] == original_mesh
     builder.redo()
     assert builder._detail_layers[0]["x"] == 8
+    builder._detail_layers[0]["conform"]["region_signature"] = "stale"
+    with patch.object(builder, "_set_status") as set_status:
+        builder._place_detail_at_landmark()
+    assert builder._detail_layers[0]["x"] == 8
+    assert "saved mesh" in set_status.call_args.args[0]
 
 
 def test_conformed_detail_symmetry_targets_only_matching_mirrored_region(

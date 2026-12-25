@@ -785,10 +785,13 @@ replacements for completed mapping, region, Details, or seam work.
   them. Connected-color region selection now treats locked shapes as barriers,
   without altering the underlying atlas. It now also supports Shift-drag
   include/remove correction with a bounded brush, clipped to selectable
-  nontransparent pixels; this corrects a selected mask but is not yet a full
-  pattern/material-aware segmentation workflow. Broader material-aware
-  selection and segmentation remain open. Do not split repeating internal
-  patterns into regions by default.
+  nontransparent pixels; this corrects a selected mask. An optional
+  pattern/material seed mode compares bounded local color and luminance-texture
+  features while retaining connected growth and manual corrections. Optional
+  detection review keeps candidates pending until accepted or discarded. These
+  are 2D heuristics, not semantic material recognition or general
+  touching-pattern segmentation; broader opaque/pattern segmentation remains
+  open. Do not split repeating internal patterns into regions by default.
 - [ ] Complete cylindrical, contour, radial, perspective, tiled and directional
   material replacement with adjustable preservation of shading, highlights,
   structural detail, grain, transparency and original atlas placement. Existing
@@ -902,32 +905,34 @@ replacements for completed mapping, region, Details, or seam work.
   an unlocked selected region (excluding locked overlaps) or an offline
   reference image, and saves named local presets for color, strength and
   shading. The entire first frame of an external reference is sampled; this
-  does not infer a skin mask. Details Mirror Copy supports an optional editable
+  does not infer a skin mask.   Details Mirror Copy supports an optional editable
   vertical atlas-space symmetry axis, project/recovery persistence, and
-  undo/redo; mesh-conformed layers must be unconformed before using this axis
-  and may be reconformed afterward. The Character & Skin panel now provides
+  undo/redo. For a conformed layer, copy is limited to one unlocked, equal-sized,
+  shape-mirrored counterpart region; it updates the copied layer's region
+  association while retaining its mesh, and refuses ambiguous or missing
+  counterparts. The Character & Skin panel now provides
   editable named, normalized anatomical landmarks and realistic-human,
   stylized, and nonhuman starter layouts. Layouts persist in project/recovery
-  and bounded JSON templates can be saved or loaded offline. A selected
-  un-conformed Details layer can be placed at a landmark as one undoable edit,
-  then use existing matching, adaptive stamps, mirror copy and mesh-conformation
-  controls; placement refuses conformed layers rather than changing mesh
-  sampling. These are user-edited 2D guides, not semantic anatomy detection.
-  Automatic landmark inference, positioning directly on a conformed layer,
-  full symmetry tools and semantic anatomy remain open.
+  and bounded JSON templates can be saved or loaded offline.   a selected Details layer can be placed at a landmark as one undoable edit.
+  A conformed layer uses the inverse saved mesh mapping and adjusts its
+  sampling offset without changing that mesh; stale or unmappable points fail
+  closed. These are user-edited 2D guides, not semantic anatomy detection.
+  Automatic landmark inference, arbitrary mesh symmetry, and semantic anatomy
+  remain open.
 - [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
   and direction-aware preservation. Existing material mapping, shading
   preservation, Details masks, mesh conformation, and adaptive brushes remain
   available as editable 2D building blocks; they do not yet infer clothing
   boundaries, material direction or folds.
 - [ ] Extend reusable material, detail, brush, mask and preset libraries with
-  categories, favorites, thumbnails and offline user imports. Current material
-  presets, imported Details layers/masks, and sampled atlas brush sources remain
-  separate workflows rather than a unified reusable asset library; the
-  complexion presets are named local controls, not a categorized skin asset
-  library. Retain existing material presets and their project
-  compatibility. Advanced patterned/material-aware segmentation and manual
-  correction beyond connected-color masks also remain open.
+  categories, favorites, thumbnails and offline user imports. Atlas Builder now
+  provides a bounded local searchable catalog for material, fabric, complexion,
+  detail, brush, mask and anatomy assets, with categories, favorites, thumbnails,
+  portable JSON import/export and adapters to existing controls; source images
+  are embedded or referenced through existing validation without modifying the
+  original files. Existing material presets and project compatibility remain.
+  Selective clothing/armor recognition and fold-conformed replacement, semantic
+  anatomy, and broader patterned/material-aware segmentation remain open.
 - [ ] Add texture-variant generation, LOD synchronization and game-texture
   export protections without silently changing source files or dimensions.
 
