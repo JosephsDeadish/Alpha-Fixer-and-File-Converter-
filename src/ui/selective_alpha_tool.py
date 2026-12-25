@@ -2083,12 +2083,30 @@ class SelectiveAlphaTool(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
+        self._context_toolbar = QWidget()
+        self._context_toolbar.setAccessibleName("Alpha Painter contextual toolbar")
+        self._context_toolbar.setAccessibleDescription(
+            "Contains image actions and the active drawing-tool guidance."
+        )
+        toolbar_layout = QHBoxLayout(self._context_toolbar)
+        toolbar_layout.setContentsMargins(4, 2, 4, 2)
+        toolbar_layout.setSpacing(6)
+        self._tool_context_lbl = QLabel("Brush · choose a tool to begin")
+        self._tool_context_lbl.setAccessibleName("Active painting tool")
+        self._tool_context_lbl.setAccessibleDescription(
+            "Shows the active drawing tool and its primary keyboard shortcut."
+        )
+        self._tool_context_lbl.setMinimumWidth(0)
+        self._tool_context_lbl.setWordWrap(True)
+        toolbar_layout.addStretch(1)
+        toolbar_layout.addWidget(self._tool_context_lbl)
+        root.addWidget(self._context_toolbar)
         self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self._main_splitter.setChildrenCollapsible(False)
         self._main_splitter.setAccessibleName("Alpha Painter workspace layout")
         self._main_splitter.setAccessibleDescription(
-            "Separates the scrollable painting controls from the image canvas. "
-            "The layout stacks vertically when the window is narrow."
+            "Keeps the tool palette and image canvas in the central workspace, "
+            "beside a scrollable zone inspector. The layout stacks when narrow."
         )
         root.addWidget(self._main_splitter, 1)
 
@@ -2207,6 +2225,8 @@ class SelectiveAlphaTool(QWidget):
         self._btn_save.setStyleSheet("QPushButton:enabled { font-weight: bold; }")
         image_actions.addWidget(self._btn_save)
         wf_lay.insertLayout(0, image_actions)
+        wf_lay.removeItem(image_actions)
+        toolbar_layout.insertLayout(0, image_actions)
 
         # Row 3: Clear All Zones
         self._btn_clear_all = QPushButton("Clear All")
@@ -3050,8 +3070,34 @@ class SelectiveAlphaTool(QWidget):
 
         lv.addStretch()
 
-        # ── Wrap left panel in a scroll area so controls remain accessible
-        # on smaller windows (same pattern as alpha_tool.py / converter_tool.py).
+        # Split the existing controls into a compact palette and the zone
+        # inspector. The same widgets and signal handlers are retained.
+        lv.removeWidget(tools_box)
+        lv.removeWidget(size_box)
+        palette_panel = QWidget()
+        palette_layout = QVBoxLayout(palette_panel)
+        palette_layout.setContentsMargins(2, 2, 2, 2)
+        palette_layout.setSpacing(5)
+        palette_layout.addWidget(tools_box)
+        palette_layout.addWidget(size_box)
+        palette_layout.addStretch(1)
+        palette_scroll = QScrollArea()
+        palette_scroll.setWidget(palette_panel)
+        palette_scroll.setWidgetResizable(True)
+        palette_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        palette_scroll.setObjectName("painterToolPalette")
+        palette_scroll.setAccessibleName("Alpha Painter tool palette")
+        palette_scroll.setAccessibleDescription(
+            "Choose a drawing tool and adjust its brush or eraser size."
+        )
+        palette_scroll.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
+        )
+        palette_scroll.setMinimumWidth(112)
+        palette_scroll.setMaximumWidth(190)
+        self._palette_scroll = palette_scroll
+
+        # ── Keep inspector controls scrollable when the workspace is compact.
         left_scroll = QScrollArea()
         left_scroll.setWidget(left_panel)
         left_scroll.setWidgetResizable(True)
@@ -3059,7 +3105,7 @@ class SelectiveAlphaTool(QWidget):
         left_scroll.setObjectName("painterControlsScroll")
         left_scroll.setAccessibleName("Alpha Painter controls")
         left_scroll.setAccessibleDescription(
-            "Scroll to reach painting, zone, slot, and import controls."
+            "Scroll to reach image, alpha-zone, saved-layout, and shared-zone controls."
         )
         left_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         left_scroll.setMinimumWidth(0)
@@ -3069,7 +3115,7 @@ class SelectiveAlphaTool(QWidget):
         self._import_reveal_timer.setSingleShot(True)
         self._import_reveal_timer.timeout.connect(self._reveal_import_status)
         self._responsive_rows = (
-            image_actions, _ov_row, az_sel_row, ze_row1, ze_row3, slot_btn_row, act_row,
+            _ov_row, az_sel_row, ze_row1, ze_row3, slot_btn_row, act_row,
             rename_row, az_slot_btn_row, az_act_row, az_rename_row,
         )
         self._tools_grid = tg
@@ -3081,11 +3127,13 @@ class SelectiveAlphaTool(QWidget):
         self._adapt_timer.setSingleShot(True)
         self._adapt_timer.timeout.connect(self._adapt_controls)
         left_scroll.viewport().installEventFilter(self)
+        palette_scroll.viewport().installEventFilter(self)
+        palette_panel.installEventFilter(self)
         left_panel.installEventFilter(self)
         for control in left_panel.findChildren(QWidget):
             control.installEventFilter(self)
-        self._main_splitter.addWidget(left_scroll)
-
+        for control in palette_panel.findChildren(QWidget):
+            control.installEventFilter(self)
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
         self._zone_coverage_counts = [None] * NUM_ZONES
@@ -3154,6 +3202,7 @@ class SelectiveAlphaTool(QWidget):
         self._status_lbl.setAccessibleDescription(
             "Shows the active tool, active zone, brush size, and zoom level for the Alpha Painter canvas."
         )
+        self._status_lbl.show()
         self._status_lbl.setToolTip(
             "Shows the active tool, zone, brush size, and cursor position.\n\n"
             "Navigation tips:\n"
@@ -3180,14 +3229,26 @@ class SelectiveAlphaTool(QWidget):
         self._coord_lbl.setMinimumWidth(80)
         self._coord_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         status_row.addWidget(self._coord_lbl)
-        rv.addLayout(status_row)
+        root.addLayout(status_row)
         # Wire cursor position signal to coordinate label (item 50)
         self._canvas.cursor_moved.connect(
             lambda x, y: self._coord_lbl.setText(f"x:{x}  y:{y}")
         )
-        self._main_splitter.addWidget(right_widget)
-        self._main_splitter.setStretchFactor(0, 0)
-        self._main_splitter.setStretchFactor(1, 1)
+        central_workspace = QWidget()
+        central_layout = QHBoxLayout(central_workspace)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(4)
+        central_layout.addWidget(palette_scroll)
+        central_layout.addWidget(right_widget, 1)
+        central_workspace.setAccessibleName("Alpha Painter canvas workspace")
+        central_workspace.setAccessibleDescription(
+            "Combines the compact drawing-tool palette and persistent image canvas."
+        )
+        self._central_workspace = central_workspace
+        self._main_splitter.addWidget(central_workspace)
+        self._main_splitter.addWidget(left_scroll)
+        self._main_splitter.setStretchFactor(0, 1)
+        self._main_splitter.setStretchFactor(1, 0)
 
         # ── Floating zoom overlay pinned to the top-right of the canvas ───
         self._zoom_overlay = _FloatingZoomOverlay(
@@ -3228,6 +3289,8 @@ class SelectiveAlphaTool(QWidget):
         self._eraser_spin.valueChanged.connect(lambda _: self._update_status())
         # Connect zoom changes so the status bar always shows the current zoom level (item 47).
         self._canvas.zoom_changed.connect(lambda _z: self._update_status())
+        self._canvas.active_zone_changed.connect(lambda _idx: self._update_status())
+        self._canvas.image_changed.connect(lambda *_args: self._update_status())
 
         # Auto-save settings when the user adjusts tool options.
         self._brush_spin.valueChanged.connect(lambda _: self._save_settings())
@@ -3243,6 +3306,7 @@ class SelectiveAlphaTool(QWidget):
         self._refresh_zone_combo_icons()
         self._setup_shortcuts()
         self._refresh_session_status()
+        self._update_status()
 
     def _add_collapsible_section(self, layout, title, content):
         """Keep infrequent operations reachable without occupying the paint workspace."""
@@ -3276,7 +3340,10 @@ class SelectiveAlphaTool(QWidget):
         width = self._controls_scroll.viewport().width()
         panel = self._controls_scroll.widget()
 
-        def available_for(layout):
+        def available_for(layout, scroll=None):
+            scroll = scroll or self._controls_scroll
+            width = scroll.viewport().width()
+            panel = scroll.widget()
             # Use the space actually consumed by the row's ancestors, including
             # style-dependent group/frame margins, rather than a fixed allowance.
             margins = layout.contentsMargins()
@@ -3297,7 +3364,7 @@ class SelectiveAlphaTool(QWidget):
                 changed = True
         buttons = list(self._tool_btns.values())
         button_width = max(button.sizeHint().width() for button in buttons)
-        available = available_for(self._tools_grid)
+        available = available_for(self._tools_grid, self._palette_scroll)
         columns = max(1, min(4, (available + self._tools_grid.spacing()) //
                              (button_width + self._tools_grid.spacing())))
         if columns != self._tool_columns:
@@ -3309,7 +3376,7 @@ class SelectiveAlphaTool(QWidget):
         size_needed = (max(label.sizeHint().width() for label in self._size_labels) +
                        max(self._brush_spin.sizeHint().width(), self._eraser_spin.sizeHint().width()) +
                        self._size_grid.spacing())
-        size_compact = size_needed > available_for(self._size_grid)
+        size_compact = size_needed > available_for(self._size_grid, self._palette_scroll)
         if size_compact != self._size_compact:
             for index, (label, spin) in enumerate(zip(
                     self._size_labels, (self._brush_spin, self._eraser_spin))):
@@ -3346,15 +3413,15 @@ class SelectiveAlphaTool(QWidget):
         if narrow:
             self._controls_scroll.setMaximumWidth(available_width)
             self._main_splitter.setSizes([
-                max(110, int(available_height * 0.34)),
-                max(200, int(available_height * 0.66)),
+                max(200, int(available_height * 0.68)),
+                max(110, int(available_height * 0.32)),
             ])
         else:
             self._controls_scroll.setMaximumWidth(360)
             controls_width = min(360, max(300, int(available_width * 0.32)))
             self._main_splitter.setSizes([
+                max(250, available_width - controls_width),
                 controls_width,
-                max(200, available_width - controls_width),
             ])
 
     def _setup_shortcuts(self) -> None:
@@ -3552,12 +3619,35 @@ class SelectiveAlphaTool(QWidget):
         return tips.get(key, "")
 
     def _update_status(self) -> None:
-        """Refresh dependent actions without showing unsolicited tool summaries."""
-        self._status_lbl.clear()
+        """Refresh the persistent workspace status and active-tool context."""
+        tool = getattr(self._canvas, "_tool", "freehand")
+        tool_names = {
+            "freehand": "Brush · B",
+            "line": "Line · L",
+            "rect": "Rectangle · R",
+            "ellipse": "Ellipse · X",
+            "fill": "Fill · F",
+            "polygon": "Polygon · P",
+            "eraser": "Eraser · E",
+            "transform": "Move · T",
+        }
+        zone_index = min(max(getattr(self, "_ze_cur_idx", 0), 0), NUM_ZONES - 1)
+        zone_name = (
+            self._zone_custom_names[zone_index]
+            or self._zone_display_names[zone_index]
+            or f"Zone {zone_index + 1}"
+        )
+        size = self._eraser_spin.value() if tool == "eraser" else self._brush_spin.value()
+        zoom = round(getattr(self._canvas, "_zoom", 1.0) * 100)
+        active_tool = tool_names.get(tool, "Brush · B")
+        self._tool_context_lbl.setText(f"{active_tool} · {zone_name}")
+        self._status_lbl.setText(
+            f"{active_tool.split(' · ', 1)[0]}  ·  {zone_name}  ·  {size} px  ·  {zoom}%"
+        )
         self._refresh_session_status()
 
     def get_status_bar_text(self) -> str:
-        return ""
+        return self._status_lbl.text() if hasattr(self, "_status_lbl") else ""
 
     def _refresh_session_status(self, *_args) -> None:
         self._sync_paste_actions()
@@ -5198,9 +5288,13 @@ class SelectiveAlphaTool(QWidget):
         """Keep canvas overlays pinned and focused sidebar controls reachable."""
         if obj is self._controls_scroll.viewport() and event.type() == QEvent.Type.Resize:
             self._adapt_timer.start(0)
+        if obj is self._palette_scroll.viewport() and event.type() == QEvent.Type.Resize:
+            self._adapt_timer.start(0)
         if obj is self._controls_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
             self._adapt_timer.start(0)
             QTimer.singleShot(0, self._reveal_focused_control)
+        if obj is self._palette_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
+            self._adapt_timer.start(0)
         if (obj is self._controls_scroll.widget()
                 and event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange)):
             self._adapt_timer.start(0)

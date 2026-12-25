@@ -90,6 +90,35 @@ def test_shared_zone_feedback_keeps_confirmations_without_next_instructions(
     assert "Next:" not in painter._import_shared_status.text()
 
 
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
+        painter, app, tmp_path, size):
+    open_image(painter, tmp_path, size=(80, 60))
+    painter.resize(*size)
+    painter.show()
+    app.processEvents()
+
+    assert painter._main_splitter.widget(0) is painter._central_workspace
+    assert painter._main_splitter.widget(1) is painter._controls_scroll
+    assert painter._palette_scroll.isAncestorOf(painter._tool_btns["freehand"])
+    assert painter._zoom_overlay.parentWidget() is painter._canvas
+    assert painter._canvas.has_image()
+    assert painter._context_toolbar.isVisible()
+    assert painter._status_lbl.isVisible()
+    assert painter._coord_lbl.isVisible()
+    assert painter._status_lbl.parentWidget() is painter
+    assert painter._controls_scroll.accessibleName() == "Alpha Painter controls"
+    assert painter._palette_scroll.accessibleName() == "Alpha Painter tool palette"
+
+    painter._tool_btns["eraser"].click()
+    assert painter._canvas._tool == "eraser"
+    assert "Eraser" in painter._tool_context_lbl.text()
+    assert "Eraser" in painter._status_lbl.text()
+    assert "Zone 1" in painter._status_lbl.text()
+    assert "px" in painter._status_lbl.text()
+    assert "%" in painter._status_lbl.text()
+
+
 @pytest.mark.parametrize("pixels", [13, 24, 32])
 @pytest.mark.parametrize("size", [(480, 400), (640, 480)])
 def test_compact_controls_scroll_and_resize_preserve_canvas_and_history(painter, app, tmp_path, pixels, size):
@@ -272,6 +301,8 @@ def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
         scroll = painter._controls_scroll
         assert scroll.horizontalScrollBar().maximum() == 0
         assert scroll.widget().width() == scroll.viewport().width()
+        palette = painter._palette_scroll
+        assert palette.horizontalScrollBar().maximum() == 0
         for i, button in enumerate(painter._tool_btns.values()):
             item = painter._tools_grid.itemAtPosition(
                 i // painter._tool_columns, i % painter._tool_columns)
@@ -279,7 +310,7 @@ def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
 
     slot_row = painter._responsive_rows[5]
     settle()
-    assert painter._tool_columns > 1
+    assert painter._tool_columns == 1
     assert slot_row.direction() == QBoxLayout.Direction.LeftToRight
     painter.setStyleSheet("QWidget { font-size: 32px; }")
     settle()
@@ -296,7 +327,7 @@ def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
     assert slot_row.direction() == QBoxLayout.Direction.LeftToRight
     painter.setStyleSheet("QWidget { font-size: 13px; }")
     settle()
-    assert painter._tool_columns > 1
+    assert painter._tool_columns == 1
     assert slot_row.direction() == QBoxLayout.Direction.LeftToRight
     painter.setStyleSheet("")
     font = QFont(painter.font())
@@ -307,7 +338,7 @@ def test_open_sections_reflow_after_live_font_and_width_changes(painter, app):
     font.setPixelSize(13)
     painter.setFont(font)
     settle()
-    assert painter._tool_columns > 1
+    assert painter._tool_columns == 1
 
 
 def test_reflow_accounts_for_layout_contents_margins(painter, app):
@@ -320,7 +351,7 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
 
     row = painter._responsive_rows[5]
     assert row.direction() == QBoxLayout.Direction.LeftToRight
-    assert painter._tool_columns == 4
+    assert painter._tool_columns == 1
     assert not painter._size_compact
 
     row_needed = (painter._btn_slot_add.sizeHint().width()
@@ -329,7 +360,7 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
     row.setContentsMargins(row_margin, 0, row_margin, 0)
     tools = painter._tools_grid
     button_width = max(button.sizeHint().width() for button in painter._tool_btns.values())
-    tools_needed = 4 * button_width + 3 * tools.spacing()
+    tools_needed = button_width
     tools_margin = (tools.geometry().width() - tools_needed) // 2 + 1
     tools.setContentsMargins(tools_margin, 0, tools_margin, 0)
     sizes = painter._size_grid
@@ -343,7 +374,7 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
 
     assert painter._controls_scroll.horizontalScrollBar().maximum() == 0
     assert row.direction() == QBoxLayout.Direction.TopToBottom
-    assert painter._tool_columns == 3
+    assert painter._tool_columns == 1
     assert painter._size_compact
     for layout in (row, painter._tools_grid, painter._size_grid):
         content = layout.geometry().marginsRemoved(layout.contentsMargins())
@@ -353,18 +384,20 @@ def test_reflow_accounts_for_layout_contents_margins(painter, app):
                 assert content.contains(item.geometry()), item.widget().accessibleName()
 
 
-def test_canvas_visibility_control_and_no_tool_summary(painter, app, tmp_path):
+def test_canvas_visibility_control_and_persistent_workspace_status(painter, app, tmp_path):
     open_image(painter, tmp_path)
     painter.resize(1100, 800)
     painter.show()
     app.processEvents()
     overlay = painter._history_overlay
     assert not painter._btn_show_highlights.isVisible()
-    assert not painter._status_lbl.isVisible()
+    assert painter._status_lbl.isVisible()
+    assert "Brush" in painter.get_status_bar_text()
     painter._tool_btns["line"].click()
     painter._brush_spin.setValue(20)
-    assert not painter._status_lbl.text()
-    assert not painter._status_lbl.isVisible()
+    assert "Line" in painter._status_lbl.text()
+    assert "20 px" in painter._status_lbl.text()
+    assert "Line" in painter._tool_context_lbl.text()
     overlay._btn_all_vis.click()
     assert all(painter._canvas._zone_visible)
     assert painter._btn_show_highlights.isChecked()
@@ -622,7 +655,8 @@ def test_edits_invalidate_applied_result_and_guidance(painter, tmp_path, edit):
         canvas.undo_mask()
     assert painter._on_apply()
     cached = painter._result_img
-    assert not painter.get_status_bar_text()
+    assert "Zone 1" in painter.get_status_bar_text()
+    assert painter._status_lbl.isVisible()
     assert not painter._session_status_lbl.text()
     if edit == "paint":
         canvas.set_mask_from_array(2, mask)
@@ -635,6 +669,8 @@ def test_edits_invalidate_applied_result_and_guidance(painter, tmp_path, edit):
     else:
         canvas.clear_all_masks()
     assert painter._result_img is None
+    assert painter._status_lbl.isVisible()
+    assert painter.get_status_bar_text()
     assert not painter._session_status_lbl.text()
     with pytest.raises(ValueError):
         cached.getpixel((0, 0))
