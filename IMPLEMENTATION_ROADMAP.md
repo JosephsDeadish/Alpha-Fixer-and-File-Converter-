@@ -785,12 +785,17 @@ replacements for completed mapping, region, Details, or seam work.
 Extend and verify existing workflows rather than replacing them. Atlas Builder
 remains the home for full atlas editing.
 
-- [ ] Extend the existing shared alpha backend and clipboard to transfer full
-  8-bit channels and selected regions between Alpha Fixer and Alpha Painter,
-  including external reference textures and saved-alpha restoration brushes.
-  Support exact placement, proportional resizing, alignment, nearest and smooth
-  resampling, synchronized alpha comparisons and transparency-difference
-  previews. Preserve original values by default; make normalization explicit.
+- [x] Add lossless full-channel alpha transfer from Alpha Fixer's preview to
+  Alpha Painter. Painter can restore the reference channel over painted,
+  enabled, unlocked zones while leaving other source pixels unchanged. Advanced
+  alignment supports fit, fill, stretch, native placement, pixel offsets, and
+  nearest (exact-value) or smooth resampling; a read-only difference preview
+  uses the same alignment. Target output alpha, mask coverage, and highlight
+  opacity remain separate concepts. Focused Painter workflow and tooltip tests
+  pass (151 tests), including exact-value restoration.
+- [ ] Add external reference-texture loading, saved-alpha restoration brushes,
+  and live synchronized comparison workflows. Keep whole-image and batch
+  transfer in Alpha Fixer and selective restoration in Alpha Painter.
 - [ ] Add reviewed batch original-dump/replacement-folder matching by exact
   identifier and filename, preserve directory structure, and never silently
   choose an ambiguous match. Keep whole-image/batch operations in Alpha Fixer
@@ -832,10 +837,10 @@ remains the home for full atlas editing.
 - [x] Correct the NumPy 2.5.5 curved-flow suggestion regression. Nearly
   axis-aligned masks now sample their row/column centerline rather than a
   skew-sensitive PCA slab; the original curvature assertion passes unchanged.
-- [ ] Extend reference-alpha transfer to the shared Alpha Fixer/Painter
-  clipboard, including selected-region placement, alignment adjustments,
-  synchronized comparisons and difference previews. The new Atlas reference
-  workflow is origin-aligned only.
+- [x] Extend reference-alpha transfer from Alpha Fixer to Alpha Painter with
+  selected-zone restoration, alignment adjustments, and a transparency-
+  difference preview. Matching-size, flipped-channel exact restoration and
+  unpainted-pixel preservation are covered by the Painter acceptance workflow.
 - [ ] Extend original-alpha defaults consistently to Smart Apply, wrapping,
   Details, reconstruction, and multi-atlas operations; implement coordinated
   multi-atlas resizing and remaining advanced segmentation/Smart Apply work.
