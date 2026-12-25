@@ -905,7 +905,7 @@ replacements for completed mapping, region, Details, or seam work.
   an unlocked selected region (excluding locked overlaps) or an offline
   reference image, and saves named local presets for color, strength and
   shading. The entire first frame of an external reference is sampled; this
-  does not infer a skin mask.   Details Mirror Copy supports an optional editable
+  does not infer a skin mask. Details Mirror Copy supports an optional editable
   vertical atlas-space symmetry axis, project/recovery persistence, and
   undo/redo. For a conformed layer, copy is limited to one unlocked, equal-sized,
   shape-mirrored counterpart region; it updates the copied layer's region
@@ -913,7 +913,8 @@ replacements for completed mapping, region, Details, or seam work.
   counterparts. The Character & Skin panel now provides
   editable named, normalized anatomical landmarks and realistic-human,
   stylized, and nonhuman starter layouts. Layouts persist in project/recovery
-  and bounded JSON templates can be saved or loaded offline.   a selected Details layer can be placed at a landmark as one undoable edit.
+  and bounded JSON templates can be saved or loaded offline. A selected Details
+  layer can be placed at a landmark as one undoable edit.
   A conformed layer uses the inverse saved mesh mapping and adjusts its
   sampling offset without changing that mesh; stale or unmappable points fail
   closed. These are user-edited 2D guides, not semantic anatomy detection.
@@ -928,9 +929,9 @@ replacements for completed mapping, region, Details, or seam work.
   categories, favorites, thumbnails and offline user imports. Atlas Builder now
   provides a bounded local searchable catalog for material, fabric, complexion,
   detail, brush, mask and anatomy assets, with categories, favorites, thumbnails,
-  portable JSON import/export and adapters to existing controls; source images
-  are embedded or referenced through existing validation without modifying the
-  original files. Existing material presets and project compatibility remain.
+  portable JSON import/export and adapters to existing controls; importing
+  assets does not modify the original source files. Existing material presets
+  and project compatibility remain.
   Selective clothing/armor recognition and fold-conformed replacement, semantic
   anatomy, and broader patterned/material-aware segmentation remain open.
 - [ ] Add texture-variant generation, LOD synchronization and game-texture
