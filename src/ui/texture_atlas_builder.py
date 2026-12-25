@@ -1699,13 +1699,10 @@ class TextureAtlasBuilder(QWidget):
                 self._set_status("Select a Details layer before choosing its brush source.")
                 return
             layer = self._detail_layers[index]
-            if layer["conform"] is not None:
-                self._set_status(
-                    "Clear this layer's mesh conformation before painting directly on it."
-                )
-                return
             try:
-                local = map_atlas_points_to_detail([source], layer)[0]
+                local = map_atlas_points_to_detail(
+                    [source], layer, self._regions,
+                )[0]
                 px, py = round(local[0]), round(local[1])
                 with _decode(layer) as image, _decode_mask(
                         layer, image.size) as mask:
@@ -1862,11 +1859,6 @@ class TextureAtlasBuilder(QWidget):
             self._set_status("Select a Details layer before painting.")
             return
         layer = self._detail_layers[index]
-        if layer["conform"] is not None:
-            self._set_status(
-                "Clear this layer's mesh conformation before painting directly on it."
-            )
-            return
         if self._brush_source_point is None:
             self._set_status("Alt-click a visible Details pixel to set the brush source.")
             return
@@ -1879,10 +1871,10 @@ class TextureAtlasBuilder(QWidget):
         image = permitted = painted = difference = rgb_difference = None
         try:
             mapped_points = map_atlas_points_to_detail(
-                points, layer,
+                points, layer, self._regions,
             )
             mapped_source = map_atlas_points_to_detail(
-                [self._brush_source_point], layer,
+                [self._brush_source_point], layer, self._regions,
             )[0]
             source_offset = (
                 round(mapped_source[0] - mapped_points[0][0]),
@@ -1917,6 +1909,34 @@ class TextureAtlasBuilder(QWidget):
                 )
                 return
             brush_scale = 100 / layer["scale"]
+            if layer["conform"] is not None:
+                center = points[0]
+                derivative = []
+                for dx, dy in ((1, 0), (0, 1)):
+                    mapped_neighbor = None
+                    for direction in (1, -1):
+                        probe = (
+                            center[0] + direction * dx,
+                            center[1] + direction * dy,
+                        )
+                        try:
+                            mapped_neighbor = map_atlas_points_to_detail(
+                                [center, probe], layer, self._regions,
+                            )[1]
+                            break
+                        except ValueError:
+                            continue
+                    if mapped_neighbor is None:
+                        raise ValueError(
+                            "Cannot estimate brush size at this mesh boundary"
+                        )
+                    derivative.append(math.hypot(
+                        mapped_neighbor[0] - mapped_points[0][0],
+                        mapped_neighbor[1] - mapped_points[0][1],
+                    ))
+                brush_scale = min(
+                    16.0, max(1 / 16, math.sqrt(derivative[0] * derivative[1]))
+                )
             painted = paint_texture_brush(
                 image, mapped_points,
                 mode=self._brush_mode.currentData(),

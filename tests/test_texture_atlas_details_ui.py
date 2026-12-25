@@ -1,4 +1,5 @@
 import base64
+import copy
 import io
 import json
 from unittest.mock import patch
@@ -15,7 +16,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 from src.core.settings_manager import SettingsManager
 from src.ui.atlas_details import (
     _decode, _decode_mask, import_layer, map_atlas_points_to_detail,
-    render_details, reframe_layer_to_region,
+    region_signature, render_details, reframe_layer_to_region,
 )
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
@@ -222,7 +223,7 @@ def test_brush_can_edit_selected_details_layer_and_undo_without_touching_atlas(
     np.testing.assert_array_equal(np.asarray(builder._working_image), before_atlas)
 
 
-def test_details_brush_respects_layer_mask_and_rejects_conformed_layer(
+def test_details_brush_respects_mask_and_fails_closed_for_missing_mesh_region(
         builder, tmp_path):
     builder._load_atlas(
         str(tmp_path / "base.png"), Image.new("RGBA", (8, 8), (1, 2, 3, 255))
@@ -258,9 +259,10 @@ def test_details_brush_respects_layer_mask_and_rejects_conformed_layer(
     builder._brush_source_point = (1, 1)
     with patch.object(builder, "_show_error") as show_error:
         builder._apply_brush_stroke([(5, 5)])
-        show_error.assert_not_called()
+        show_error.assert_called_once()
     assert builder._detail_layers[0]["png"] == before
-    assert "conformation" in builder._status.text()
+    assert builder._detail_layers[0]["conform"] is not None
+    assert "region" in str(show_error.call_args).lower()
 
 
 def test_details_brush_source_is_cleared_when_target_or_layer_changes(
@@ -352,6 +354,108 @@ def test_atlas_points_map_through_detail_transform():
         [(15.5, 27.5), (15.5, 28.5)], layer,
     )
     np.testing.assert_allclose(mapped, [(3.5, 2.5), (4, 2.5)], atol=1e-6)
+
+
+def test_conformed_details_brush_maps_through_mesh_and_preserves_conformation(
+        builder, tmp_path):
+    base_pixels = np.full((12, 12, 4), (45, 65, 85, 173), dtype=np.uint8)
+    builder._load_atlas(
+        str(tmp_path / "conformed.png"), Image.fromarray(base_pixels)
+    )
+    region = {
+        "name": "body", "x": 2, "y": 2, "width": 8, "height": 8,
+        "locked": False,
+    }
+    builder._regions = [region]
+    builder._selected = 0
+    detail_pixels = np.full((8, 8, 4), (20, 30, 40, 211), dtype=np.uint8)
+    detail_pixels[1, 1] = (230, 15, 5, 127)
+    detail_path = tmp_path / "conformed-detail.png"
+    Image.fromarray(detail_pixels).save(detail_path)
+    layer = import_layer(detail_path)
+    layer["x"] = region["x"]
+    layer["y"] = region["y"]
+    layer["conform"] = {
+        "region_index": 0,
+        "region_signature": region_signature(region),
+        "rows": 2,
+        "columns": 2,
+        "mesh_points": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "contour_points": [],
+        "interior_points": [],
+    }
+    builder._detail_layers = [layer]
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("details")
+    )
+    builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("clone"))
+    builder._brush_size.setValue(1)
+    builder._brush_hardness.setValue(100)
+
+    source = map_atlas_points_to_detail([(5.5, 5.5)], layer, builder._regions)
+    np.testing.assert_allclose(source, [(3.5, 3.5)], atol=1e-6)
+    builder._set_brush_source(3, 3)
+    original_conform = copy.deepcopy(builder._detail_layers[0]["conform"])
+    before_atlas = np.asarray(builder._working_image).copy()
+    before_render = pixels(builder)
+    with patch.object(builder, "_show_error") as show_error:
+        builder._apply_brush_stroke([(5.5, 5.5)])
+    assert not show_error.called, show_error.call_args
+
+    with _decode(builder._detail_layers[0]) as edited:
+        assert edited.getpixel((3, 3)) == (230, 15, 5, 211)
+    assert builder._detail_layers[0]["conform"] == original_conform
+    np.testing.assert_array_equal(np.asarray(builder._working_image), before_atlas)
+    rendered = pixels(builder)
+    np.testing.assert_array_equal(rendered[:, :, 3], base_pixels[:, :, 3])
+    assert not np.array_equal(rendered, before_render)
+    builder.undo()
+    assert builder._detail_layers[0]["conform"] == original_conform
+    with _decode(builder._detail_layers[0]) as undone:
+        np.testing.assert_array_equal(np.asarray(undone), detail_pixels)
+    builder.redo()
+    with _decode(builder._detail_layers[0]) as redone:
+        assert redone.getpixel((3, 3)) == (230, 15, 5, 211)
+    project = tmp_path / "conformed-brush.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog()
+    builder._load_project(str(project))
+    assert builder._detail_layers[0]["conform"] == original_conform
+    with _decode(builder._detail_layers[0]) as reopened:
+        assert reopened.getpixel((3, 3)) == (230, 15, 5, 211)
+    np.testing.assert_array_equal(pixels(builder), rendered)
+
+
+def test_conformed_details_mapping_follows_saved_sampling_mesh(builder, tmp_path):
+    detail_path = tmp_path / "mapped-conformed.png"
+    Image.new("RGBA", (8, 8), (20, 30, 40, 255)).save(detail_path)
+    region = {
+        "name": "body", "x": 2, "y": 2, "width": 8, "height": 8,
+        "locked": False,
+    }
+    layer = import_layer(detail_path)
+    layer["x"], layer["y"] = region["x"], region["y"]
+    layer["conform"] = {
+        "region_index": 0,
+        "region_signature": region_signature(region),
+        "rows": 3,
+        "columns": 3,
+        "mesh_points": [
+            [0, 0], [0.5, 0], [1, 0],
+            [0, 0.5], [0.55, 0.45], [1, 0.5],
+            [0, 1], [0.5, 1], [1, 1],
+        ],
+        "contour_points": [],
+        "interior_points": [],
+    }
+    mapped = map_atlas_points_to_detail([(5.5, 5.5)], layer, [region])
+    np.testing.assert_allclose(mapped, [(3.85, 3.15)], atol=1e-6)
+    region["width"] = 9
+    with pytest.raises(ValueError, match="region changed"):
+        map_atlas_points_to_detail([(5.5, 5.5)], layer, [region])
 
 
 def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_path):

@@ -27,6 +27,7 @@ MAX_LAYER_PIXELS = 1_000_000
 MAX_RENDER_PIXELS = 4_000_000
 MAX_EMBEDDED_BYTES = 8 * 1024 * 1024
 BLEND_MODES = {"normal", "multiply", "screen", "add"}
+MAX_DETAIL_BRUSH_MAP_TESTS = 1_000_000
 
 
 def _finite_number(value):
@@ -310,8 +311,7 @@ def _transformed_size(size, layer):
     return width, height
 
 
-def map_atlas_points_to_detail(points, layer):
-    """Map atlas-canvas points into an un-conformed layer's embedded image."""
+def _rotated_points_to_detail(points, layer, source_size):
     with _decode(layer) as image:
         scaled_width, scaled_height = _transformed_size(image.size, layer)
         angle = math.radians(layer["rotation"])
@@ -335,22 +335,95 @@ def map_atlas_points_to_detail(points, layer):
         translate_y = -(rotated_height - scaled_height) / 2
         c += a * translate_x + b * translate_y
         f += d * translate_x + e * translate_y
-        source_width, source_height = image.size
+        source_width, source_height = source_size
     mapped = []
+    for point in points:
+        output_x = point[0] + 0.5
+        output_y = point[1] + 0.5
+        scaled_x = a * output_x + b * output_y + c
+        scaled_y = d * output_x + e * output_y + f
+        mapped.append((
+            float(scaled_x * source_width / scaled_width - 0.5),
+            float(scaled_y * source_height / scaled_height - 0.5),
+        ))
+    return mapped
+
+
+def map_atlas_points_to_detail(points, layer, regions=None):
+    """Map atlas-canvas points through the layer mesh to embedded image pixels."""
+    if type(points) not in (list, tuple) or not 1 <= len(points) <= 4096:
+        raise ValueError("A Details brush stroke must contain 1–4096 points")
+    normalized = []
     for point in points:
         if (type(point) not in (tuple, list) or len(point) != 2
                 or any(type(value) not in (int, float) or isinstance(value, bool)
                        or not math.isfinite(value) for value in point)):
             raise ValueError("Invalid atlas brush point")
-        output_x = point[0] - layer["x"] + 0.5
-        output_y = point[1] - layer["y"] + 0.5
-        scaled_x = a * output_x + b * output_y + c
-        scaled_y = d * output_x + e * output_y + f
-        mapped.append((
-            scaled_x * source_width / scaled_width - 0.5,
-            scaled_y * source_height / scaled_height - 0.5,
+        normalized.append((float(point[0]), float(point[1])))
+    with _decode(layer) as image:
+        source_size = image.size
+    conform = layer["conform"]
+    if conform is None:
+        rotated_points = [
+            (x - layer["x"], y - layer["y"]) for x, y in normalized
+        ]
+        return _rotated_points_to_detail(rotated_points, layer, source_size)
+    region_index = conform["region_index"]
+    if type(regions) not in (list, tuple) or not 0 <= region_index < len(regions):
+        raise ValueError("Conformed Details brush region is unavailable")
+    region = regions[region_index]
+    if region_signature(region) != conform["region_signature"]:
+        raise ValueError("Conformed Details region changed; update its mesh association")
+    width, height = region["width"], region["height"]
+    triangles = build_silhouette_mapping_triangles(
+        region, conform["mesh_points"], conform["rows"], conform["columns"],
+        conform["contour_points"], conform["interior_points"],
+    )
+    if (width * height * len(triangles) > MESH_MAX_PIXEL_TESTS
+            or len(normalized) * len(triangles) > MAX_DETAIL_BRUSH_MAP_TESTS):
+        raise ValueError("Conformed Details brush mapping exceeds its mesh work limit")
+    rotated_points = []
+    for atlas_x, atlas_y in normalized:
+        local_x, local_y = atlas_x - region["x"], atlas_y - region["y"]
+        mapped_uv = None
+        for destination, uv, _determinant in triangles:
+            vertices = np.asarray(destination, dtype=np.float64) * np.asarray(
+                [width - 1, height - 1], dtype=np.float64
+            )
+            a, b, c = vertices
+            min_x, max_x = np.min(vertices[:, 0]), np.max(vertices[:, 0])
+            min_y, max_y = np.min(vertices[:, 1]), np.max(vertices[:, 1])
+            if (local_x < min_x - 1e-8 or local_x > max_x + 1e-8
+                    or local_y < min_y - 1e-8 or local_y > max_y + 1e-8):
+                continue
+            determinant = (
+                (b[0] - a[0]) * (c[1] - a[1])
+                - (b[1] - a[1]) * (c[0] - a[0])
+            )
+            if abs(determinant) < 1e-12:
+                continue
+            wb = (
+                (local_x - a[0]) * (c[1] - a[1])
+                - (local_y - a[1]) * (c[0] - a[0])
+            ) / determinant
+            wc = (
+                (b[0] - a[0]) * (local_y - a[1])
+                - (b[1] - a[1]) * (local_x - a[0])
+            ) / determinant
+            if wb >= -1e-8 and wc >= -1e-8 and wb + wc <= 1 + 1e-8:
+                uv = np.asarray(uv, dtype=np.float64)
+                mapped_uv = (
+                    uv[0] + wb * (uv[1] - uv[0])
+                    + wc * (uv[2] - uv[0])
+                )
+                break
+        if mapped_uv is None:
+            raise ValueError("Brush point is outside the conformed Details mesh")
+        rotated_points.append((
+            float(mapped_uv[0] * (width - 1) - (layer["x"] - region["x"])),
+            float(mapped_uv[1] * (height - 1) - (layer["y"] - region["y"])),
         ))
-    return mapped
+    return _rotated_points_to_detail(rotated_points, layer, source_size)
 
 
 def import_layer(path):

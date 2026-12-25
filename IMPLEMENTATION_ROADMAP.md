@@ -737,9 +737,11 @@ working feature or focused test result does not complete a stage.
   its target can now be the base atlas or selected Details layer. Details
   strokes map through layer placement/scale/rotation, preserve the layer image's
   alpha and mask, leave base pixels unchanged, and use layer history and
-  project/recovery persistence. Mesh-conformed layers must be unconformed first;
-  direct conformed-layer editing, separate transparency matching, symmetry
-  controls and remaining localized correction tools are still outstanding.
+  project/recovery persistence. They also map through the saved validated
+  conformation mesh back to the embedded source image, retain the mesh and
+  deformation, and estimate local brush scale; changed or unmappable meshes
+  fail closed. Separate transparency matching, symmetry controls and remaining
+  localized correction tools are still outstanding.
 - [ ] Support selective clothing and armor recoloring, fabric and surface
   replacement, and pattern wrapping while retaining folds and lighting.
   Supply reusable offline detail/material libraries, presets, and region
@@ -880,10 +882,12 @@ replacements for completed mapping, region, Details, or seam work.
   They also edit the selected Details layer directly; atlas-space strokes map
   through its placement, scale, and rotation, change only its embedded image,
   preserve layer alpha/mask and the base atlas, and are undoable and persisted
-  with project/recovery. Clear mesh conformation before direct brush editing.
+  with project/recovery. Conformed strokes map through the saved mesh into the
+  embedded image, preserving the deformation and mesh association; stale or
+  unmappable mesh data is rejected.
   Atlas strokes preserve alpha, source images, UV placement, locked regions and
-  pixels outside the stroke. Direct editing of mesh-conformed Details,
-  configurable symmetry, clothing/material recognition, and fold-conformed
+  pixels outside the stroke. Configurable symmetry, clothing/material
+  recognition, and fold-conformed
   replacement remain open.
 - [ ] Add integrated Character & Skin workflows for complexion creation and
   reference matching, editable anatomical landmarks/body-layout presets, and

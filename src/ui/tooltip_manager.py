@@ -8679,7 +8679,7 @@ _NORMAL["atlas_brush_mode"] = [
 _NORMAL["atlas_brush_target"] = [
     "Choose whether clone, healing, seam-paint, and adaptive-stamp strokes edit the base atlas or selected Details layer.",
     "Details strokes update the embedded layer image, keep its alpha and mask, and leave the base atlas unchanged.",
-    "Mesh-conformed Details layers must be unconformed before direct brush editing.",
+    "Conformed layers map brush strokes back through their stored mesh, preserving the deformation.",
 ]
 _DUMBED["atlas_brush_mode"] = [
     "Pick how the brush uses the Alt-clicked source: copy, adapt, blend, or stamp.",
@@ -8689,7 +8689,7 @@ _DUMBED["atlas_brush_mode"] = [
 _DUMBED["atlas_brush_target"] = [
     "Pick the base atlas or the selected Details layer as the brush destination.",
     "Painting Details changes that layer only; its transparency and mask stay put.",
-    "Unconform a Details layer before using brushes on it.",
+    "Brush strokes follow a Details layer's saved mesh conformation.",
 ]
 _VULGAR["atlas_brush_mode"] = [
     "Clone, heal, seam-paint, or adaptively stamp; Alt-click first to grab your source.",
@@ -8699,7 +8699,7 @@ _VULGAR["atlas_brush_mode"] = [
 _VULGAR["atlas_brush_target"] = [
     "Pick whether this brush edits the atlas or the selected Details layer.",
     "Details edits stay in that layer and leave its alpha, mask, and base pixels alone.",
-    "Mesh-conformed layers need to be unconformed before you can paint them directly.",
+    "Conformed-layer brush strokes follow the stored mesh deformation.",
 ]
 _NORMAL["atlas_brush_size"] = [
     "Set the circular brush diameter in atlas pixels.",
