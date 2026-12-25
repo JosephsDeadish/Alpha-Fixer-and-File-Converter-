@@ -49,7 +49,8 @@ from ..core.texture_atlas_presets import (
 )
 from ..core.texture_atlas_workspace import (
     MAX_WORKSPACE_BYTES, migrate_legacy_projects, read_workspace, reconcile_atlas,
-    resolve_region_ids, write_workspace,
+    read_correspondence_template, resolve_region_ids,
+    write_correspondence_template, write_workspace,
 )
 from ..core.texture_atlas_workspace_history import (
     MAX_TRANSACTION_BYTES, MAX_TRANSACTIONS, read_history, write_history,
@@ -2596,7 +2597,17 @@ class TextureAtlasBuilder(QWidget):
         try:
             dialog.load_button.setEnabled(False)
             self._register_seed_dialog_tooltips(dialog)
-            dialog.set_image(self._working_image)
+            with self._working_image.copy() as selection_image:
+                with build_locked_region_mask(
+                        selection_image.size, self._regions) as protected:
+                    with ImageChops.invert(protected) as allowed:
+                        with selection_image.getchannel("A") as alpha:
+                            with ImageChops.multiply(alpha, allowed) as selectable:
+                                selection_image.putalpha(selectable)
+                dialog.set_image(selection_image)
+            dialog.status.setText(
+                "Click an unlocked pixel. Locked regions are excluded from selection."
+            )
             result = dialog.exec()
             finished = True
             if result != QDialog.DialogCode.Accepted:
@@ -5393,6 +5404,89 @@ class TextureAtlasBuilder(QWidget):
             if self._tooltip_manager is not None:
                 self._tooltip_manager.register(members, "atlas_workspace_material")
             layout.addWidget(members, 1)
+            template_row = QHBoxLayout()
+            save_correspondence = QPushButton("Save selection…")
+            load_correspondence = QPushButton("Load selection…")
+            save_correspondence.setAccessibleName("Save workspace correspondence")
+            load_correspondence.setAccessibleName("Load workspace correspondence")
+            if self._tooltip_manager is not None:
+                for button in (save_correspondence, load_correspondence):
+                    self._tooltip_manager.register(
+                        button, "atlas_workspace_correspondence",
+                    )
+
+            def selected_targets():
+                return [
+                    members.item(index).data(Qt.ItemDataRole.UserRole)
+                    for index in range(members.count())
+                    if members.item(index).checkState() == Qt.CheckState.Checked
+                ]
+
+            def save_selection():
+                path, _ = QFileDialog.getSaveFileName(
+                    dialog, "Save Workspace Correspondence", "",
+                    "Atlas correspondence (*.atlas-correspondence.json)",
+                )
+                if not path:
+                    return
+                if not path.endswith(".atlas-correspondence.json"):
+                    path += ".atlas-correspondence.json"
+                try:
+                    source = source_region.currentData()
+                    document = {
+                        "format": "formatomancer-atlas-correspondence",
+                        "version": 1, "workspace_id": workspace["id"],
+                        "source": list(source) if source else None,
+                        "targets": [list(target) for target in selected_targets()],
+                        "mirror": mirror_source.isChecked(),
+                    }
+                    write_correspondence_template(
+                        path, document, read_workspace(self._atlas_workspace_path),
+                    )
+                except (OSError, ValueError, TypeError) as error:
+                    self._show_error("Cannot save workspace correspondence", error)
+
+            def load_selection():
+                path, _ = QFileDialog.getOpenFileName(
+                    dialog, "Load Workspace Correspondence", "",
+                    "Atlas correspondence (*.atlas-correspondence.json)",
+                )
+                if not path:
+                    return
+                try:
+                    source, targets, mirror = read_correspondence_template(
+                        path, read_workspace(self._atlas_workspace_path),
+                    )
+                    source_index = next(
+                        (index for index in range(source_region.count())
+                         if source_region.itemData(index) == source), -1,
+                    )
+                    items = {
+                        members.item(index).data(Qt.ItemDataRole.UserRole):
+                        members.item(index)
+                        for index in range(members.count())
+                    }
+                    if (source_index < 0 or any(
+                            target not in items or not (
+                                items[target].flags() & Qt.ItemFlag.ItemIsEnabled
+                            ) for target in targets)):
+                        raise ValueError("A correspondence region is locked or unavailable")
+                    source_region.setCurrentIndex(source_index)
+                    transfer_source.setChecked(True)
+                    mirror_source.setChecked(mirror)
+                    for reference, item in items.items():
+                        item.setCheckState(
+                            Qt.CheckState.Checked if reference in targets
+                            else Qt.CheckState.Unchecked
+                        )
+                except (OSError, ValueError, TypeError) as error:
+                    self._show_error("Cannot load workspace correspondence", error)
+
+            save_correspondence.clicked.connect(save_selection)
+            load_correspondence.clicked.connect(load_selection)
+            template_row.addWidget(save_correspondence)
+            template_row.addWidget(load_correspondence)
+            layout.addLayout(template_row)
             buttons = QDialogButtonBox(
                 QDialogButtonBox.StandardButton.Apply
                 | QDialogButtonBox.StandardButton.Cancel
@@ -5402,11 +5496,7 @@ class TextureAtlasBuilder(QWidget):
             layout.addWidget(buttons)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
-            targets = [
-                members.item(index).data(Qt.ItemDataRole.UserRole)
-                for index in range(members.count())
-                if members.item(index).checkState() == Qt.CheckState.Checked
-            ]
+            targets = selected_targets()
             if not targets:
                 self._set_status("Select at least one unlocked workspace region.")
                 return

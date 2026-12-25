@@ -8303,7 +8303,7 @@ _REGISTERED_CONTROL_TIPS.update({
     "atlas_correct_wrap": ("Blend enabled opposite atlas edge bands for wrapping; all locked region pixels are protected.", "Blend the selected opposite atlas edges. Locked region pixels are protected.", "Blend enabled opposite edge bands; all locked region pixels stay protected."),
     "atlas_continuous_material": ("Open a separate two-image continuous-material preview and PNG-copy export; atlas pixels and undo history are unchanged.", "Preview a material across two separate images and export copies; this atlas is unchanged.", "Open a separate material preview for two images and export copies without changing this atlas."),
     "atlas_linked_edge_dialog": ("Open a separate two-image edge correction preview and PNG-copy export; atlas pixels and undo history are unchanged.", "Preview linked edges on two separate images and export copies; this atlas is unchanged.", "Open a separate edge correction preview for two images and export copies without changing this atlas."),
-    "atlas_seed_region": ("Select a connected color region from the current atlas; its exact mask is added as an undoable region.", "Click a color to add its connected area as a region in this atlas.", "Select a connected color area from this atlas and add it as a region."),
+    "atlas_seed_region": ("Select a connected color region as an undoable mask; locked regions block selection.", "Click a color to add its connected area; locked regions stay out.", "Select a connected color area; locked regions block the selection."),
     "atlas_tile_count": ("Set the number of copies along this axis in the repeated atlas preview.", "Choose how many atlas copies appear along this axis in the preview.", "Set the number of atlas copies along this axis in the preview."),
     "atlas_tile_mirror": ("Mirror alternating atlas copies along this axis in the repeated preview only.", "Flip every other atlas copy along this axis in the preview.", "Mirror alternate atlas copies along this axis in the preview only."),
     "atlas_tile_radial": ("Preview rotational symmetry around the atlas center. This changes no atlas pixels.", "Show the atlas repeated around its center without changing it.", "Preview radial copies around the atlas center; no atlas pixels are changed."),
@@ -8656,6 +8656,21 @@ _VULGAR["atlas_workspace_mirror"] = [
     "Flip the source texture sideways before it goes to the checked targets.",
     "The source stays put, and destination alpha and locked regions stay safe.",
     "One workspace undo backs out the transfer.",
+]
+_NORMAL["atlas_workspace_correspondence"] = [
+    "Save or load an explicit source, checked targets, and mirror choice for this workspace.",
+    "Correspondences use stable region IDs and refuse missing or locked regions.",
+    "Loading selects regions only; apply the transfer to change pixels as one shared transaction.",
+]
+_DUMBED["atlas_workspace_correspondence"] = [
+    "Save your source and target selection to use in this workspace again.",
+    "Missing or locked regions cannot be loaded as transfer targets.",
+    "Loading picks the regions; click Apply when you are ready to transfer.",
+]
+_VULGAR["atlas_workspace_correspondence"] = [
+    "Save the source, checked targets and mirror choice for this workspace.",
+    "Stale IDs and locked regions won't get silently selected.",
+    "Loading doesn't edit pixels; Apply does the shared transfer.",
 ]
 _NORMAL["atlas_landmark_template"] = [
     "Save or load the current target's normalized perspective landmarks as a reusable mapping template.",

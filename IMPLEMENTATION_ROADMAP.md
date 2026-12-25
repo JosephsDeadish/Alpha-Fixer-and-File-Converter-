@@ -768,7 +768,10 @@ replacements for completed mapping, region, Details, or seam work.
   segmentation; material-aware selection, magic-wand and smart selection
   brushes; adjustable sensitivity, correction and protected regions. Reuse
   the existing connected-color selection and region masks instead of replacing
-  them. Do not split repeating internal patterns into regions by default.
+  them. Connected-color region selection now treats locked shapes as barriers,
+  without altering the underlying atlas; broader material-aware selection and
+  segmentation remain open. Do not split repeating internal patterns into
+  regions by default.
 - [ ] Complete cylindrical, contour, radial, perspective, tiled and directional
   material replacement with adjustable preservation of shading, highlights,
   structural detail, grain, transparency and original atlas placement. Existing
@@ -823,7 +826,10 @@ replacements for completed mapping, region, Details, or seam work.
   before coordinated application; this is a one-shot transfer, not a persistent
   mirrored link. The current transfer uses an unlocked source region, and
   unmatched regions, original placement, locked pixels and destination alpha
-  are preserved.
+  are preserved. Explicit source/target stable-ID selections and the mirror
+  choice can now be saved and loaded as a workspace-specific correspondence
+  template. It does not create live links, persist landmarks or remap to
+  another workspace.
 - [x] Add crash recovery for the active workspace-member working copy. Autosave
   records workspace/atlas identity, the base project fingerprint, current
   region-to-stable-ID mapping, settings and image. Recovery refuses changed

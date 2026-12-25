@@ -23,6 +23,7 @@ VERSION = 1
 MAX_WORKSPACE_BYTES = 1 * 1024 * 1024
 MAX_WORKSPACE_ATLASES = 4096
 MAX_WORKSPACE_REGIONS = texture_atlas.MAX_REGIONS
+MAX_CORRESPONDENCE_BYTES = 256 * 1024
 _MIGRATION_NAMESPACE = uuid.UUID("13f70cf7-3e5a-5e7d-b5ef-2a0450d8be16")
 
 
@@ -142,6 +143,62 @@ def write_workspace(path, document):
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
+
+
+def validate_correspondence_template(document, workspace):
+    """Validate a reusable explicit workspace source/target selection."""
+    validate_workspace(workspace)
+    if (type(document) is not dict or set(document) != {
+            "format", "version", "workspace_id", "source", "targets", "mirror"
+    } or document["format"] != "formatomancer-atlas-correspondence"
+            or type(document["version"]) is not int or document["version"] != 1
+            or document["workspace_id"] != workspace["id"]
+            or type(document["mirror"]) is not bool):
+        raise ValueError("Invalid or mismatched correspondence template")
+    region_ids = {
+        (atlas["id"], region_id)
+        for atlas in workspace["atlases"] for region_id in atlas["region_ids"]
+    }
+
+    def reference(value):
+        if (type(value) is not list or len(value) != 2
+                or any(type(part) is not str for part in value)
+                or tuple(value) not in region_ids):
+            raise ValueError("Correspondence template contains an unknown region")
+        return tuple(value)
+
+    source = reference(document["source"])
+    targets = document["targets"]
+    if type(targets) is not list or not 1 <= len(targets) <= MAX_WORKSPACE_REGIONS:
+        raise ValueError("Invalid correspondence targets")
+    target_refs = [reference(target) for target in targets]
+    if len(set(target_refs)) != len(target_refs):
+        raise ValueError("Duplicate correspondence target")
+    return source, target_refs, document["mirror"]
+
+
+def write_correspondence_template(path, document, workspace):
+    validate_correspondence_template(document, workspace)
+    payload = json.dumps(document, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if len(payload) > MAX_CORRESPONDENCE_BYTES:
+        raise ValueError("Correspondence template is too large")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def read_correspondence_template(path, workspace):
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_CORRESPONDENCE_BYTES + 1)
+    if len(payload) > MAX_CORRESPONDENCE_BYTES:
+        raise ValueError("Correspondence template is too large")
+    try:
+        document = json.loads(payload, object_pairs_hook=_unique_object)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid correspondence template JSON") from error
+    return validate_correspondence_template(document, workspace)
 
 
 def _read_legacy_project(path):

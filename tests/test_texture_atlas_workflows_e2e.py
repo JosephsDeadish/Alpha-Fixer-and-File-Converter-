@@ -939,6 +939,70 @@ def test_workspace_transfer_mirrors_latest_active_source_before_applying(
         assert target_result.getpixel((0, 0)) == (30, 50, 70, 127)
 
 
+def test_workspace_correspondence_selection_roundtrips_and_applies(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    paths = []
+    for name, color in (("source", (190, 30, 40, 255)),
+                        ("target", (20, 40, 60, 127))):
+        path = tmp_path / f"{name}.atlas.json"
+        image = Image.new("RGBA", (4, 4), color)
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 0, "y": 0, "width": 4, "height": 4,
+              "locked": False, "group": ""}], {}, image,
+        )
+        image.close()
+        paths.append(path)
+    workspace_path = tmp_path / "workspace.atlas-workspace.json"
+    entries = builder._create_atlas_workspace(paths, workspace_path)["atlases"]
+    builder._open_workspace_member(str(workspace_path), entries[0]["id"])
+    builder._material_shading.setChecked(False)
+    template = tmp_path / "outfit.atlas-correspondence.json"
+
+    def save_then_load(dialog):
+        items = next(
+            control for control in dialog.findChildren(QListWidget)
+            if control.accessibleName() == "Workspace material target regions"
+        )
+        target = next(
+            items.item(i) for i in range(items.count())
+            if items.item(i).data(Qt.ItemDataRole.UserRole) == (
+                entries[1]["id"], entries[1]["region_ids"][0]
+            )
+        )
+        mirror = next(
+            control for control in dialog.findChildren(QCheckBox)
+            if control.accessibleName() == "Mirror workspace texture source"
+        )
+        target.setCheckState(Qt.CheckState.Checked)
+        mirror.setChecked(True)
+        buttons = {button.accessibleName(): button
+                   for button in dialog.findChildren(QPushButton)}
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+                   return_value=(str(template), "")):
+            buttons["Save workspace correspondence"].click()
+        target.setCheckState(Qt.CheckState.Unchecked)
+        mirror.setChecked(False)
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+                   return_value=(str(template), "")):
+            buttons["Load workspace correspondence"].click()
+        assert target.checkState() == Qt.CheckState.Checked
+        assert mirror.isChecked()
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(QDialog, "exec", new=save_then_load):
+        with patch.object(builder, "_show_error") as show_error:
+            builder._apply_material_to_workspace_dialog()
+    show_error.assert_not_called()
+    with decode_project_image(load_project(paths[1])) as result:
+        assert result.getpixel((1, 1))[:3] != (20, 40, 60)
+        assert result.getpixel((1, 1))[3] == 127
+    builder.undo()
+    with decode_project_image(load_project(paths[1])) as result:
+        assert result.getpixel((1, 1)) == (20, 40, 60, 127)
+
+
 def test_workspace_perspective_transfer_edits_landmarks_per_target(
         atlas_builder, tmp_path):
     builder = atlas_builder
@@ -1070,6 +1134,35 @@ def test_workspace_material_transaction_rolls_back_all_files_on_history_failure(
     assert workspace_path.read_bytes() == before_manifest
     builder._material.close()
     builder._material = None
+
+
+def test_connected_color_selection_does_not_cross_locked_regions(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    data = np.full((4, 7, 4), (70, 90, 110, 173), dtype=np.uint8)
+    load_pixels(builder, data, tmp_path / "atlas.png")
+    builder._regions = [
+        {"name": "guard", "x": 3, "y": 0, "width": 1, "height": 4,
+         "locked": True, "group": ""},
+    ]
+    builder._selected = 0
+    builder._reset_history()
+
+    def select(dialog):
+        dialog._select_seed(1, 1)
+        assert dialog.selected_region()["width"] == 3
+        dialog._select_seed(3, 1)
+        assert dialog.selected_region() is None
+        dialog._select_seed(1, 1)
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(SeedColorRegionDialog, "exec", new=select):
+        builder._select_seed_color_region()
+    assert len(builder._regions) == 2
+    assert builder._regions[1]["width"] == 3
+    np.testing.assert_array_equal(np.asarray(builder._working_image), data)
+    builder.undo()
+    assert len(builder._regions) == 1
 
 
 def test_builder_splits_touching_regions_through_seed_dialog_undoably(

@@ -340,7 +340,8 @@ def test_atlas_help_explains_critical_limits(mode):
 def test_workspace_transfer_help_cycles_in_every_mode():
     for mode in ("Normal", "Beginner", "No Filter 🤬"):
         for key in ("atlas_workspace_material", "atlas_workspace_mirror",
-                    "atlas_landmark_template", "atlas_detail_tone"):
+                    "atlas_landmark_template", "atlas_detail_tone",
+                    "atlas_workspace_correspondence"):
             variants = _MODE_TIPS[mode][0][key]
             assert len(variants) >= 3
             assert len(set(variants)) == len(variants)

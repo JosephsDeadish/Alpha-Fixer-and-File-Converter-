@@ -10,9 +10,11 @@ from src.core.texture_atlas_workspace import (
     VERSION,
     migrate_legacy_projects,
     reconcile_atlas,
+    read_correspondence_template,
     read_workspace,
     resolve_region_ids,
     validate_workspace,
+    write_correspondence_template,
     write_workspace,
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
@@ -21,6 +23,41 @@ from src.core.texture_atlas_workspace_history import read_history, write_history
 def _legacy_project(path, source, regions):
     save_project(path, source, (32, 24), regions)
     return path.read_bytes()
+
+
+def test_correspondence_template_validates_workspace_and_stable_ids(tmp_path):
+    project = tmp_path / "atlas.json"
+    _legacy_project(project, "/assets/a.png", [
+        {"name": "A", "x": 0, "y": 0, "width": 4, "height": 4},
+        {"name": "B", "x": 4, "y": 0, "width": 4, "height": 4},
+    ])
+    workspace = migrate_legacy_projects([(project, "atlas.json")])
+    atlas = workspace["atlases"][0]
+    source = [atlas["id"], atlas["region_ids"][0]]
+    target = [atlas["id"], atlas["region_ids"][1]]
+    document = {
+        "format": "formatomancer-atlas-correspondence", "version": 1,
+        "workspace_id": workspace["id"], "source": source, "targets": [target],
+        "mirror": True,
+    }
+    path = tmp_path / "selection.json"
+    write_correspondence_template(path, document, workspace)
+    assert read_correspondence_template(path, workspace) == (
+        tuple(source), [tuple(target)], True,
+    )
+    saved = path.read_bytes()
+    with pytest.raises(ValueError, match="Duplicate"):
+        write_correspondence_template(
+            path, dict(document, targets=[target, target]), workspace,
+        )
+    assert path.read_bytes() == saved
+    with pytest.raises(ValueError, match="mismatched"):
+        read_correspondence_template(path, dict(workspace, id=str(uuid.uuid4())))
+    with pytest.raises(ValueError, match="unknown region"):
+        write_correspondence_template(
+            path, dict(document, source=[atlas["id"], str(uuid.uuid4())]),
+            workspace,
+        )
 
 
 def test_migration_builds_deterministic_multifile_manifest_without_rewriting(tmp_path):
