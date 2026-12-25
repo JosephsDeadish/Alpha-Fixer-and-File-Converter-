@@ -24,6 +24,8 @@ MAX_WORKSPACE_BYTES = 1 * 1024 * 1024
 MAX_WORKSPACE_ATLASES = 4096
 MAX_WORKSPACE_REGIONS = texture_atlas.MAX_REGIONS
 MAX_CORRESPONDENCE_BYTES = 256 * 1024
+MAX_WORKSPACE_LINKS = 4096
+MAX_WORKSPACE_LINK_BYTES = 1024 * 1024
 _MIGRATION_NAMESPACE = uuid.UUID("13f70cf7-3e5a-5e7d-b5ef-2a0450d8be16")
 
 
@@ -199,6 +201,83 @@ def read_correspondence_template(path, workspace):
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid correspondence template JSON") from error
     return validate_correspondence_template(document, workspace)
+
+
+def _validate_workspace_links(document, workspace):
+    validate_workspace(workspace)
+    if (type(document) is not dict or set(document) != {
+            "format", "version", "workspace_id", "links"
+    } or document["format"] != "formatomancer-texture-atlas-workspace-links"
+            or type(document["version"]) is not int or document["version"] != 1
+            or document["workspace_id"] != workspace["id"]
+            or type(document["links"]) is not list
+            or len(document["links"]) > MAX_WORKSPACE_LINKS):
+        raise ValueError("Invalid or mismatched workspace region links")
+    region_refs = {
+        (atlas["id"], region_id)
+        for atlas in workspace["atlases"] for region_id in atlas["region_ids"]
+    }
+    link_ids = set()
+    endpoint_pairs = set()
+    normalized = []
+    for link in document["links"]:
+        if (type(link) is not dict or set(link) != {
+                "id", "source", "target", "mirror"
+        } or not _is_uuid(link["id"]) or link["id"] in link_ids
+                or type(link["mirror"]) is not bool):
+            raise ValueError("Invalid or duplicate workspace region link")
+        link_ids.add(link["id"])
+
+        def reference(value):
+            if (type(value) is not list or len(value) != 2
+                    or any(type(part) is not str for part in value)
+                    or tuple(value) not in region_refs):
+                raise ValueError("Workspace link contains an unknown region")
+            return tuple(value)
+
+        source = reference(link["source"])
+        target = reference(link["target"])
+        pair = (source, target)
+        if source == target or pair in endpoint_pairs:
+            raise ValueError("Workspace link endpoints must be distinct and unique")
+        endpoint_pairs.add(pair)
+        normalized.append({
+            "id": link["id"], "source": source, "target": target,
+            "mirror": link["mirror"],
+        })
+    return normalized
+
+
+def write_workspace_links(path, document, workspace):
+    """Atomically persist directed region links, pinned to workspace stable IDs."""
+    _validate_workspace_links(document, workspace)
+    payload = json.dumps(
+        document, ensure_ascii=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    if len(payload) > MAX_WORKSPACE_LINK_BYTES:
+        raise ValueError("Workspace region links are too large")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def read_workspace_links(path, workspace):
+    """Read bounded, unambiguous links only when their workspace identity matches."""
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_WORKSPACE_LINK_BYTES + 1)
+    if len(payload) > MAX_WORKSPACE_LINK_BYTES:
+        raise ValueError("Workspace region links are too large")
+    try:
+        document = json.loads(
+            payload, object_pairs_hook=_unique_object,
+            parse_constant=lambda value: (_ for _ in ()).throw(
+                ValueError(f"Invalid JSON constant: {value}")),
+        )
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid workspace region links JSON") from error
+    return _validate_workspace_links(document, workspace)
 
 
 def _read_legacy_project(path):

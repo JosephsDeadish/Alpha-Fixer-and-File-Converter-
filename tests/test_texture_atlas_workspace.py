@@ -11,10 +11,12 @@ from src.core.texture_atlas_workspace import (
     migrate_legacy_projects,
     reconcile_atlas,
     read_correspondence_template,
+    read_workspace_links,
     read_workspace,
     resolve_region_ids,
     validate_workspace,
     write_correspondence_template,
+    write_workspace_links,
     write_workspace,
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
@@ -58,6 +60,58 @@ def test_correspondence_template_validates_workspace_and_stable_ids(tmp_path):
             path, dict(document, source=[atlas["id"], str(uuid.uuid4())]),
             workspace,
         )
+
+
+def test_workspace_region_links_validate_stable_endpoints_and_mirroring(tmp_path):
+    first = tmp_path / "first.atlas.json"
+    second = tmp_path / "second.atlas.json"
+    _legacy_project(first, "/assets/first.png", [
+        {"name": "Source", "x": 0, "y": 0, "width": 4, "height": 4},
+    ])
+    _legacy_project(second, "/assets/second.png", [
+        {"name": "Target", "x": 4, "y": 0, "width": 4, "height": 4},
+    ])
+    workspace = migrate_legacy_projects([
+        (first, "first.atlas.json"), (second, "second.atlas.json"),
+    ])
+    source_atlas, target_atlas = workspace["atlases"]
+    source = [source_atlas["id"], source_atlas["region_ids"][0]]
+    target = [target_atlas["id"], target_atlas["region_ids"][0]]
+    document = {
+        "format": "formatomancer-texture-atlas-workspace-links",
+        "version": 1, "workspace_id": workspace["id"],
+        "links": [{
+            "id": str(uuid.uuid4()), "source": source,
+            "target": target, "mirror": True,
+        }],
+    }
+    path = tmp_path / "workspace.links.json"
+    write_workspace_links(path, document, workspace)
+    assert read_workspace_links(path, workspace) == [{
+        "id": document["links"][0]["id"],
+        "source": tuple(source), "target": tuple(target), "mirror": True,
+    }]
+    saved = path.read_bytes()
+
+    with pytest.raises(ValueError, match="distinct and unique"):
+        write_workspace_links(path, {
+            **document, "links": [
+                document["links"][0],
+                {**document["links"][0], "id": str(uuid.uuid4())},
+            ],
+        }, workspace)
+    assert path.read_bytes() == saved
+
+    with pytest.raises(ValueError, match="mismatched"):
+        read_workspace_links(path, dict(workspace, id=str(uuid.uuid4())))
+    with pytest.raises(ValueError, match="unknown region"):
+        write_workspace_links(path, {
+            **document,
+            "links": [{
+                **document["links"][0],
+                "target": [target[0], str(uuid.uuid4())],
+            }],
+        }, workspace)
 
 
 def test_migration_builds_deterministic_multifile_manifest_without_rewriting(tmp_path):

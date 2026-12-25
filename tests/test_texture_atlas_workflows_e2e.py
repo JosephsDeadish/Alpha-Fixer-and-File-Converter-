@@ -1,7 +1,8 @@
 from unittest.mock import patch
+import uuid
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
@@ -14,7 +15,8 @@ from PyQt6.QtWidgets import (
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import decode_project_image, load_project, save_project
 from src.core.texture_atlas_workspace import (
-    read_workspace, resolve_region_ids,
+    read_workspace, read_workspace_links, resolve_region_ids,
+    write_workspace_links,
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
 from src.ui.atlas_details import _decode, _decode_mask, import_layer, import_layer_mask
@@ -454,8 +456,101 @@ def test_workspace_material_transaction_preserves_alpha_and_shares_undo_redo(
         assert reopened_builder._workspace_atlas_id == body_entry["id"]
     finally:
         reopened_builder.close()
-        sip.delete(reopened_builder)
 
+
+def test_persistent_workspace_links_apply_target_specific_mirroring(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    projects_dir = tmp_path / "linked-workspace"
+    projects_dir.mkdir()
+    projects = []
+    for name in ("source", "target"):
+        path = projects_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (8, 5), (30, 50, 70, 181))
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 1, "y": 1, "width": 4, "height": 2}],
+            {}, image,
+        )
+        image.close()
+        projects.append(path)
+    workspace_path = projects_dir / "project.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace(projects, workspace_path)
+    source_atlas, target_atlas = workspace["atlases"]
+    source_region_id = source_atlas["region_ids"][0]
+    target_region_id = target_atlas["region_ids"][0]
+    links_path = workspace_path.with_name(
+        workspace_path.name + ".links.json"
+    )
+    write_workspace_links(
+        links_path,
+        {
+            "format": "formatomancer-texture-atlas-workspace-links",
+            "version": 1, "workspace_id": workspace["id"],
+            "links": [{
+                "id": str(uuid.uuid4()),
+                "source": [source_atlas["id"], source_region_id],
+                "target": [target_atlas["id"], target_region_id],
+                "mirror": True,
+            }],
+        },
+        workspace,
+    )
+    saved_links = read_workspace_links(links_path, workspace)
+    linked_targets = [tuple(link["target"]) for link in saved_links]
+    mirrored_targets = {
+        link["target"][1] for link in saved_links if link["mirror"]
+    }
+    builder._open_workspace_member(str(workspace_path), source_atlas["id"])
+    builder._material = Image.new("RGB", (4, 2))
+    for y in range(2):
+        for x in range(4):
+            builder._material.putpixel((x, y), (x * 70, 20, 10))
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("perspective")
+    )
+    builder._material_repeat.setChecked(False)
+    builder._material_shading.setChecked(False)
+    synchronized_previews = []
+
+    def accept_preview(tiles, total):
+        synchronized_previews.extend(
+            (caption, image.tobytes()) for caption, image in tiles
+        )
+        assert total == 2
+        return True
+
+    with patch.object(builder, "_show_error") as show_error:
+        with patch.object(
+                builder, "_confirm_workspace_material_preview",
+                side_effect=accept_preview):
+            assert builder._apply_workspace_material(
+                [
+                    (source_atlas["id"], source_region_id),
+                    *linked_targets,
+                ],
+                mirrored_targets=mirrored_targets,
+                show_preview=True,
+            )
+    show_error.assert_not_called()
+    assert len(synchronized_previews) == 2
+    assert synchronized_previews[0][1] != synchronized_previews[1][1]
+    outputs = [load_project(path) for path in projects]
+    with decode_project_image(outputs[0]) as source_image, \
+            decode_project_image(outputs[1]) as target_image:
+        source_crop = source_image.crop((1, 1, 5, 3))
+        target_crop = target_image.crop((1, 1, 5, 3))
+        mirrored_crop = ImageOps.mirror(target_crop)
+        try:
+            assert np.array_equal(
+                np.asarray(source_crop), np.asarray(mirrored_crop),
+            )
+            assert target_image.getpixel((1, 1))[3] == 181
+            assert target_image.getpixel((0, 0)) == (30, 50, 70, 181)
+        finally:
+            source_crop.close()
+            target_crop.close()
+            mirrored_crop.close()
     builder._material.close()
     builder._material = None
 

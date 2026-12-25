@@ -1306,6 +1306,31 @@ def test_multi_region_perspective_rejects_invalid_per_target_landmarks():
     material.close()
 
 
+def test_multi_region_mirror_setting_is_target_specific_and_preserves_alpha():
+    original = Image.new("RGBA", (10, 4), (30, 40, 50, 173))
+    material = Image.new("RGB", (4, 2))
+    for y in range(2):
+        for x in range(4):
+            material.putpixel((x, y), (x * 70, 20, 10))
+    regions = [
+        {"x": 0, "y": 1, "width": 4, "height": 2},
+        {"x": 6, "y": 1, "width": 4, "height": 2},
+    ]
+    result = texture_atlas.apply_material_regions(
+        original, regions, material, mapping="perspective", repeat=False,
+        preserve_shading=False, mirror_by_region={1: True},
+    )
+    try:
+        assert result.getpixel((0, 1))[:3] == result.getpixel((9, 1))[:3]
+        assert result.getpixel((0, 1))[3] == 173
+        assert result.getpixel((9, 1))[3] == 173
+        assert result.getpixel((4, 1)) == original.getpixel((4, 1))
+    finally:
+        result.close()
+        original.close()
+        material.close()
+
+
 def test_atlas_region_scope_accepts_rgb_original():
     original = Image.new("RGB", (3, 2), "white")
     material = Image.new("RGB", (1, 1), "red")

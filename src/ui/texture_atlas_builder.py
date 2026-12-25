@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import uuid
 
 from PIL import Image, ImageChops, ImageOps
 from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
@@ -50,7 +51,8 @@ from ..core.texture_atlas_presets import (
 from ..core.texture_atlas_workspace import (
     MAX_WORKSPACE_BYTES, migrate_legacy_projects, read_workspace, reconcile_atlas,
     read_correspondence_template, resolve_region_ids,
-    write_correspondence_template, write_workspace,
+    read_workspace_links, write_correspondence_template, write_workspace,
+    write_workspace_links,
 )
 from ..core.texture_atlas_workspace_history import (
     MAX_TRANSACTION_BYTES, MAX_TRANSACTIONS, read_history, write_history,
@@ -5375,9 +5377,23 @@ class TextureAtlasBuilder(QWidget):
                 self._tooltip_manager.register(
                     mirror_source, "atlas_workspace_mirror",
                 )
+            include_links = QCheckBox(
+                "Include saved links for selected source region"
+            )
+            include_links.setChecked(True)
+            link_mirror = QCheckBox("Mirror linked targets horizontally")
+            if self._tooltip_manager is not None:
+                self._tooltip_manager.register(
+                    include_links, "atlas_workspace_linked_edit",
+                )
+                self._tooltip_manager.register(
+                    link_mirror, "atlas_workspace_linked_edit",
+                )
             layout.addWidget(transfer_source)
             layout.addWidget(source_region)
             layout.addWidget(mirror_source)
+            layout.addWidget(include_links)
+            layout.addWidget(link_mirror)
             members = QListWidget()
             members.setAccessibleName("Workspace material target regions")
             for atlas in workspace["atlases"]:
@@ -5407,12 +5423,17 @@ class TextureAtlasBuilder(QWidget):
             template_row = QHBoxLayout()
             save_correspondence = QPushButton("Save selection…")
             load_correspondence = QPushButton("Load selection…")
+            save_links = QPushButton("Save selected as links")
             save_correspondence.setAccessibleName("Save workspace correspondence")
             load_correspondence.setAccessibleName("Load workspace correspondence")
+            save_links.setAccessibleName("Save selected workspace region links")
             if self._tooltip_manager is not None:
-                for button in (save_correspondence, load_correspondence):
+                for button in (
+                        save_correspondence, load_correspondence, save_links):
                     self._tooltip_manager.register(
-                        button, "atlas_workspace_correspondence",
+                        button,
+                        ("atlas_workspace_linked_edit" if button is save_links
+                         else "atlas_workspace_correspondence"),
                     )
 
             def selected_targets():
@@ -5482,10 +5503,69 @@ class TextureAtlasBuilder(QWidget):
                 except (OSError, ValueError, TypeError) as error:
                     self._show_error("Cannot load workspace correspondence", error)
 
+            def save_selected_links():
+                source = source_region.currentData()
+                targets = selected_targets()
+                if not source or not targets:
+                    self._set_status("Choose a source and at least one target region.")
+                    return
+                try:
+                    current_workspace = read_workspace(self._atlas_workspace_path)
+                    links_path = Path(self._atlas_workspace_path).with_name(
+                        Path(self._atlas_workspace_path).name + ".links.json"
+                    )
+                    links = (
+                        [{
+                            "id": link["id"],
+                            "source": list(link["source"]),
+                            "target": list(link["target"]),
+                            "mirror": link["mirror"],
+                        } for link in read_workspace_links(
+                            links_path, current_workspace,
+                        )]
+                        if links_path.is_file() else []
+                    )
+                    by_pair = {
+                        (tuple(link["source"]), tuple(link["target"])): link
+                        for link in links
+                    }
+                    for target in targets:
+                        target = tuple(target)
+                        if target == tuple(source):
+                            raise ValueError("A region cannot be linked to itself")
+                        key = (tuple(source), target)
+                        link = by_pair.get(key)
+                        if link is None:
+                            link = {
+                                "id": str(uuid.uuid4()),
+                                "source": list(source), "target": list(target),
+                                "mirror": link_mirror.isChecked(),
+                            }
+                            links.append(link)
+                            by_pair[key] = link
+                        else:
+                            link["mirror"] = link_mirror.isChecked()
+                    write_workspace_links(
+                        links_path,
+                        {
+                            "format": "formatomancer-texture-atlas-workspace-links",
+                            "version": 1, "workspace_id": current_workspace["id"],
+                            "links": links,
+                        },
+                        current_workspace,
+                    )
+                    self._set_status(
+                        f"Saved {len(targets)} persistent workspace region link(s)."
+                    )
+                except (OSError, ValueError, TypeError) as error:
+                    self._show_error("Cannot save workspace region links", error)
+
             save_correspondence.clicked.connect(save_selection)
             load_correspondence.clicked.connect(load_selection)
+            save_links.clicked.connect(save_selected_links)
             template_row.addWidget(save_correspondence)
             template_row.addWidget(load_correspondence)
+            template_row.addWidget(save_links)
             layout.addLayout(template_row)
             buttons = QDialogButtonBox(
                 QDialogButtonBox.StandardButton.Apply
@@ -5500,6 +5580,32 @@ class TextureAtlasBuilder(QWidget):
             if not targets:
                 self._set_status("Select at least one unlocked workspace region.")
                 return
+            mirrored_targets = set()
+            if include_links.isChecked():
+                source_ref = source_region.currentData()
+                links_path = Path(self._atlas_workspace_path).with_name(
+                    Path(self._atlas_workspace_path).name + ".links.json"
+                )
+                if source_ref and links_path.is_file():
+                    links = read_workspace_links(
+                        links_path, read_workspace(self._atlas_workspace_path),
+                    )
+                    source_regions = dict(resolve_region_ids(
+                        self._atlas_workspace_path, source_ref[0],
+                    ))
+                    source_region_value = source_regions.get(source_ref[1])
+                    if source_region_value is None or (
+                            transfer_source.isChecked()
+                            and source_region_value.get("locked", False)):
+                        raise ValueError(
+                            "Linked texture source is locked or unavailable"
+                        )
+                    for link in links:
+                        if link["source"] == tuple(source_ref):
+                            if link["target"] not in targets:
+                                targets.append(link["target"])
+                            if link["mirror"]:
+                                mirrored_targets.add(link["target"])
             previous_material = self._material
             source_material = None
             try:
@@ -5529,6 +5635,8 @@ class TextureAtlasBuilder(QWidget):
                     return
                 self._apply_workspace_material(
                     targets, perspective_landmarks=landmarks,
+                    mirrored_targets=mirrored_targets,
+                    show_preview=True,
                 )
             finally:
                 self._material = previous_material
@@ -6086,7 +6194,8 @@ class TextureAtlasBuilder(QWidget):
                 path.unlink(missing_ok=True)
 
     def _apply_workspace_material(
-            self, targets, *, perspective_landmarks=None) -> bool:
+            self, targets, *, perspective_landmarks=None,
+            mirrored_targets=(), show_preview=False) -> bool:
         if self._material is None:
             raise ValueError("Load a material before applying it across the workspace")
         if (self._workspace_atlas_id is not None
@@ -6115,6 +6224,7 @@ class TextureAtlasBuilder(QWidget):
             raise ValueError("Atlas workspace exceeds the 1 MiB limit")
         before_projects = {}
         staged_projects = {}
+        preview_tiles = []
         total_bytes = len(before_manifest)
         try:
             for atlas_id, region_ids in selected_by_atlas.items():
@@ -6156,6 +6266,11 @@ class TextureAtlasBuilder(QWidget):
                         )
                         if points is not None:
                             region_landmarks[index] = points
+                mirror_by_region = {
+                    index: region_id in mirrored_targets
+                    for index, (region_id, _region) in enumerate(resolved)
+                    if region_id in region_ids
+                }
                 image = self._workspace_project_image(project)
                 output = None
                 try:
@@ -6187,6 +6302,7 @@ class TextureAtlasBuilder(QWidget):
                         ),
                         mirror=(self._material_mirror_x.isChecked(),
                                 self._material_mirror_y.isChecked()),
+                        mirror_by_region=mirror_by_region,
                     )
                     if mapping == "perspective":
                         material_options["perspective_normalized"] = True
@@ -6231,6 +6347,23 @@ class TextureAtlasBuilder(QWidget):
                         image, selected_regions, self._material,
                         **material_options,
                     )
+                    if show_preview and len(preview_tiles) < 24:
+                        for region_id, region in resolved:
+                            if region_id not in region_ids:
+                                continue
+                            if len(preview_tiles) >= 24:
+                                break
+                            box = (
+                                region["x"], region["y"],
+                                region["x"] + region["width"],
+                                region["y"] + region["height"],
+                            )
+                            preview = output.crop(box)
+                            preview.thumbnail((160, 160), Image.Resampling.LANCZOS)
+                            preview_tiles.append((
+                                f"{entry['project']} · {region.get('name', 'Region')}",
+                                preview,
+                            ))
                     with tempfile.NamedTemporaryFile(
                             prefix=".atlas_workspace_txn_", suffix=".atlas.json",
                             dir=project_path.parent, delete=False) as temporary:
@@ -6244,6 +6377,10 @@ class TextureAtlasBuilder(QWidget):
                     image.close()
                     if output is not None:
                         output.close()
+
+            if show_preview and not self._confirm_workspace_material_preview(
+                    preview_tiles, len(targets)):
+                return False
 
             # Detect project changes that raced with the preview/calculation.
             for project_path, original in before_projects.items():
@@ -6339,6 +6476,46 @@ class TextureAtlasBuilder(QWidget):
         finally:
             for staged_path in staged_projects.values():
                 staged_path.unlink(missing_ok=True)
+            for _label, image in preview_tiles:
+                image.close()
+
+    def _confirm_workspace_material_preview(self, previews, total_targets) -> bool:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Synchronized Workspace Material Preview")
+        dialog.resize(760, 540)
+        layout = QVBoxLayout(dialog)
+        note = QLabel(
+            f"Previewing {len(previews)} of {total_targets} selected targets. "
+            "All targets below are calculated together; Apply commits them "
+            "as one undoable workspace transaction."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        grid = QGridLayout(content)
+        for index, (caption, image) in enumerate(previews):
+            tile = QWidget()
+            tile_layout = QVBoxLayout(tile)
+            image_label = QLabel()
+            image_label.setPixmap(_pil_to_pixmap(image))
+            image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label = QLabel(caption)
+            label.setWordWrap(True)
+            tile_layout.addWidget(image_label)
+            tile_layout.addWidget(label)
+            grid.addWidget(tile, index // 4, index % 4)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Apply
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        return dialog.exec() == QDialog.DialogCode.Accepted
 
     @staticmethod
     def _workspace_project_image(project) -> Image.Image:

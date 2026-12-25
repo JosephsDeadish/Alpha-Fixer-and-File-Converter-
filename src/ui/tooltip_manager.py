@@ -8672,6 +8672,21 @@ _VULGAR["atlas_workspace_correspondence"] = [
     "Stale IDs and locked regions won't get silently selected.",
     "Loading doesn't edit pixels; Apply does the shared transfer.",
 ]
+_NORMAL["atlas_workspace_linked_edit"] = [
+    "Persist directed source-to-target region links by stable workspace IDs; linked targets join the next coordinated apply.",
+    "Mirrored links flip the material horizontally only for their target regions.",
+    "Links stay outside the atlas files and are checked against workspace identity before use.",
+]
+_DUMBED["atlas_workspace_linked_edit"] = [
+    "Save these source and target regions as links for later edits.",
+    "Linked targets update with the selected source on Apply; mirrored links flip just that target.",
+    "Links use saved region IDs, so moved or missing regions are not guessed.",
+]
+_VULGAR["atlas_workspace_linked_edit"] = [
+    "Keep these regions linked across workspace edits; Apply updates the saved targets too.",
+    "Mirror is per target, not a surprise flip on the whole atlas.",
+    "Stale region IDs fail closed instead of linking the wrong patch.",
+]
 _NORMAL["atlas_landmark_template"] = [
     "Save or load the current target's normalized perspective landmarks as a reusable mapping template.",
     "Templates contain four corner coordinates, not image pixels or workspace region links.",

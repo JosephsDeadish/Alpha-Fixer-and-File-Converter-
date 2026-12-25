@@ -2379,6 +2379,13 @@ def apply_material_regions(
     perspective_points_by_region = options.get(
         "perspective_points_by_region", {},
     )
+    mirror_by_region = options.get("mirror_by_region", {})
+    if type(mirror_by_region) is not dict:
+        raise ValueError("Invalid per-region mirror settings")
+    for index, mirror_value in mirror_by_region.items():
+        if (type(index) is not int or not 0 <= index < len(regions)
+                or type(mirror_value) is not bool):
+            raise ValueError("Invalid per-region mirror settings")
     if type(perspective_points_by_region) is not dict:
         raise ValueError("Invalid per-region perspective landmarks")
     for index, points in perspective_points_by_region.items():
@@ -2396,6 +2403,7 @@ def apply_material_regions(
     material_options = dict(options)
     material_options.pop("perspective_normalized", None)
     material_options.pop("perspective_points_by_region", None)
+    material_options.pop("mirror_by_region", None)
     boxes = [_region_box(region, original.size) for region in regions]
     unlocked = [(index, region, box)
                 for index, (region, box) in enumerate(zip(regions, boxes))
@@ -2409,6 +2417,8 @@ def apply_material_regions(
     protected = Image.new("L", original.size, 0)
     output = None
     tile_cache = {}
+    mirrored_material = None
+    mirrored_tile_cache = {}
     try:
         for region, box in zip(regions, boxes):
             if not region.get("locked", False):
@@ -2443,11 +2453,18 @@ def apply_material_regions(
                 shape.close()
                 shape = combined
                 region_options = material_options
+                region_material = material
+                region_tile_cache = tile_cache
+                if mirror_by_region.get(index, False):
+                    if mirrored_material is None:
+                        mirrored_material = ImageOps.mirror(material)
+                    region_material = mirrored_material
+                    region_tile_cache = mirrored_tile_cache
                 coordinate_space = (
                     "atlas" if mapping in ("planar", "radial") else "region"
                 )
                 if mapping == "perspective":
-                    region_options = dict(material_options)
+                    region_options = dict(region_options)
                     points = perspective_points_by_region.get(
                         index, material_options.get("perspective_points"),
                     )
@@ -2464,9 +2481,9 @@ def apply_material_regions(
                             for point in points
                         )
                 with closing(apply_material(
-                    original, region, material, mask=shape,
+                    original, region, region_material, mask=shape,
                     coordinate_space=coordinate_space,
-                    _tile_cache=tile_cache, **region_options,
+                    _tile_cache=region_tile_cache, **region_options,
                 )) as replacement:
                     output.paste(replacement, box[:2], shape)
             finally:
@@ -2478,9 +2495,12 @@ def apply_material_regions(
         raise
     finally:
         protected.close()
-        if "tile" in tile_cache:
-            tile_cache["tile"].close()
-        tile_cache.clear()
+        for cache in (tile_cache, mirrored_tile_cache):
+            if "tile" in cache:
+                cache["tile"].close()
+            cache.clear()
+        if mirrored_material is not None:
+            mirrored_material.close()
 
 
 def correct_wrapping(
