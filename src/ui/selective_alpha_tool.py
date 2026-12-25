@@ -2350,6 +2350,7 @@ class SelectiveAlphaTool(QWidget):
 
         # Tool sizes + Auto-correct grouped together
         size_box = QGroupBox("Tool Size")
+        self._size_box = size_box
         size_box.setAccessibleName("Alpha Painter tool size settings")
         size_box.setAccessibleDescription(
             "Contains brush size and auto-correct controls for the active drawing tool."
@@ -2494,17 +2495,29 @@ class SelectiveAlphaTool(QWidget):
             "Grouping is organizational and does not change overlap order."
         )
         self._zone_layers.setAlternatingRowColors(True)
+        self._zone_layers.setMinimumWidth(0)
+        self._zone_layers.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._zone_layers.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self._zone_layers.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
         )
         self._zone_layers.setSelectionMode(
             QTableWidget.SelectionMode.SingleSelection
         )
+        self._zone_layers.setTabKeyNavigation(False)
         self._zone_layers.verticalHeader().hide()
+        self._zone_layers.horizontalHeader().setMinimumSectionSize(20)
         self._zone_layers.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
-        for column, width in ((1, 54), (2, 50), (3, 94)):
+        for column, width in ((1, 42), (2, 42), (3, 48)):
+            self._zone_layers.horizontalHeader().setSectionResizeMode(
+                column, QHeaderView.ResizeMode.Fixed
+            )
             self._zone_layers.setColumnWidth(column, width)
         self._zone_layers.setMinimumHeight(150)
         self._zone_layer_items: list[QTableWidgetItem] = []
@@ -2532,8 +2545,18 @@ class SelectiveAlphaTool(QWidget):
                 state_item.setToolTip(label)
                 self._zone_layers.setItem(zone_index, column, state_item)
             group_combo = QComboBox()
-            group_combo.addItems(
-                ["Ungrouped", "Group 1", "Group 2", "Group 3"]
+            group_combo.addItem("—", "Ungrouped")
+            group_combo.addItem("1", "Group 1")
+            group_combo.addItem("2", "Group 2")
+            group_combo.addItem("3", "Group 3")
+            group_combo.setMinimumWidth(0)
+            group_combo.setMaximumWidth(48)
+            group_combo.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
+            group_combo.setMinimumContentsLength(1)
+            group_combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
             )
             group_combo.setAccessibleName(f"Group for {ZONE_NAMES[zone_index]} layer")
             group_combo.setAccessibleDescription(
@@ -2544,7 +2567,8 @@ class SelectiveAlphaTool(QWidget):
                 "Organize related masks together. Grouping does not change draw order."
             )
             group_combo.currentTextChanged.connect(
-                lambda group, idx=zone_index: self._on_zone_group_changed(idx, group)
+                lambda _label, idx=zone_index, combo=group_combo:
+                self._on_zone_group_changed(idx, combo.currentData())
             )
             self._zone_layers.setCellWidget(zone_index, 3, group_combo)
             self._zone_layer_items.append(name_item)
@@ -2556,6 +2580,11 @@ class SelectiveAlphaTool(QWidget):
         )
         zv.addWidget(self._zone_layers)
         self._btn_zone_duplicate = QPushButton("Duplicate into next empty layer")
+        self._zone_duplicate_full_text = "Duplicate into next empty layer"
+        self._btn_zone_duplicate.setMinimumWidth(0)
+        self._btn_zone_duplicate.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
         self._btn_zone_duplicate.setAccessibleName("Duplicate active zone to next empty layer")
         self._btn_zone_duplicate.setAccessibleDescription(
             "Copies the active zone mask and alpha into the next empty layer without "
@@ -3505,6 +3534,18 @@ class SelectiveAlphaTool(QWidget):
             return
         width = self._controls_scroll.viewport().width()
         panel = self._controls_scroll.widget()
+        compact_layer_headers = width < 420 or self.font().pixelSize() >= 20
+        self._zone_layers.setHorizontalHeaderLabels(
+            ["Zone", "V", "L", "G"] if compact_layer_headers
+            else ["Layer", "View", "Lock", "Group"]
+        )
+        self._btn_zone_duplicate.setText(
+            "Duplicate" if compact_layer_headers else self._zone_duplicate_full_text
+        )
+        for column, section_width in (
+                ((1, 30), (2, 30), (3, 42)) if compact_layer_headers
+                else ((1, 44), (2, 44), (3, 56))):
+            self._zone_layers.setColumnWidth(column, section_width)
 
         def available_for(layout, scroll=None):
             scroll = scroll or self._controls_scroll
@@ -4437,7 +4478,8 @@ class SelectiveAlphaTool(QWidget):
             QMessageBox.warning(self, "Invalid Zone Layout", "The saved layout contains invalid zone data.")
             return
         for zone, alpha in alphas.items():
-            self._canvas.set_zone_alpha_label(zone, alpha)
+            if not self._canvas.is_zone_locked(zone):
+                self._canvas.set_zone_alpha_label(zone, alpha)
         if alphas:
             self._refresh_zone_editor(self._ze_cur_idx)
             self._save_settings()
@@ -4772,7 +4814,8 @@ class SelectiveAlphaTool(QWidget):
         for i, (alpha_val, _) in enumerate(self._shared_zones):
             if i >= NUM_ZONES:
                 break
-            self._canvas.set_zone_alpha_label(i, alpha_val)
+            if not self._canvas.is_zone_locked(i):
+                self._canvas.set_zone_alpha_label(i, alpha_val)
             self._canvas.set_zone_visible(i, True)
         self._refresh_zone_editor(self._ze_cur_idx)
 
@@ -4991,7 +5034,8 @@ class SelectiveAlphaTool(QWidget):
         for i, (alpha_val, _) in enumerate(zones):
             if i >= NUM_ZONES:
                 break
-            self._canvas.set_zone_alpha_label(i, alpha_val)
+            if not self._canvas.is_zone_locked(i):
+                self._canvas.set_zone_alpha_label(i, alpha_val)
             self._canvas.set_zone_visible(i, True)
 
         # Sample per-zone colors from the source image pixels
@@ -5373,7 +5417,7 @@ class SelectiveAlphaTool(QWidget):
             )
             combo = self._zone_group_combos[index]
             combo.blockSignals(True)
-            combo.setCurrentText(self._zone_groups[index])
+            combo.setCurrentIndex(combo.findData(self._zone_groups[index]))
             combo.blockSignals(False)
         active = self._canvas.get_active_zone()
         self._zone_layers.setCurrentCell(active, 0)
@@ -5432,6 +5476,8 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_zone_group_changed(self, zone_idx: int, group: str) -> None:
         if not 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            return
+        if group not in {"Ungrouped", "Group 1", "Group 2", "Group 3"}:
             return
         self._zone_groups[zone_idx] = group
         self._save_settings()
@@ -5640,6 +5686,12 @@ class SelectiveAlphaTool(QWidget):
             self._adapt_timer.start(0)
             QTimer.singleShot(0, self._reveal_focused_control)
         if obj is self._palette_scroll.widget() and event.type() == QEvent.Type.LayoutRequest:
+            self._adapt_timer.start(0)
+        if (obj in (self._tools_box, self._size_box)
+                and event.type() in (
+                    QEvent.Type.LayoutRequest, QEvent.Type.FontChange,
+                    QEvent.Type.StyleChange,
+                )):
             self._adapt_timer.start(0)
         if (obj is self._controls_scroll.widget()
                 and event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange)):

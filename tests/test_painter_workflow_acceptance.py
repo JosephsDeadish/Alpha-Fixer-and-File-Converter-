@@ -126,22 +126,30 @@ def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path)
     source_mask[4:12, 5:17] = 1
     assert canvas.set_mask_from_array(0, source_mask)
     canvas.set_zone_alpha_label(0, 72)
-    painter._zone_group_combos[0].setCurrentText("Group 2")
+    painter._zone_group_combos[0].setCurrentIndex(2)
 
     source_item = painter._zone_layers.item(0, 0)
     assert source_item.text() == painter._zone_display_names[0]
     assert source_item.icon().isNull() is False
-    assert painter._zone_group_combos[0].currentText() == "Group 2"
+    assert painter._zone_group_combos[0].currentData() == "Group 2"
     assert painter._settings.get("sa_zone_groups")[0] == "Group 2"
 
     painter._btn_zone_duplicate.click()
     assert canvas.get_active_zone() == 1
     np.testing.assert_array_equal(canvas._masks[1], source_mask)
     assert canvas._zone_alphas[1] == 72
-    assert painter._zone_group_combos[1].currentText() == "Group 2"
+    assert painter._zone_group_combos[1].currentData() == "Group 2"
     canvas.undo_mask()
     assert not canvas._masks[1].any()
     assert canvas._zone_alphas[1] == 128
+
+    overlap_mask = source_mask.copy()
+    assert canvas.set_mask_from_array(1, overlap_mask)
+    canvas.set_zone_alpha_label(1, 192)
+    painter._zone_layers.item(0, 1).setCheckState(Qt.CheckState.Unchecked)
+    assert not canvas._zone_visible[0]
+    assert painter._on_apply()
+    assert painter._result_img.getpixel((7, 7))[3] == 72
 
     painter._active_zone_combo.setCurrentIndex(0)
     lock_item = painter._zone_layers.item(0, 2)
@@ -154,12 +162,9 @@ def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path)
     canvas.set_all_masks([np.zeros_like(source_mask)] * 2)
     np.testing.assert_array_equal(canvas._masks[0], before)
     assert not painter._ze_clear_btn.isEnabled()
-
-    visible_item = painter._zone_layers.item(0, 1)
-    visible_item.setCheckState(Qt.CheckState.Unchecked)
-    assert not canvas._zone_visible[0]
-    assert canvas._masks[0].any()
-    assert canvas._zone_alphas[0] == 72
+    painter._mask_clipboard = np.zeros_like(source_mask)
+    painter._on_paste_mask(0)
+    np.testing.assert_array_equal(canvas._masks[0], before)
     assert painter._zone_layers.rowCount() == 7
 
 
