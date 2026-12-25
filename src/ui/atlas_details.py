@@ -315,13 +315,26 @@ def map_atlas_points_to_detail(points, layer):
     with _decode(layer) as image:
         scaled_width, scaled_height = _transformed_size(image.size, layer)
         angle = math.radians(layer["rotation"])
-        cosine, sine = math.cos(angle), math.sin(angle)
-        rotated_width = math.ceil(
-            abs(scaled_width * cosine) + abs(scaled_height * sine)
-        )
-        rotated_height = math.ceil(
-            abs(scaled_height * cosine) + abs(scaled_width * sine)
-        )
+        a, b = round(math.cos(angle), 15), round(math.sin(angle), 15)
+        d, e = round(-math.sin(angle), 15), round(math.cos(angle), 15)
+        center_x, center_y = scaled_width / 2, scaled_height / 2
+        c = -a * center_x - b * center_y + center_x
+        f = -d * center_x - e * center_y + center_y
+        corners = [
+            (a * x + b * y + c, d * x + e * y + f)
+            for x, y in (
+                (0, 0), (scaled_width, 0),
+                (scaled_width, scaled_height), (0, scaled_height),
+            )
+        ]
+        left = math.floor(min(point[0] for point in corners))
+        top = math.floor(min(point[1] for point in corners))
+        rotated_width = math.ceil(max(point[0] for point in corners)) - left
+        rotated_height = math.ceil(max(point[1] for point in corners)) - top
+        translate_x = -(rotated_width - scaled_width) / 2
+        translate_y = -(rotated_height - scaled_height) / 2
+        c += a * translate_x + b * translate_y
+        f += d * translate_x + e * translate_y
         source_width, source_height = image.size
     mapped = []
     for point in points:
@@ -329,13 +342,13 @@ def map_atlas_points_to_detail(points, layer):
                 or any(type(value) not in (int, float) or isinstance(value, bool)
                        or not math.isfinite(value) for value in point)):
             raise ValueError("Invalid atlas brush point")
-        dx = point[0] - layer["x"] - (rotated_width - 1) / 2
-        dy = point[1] - layer["y"] - (rotated_height - 1) / 2
-        scaled_x = cosine * dx + sine * dy + (scaled_width - 1) / 2
-        scaled_y = -sine * dx + cosine * dy + (scaled_height - 1) / 2
+        output_x = point[0] - layer["x"] + 0.5
+        output_y = point[1] - layer["y"] + 0.5
+        scaled_x = a * output_x + b * output_y + c
+        scaled_y = d * output_x + e * output_y + f
         mapped.append((
-            (scaled_x + 0.5) * source_width / scaled_width - 0.5,
-            (scaled_y + 0.5) * source_height / scaled_height - 0.5,
+            scaled_x * source_width / scaled_width - 0.5,
+            scaled_y * source_height / scaled_height - 0.5,
         ))
     return mapped
 

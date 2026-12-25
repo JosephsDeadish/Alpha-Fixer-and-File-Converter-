@@ -734,7 +734,11 @@ working feature or focused test result does not complete a stage.
   healing, seam-paint and adaptive-stamp strokes on the base atlas, with local
   color/brightness/shading/contrast/grain matching, protected-region clipping,
   alpha preservation and undo. Brush settings persist with project/recovery;
-  direct editing of Details layers, separate transparency matching, symmetry
+  its target can now be the base atlas or selected Details layer. Details
+  strokes map through layer placement/scale/rotation, preserve the layer image's
+  alpha and mask, leave base pixels unchanged, and use layer history and
+  project/recovery persistence. Mesh-conformed layers must be unconformed first;
+  direct conformed-layer editing, separate transparency matching, symmetry
   controls and remaining localized correction tools are still outstanding.
 - [ ] Support selective clothing and armor recoloring, fabric and surface
   replacement, and pattern wrapping while retaining folds and lighting.
@@ -873,11 +877,14 @@ replacements for completed mapping, region, Details, or seam work.
   and shading. The Builder now has undoable clone, heal, seam-paint and adaptive
   stamp brushes over the base atlas, with adjustable size, hardness, opacity,
   feathering and local color/brightness/shading/contrast/grain adaptation.
-  Brush strokes preserve alpha, source images, UV placement, locked regions
-  and pixels outside the stroke; brush parameters persist with project/recovery.
-  They do not yet paint directly into Details layers, provide symmetry,
-  recognize clothing/material boundaries, or deform replacement textures to
-  folds.
+  They also edit the selected Details layer directly; atlas-space strokes map
+  through its placement, scale, and rotation, change only its embedded image,
+  preserve layer alpha/mask and the base atlas, and are undoable and persisted
+  with project/recovery. Clear mesh conformation before direct brush editing.
+  Atlas strokes preserve alpha, source images, UV placement, locked regions and
+  pixels outside the stroke. Direct editing of mesh-conformed Details,
+  configurable symmetry, clothing/material recognition, and fold-conformed
+  replacement remain open.
 - [ ] Add integrated Character & Skin workflows for complexion creation and
   reference matching, editable anatomical landmarks/body-layout presets, and
   adaptive anatomical detail libraries without assuming a model or UV layout.

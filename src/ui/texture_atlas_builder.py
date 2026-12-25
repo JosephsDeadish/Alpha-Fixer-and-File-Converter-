@@ -828,6 +828,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_region_tokens = []
         self._detail_layers = []
         self._brush_source_point = None
+        self._brush_source_detail_index = None
         self._complexion_color = (184, 126, 101)
         self._history_details = []
         self._history_contour_sampling = []
@@ -1289,6 +1290,9 @@ class TextureAtlasBuilder(QWidget):
         self._brush_target.addItem("Base atlas", "atlas")
         self._brush_target.addItem("Selected Details layer", "details")
         self._brush_target.setAccessibleName("Brush painting target")
+        self._brush_target.currentIndexChanged.connect(
+            lambda *_args: self._clear_brush_source()
+        )
         layout.addWidget(self._brush_target)
         self._brush_mode = QComboBox()
         for label, value in (
@@ -1723,6 +1727,7 @@ class TextureAtlasBuilder(QWidget):
                 self._show_error("Cannot choose Details brush source", error)
                 return
             self._brush_source_point = source
+            self._brush_source_detail_index = index
             self._brush_source_label.setText(
                 f"Details source: ({source[0]}, {source[1]})"
             )
@@ -1741,6 +1746,7 @@ class TextureAtlasBuilder(QWidget):
         finally:
             protected.close()
         self._brush_source_point = source
+        self._brush_source_detail_index = None
         self._brush_source_label.setText(f"Source: ({source[0]}, {source[1]})")
         self._btn_clear_brush_source.setEnabled(True)
         self._set_status(
@@ -1749,6 +1755,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _clear_brush_source(self) -> None:
         self._brush_source_point = None
+        self._brush_source_detail_index = None
         self._brush_source_label.setText("Source: not set (Alt-click the canvas)")
         self._btn_clear_brush_source.setEnabled(False)
 
@@ -1863,6 +1870,12 @@ class TextureAtlasBuilder(QWidget):
         if self._brush_source_point is None:
             self._set_status("Alt-click a visible Details pixel to set the brush source.")
             return
+        if self._brush_source_detail_index != index:
+            self._clear_brush_source()
+            self._set_status(
+                "Details brush source was cleared after changing layers; choose it again."
+            )
+            return
         image = permitted = painted = difference = rgb_difference = None
         try:
             mapped_points = map_atlas_points_to_detail(
@@ -1885,6 +1898,24 @@ class TextureAtlasBuilder(QWidget):
                     alpha.close()
             finally:
                 mask.close()
+            source_x, source_y = map(
+                round, mapped_source,
+            )
+            alpha = image.getchannel("A")
+            try:
+                source_is_paintable = (
+                    0 <= source_x < image.width and 0 <= source_y < image.height
+                    and alpha.getpixel((source_x, source_y)) > 0
+                    and permitted.getpixel((source_x, source_y)) > 0
+                )
+            finally:
+                alpha.close()
+            if not source_is_paintable:
+                self._clear_brush_source()
+                self._set_status(
+                    "Details brush source is no longer paintable; choose a new source."
+                )
+                return
             brush_scale = 100 / layer["scale"]
             painted = paint_texture_brush(
                 image, mapped_points,
@@ -1953,6 +1984,9 @@ class TextureAtlasBuilder(QWidget):
             self._refresh_canvas()
 
     def _detail_selection_changed(self, index: int) -> None:
+        if (self._brush_source_detail_index is not None
+                and self._brush_source_detail_index != index):
+            self._clear_brush_source()
         self._updating_details = True
         try:
             selected = 0 <= index < len(self._detail_layers)
@@ -2324,6 +2358,7 @@ class TextureAtlasBuilder(QWidget):
     def _remove_detail(self) -> None:
         index = self._detail_list.currentRow()
         if 0 <= index < len(self._detail_layers):
+            self._clear_brush_source()
             self._detail_layers.pop(index)
             self._detail_commit(min(index, len(self._detail_layers) - 1), "Detail removed.")
 
@@ -2331,6 +2366,7 @@ class TextureAtlasBuilder(QWidget):
         index = self._detail_list.currentRow()
         target = index + direction
         if 0 <= index < len(self._detail_layers) and 0 <= target < len(self._detail_layers):
+            self._clear_brush_source()
             self._detail_layers[index], self._detail_layers[target] = self._detail_layers[target], self._detail_layers[index]
             self._detail_commit(target, "Detail layer order changed.")
 
@@ -8721,9 +8757,17 @@ class TextureAtlasBuilder(QWidget):
         self._history_seam_links.append(copy.deepcopy(self._seam_links))
         self._history_index = len(self._history) - 1
         max_bytes = MAX_ATLAS_PIXELS * 4 * 3
-        while len(self._history) > 2 and sum(
-            image.width * image.height * 4 for image, _ in self._history
-        ) > max_bytes:
+        def history_bytes():
+            atlas_bytes = sum(
+                image.width * image.height * 4 for image, _ in self._history
+            )
+            details_bytes = sum(
+                len(layer["png"]) + len(layer["mask_png"])
+                for layers in self._history_details for layer in layers
+            )
+            return atlas_bytes + details_bytes
+
+        while len(self._history) > 2 and history_bytes() > max_bytes:
             image, _regions = self._history.pop(0)
             self._history_region_tokens.pop(0)
             self._history_details.pop(0)

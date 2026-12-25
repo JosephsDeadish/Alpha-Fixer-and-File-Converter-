@@ -193,6 +193,12 @@ def test_brush_can_edit_selected_details_layer_and_undo_without_touching_atlas(
     builder._brush_target.setCurrentIndex(
         builder._brush_target.findData("details")
     )
+    settings = builder._project_settings()
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("atlas")
+    )
+    builder._restore_project_settings(settings)
+    assert builder._brush_target.currentData() == "details"
     builder._brush_mode.setCurrentIndex(builder._brush_mode.findData("clone"))
     builder._brush_size.setValue(4)
     builder._brush_hardness.setValue(100)
@@ -224,9 +230,9 @@ def test_details_brush_respects_layer_mask_and_rejects_conformed_layer(
     detail_path = tmp_path / "detail.png"
     Image.new("RGBA", (8, 8), (200, 30, 10, 255)).save(detail_path)
     layer = import_layer(detail_path)
-    layer["mask_png"] = base64.b64encode(
-        _png_bytes(Image.new("L", (8, 8), 0))
-    ).decode("ascii")
+    with Image.new("L", (8, 8), 0) as mask:
+        mask.putpixel((1, 1), 255)
+        layer["mask_png"] = base64.b64encode(_png_bytes(mask)).decode("ascii")
     builder._detail_layers = [layer]
     builder._refresh_details(0)
     builder._push_history()
@@ -235,7 +241,7 @@ def test_details_brush_respects_layer_mask_and_rejects_conformed_layer(
     )
     builder._brush_size.setValue(4)
     builder._brush_hardness.setValue(100)
-    builder._brush_source_point = (1, 1)
+    builder._set_brush_source(1, 1)
     before = builder._detail_layers[0]["png"]
     builder._apply_brush_stroke([(5, 5)])
     assert builder._detail_layers[0]["png"] == before
@@ -257,6 +263,49 @@ def test_details_brush_respects_layer_mask_and_rejects_conformed_layer(
     assert "conformation" in builder._status.text()
 
 
+def test_details_brush_source_is_cleared_when_target_or_layer_changes(
+        builder, tmp_path):
+    builder._load_atlas(
+        str(tmp_path / "base.png"), Image.new("RGBA", (4, 4), (1, 2, 3, 255))
+    )
+    detail_path = tmp_path / "detail.png"
+    Image.new("RGBA", (4, 4), (200, 30, 10, 255)).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path), import_layer(detail_path)]
+    builder._refresh_details(0)
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("details")
+    )
+    builder._set_brush_source(1, 1)
+    assert builder._brush_source_detail_index == 0
+
+    builder._detail_list.setCurrentRow(1)
+    assert builder._brush_source_point is None
+    assert builder._brush_source_detail_index is None
+
+    builder._set_brush_source(1, 1)
+    assert builder._brush_source_detail_index == 1
+    builder._brush_target.setCurrentIndex(
+        builder._brush_target.findData("atlas")
+    )
+    assert builder._brush_source_point is None
+    assert builder._brush_source_detail_index is None
+
+
+def test_history_budget_counts_embedded_details(builder, tmp_path, monkeypatch):
+    builder._load_atlas(
+        str(tmp_path / "base.png"), Image.new("RGBA", (8, 8), (1, 2, 3, 255))
+    )
+    detail_path = tmp_path / "detail.png"
+    Image.new("RGBA", (8, 8), (200, 30, 10, 255)).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path)]
+    builder._refresh_details(0)
+    monkeypatch.setattr("src.ui.texture_atlas_builder.MAX_ATLAS_PIXELS", 66)
+    builder._push_history()
+    builder._push_history()
+    builder._push_history()
+    assert len(builder._history) == 2
+
+
 def _png_bytes(image):
     with io.BytesIO() as buffer:
         image.save(buffer, format="PNG")
@@ -275,8 +324,10 @@ def test_atlas_points_map_through_detail_transform():
         "match_grain": 0, "match_profile": None, "conform": None,
         "brightness": 0, "warmth": 0,
     }
-    mapped = map_atlas_points_to_detail([(15.5, 27.5)], layer)
-    np.testing.assert_allclose(mapped, [(3.5, 2.5)], atol=1e-6)
+    mapped = map_atlas_points_to_detail(
+        [(15.5, 27.5), (15.5, 28.5)], layer,
+    )
+    np.testing.assert_allclose(mapped, [(3.5, 2.5), (4, 2.5)], atol=1e-6)
 
 
 def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_path):
