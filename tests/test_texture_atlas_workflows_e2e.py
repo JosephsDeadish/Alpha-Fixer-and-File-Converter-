@@ -1137,9 +1137,19 @@ def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
         "wrap": False,
     }]
 
+    builder._working_image.putpixel((0, 0), (77, 88, 99, 201))
+    builder._workspace_member_dirty = True
+    before_project_bytes = [path.read_bytes() for path in projects]
+
+    preview_pixels = []
+
+    def cancel_preview(previews, _total, **_kwargs):
+        preview_pixels.append(previews[0][1].getpixel((0, 0)))
+        return False
+
     with patch.object(
             builder, "_confirm_workspace_material_preview",
-            return_value=False) as preview:
+            side_effect=cancel_preview) as preview:
         assert not builder._apply_workspace_seams(
             links, blend_width=1, strength=1.0,
             color_tolerance=None, unify_corners=True,
@@ -1147,6 +1157,8 @@ def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
     preview_tiles, total = preview.call_args.args
     assert total == len(preview_tiles) == 2
     assert preview.call_args.kwargs["title"] == "Synchronized Workspace Seam Preview"
+    assert preview_pixels == [(77, 88, 99, 201)]
+    assert [path.read_bytes() for path in projects] == before_project_bytes
     for path, original_color in zip(projects, ((20, 40, 60), (220, 140, 80))):
         with decode_project_image(load_project(path)) as image:
             assert image.getpixel((1, 1)) == (*original_color, 73 if path == projects[0] else 191)
@@ -1162,10 +1174,10 @@ def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
     left_project = load_project(projects[0])
     right_project = load_project(projects[1])
     with decode_project_image(left_project) as left_image:
+        assert left_image.getpixel((0, 0)) == (77, 88, 99, 201)
         assert left_image.getpixel((3, 1))[:3] == (120, 90, 70)
         assert left_image.getpixel((3, 1))[3] == 73
         assert left_image.getpixel((3, 2)) == (5, 10, 15, 127)
-        assert left_image.getpixel((0, 0)) == (20, 40, 60, 73)
     with decode_project_image(right_project) as right_image:
         assert right_image.getpixel((1, 1))[:3] == (120, 90, 70)
         assert right_image.getpixel((1, 1))[3] == 191

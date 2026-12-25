@@ -8719,12 +8719,11 @@ class TextureAtlasBuilder(QWidget):
         if (self._workspace_atlas_id is None or not self._atlas_workspace_path
                 or not links):
             raise ValueError("Open a workspace and queue at least one seam link")
-        if not self._save_workspace_member():
-            return False
         workspace_path = Path(self._atlas_workspace_path).absolute()
         workspace = read_workspace(workspace_path)
         atlas_entries = {entry["id"]: entry for entry in workspace["atlases"]}
         projects = {}
+        regions_by_atlas = {}
         images = {}
         protections = {}
         masks = []
@@ -8748,13 +8747,28 @@ class TextureAtlasBuilder(QWidget):
                     raw = self._workspace_project_bytes(path)
                     before_projects[path] = raw
                     project = load_project(path)
-                    resolved = resolve_region_ids(workspace_path, atlas_id)
+                    if atlas_id == self._workspace_atlas_id:
+                        regions_by_id = {
+                            region_id: region
+                            for region in self._regions
+                            if (region_id := self._workspace_region_ids_by_token.get(
+                                self._region_token(region)
+                            )) is not None
+                        }
+                        image = self._working_image.copy()
+                        project_regions = self._regions
+                    else:
+                        regions_by_id = dict(resolve_region_ids(
+                            workspace_path, atlas_id
+                        ))
+                        image = self._workspace_project_image(project)
+                        project_regions = project["regions"]
                     projects[atlas_id] = path
-                    images[atlas_id] = self._workspace_project_image(project)
+                    regions_by_atlas[atlas_id] = regions_by_id
+                    images[atlas_id] = image
                     protections[atlas_id] = build_locked_region_mask(
-                        images[atlas_id].size, project["regions"],
+                        images[atlas_id].size, project_regions,
                     )
-                    regions_by_id = dict(resolved)
                     for endpoint_name in ("first", "second"):
                         if record[endpoint_name][0] != atlas_id:
                             continue
@@ -8768,8 +8782,7 @@ class TextureAtlasBuilder(QWidget):
                 refs = []
                 for endpoint in ("first", "second"):
                     atlas_id, region_id = record[endpoint]
-                    resolved = dict(resolve_region_ids(workspace_path, atlas_id))
-                    region = resolved.get(region_id)
+                    region = regions_by_atlas[atlas_id].get(region_id)
                     if region is None or region.get("locked", False):
                         raise ValueError("A linked region is locked or unavailable")
                     mask = self._workspace_region_edge_mask(
@@ -8807,6 +8820,14 @@ class TextureAtlasBuilder(QWidget):
                     )):
                 self._set_status("Workspace seam correction cancelled.")
                 return False
+            active_project = self._workspace_member_path()
+            if active_project in before_projects:
+                if not self._save_workspace_member():
+                    return False
+                before_manifest = workspace_path.read_bytes()
+                before_projects[active_project] = self._workspace_project_bytes(
+                    active_project
+                )
             if workspace_path.read_bytes() != before_manifest:
                 raise ValueError("Workspace manifest changed during seam correction")
             for atlas_id, path in projects.items():
