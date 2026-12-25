@@ -68,11 +68,16 @@ def prepare_reference_alpha(
     size: tuple[int, int],
     *,
     resampling: str = "nearest",
+    placement: str = "fit",
+    offset: tuple[int, int] = (0, 0),
 ) -> Image.Image:
-    """Extract and place a reference image's alpha at the requested dimensions."""
+    """Extract, resize, and place a reference image's alpha channel."""
     if (not isinstance(image, Image.Image) or type(size) is not tuple or len(size) != 2
             or any(type(value) is not int or value < 1 for value in size)
-            or resampling not in ("nearest", "smooth")):
+            or resampling not in ("nearest", "smooth")
+            or placement not in ("fit", "fill", "stretch", "native")
+            or type(offset) is not tuple or len(offset) != 2
+            or any(type(value) is not int for value in offset)):
         raise ValueError("Invalid reference alpha image or dimensions")
     if "A" in image.getbands() or "transparency" in image.info:
         rgba = image.convert("RGBA")
@@ -83,13 +88,24 @@ def prepare_reference_alpha(
     else:
         alpha = image.convert("L")
     try:
-        if alpha.size == size:
-            return alpha.copy()
         method = Image.Resampling.NEAREST if resampling == "nearest" else Image.Resampling.LANCZOS
-        fitted = ImageOps.contain(alpha, size, method=method)
+        if placement == "stretch":
+            fitted = alpha.resize(size, method)
+            origin = (0, 0)
+        elif placement == "native":
+            fitted = alpha.copy()
+            origin = (0, 0)
+        elif placement == "fit":
+            fitted = ImageOps.contain(alpha, size, method=method)
+            origin = ((size[0] - fitted.width) // 2, (size[1] - fitted.height) // 2)
+        else:
+            fitted = ImageOps.cover(alpha, size, method=method)
+            origin = (0, 0)
         try:
             canvas = Image.new("L", size, 0)
-            canvas.paste(fitted, (0, 0))
+            canvas.paste(fitted, (
+                origin[0] + offset[0], origin[1] + offset[1],
+            ))
             return canvas
         finally:
             fitted.close()

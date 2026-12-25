@@ -44,6 +44,7 @@ from PIL import Image, ImageDraw
 from ..core.settings_manager import SELECTIVE_ALPHA_UI_ZONE_COUNT
 from ..core.app_paths import user_data_directory
 from ..core.atomic_output import staged_output_path
+from ..core.alpha_processor import prepare_reference_alpha
 
 from PyQt6.QtCore import (
     Qt, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QTimer, pyqtSignal,
@@ -2508,6 +2509,7 @@ class SelectiveAlphaTool(QWidget):
         # Copy Zone action).  Copying again silently replaces the previous entry.
         self._mask_clipboard: Optional[np.ndarray] = None
         self._mask_clipboard_preserves_coverage = False
+        self._shared_alpha_channel: np.ndarray | None = None
         self._mask_slot_soft_coverage: list[bool] = [False] * self._MASK_SLOT_INIT
         # All-zones clipboard: multi-slot store that survives image changes.
         # Each slot holds a snapshot of every zone mask.
@@ -3885,6 +3887,76 @@ class SelectiveAlphaTool(QWidget):
         self._import_shared_status.hide()
         iv.addWidget(self._import_shared_status)
 
+        self._use_shared_alpha = QCheckBox(
+            "Restore reference alpha over painted zones"
+        )
+        self._use_shared_alpha.setAccessibleName("Use shared reference alpha")
+        self._use_shared_alpha.setAccessibleDescription(
+            "When applying, restore exact reference alpha values on painted, enabled zones."
+        )
+        self._use_shared_alpha.setEnabled(False)
+        iv.addWidget(self._use_shared_alpha)
+        self._reference_alpha_advanced_toggle = QPushButton(
+            "Reference placement and comparison"
+        )
+        self._reference_alpha_advanced_toggle.setCheckable(True)
+        self._reference_alpha_advanced_toggle.setAccessibleName(
+            "Show reference alpha placement options"
+        )
+        iv.addWidget(self._reference_alpha_advanced_toggle)
+        self._reference_alpha_advanced = QWidget()
+        reference_layout = QVBoxLayout(self._reference_alpha_advanced)
+        reference_layout.setContentsMargins(0, 0, 0, 0)
+        reference_form = QGridLayout()
+        self._reference_alpha_placement = QComboBox()
+        self._reference_alpha_placement.addItem("Fit (preserve aspect)", "fit")
+        self._reference_alpha_placement.addItem("Fill (crop to canvas)", "fill")
+        self._reference_alpha_placement.addItem("Stretch", "stretch")
+        self._reference_alpha_placement.addItem("Native pixels", "native")
+        self._reference_alpha_placement.setAccessibleName(
+            "Reference alpha placement"
+        )
+        self._reference_alpha_offset_x = QSpinBox()
+        self._reference_alpha_offset_y = QSpinBox()
+        for label, control in (
+            ("Horizontal offset", self._reference_alpha_offset_x),
+            ("Vertical offset", self._reference_alpha_offset_y),
+        ):
+            control.setRange(-8192, 8192)
+            control.setAccessibleName(label)
+        self._reference_alpha_resampling = QComboBox()
+        self._reference_alpha_resampling.addItem("Nearest (exact values)", "nearest")
+        self._reference_alpha_resampling.addItem("Smooth", "smooth")
+        self._reference_alpha_resampling.setAccessibleName(
+            "Reference alpha resampling"
+        )
+        reference_form.addWidget(QLabel("Placement"), 0, 0)
+        reference_form.addWidget(self._reference_alpha_placement, 0, 1)
+        reference_form.addWidget(QLabel("Offset X"), 1, 0)
+        reference_form.addWidget(self._reference_alpha_offset_x, 1, 1)
+        reference_form.addWidget(QLabel("Offset Y"), 2, 0)
+        reference_form.addWidget(self._reference_alpha_offset_y, 2, 1)
+        reference_form.addWidget(QLabel("Resampling"), 3, 0)
+        reference_form.addWidget(self._reference_alpha_resampling, 3, 1)
+        reference_layout.addLayout(reference_form)
+        self._btn_preview_alpha_difference = QPushButton(
+            "Preview transparency difference"
+        )
+        self._btn_preview_alpha_difference.setAccessibleName(
+            "Preview reference alpha difference"
+        )
+        self._btn_preview_alpha_difference.setEnabled(False)
+        self._btn_preview_alpha_difference.clicked.connect(
+            self._preview_reference_alpha_difference
+        )
+        reference_layout.addWidget(self._btn_preview_alpha_difference)
+        self._reference_alpha_advanced.hide()
+        self._reference_alpha_advanced_toggle.toggled.connect(
+            self._reference_alpha_advanced.setVisible
+        )
+        iv.addWidget(self._reference_alpha_advanced_toggle)
+        iv.addWidget(self._reference_alpha_advanced)
+
         self._btn_import_shared = QPushButton("Import")
         self._btn_import_shared.setEnabled(False)
         self._btn_import_shared.setToolTip(
@@ -4917,6 +4989,13 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_import_shared,            "sa_import_shared")
         mgr.register(self._btn_import_to_az_slot,        "sa_import_to_az_slot")
         mgr.register(self._btn_import_zone_to_clipboard, "sa_import_zone_clipboard")
+        mgr.register(self._use_shared_alpha, "sa_reference_alpha_apply")
+        mgr.register(self._reference_alpha_advanced_toggle, "sa_reference_alpha_options")
+        mgr.register(self._reference_alpha_placement, "sa_reference_alpha_placement")
+        mgr.register(self._reference_alpha_offset_x, "sa_reference_alpha_offset")
+        mgr.register(self._reference_alpha_offset_y, "sa_reference_alpha_offset")
+        mgr.register(self._reference_alpha_resampling, "sa_reference_alpha_resampling")
+        mgr.register(self._btn_preview_alpha_difference, "sa_reference_alpha_difference")
 
     @staticmethod
     def _tool_tooltip(key: str) -> str:
@@ -6133,6 +6212,96 @@ class SelectiveAlphaTool(QWidget):
         self._import_reveal_timer.start(0)
         self._refresh_session_status()
 
+    def receive_shared_alpha_channel(self, alpha_channel: np.ndarray) -> None:
+        """Store a detached 8-bit reference channel received from Alpha Fixer."""
+        if (not isinstance(alpha_channel, np.ndarray)
+                or alpha_channel.ndim != 2
+                or not all(alpha_channel.shape)
+                or alpha_channel.dtype != np.uint8
+                or alpha_channel.size > 64_000_000):
+            QMessageBox.warning(
+                self, "Invalid Reference Alpha",
+                "The shared alpha channel must be a bounded two-dimensional 8-bit image.",
+            )
+            return
+        self._shared_alpha_channel = np.array(alpha_channel, dtype=np.uint8, copy=True)
+        self._use_shared_alpha.setEnabled(True)
+        self._btn_preview_alpha_difference.setEnabled(self._canvas.has_image())
+        self._import_shared_status.setText(
+            "Full alpha channel received "
+            f"({alpha_channel.shape[1]} × {alpha_channel.shape[0]}). "
+            "Enable reference restoration to apply exact 8-bit values over painted zones."
+        )
+        self._import_shared_status.show()
+        self._reference_alpha_advanced_toggle.setChecked(True)
+        self._refresh_session_status()
+
+    def _prepare_shared_alpha_for_canvas(self) -> np.ndarray:
+        if self._shared_alpha_channel is None or not self._canvas.has_image():
+            raise ValueError("Receive a reference alpha channel and open a canvas image first.")
+        with Image.fromarray(self._shared_alpha_channel, mode="L") as source:
+            with prepare_reference_alpha(
+                source, (self._canvas._img_w, self._canvas._img_h),
+                resampling=self._reference_alpha_resampling.currentData(),
+                placement=self._reference_alpha_placement.currentData(),
+                offset=(
+                    self._reference_alpha_offset_x.value(),
+                    self._reference_alpha_offset_y.value(),
+                ),
+            ) as aligned:
+                return np.asarray(aligned, dtype=np.uint8).copy()
+
+    def _preview_reference_alpha_difference(self) -> None:
+        if not self._canvas.has_image() or self._shared_alpha_channel is None:
+            return
+        try:
+            reference = self._prepare_shared_alpha_for_canvas()
+            with self._canvas.get_source_image().getchannel("A") as source_alpha:
+                source = np.asarray(source_alpha, dtype=np.uint8).copy()
+            difference = np.abs(
+                source.astype(np.int16) - reference.astype(np.int16)
+            ).astype(np.uint8)
+            changed = int(np.count_nonzero(difference))
+            maximum = int(difference.max(initial=0))
+            mean = float(difference.mean())
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Reference Alpha Difference")
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(QLabel(
+                f"{changed:,} differing pixels · mean difference {mean:.2f} · "
+                f"maximum {maximum}/255"
+            ))
+            preview_row = QHBoxLayout()
+            for title, pixels in (
+                ("Canvas alpha", source),
+                ("Aligned reference", reference),
+                ("Absolute difference", difference),
+            ):
+                column = QVBoxLayout()
+                column.addWidget(QLabel(title))
+                height, width = pixels.shape
+                qimage = QImage(
+                    pixels.data, width, height, pixels.strides[0],
+                    QImage.Format.Format_Grayscale8,
+                ).copy()
+                pixmap = QPixmap.fromImage(qimage).scaled(
+                    320, 320, Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.FastTransformation,
+                )
+                image_label = QLabel()
+                image_label.setPixmap(pixmap)
+                image_label.setAccessibleName(f"{title} preview")
+                column.addWidget(image_label)
+                preview_row.addLayout(column)
+            layout.addLayout(preview_row)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            buttons.accepted.connect(dialog.accept)
+            layout.addWidget(buttons)
+            dialog.exec()
+        except (ValueError, TypeError) as error:
+            QMessageBox.warning(self, "Cannot Compare Alpha", str(error))
+
     def _on_import_shared_zones(self) -> None:
         """Import the zones previously received from the Alpha & RGBA Adjuster.
 
@@ -6529,14 +6698,30 @@ class SelectiveAlphaTool(QWidget):
             pass
 
         result = None
+        reference_alpha = None
         try:
             src_img = self._canvas.get_source_image()
+            reference_mask = None
+            if self._use_shared_alpha.isChecked():
+                if self._shared_alpha_channel is None:
+                    raise ValueError("No reference alpha channel has been received.")
+                reference_alpha = self._prepare_shared_alpha_for_canvas()
+                reference_mask = np.zeros(
+                    (self._canvas._img_h, self._canvas._img_w), dtype=bool
+                )
+                for index, mask in enumerate(coverage_masks):
+                    if (mask is None or self._canvas._zone_locked[index]
+                            or not self._canvas._zone_output_enabled[index]):
+                        continue
+                    reference_mask |= np.asarray(mask) > 0
             result = apply_selective_alpha(
                 src_img,
                 coverage_masks,
                 zone_alphas,
                 self._canvas._zone_output_enabled,
                 self._canvas._zone_priorities,
+                reference_alpha=reference_alpha,
+                reference_mask=reference_mask,
             )
             if self._result_img is not None:
                 self._result_history.append(self._result_img)
@@ -6560,6 +6745,9 @@ class SelectiveAlphaTool(QWidget):
                 result.close()
             QMessageBox.critical(self, "Apply Error", str(exc))
             return False
+        finally:
+            if reference_alpha is not None:
+                del reference_alpha
 
     def _offer_delete_original(self, src_path: str) -> None:
         """Ask the user whether to delete the original source file (item 33)."""
@@ -6613,6 +6801,9 @@ class SelectiveAlphaTool(QWidget):
         self._zone_coverage_counts = [None] * NUM_ZONES
         self._zone_coverage_timer.stop()
         self._update_zone_coverage()
+        self._btn_preview_alpha_difference.setEnabled(
+            self._canvas.has_image() and self._shared_alpha_channel is not None
+        )
 
     def _update_zone_coverage(self) -> None:
         canvas = self._canvas

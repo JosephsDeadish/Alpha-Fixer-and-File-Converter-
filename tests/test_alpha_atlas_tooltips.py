@@ -128,6 +128,10 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_replacement_alpha_mode": ("_replacement_alpha_mode",),
         "atlas_reference_alpha": ("_replacement_reference_path", "_btn_reference_alpha"),
         "atlas_reference_alpha_resampling": ("_replacement_reference_resampling",),
+        "atlas_reference_alpha_placement": ("_replacement_reference_placement",),
+        "atlas_reference_alpha_offset": (
+            "_replacement_reference_offset_x", "_replacement_reference_offset_y",
+        ),
         "atlas_contour_editing": ("_contour_editing",),
         "atlas_detect_min_size": ("_detect_min",),
         "atlas_detect_alpha_threshold": ("_detect_alpha",),

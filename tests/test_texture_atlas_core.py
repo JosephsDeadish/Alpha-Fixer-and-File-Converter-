@@ -752,10 +752,11 @@ def test_prepare_reference_alpha_preserves_aspect_ratio_and_origin_placement():
     try:
         with prepare_reference_alpha(reference, (4, 4)) as alpha:
             assert alpha.size == (4, 4)
-            with alpha.crop((0, 0, 4, 2)) as top:
-                assert list(top.getdata()) == [64, 64, 128, 128] * 2
-            with alpha.crop((0, 2, 4, 4)) as bottom:
-                assert list(bottom.getdata()) == [0] * 8
+            with alpha.crop((0, 1, 4, 3)) as center:
+                assert list(center.getdata()) == [64, 64, 128, 128] * 2
+            with alpha.crop((0, 0, 4, 1)) as top, alpha.crop((0, 3, 4, 4)) as bottom:
+                assert list(top.getdata()) == [0] * 4
+                assert list(bottom.getdata()) == [0] * 4
     finally:
         reference.close()
 

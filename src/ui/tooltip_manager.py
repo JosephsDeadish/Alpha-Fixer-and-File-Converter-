@@ -6825,11 +6825,15 @@ _VULGAR: dict[str, list[str]] = {
         "Your label choice is saved and included in settings exports, because apparently even labels need paperwork.",
         "When space gets tight, tool names vanish before the icons do. The palette has priorities.",
         "Scalable vector icons stay put whether labels are on or off. No emoji roulette.",
+        "Choose the display that makes the palette easiest to scan in your workspace.",
     ],
     "sa_tool_settings": [
         "Top-toolbar menu for brush size, eraser size, edge snapping, and tool labels. The controls aren't gone; they're just not hogging the rail.",
         "Open this to change the active tool's settings without turning the left palette into a damn control panel.",
         "These are edit preferences, not a destructive action. Your existing masks stay put.",
+        "Adjust a setting here, then return to painting without opening another panel.",
+        "Keep frequent brush choices in the toolbar instead of digging through popups.",
+        "Open it when the active tool needs a different profile.",
     ],
     "sa_canvas_only": [
         "Hide the palette and inspector; give that canvas room to breathe, you space-hungry menace.",
@@ -6837,6 +6841,7 @@ _VULGAR: dict[str, list[str]] = {
         "This is a layout trick, not a destructive operation; your painted masks don't get nuked.",
         "The canvas stays focused and your usual shortcuts keep working. The panels are hiding, not the hotkeys.",
         "Need a bigger drawing view? Try it; the whole thing is reversible, so no panic required.",
+        "Toggle again to restore your panels after the focused canvas session.",
     ],
     "sa_tool_freehand": [
         "Brush: hold mouse, drag, paint zone colour wherever the hell you drag. Brush. Classic chaos.",
@@ -6927,6 +6932,7 @@ _VULGAR: dict[str, list[str]] = {
         "Brush opacity and flow still apply. Zone alpha remains a separate target value.",
         "First point is the solid end; last point fades out. Drag to adjust both.",
         "The gradient changes mask coverage, not the target output alpha.",
+        "Longer drags spread the same coverage fade over more image pixels.",
     ],
     "sa_tool_radial_gradient": [
         "Drag from the center to the radius. Coverage fades from full to zero.",
@@ -6934,6 +6940,7 @@ _VULGAR: dict[str, list[str]] = {
         "Brush opacity and flow still apply. Zone alpha remains a separate target value.",
         "Start at the center and end at the outer radius.",
         "The gradient changes mask coverage, not the target output alpha.",
+        "Drag farther from the center for a wider falloff.",
     ],
     "sa_tool_restore": [
         "Drag to punch coverage out of every unlocked zone and restore the loaded image alpha.",
@@ -6941,6 +6948,7 @@ _VULGAR: dict[str, list[str]] = {
         "It does not paint alpha zero; it removes the masks that would change alpha.",
         "Uncovered pixels retain the source alpha from the loaded image.",
         "Undo restores the coverage removed from every unlocked zone.",
+        "Restore reveals the loaded source alpha rather than forcing pixels opaque.",
     ],
     "sa_brush_symmetry": [
         "Mirror brush and restoration dabs around the canvas center. Pick an axis or both.",
@@ -6948,6 +6956,7 @@ _VULGAR: dict[str, list[str]] = {
         "Both reflects across horizontal and vertical axes. The center doesn't double-stamp.",
         "Mirrored dabs landing on the same pixel are only applied once.",
         "Symmetry changes new strokes without changing target alpha or priority.",
+        "Choose symmetry before a stroke; prior painted pixels are not moved.",
     ],
     "sa_refine_radius": [
         "Set the maximum distance the edge snap searches. Pixels, not vague vibes.",
@@ -6955,6 +6964,7 @@ _VULGAR: dict[str, list[str]] = {
         "Used only when Snap to edges runs; it doesn't continuously change the mask.",
         "The radius is in image pixels and can be changed in Tool settings.",
         "Smaller searches help keep neighboring contours out of the selection.",
+        "Start small near touching regions, then increase only if gaps remain.",
     ],
     "sa_refine_threshold": [
         "Minimum edge strength accepted during selection refinement.",
@@ -6962,6 +6972,7 @@ _VULGAR: dict[str, list[str]] = {
         "This setting applies after freehand/line strokes when edge snapping is enabled.",
         "Only edge responses at or above this percentage are included.",
         "The threshold changes edge matching, not brush coverage or target alpha.",
+        "Lower the threshold when a weak but useful boundary is being missed.",
     ],
     "sa_copy_all_zones": [
         "Save canvas masks and alpha values to the selected full-layout slot.",
@@ -7157,6 +7168,8 @@ _VULGAR: dict[str, list[str]] = {
         "Higher settings steady the stroke more but increase cursor lag. The choice is yours.",
         "It does not alter hardness, alpha, mask coverage, or exact-output values.",
         "Use low values for detailed edges and higher values for smooth, deliberate curves.",
+        "Set zero for direct pointer tracking when every small movement matters.",
+        "Stroke smoothing is separate from brush hardness, opacity, and flow.",
     ],
     "sa_brush_hardness": [
         "Hard center or soft edge? Set hardness. This is coverage geometry, not zone alpha.",
@@ -7164,6 +7177,7 @@ _VULGAR: dict[str, list[str]] = {
         "Feathering adds a second fade band outside the hardness edge.",
         "No alpha value is changed here. Just the mask coverage. You know the drill.",
         "Preview color shows coverage strength, while the zone number remains target alpha.",
+        "Hardness affects new dabs only; existing zone coverage is left alone.",
     ],
     "sa_brush_opacity": [
         "Opacity here means coverage added to the mask—not the highlight overlay. Different thing.",
@@ -7171,6 +7185,7 @@ _VULGAR: dict[str, list[str]] = {
         "Full coverage writes your exact zone alpha. Partial coverage blends toward original alpha.",
         "This does not change the active zone's target alpha. Leave that number alone.",
         "Want a bold mask? Go high. Want gradual coverage? Turn it down.",
+        "Several low-opacity passes build coverage gradually.",
     ],
     "sa_brush_flow": [
         "Flow is the coverage deposited per dab. Overlapping stamps accumulate. There, explained.",
@@ -7178,6 +7193,7 @@ _VULGAR: dict[str, list[str]] = {
         "Opacity and flow multiply. Both control coverage, not preview highlight strength.",
         "Slower buildup means repeated dabs gradually make the mask more solid.",
         "This modifies the coverage mask; the chosen output alpha stays exact.",
+        "Flow accumulates with overlapping dabs along the stroke.",
     ],
     "sa_brush_spacing": [
         "Spacing controls stamp intervals as a percent of brush radius.",
@@ -7185,6 +7201,7 @@ _VULGAR: dict[str, list[str]] = {
         "Large spacing makes individual stamps more visible. Artistic.",
         "Pointer gaps are interpolated. The app is not going to leave random holes.",
         "Raise spacing for dotted stamps; lower it for a continuous line.",
+        "Use low spacing around tight curves to avoid visible stamp gaps.",
     ],
     "sa_brush_feather": [
         "Feather adds a soft edge band, measured in pixels.",
@@ -7192,6 +7209,7 @@ _VULGAR: dict[str, list[str]] = {
         "Soft edge coverage blends with the source alpha on Apply.",
         "This does not rewrite the zone alpha. Different setting, different meaning.",
         "Tweak it until the boundary looks right in the live preview.",
+        "Coverage feather and preview highlight opacity are separate controls.",
     ],
     "sa_brush_preset": [
         "Reusable brush settings live here. Pick a built-in or one you saved.",
@@ -7199,6 +7217,7 @@ _VULGAR: dict[str, list[str]] = {
         "Soft Airbrush, Feathered Edge, Fine Detail. Pick one and tweak away.",
         "Target alpha belongs to the zone. Presets only set brush behavior.",
         "Your custom profiles persist and ride along in settings backups.",
+        "Selecting a preset changes upcoming strokes, not saved masks.",
     ],
     "sa_brush_preset_save": [
         "Save the current brush setup with a name. Reuse it later.",
@@ -7206,6 +7225,7 @@ _VULGAR: dict[str, list[str]] = {
         "Up to 24 custom profiles. Name them something useful.",
         "Settings backup carries these presets to another install.",
         "Save Current stores your setup without touching painted output.",
+        "Use a distinct name for each reusable brush profile.",
     ],
     "sa_autocorrect": [
         "Check this to snap Brush and Line marks, or Fill results, toward nearby image edges. You're welcome.",
@@ -7424,6 +7444,7 @@ _VULGAR: dict[str, list[str]] = {
         "Group labels keep masks organized. They don't merge anything or change overlap priority.",
         "When masks collide, the lower-numbered zone still wins on Apply. Them's the rules.",
         "Switch layers here; visibility and grouping don't delete or reorder the paint.",
+        "Output enablement and edit locking are separate from preview visibility.",
     ],
     "sa_zone_group": [
         "Set an organizational group. It won't merge masks or change which zone wins.",
@@ -7431,6 +7452,7 @@ _VULGAR: dict[str, list[str]] = {
         "A label group, not a magical merge. Your masks stay separate.",
         "Sort the layer label; don't expect it to rearrange zone priority.",
         "Put the zone in a group. The overlap order is still the boring fixed one.",
+        "Use a shared group label to organize masks by material or purpose.",
     ],
     "sa_zone_duplicate": [
         "Copy the active mask and alpha to the next empty unlocked zone. Existing paint stays untouched.",
@@ -7438,6 +7460,7 @@ _VULGAR: dict[str, list[str]] = {
         "Make a separate zone from this mask, without overwriting somebody else's work.",
         "No free unlocked zone? Nothing gets clobbered. Tough luck, but safe.",
         "Clone into an empty layer. Same pixels, independent zone, zero collateral damage.",
+        "The next destination must be empty and unlocked for a safe duplicate.",
     ],
     "sa_zone_copy_mask": [
         "Copy this zone's painted area to the zone clipboard, which holds one zone—no fluff, just pixels. Copying again replaces it.",
@@ -8352,22 +8375,22 @@ _VULGAR["atlas_replacement_alpha_mode"] = [
     "The same mode applies to single and batch replacements.",
 ]
 _NORMAL["atlas_reference_alpha"] = [
-    "Choose a reference image whose alpha or grayscale channel will be placed at the atlas origin.",
-    "Reference alpha must be intentionally aligned to the full atlas before region replacement.",
+    "Choose a reference image whose alpha or grayscale channel supplies region transparency.",
+    "Fit, fill, stretch, or native placement and pixel offsets align it to the atlas.",
     "A smaller reference is resized to atlas dimensions using the selected resampling mode.",
     "Nearest resampling preserves the reference's original 8-bit values; smooth resampling interpolates them.",
     "Reference alpha affects single and batch replacement only when that mode is selected.",
 ]
 _DUMBED["atlas_reference_alpha"] = [
     "Pick an image to provide the transparency for replacement regions.",
-    "The image is lined up from its top-left corner with the atlas.",
+    "Choose how it lines up with the atlas, then adjust its pixel offset.",
     "Small images are enlarged to fit the atlas.",
     "Nearest keeps the old alpha values; smooth can create new values between them.",
     "This image is used only when Reference alpha is selected.",
 ]
 _VULGAR["atlas_reference_alpha"] = [
-    "Choose the alpha reference; it is laid over the atlas from the top-left.",
-    "Get the alignment right before replacing or the damn alpha lands in the wrong place.",
+    "Choose the reference alpha and align it to the atlas before replacement.",
+    "Fit, fill, stretch, or native placement plus offsets; don't let it land wrong.",
     "Smaller reference images get resized to the atlas.",
     "Nearest keeps its exact values; smooth interpolation can invent in-between values.",
     "This source does nothing unless you pick Reference alpha.",
@@ -8377,22 +8400,65 @@ _NORMAL["atlas_reference_alpha_resampling"] = [
     "Nearest-neighbor resampling preserves source alpha values exactly.",
     "Smooth resampling interpolates alpha and may create new values.",
     "Matching-size images are copied without resampling.",
-    "Placement is anchored at the upper-left; alignment offsets are not applied.",
+    "Placement mode and alignment offsets are selected separately.",
 ]
 _DUMBED["atlas_reference_alpha_resampling"] = [
     "Choose how to resize reference transparency.",
     "Nearest keeps the old numbers exactly.",
     "Smooth blends nearby values and can make new numbers.",
     "Images already the right size are not resized.",
-    "The image starts at the atlas's top-left corner.",
+    "Placement mode and offsets control where the image lands.",
 ]
 _VULGAR["atlas_reference_alpha_resampling"] = [
     "Choose how reference alpha gets resized.",
     "Nearest preserves its exact 8-bit values.",
     "Smooth interpolates and can make fresh values.",
     "A matching image skips resampling.",
-    "It's pinned to the upper-left; no alignment nudge is implemented.",
+    "Placement and offsets control where the channel lands.",
 ]
+_NORMAL["atlas_reference_alpha_placement"] = [
+    "Fit preserves aspect and centers; Fill crops to the atlas bounds.",
+    "Stretch maps the channel to the atlas dimensions.",
+    "Native uses unscaled reference pixels anchored at the upper-left.",
+    "Offsets move the selected placement before region replacement.",
+    "The same mapping is used by single and batch replacement.",
+]
+_DUMBED["atlas_reference_alpha_placement"] = [
+    "Fit keeps the shape and centers; Fill crops the edges.",
+    "Stretch resizes the channel to the atlas.",
+    "Native keeps pixel size and starts at the top-left.",
+    "Offsets move it before replacement.",
+    "One choice applies to both single and batch replacement.",
+]
+_VULGAR["atlas_reference_alpha_placement"] = [
+    "Fit keeps aspect and centers; Fill crops to bounds.",
+    "Stretch forces the channel to atlas size.",
+    "Native keeps pixels and anchors top-left.",
+    "Offsets nudge it before replacement.",
+    "Same mapping for single and batch jobs.",
+]
+_NORMAL["atlas_reference_alpha_offset"] = [
+    "Adjust reference-alpha placement in atlas pixels.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "Offsets are applied after the selected placement mode.",
+    "Off-atlas values are clipped; they do not wrap.",
+]
+_DUMBED["atlas_reference_alpha_offset"] = [
+    "Nudge the reference by pixel amounts.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "The nudge comes after fitting or resizing.",
+    "Pixels outside the atlas are clipped.",
+]
+_VULGAR["atlas_reference_alpha_offset"] = [
+    "Nudge the reference channel in atlas pixels.",
+    "Positive X right; negative X left.",
+    "Positive Y down; negative Y up.",
+    "Offsets come after the placement mode.",
+    "No wraparound; off-atlas alpha gets clipped.",
+]
+
 _NORMAL["atlas_resize"] = [
     "Resize the atlas and remap its region bounds and local shapes in one undoable edit.",
     "Keep aspect ratio for proportional resizing, or disable it for custom dimensions.",
@@ -8497,6 +8563,134 @@ _VULGAR["atlas_resize_resampling"] = [
     "Nearest keeps pixel art sharp.",
     "Alpha stays exact either way.",
     "If the new size breaks a region, the operation bails without changing anything.",
+]
+
+_NORMAL["sa_reference_alpha_apply"] = [
+    "When enabled, Apply restores the reference's exact alpha values over painted, enabled, unlocked zones.",
+    "Unpainted pixels and protected locked zones keep their current source alpha.",
+    "This uses full 8-bit channel values, not the discrete zone alpha labels.",
+    "Disable it to use the ordinary per-zone target alpha behavior.",
+    "Reference restoration remains an Apply operation and participates in result undo.",
+]
+_DUMBED["sa_reference_alpha_apply"] = [
+    "Use the copied transparency on areas you have painted.",
+    "Pixels outside painted zones are not changed by this option.",
+    "It copies all transparency values, not just a few zone values.",
+    "Turn it off to use the alpha numbers set for each zone.",
+    "You can undo the applied result.",
+]
+_VULGAR["sa_reference_alpha_apply"] = [
+    "Turn this on to restore the exact reference alpha across your painted zones.",
+    "Unpainted pixels and locked zones stay the hell alone.",
+    "This uses every 8-bit alpha value, not the zone labels.",
+    "Turn it off to go back to normal zone alpha.",
+    "Apply the change, then undo it if you hate what you see.",
+    "Reference transfer writes the source values exactly where unlocked paint exists.",
+]
+_NORMAL["sa_reference_alpha_options"] = [
+    "Expand advanced reference alignment and comparison controls.",
+    "The simple workflow keeps placement fitted and uses exact nearest resampling.",
+    "Offsets move the aligned reference before it is applied.",
+    "The comparison preview is display-only; it does not edit the image.",
+    "Hide these controls when using a matching-size reference channel.",
+]
+_DUMBED["sa_reference_alpha_options"] = [
+    "Open extra settings for reference placement and comparison.",
+    "The default keeps the reference shape and preserves its alpha values.",
+    "Offsets move the reference left, right, up, or down.",
+    "The preview only compares images; it does not change them.",
+    "Close this section when you do not need alignment controls.",
+]
+_VULGAR["sa_reference_alpha_options"] = [
+    "Open advanced controls to align the reference and inspect differences.",
+    "Fit and nearest sampling are the exact-value defaults.",
+    "Offsets nudge the channel around the canvas.",
+    "Preview is display-only; it doesn't write a damn pixel.",
+    "Collapse the options when the reference already lines up.",
+]
+_NORMAL["sa_reference_alpha_placement"] = [
+    "Fit preserves aspect ratio and centers the reference; Fill crops to the canvas.",
+    "Stretch maps the full channel to the canvas dimensions.",
+    "Native pixels keep the reference at its original dimensions and anchor it at the upper-left.",
+    "Offsets adjust placement and safely clip pixels outside the canvas.",
+    "The aligned channel is used for comparison and restoration.",
+]
+_DUMBED["sa_reference_alpha_placement"] = [
+    "Fit keeps the shape and centers the image. Fill crops its edges.",
+    "Stretch resizes it to match the canvas exactly.",
+    "Native keeps the original pixel size and starts in the top-left.",
+    "Offsets move it; anything beyond the canvas is clipped.",
+    "This choice affects both preview and Apply.",
+]
+_VULGAR["sa_reference_alpha_placement"] = [
+    "Fit keeps aspect and centers; Fill crops to the canvas.",
+    "Stretch forces the reference to the canvas size.",
+    "Native keeps its pixels and starts top-left.",
+    "Offsets move it around; out-of-canvas pixels get clipped.",
+    "Preview and Apply use this same placement.",
+]
+_NORMAL["sa_reference_alpha_offset"] = [
+    "Adjust the aligned reference location in canvas pixels.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "Offsets are applied after the selected fit, fill, stretch, or native placement.",
+    "Pixels shifted beyond the canvas are clipped without wrapping.",
+]
+_DUMBED["sa_reference_alpha_offset"] = [
+    "Nudge the reference by pixel amounts.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "The nudge comes after resizing or fitting.",
+    "Anything moved off the canvas is clipped.",
+]
+_VULGAR["sa_reference_alpha_offset"] = [
+    "Nudge the aligned channel in canvas pixels.",
+    "Positive X right; negative X left.",
+    "Positive Y down; negative Y up.",
+    "Offsets happen after the selected resize mode.",
+    "No wraparound; off-canvas data gets clipped.",
+]
+_NORMAL["sa_reference_alpha_resampling"] = [
+    "Nearest resampling preserves the original 8-bit values exactly.",
+    "Smooth resampling interpolates the channel and may create new values.",
+    "Matching-size images are copied without resampling.",
+    "Choose nearest for exact game-texture alpha transfer.",
+    "This setting applies to fit, fill, and stretch placement.",
+]
+_DUMBED["sa_reference_alpha_resampling"] = [
+    "Nearest keeps the old alpha numbers.",
+    "Smooth blends nearby pixels and can make new numbers.",
+    "Images already the right size are not resized.",
+    "Choose nearest when exact transparency matters.",
+    "The setting is used when the reference changes size.",
+]
+_VULGAR["sa_reference_alpha_resampling"] = [
+    "Nearest keeps exact 8-bit alpha values.",
+    "Smooth interpolates and invents in-between values.",
+    "Same-size channels skip resampling.",
+    "Pick nearest for lossless transfer.",
+    "Only resizing uses this setting.",
+]
+_NORMAL["sa_reference_alpha_difference"] = [
+    "Compare canvas alpha, aligned reference alpha, and their absolute difference.",
+    "Statistics report changed pixels and mean and maximum channel differences.",
+    "The preview is read-only; restoration occurs only when Apply is pressed.",
+    "Placement and resampling controls are shared with the restoration operation.",
+    "A zero difference means both aligned 8-bit channels match exactly.",
+]
+_DUMBED["sa_reference_alpha_difference"] = [
+    "See the canvas, aligned reference, and how much their transparency differs.",
+    "The numbers show changed pixels and the size of the differences.",
+    "This preview does not edit the image.",
+    "It uses the same alignment as Apply.",
+    "Zero difference means the channels match.",
+]
+_VULGAR["sa_reference_alpha_difference"] = [
+    "Compare source alpha, aligned reference, and absolute per-pixel difference.",
+    "The stats call out changed pixels and the average/worst delta.",
+    "This preview is read-only; Apply does the actual restoration.",
+    "It uses the same placement and resampling settings.",
+    "Zero difference means exact channel equality, no bullshit.",
 ]
 
 _NORMAL["atlas_smart_apply"] = [

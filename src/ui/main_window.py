@@ -1579,6 +1579,10 @@ class MainWindow(QMainWindow):
             # Switch to the Selective Alpha tab so the import buttons are visible.
             self._tabs.setCurrentWidget(self._selective_alpha_tab)
         self._alpha_tab.zone_masks_shared.connect(_on_zones_shared)
+        def _on_alpha_channel_shared(alpha_channel) -> None:
+            self._selective_alpha_tab.receive_shared_alpha_channel(alpha_channel)
+            self._tabs.setCurrentWidget(self._selective_alpha_tab)
+        self._alpha_tab.alpha_channel_shared.connect(_on_alpha_channel_shared)
         # Cross-tool output directory sync (item #3): when one tool's output
         # dir changes via Browse, mirror it to the other tool so users only
         # have to set it once.

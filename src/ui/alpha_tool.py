@@ -355,6 +355,7 @@ class AlphaFixerTab(QWidget):
     # share detected zone masks with the Selective Alpha tool.
     # Carries a list of (alpha_value: int, bool_mask: np.ndarray) tuples.
     zone_masks_shared = pyqtSignal(list)
+    alpha_channel_shared = pyqtSignal(object)
     # Emitted when the output directory is changed (browse or typed).
     # Carries the new path string (empty string = same as source).
     output_dir_changed = pyqtSignal(str)
@@ -2477,6 +2478,15 @@ class AlphaFixerTab(QWidget):
         zones = detect_alpha_zones(bgra)
 
         menu = QMenu(self)
+        copy_alpha = menu.addAction("Copy full alpha channel → Alpha Painter")
+        copy_alpha.setToolTip(
+            "Transfer the raw 8-bit alpha channel, including intermediate values, "
+            "to Alpha Painter as a restoration reference."
+        )
+        copy_alpha.triggered.connect(
+            lambda: self.alpha_channel_shared.emit(bgra[:, :, 3].copy())
+        )
+        menu.addSeparator()
 
         if not zones:
             no_act = menu.addAction("No distinct alpha zones detected in this image")

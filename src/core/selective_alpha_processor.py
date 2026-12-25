@@ -316,6 +316,8 @@ def apply_selective_alpha(
     zone_alphas: list[int],
     zone_enabled: Optional[list[bool]] = None,
     zone_priorities: Optional[list[int]] = None,
+    reference_alpha: Optional[np.ndarray] = None,
+    reference_mask: Optional[np.ndarray] = None,
 ) -> Image.Image:
     """Return a new RGBA image with per-zone alpha values applied.
 
@@ -364,6 +366,25 @@ def apply_selective_alpha(
             f"zone_priorities must have exactly {NUM_ZONES} elements, "
             f"got {len(zone_priorities)}"
         )
+    if reference_alpha is not None and (
+        not isinstance(reference_alpha, np.ndarray)
+        or reference_alpha.ndim != 2
+        or reference_alpha.shape != (img.height, img.width)
+        or reference_alpha.dtype != np.uint8
+    ):
+        raise ValueError("Reference alpha must be a same-sized uint8 channel.")
+    if reference_mask is not None and (
+        not isinstance(reference_mask, np.ndarray)
+        or reference_mask.ndim != 2
+        or reference_mask.shape != (img.height, img.width)
+        or reference_mask.dtype.kind not in "bui"
+        or not np.isfinite(reference_mask).all()
+        or np.any(reference_mask < 0)
+        or np.any(reference_mask > 255)
+    ):
+        raise ValueError("Reference mask must be a same-sized coverage array.")
+    if reference_alpha is not None and reference_mask is None:
+        raise ValueError("Reference alpha requires an explicit target mask.")
     out = img.convert("RGBA") if img.mode != "RGBA" else img
     try:
         arr = np.array(out, dtype=np.uint8)
@@ -400,6 +421,9 @@ def apply_selective_alpha(
                             + target_alpha * coverage[covered]),
                     0, 255,
                 ).astype(np.uint8)
+        if reference_alpha is not None:
+            target = reference_mask if reference_mask.dtype == np.bool_ else reference_mask > 0
+            arr[target, 3] = reference_alpha[target]
         return Image.fromarray(arr, "RGBA")
     finally:
         if out is not img:

@@ -8820,6 +8820,7 @@ class TestRound46SelectiveAlphaUIFixes(unittest.TestCase):
         tool = mock.Mock()
         mask = object()
         tool._mask_slots = [mask]
+        tool._mask_slot_soft_coverage = [False]
         tool._paste_preview_open = False
         tool._paste_mode_combo.currentData.return_value = "replace"
         tool._paste_sizing_combo.currentData.return_value = "stretch"
@@ -8838,7 +8839,9 @@ class TestRound46SelectiveAlphaUIFixes(unittest.TestCase):
         args, kwargs = tool._canvas.set_mask_from_array.call_args
         self.assertEqual(args[0], 3)
         self.assertIs(args[1], mask)
-        self.assertEqual(kwargs, {"sizing": "stretch"})
+        self.assertEqual(kwargs, {
+            "sizing": "stretch", "preserve_coverage": False,
+        })
 
     def test_saved_masks_group_present_in_setup_ui(self):
         """_setup_ui must create a 'Saved Masks' QGroupBox."""
@@ -8859,24 +8862,13 @@ class TestRound46SelectiveAlphaUIFixes(unittest.TestCase):
     # Autocorrect checkbox placement
     # ------------------------------------------------------------------
 
-    def test_autocorrect_checkbox_inside_tool_size_group(self):
-        """The autocorrect checkbox must be added to the Tool Size QGroupBox
-        (sg.addWidget) so it is not floating outside any group."""
+    def test_autocorrect_checkbox_is_a_sibling_of_tool_size_group(self):
+        """The contextual toolbar keeps edge snapping beside the size group."""
         src = self._src()
-        # Find the Tool Size group setup block
-        tool_size_match = re.search(
-            r'size_box\s*=\s*QGroupBox\("Tool Size"\).*?lv\.addWidget\(size_box\)',
-            src, re.S
-        )
-        self.assertIsNotNone(
-            tool_size_match,
-            "Could not find Tool Size group setup in _setup_ui",
-        )
-        block = tool_size_match.group(0)
-        self.assertIn(
-            "_autocorrect_chk",
-            block,
-            "autocorrect checkbox must be added inside the Tool Size group block",
+        self.assertIn("context_settings_layout.addWidget(size_box)", src)
+        self.assertIn("context_settings_layout.addWidget(self._autocorrect_chk)", src)
+        self.assertNotRegex(
+            src, r"sg\.addWidget\(\s*self\._autocorrect_chk"
         )
 
 

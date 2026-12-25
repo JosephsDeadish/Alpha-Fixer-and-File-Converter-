@@ -815,6 +815,9 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_resize_atlas, "atlas_resize"),
             (self._replacement_reference_path, "atlas_reference_alpha"),
             (self._btn_reference_alpha, "atlas_reference_alpha"),
+            (self._replacement_reference_placement, "atlas_reference_alpha_placement"),
+            (self._replacement_reference_offset_x, "atlas_reference_alpha_offset"),
+            (self._replacement_reference_offset_y, "atlas_reference_alpha_offset"),
             (self._replacement_reference_resampling, "atlas_reference_alpha_resampling"),
             (self._btn_recover, "atlas_recover"),
             (self._canvas, "atlas_canvas"),
@@ -1446,6 +1449,31 @@ class TextureAtlasBuilder(QWidget):
         )
         replacement_options_layout.addRow(
             "Resize reference alpha:", self._replacement_reference_resampling
+        )
+        self._replacement_reference_placement = QComboBox()
+        self._replacement_reference_placement.addItem("Fit (preserve aspect)", "fit")
+        self._replacement_reference_placement.addItem("Fill (crop)", "fill")
+        self._replacement_reference_placement.addItem("Stretch", "stretch")
+        self._replacement_reference_placement.addItem("Native pixels", "native")
+        self._replacement_reference_placement.setAccessibleName(
+            "Reference alpha placement"
+        )
+        replacement_options_layout.addRow(
+            "Placement:", self._replacement_reference_placement
+        )
+        self._replacement_reference_offset_x = QSpinBox()
+        self._replacement_reference_offset_y = QSpinBox()
+        for label, control in (
+            ("Reference alpha horizontal offset", self._replacement_reference_offset_x),
+            ("Reference alpha vertical offset", self._replacement_reference_offset_y),
+        ):
+            control.setRange(-8192, 8192)
+            control.setAccessibleName(label)
+        replacement_options_layout.addRow(
+            "Offset X:", self._replacement_reference_offset_x
+        )
+        replacement_options_layout.addRow(
+            "Offset Y:", self._replacement_reference_offset_y
         )
         self._replacement_alpha_mode.currentIndexChanged.connect(
             self._update_reference_alpha_controls
@@ -4664,6 +4692,9 @@ class TextureAtlasBuilder(QWidget):
         self._replacement_reference_path.setVisible(visible)
         self._btn_reference_alpha.setVisible(visible)
         self._replacement_reference_resampling.setVisible(visible)
+        self._replacement_reference_placement.setVisible(visible)
+        self._replacement_reference_offset_x.setVisible(visible)
+        self._replacement_reference_offset_y.setVisible(visible)
 
     def _load_reference_alpha(self, mode: str) -> Image.Image | None:
         if mode != "reference":
@@ -4680,6 +4711,11 @@ class TextureAtlasBuilder(QWidget):
             return prepare_reference_alpha(
                 source, self._working_image.size,
                 resampling=self._replacement_reference_resampling.currentData(),
+                placement=self._replacement_reference_placement.currentData(),
+                offset=(
+                    self._replacement_reference_offset_x.value(),
+                    self._replacement_reference_offset_y.value(),
+                ),
             )
 
     def _save_reconstruction(self) -> None:

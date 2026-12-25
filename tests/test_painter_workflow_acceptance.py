@@ -110,6 +110,53 @@ def test_shared_zone_feedback_keeps_confirmations_without_next_instructions(
     assert "Next:" not in painter._import_shared_status.text()
 
 
+def test_shared_full_alpha_restores_exact_values_only_over_painted_pixels(
+        painter, tmp_path):
+    source_alpha = np.arange(256, dtype=np.uint8).reshape(16, 16)
+    reference_alpha = np.flipud(source_alpha).copy()
+    expected_reference = reference_alpha.copy()
+    pixels = np.empty((16, 16, 4), dtype=np.uint8)
+    pixels[:, :, :3] = (40, 90, 130)
+    pixels[:, :, 3] = source_alpha
+    path = tmp_path / "full-alpha-source.png"
+    with Image.fromarray(pixels, "RGBA") as image:
+        image.save(path)
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getOpenFileName",
+               return_value=(str(path), "")):
+        painter._btn_open.click()
+    painter.receive_shared_alpha_channel(reference_alpha)
+    reference_alpha[:] = 0
+    assert painter._shared_alpha_channel[0, 0] == 240
+    assert painter._use_shared_alpha.isEnabled()
+    painter._use_shared_alpha.setChecked(True)
+    painter._reference_alpha_placement.setCurrentIndex(
+        painter._reference_alpha_placement.findData("native")
+    )
+    mask = np.zeros((16, 16), dtype=bool)
+    mask[3:8, 5:11] = True
+    assert painter._canvas.set_mask_from_array(0, mask)
+
+    assert painter._on_apply()
+    output = np.asarray(painter._result_img)
+    np.testing.assert_array_equal(
+        output[3:8, 5:11, 3], expected_reference[3:8, 5:11]
+    )
+    np.testing.assert_array_equal(output[:3, :, 3], source_alpha[:3])
+    np.testing.assert_array_equal(output[8:, :, 3], source_alpha[8:])
+    np.testing.assert_array_equal(output[:, :, :3], pixels[:, :, :3])
+
+
+def test_invalid_shared_full_alpha_does_not_replace_previous_reference(
+        painter, tmp_path):
+    open_image(painter, tmp_path, size=(8, 6))
+    valid = np.arange(48, dtype=np.uint8).reshape(6, 8)
+    painter.receive_shared_alpha_channel(valid)
+    before = painter._shared_alpha_channel.copy()
+    with patch("src.ui.selective_alpha_tool.QMessageBox.warning"):
+        painter.receive_shared_alpha_channel(np.zeros((0, 8), dtype=np.uint8))
+    np.testing.assert_array_equal(painter._shared_alpha_channel, before)
+
+
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
 def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
         painter, app, tmp_path, size):
