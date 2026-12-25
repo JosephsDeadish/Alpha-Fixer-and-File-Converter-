@@ -927,9 +927,12 @@ replacements for completed mapping, region, Details, or seam work.
   layer can be placed at a landmark as one undoable edit.
   A conformed layer uses the inverse saved mesh mapping and adjusts its
   sampling offset without changing that mesh; stale or unmappable points fail
-  closed. These are user-edited 2D guides, not semantic anatomy detection.
-  Automatic landmark inference, arbitrary mesh symmetry, and semantic anatomy
-  remain open.
+  closed. A selected unlocked region can request a user-confirmed suggestion
+  from a built-in layout; the confirmation lists projected atlas coordinates
+  before replacing the editable landmark list. This projects a chosen
+  region-relative template and does not infer anatomy from image pixels.
+  Automatic image-based landmark inference, arbitrary mesh symmetry, and
+  semantic anatomy remain open.
 - [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
   and direction-aware preservation. Existing material mapping, shading
   preservation, Details masks, mesh conformation, and adaptive brushes remain

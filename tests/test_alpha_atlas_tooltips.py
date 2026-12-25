@@ -238,6 +238,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_skin_delete_preset": ("_btn_skin_delete_preset",),
         "atlas_body_layout": (
             "_body_layout_kind", "_body_layout_name", "_btn_apply_body_starter",
+            "_btn_suggest_body_layout",
         ),
         "atlas_body_landmark": (
             "_body_landmark_list", "_body_landmark_name",

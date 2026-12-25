@@ -8812,16 +8812,19 @@ _NORMAL["atlas_body_layout"] = [
     "Choose a realistic, stylized, or nonhuman starter layout; coordinates stay normalized to the selected region bounds.",
     "Starter anatomy guides are editable points, not pose inference, rig data, or model detection.",
     "Layout definitions persist in the project and can be exported as offline JSON templates.",
+    "Preview projected template points for the selected region and confirm before replacing its landmark list.",
 ]
 _DUMBED["atlas_body_layout"] = [
     "Pick a starter body layout, then edit its points for your character and region.",
     "These are editable 2D guides; the app does not guess where body parts are.",
     "Save a layout file to reuse it offline or reload it in another project.",
+    "Preview a region-relative template suggestion; accept it only if the points fit.",
 ]
 _VULGAR["atlas_body_layout"] = [
     "Choose a realistic, stylized, or nonhuman layout and tweak the damn landmarks.",
     "These 2D guide points don't detect anatomy or need a 3D model.",
     "Save/load the layout as an offline template; your project keeps its current copy too.",
+    "Check the projected points on the selected region before replacing its landmarks.",
 ]
 _NORMAL["atlas_body_landmark"] = [
     "Edit the selected named landmark within normalized 0–100% bounds of the active region.",

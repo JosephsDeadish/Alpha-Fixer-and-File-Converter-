@@ -1072,6 +1072,7 @@ class TextureAtlasBuilder(QWidget):
             (self._body_layout_kind, "atlas_body_layout"),
             (self._body_layout_name, "atlas_body_layout"),
             (self._btn_apply_body_starter, "atlas_body_layout"),
+            (self._btn_suggest_body_layout, "atlas_body_layout"),
             (self._body_landmark_list, "atlas_body_landmark"),
             (self._body_landmark_name, "atlas_body_landmark"),
             (self._body_landmark_x, "atlas_body_landmark"),
@@ -2104,6 +2105,13 @@ class TextureAtlasBuilder(QWidget):
         self._btn_apply_body_starter = self._button(
             "Use starter", self._apply_body_layout_starter, body_layout_row,
         )
+        self._btn_suggest_body_layout = self._button(
+            "Suggest for region…", self._suggest_body_layout_for_region,
+            body_layout_row,
+        )
+        self._btn_suggest_body_layout.setAccessibleName(
+            "Preview and apply template landmarks for the selected region"
+        )
         body_layout.addLayout(body_layout_row)
         self._body_landmark_list = QListWidget()
         self._body_landmark_list.setAccessibleName("Editable anatomical landmarks")
@@ -2263,6 +2271,62 @@ class TextureAtlasBuilder(QWidget):
         self._set_status(
             f"Loaded editable {self._body_layout['name']} landmark starter. "
             "Coordinates are relative to the selected region bounds."
+        )
+
+    def _suggest_body_layout_for_region(self) -> None:
+        if not 0 <= self._selected < len(self._regions):
+            self._set_status("Select an atlas region before requesting a layout suggestion.")
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False):
+            self._set_status("Unlock the selected region before changing its layout.")
+            return
+        kind = self._body_layout_kind.currentData()
+        if kind not in ("realistic", "stylized", "nonhuman"):
+            self._set_status("Choose a built-in body-layout style for a suggestion.")
+            return
+
+        suggestion = default_body_layout(kind)
+        projected = []
+        for landmark in suggestion["landmarks"]:
+            x = region["x"] + round(
+                landmark["x"] * max(0, region["width"] - 1)
+            )
+            y = region["y"] + round(
+                landmark["y"] * max(0, region["height"] - 1)
+            )
+            projected.append(f"{landmark['name']}: ({x}, {y})")
+
+        confirmation = QMessageBox(self)
+        confirmation.setIcon(QMessageBox.Icon.Question)
+        confirmation.setWindowTitle("Review Landmark Layout Suggestion")
+        confirmation.setText(
+            f"Project the {suggestion['name']} template onto "
+            f"“{region.get('name', 'Region')}”?"
+        )
+        confirmation.setInformativeText(
+            "Review the projected atlas coordinates before replacing the current "
+            "editable landmark list. This is a region-relative template, not "
+            "image-based anatomy detection."
+        )
+        confirmation.setDetailedText(
+            f"Selected region bounds: ({region['x']}, {region['y']}) · "
+            f"{region['width']} × {region['height']} px\n\n"
+            + "\n".join(projected)
+        )
+        confirmation.setStandardButtons(
+            QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel
+        )
+        confirmation.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if confirmation.exec() != QMessageBox.StandardButton.Apply:
+            return
+
+        self._body_layout = suggestion
+        self._refresh_body_layout(0 if suggestion["landmarks"] else -1)
+        self._schedule_autosave()
+        self._set_status(
+            f"Applied the {suggestion['name']} template to the selected region. "
+            "Review and edit each suggested landmark."
         )
 
     def _add_body_landmark(self) -> None:

@@ -580,6 +580,57 @@ def test_body_layout_template_ui_roundtrip_and_conformed_mesh_placement(
     assert "saved mesh" in set_status.call_args.args[0]
 
 
+def test_region_landmark_suggestion_requires_review_and_maps_template_points(
+        builder, tmp_path):
+    atlas = Image.new("RGBA", (128, 256), (50, 70, 90, 180))
+    builder._load_atlas(str(tmp_path / "suggestion-atlas.png"), atlas)
+    atlas.close()
+    builder._regions = [{
+        "name": "selected torso", "x": 10, "y": 20,
+        "width": 100, "height": 200, "locked": False,
+    }]
+    builder._selected = 0
+    original = copy.deepcopy(builder._body_layout)
+    builder._body_layout_kind.setCurrentIndex(
+        builder._body_layout_kind.findData("stylized")
+    )
+    dialogs = []
+
+    def inspect_cancel(dialog):
+        dialogs.append(dialog)
+        return QMessageBox.StandardButton.Cancel
+
+    with patch.object(QMessageBox, "exec", inspect_cancel):
+        builder._suggest_body_layout_for_region()
+    assert builder._body_layout == original
+    assert "selected torso" in dialogs[-1].text()
+    assert "not image-based anatomy detection" in dialogs[-1].informativeText()
+    assert "Crown: (60, 24)" in dialogs[-1].detailedText()
+
+    def inspect_accept(dialog):
+        dialogs.append(dialog)
+        return QMessageBox.StandardButton.Apply
+
+    with patch.object(QMessageBox, "exec", inspect_accept):
+        builder._suggest_body_layout_for_region()
+    assert builder._body_layout["kind"] == "stylized"
+    assert builder._body_layout["landmarks"][0]["name"] == "Crown"
+    assert builder._btn_suggest_body_layout.accessibleName()
+
+
+def test_region_landmark_suggestion_needs_an_unlocked_selected_region(builder):
+    builder._selected = -1
+    with patch.object(builder, "_set_status") as set_status:
+        builder._suggest_body_layout_for_region()
+    assert "Select an atlas region" in set_status.call_args.args[0]
+
+    builder._selected = 0
+    builder._regions = [{"name": "locked", "locked": True}]
+    with patch.object(builder, "_set_status") as set_status:
+        builder._suggest_body_layout_for_region()
+    assert "Unlock the selected region" in set_status.call_args.args[0]
+
+
 def test_conformed_detail_symmetry_targets_only_matching_mirrored_region(
         builder, tmp_path):
     builder._load_atlas(
