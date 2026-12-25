@@ -733,7 +733,19 @@ replacements for completed mapping, region, Details, or seam work.
 - [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
   fitting, curved directional flow, intelligent wrapping, editable mesh
   suggestions and seam correction, with a reversible preview and manual
-  overrides. Current orientation and handle suggestions are not curved UV flow.
+  overrides. Smart Apply now selects an unlocked region and material, suggests
+  orientation and bounded curved flow, and previews before applying; it resets
+  prior planar bend and reports failed flow fitting or preview rendering rather
+  than claiming success. Apply is accessible near the top of the material panel,
+  and the sampling grid scrolls independently so it does not widen that panel.
+  The Smart Apply control has five independently authored cycling variants in
+  each of the three tooltip modes and an accessible description. This is still
+  a 2D heuristic, not semantic material recognition, intelligent wrapping, or
+  automatic seam correction; representative character, clothing, creature,
+  vegetation, and architectural acceptance remains open. Focused Atlas,
+  material, contour, protection, Details, UI, and tooltip regressions passed
+  (346 tests); offscreen Smart Apply preview screenshots were captured at
+  1280×720 and 1920×1080 with a synthetic atlas.
 - [ ] Extend bounded detection with opaque, pattern and touching-region
   segmentation; material-aware selection, magic-wand and smart selection
   brushes; adjustable sensitivity, correction and protected regions. Reuse

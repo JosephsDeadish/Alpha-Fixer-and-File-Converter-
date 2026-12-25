@@ -1486,6 +1486,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _build_material_panel(self) -> QWidget:
         page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
+        layout.setContentsMargins(7, 8, 7, 8)
         self._btn_smart_apply = self._button(
             "Smart Apply…", self._smart_apply_material, layout,
         )
@@ -1534,8 +1535,8 @@ class TextureAtlasBuilder(QWidget):
             self._btn_delete_material_preset,
         ):
             preset_buttons.addWidget(button)
-        preset_form.addRow("", preset_buttons)
         layout.addLayout(preset_form)
+        layout.addLayout(preset_buttons)
         form = QFormLayout()
         self._material_opacity = QSpinBox()
         self._material_opacity.setRange(0, 100)
