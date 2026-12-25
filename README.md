@@ -65,8 +65,11 @@ does not require a 3D model, internet access, or an external application.
   Layers are clipped to unlocked region shapes (the whole atlas when no regions
   exist), never touch locked shapes, and preserve atlas alpha exactly. Imports
   are limited to one million pixels per image, eight MiB total embedded PNG
-  data and four million transformed pixels per layer. This first workspace does
-  not provide painting, brushes, blend modes, or independent layer masks.
+  data and four million transformed pixels per layer. Blend modes include
+  Normal, Multiply, Screen and Add. An independent grayscale mask can be
+  imported, cleared, saved and recovered with the layer. These controls remain
+  non-destructive; painting, brushes, deformation, color matching, healing and
+  cloning are not yet implemented.
 - Apply a user-provided material to a selected region with planar, radial, or
   four-corner perspective mapping. Drag the perspective corners and preview
   changes before applying them.

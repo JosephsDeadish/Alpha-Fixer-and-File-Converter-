@@ -129,6 +129,10 @@ working feature or focused test result does not complete a stage.
   passed); the complete ordered prefix has not been rerun. GIF module (15 passed, 1 skipped),
   Converter target (1 passed), and Linux lifecycle plateau (1 passed in
   18.04 seconds) again passed individually.
+- 2026-12-25 follow-up: three fresh-process runs of the isolated GIF
+  stylesheet/font regression each passed (1 test per process). This confirms
+  only that the isolated target is currently non-reproducible; no cumulative
+  suite was restarted and the historical native crash remains undiagnosed.
 - [x] Repair GIF grid reflow on stylesheet changes and preserve separate
   font-change coverage. The frame-picker regression now exercises stylesheet
   changes that the application actually applies. GIF layout suites passed
@@ -543,6 +547,12 @@ working feature or focused test result does not complete a stage.
   three Details workflow tests passing. Layer masks, blend modes, deformation,
   editing tools, automatic matching and the remaining acceptance below are not
   implemented; extraction and base-editing operations still use base pixels.
+- [x] Add persisted independent grayscale masks and Normal, Multiply, Screen,
+  and Add layer blending. Mask import, clearing, project/recovery, undo/redo,
+  alpha preservation and locked-region clipping are covered by the Details
+  workflow tests; legacy layers without these settings default to an empty
+  (fully enabled) mask and Normal blending. Focused Details, workspace and
+  Atlas core suites passed (63 tests).
 - [ ] Provide editable matching of detail color, undertones, brightness,
   contrast, shading, grain, and transparency with live previews, plus mirrored
   copying, feathering, healing, cloning, localized blending, and correction.
