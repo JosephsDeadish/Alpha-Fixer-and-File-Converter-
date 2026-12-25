@@ -514,6 +514,19 @@ working feature or focused test result does not complete a stage.
   preserving transparent holes. Transparent-border images retain the alpha
   island fallback, including flat islands. Atlas core/UI/material regressions
   passed (91 tests). General opaque segmentation remains open.
+- [x] Add an opt-in bounded border-seeded opaque-background fallback for gentle
+  gradients and texture. The detector requires a fully opaque border within a
+  configured cumulative color range, then floods only through neighboring color
+  steps within the configured edge sensitivity; grid and established flat-border
+  detection keep priority. Irregular foreground masks, manual contour correction,
+  alpha and atlas placement remain supported, and ambiguous borders fall back
+  without inventing regions. The sensitivity controls live in a collapsible
+  advanced detection group and round-trip through projects/templates/recovery.
+  Focused core, Builder, and three-mode tooltip regressions passed; the expanded
+  Atlas detection, seam, workspace, protection, and tooltip run passed (113
+  tests). This conservative border-connected fallback does not segment touching
+  foreground objects by their internal material boundaries; general pattern and
+  touching-region segmentation remain open.
 - [ ] Support material continuity and seamless connections across multiple
   regions, separate texture files, and self-wrapping textures. Builder now
   opens separate two-image planar material and linked-edge preview dialogs,
@@ -542,7 +555,12 @@ working feature or focused test result does not complete a stage.
   shared repetition, rotation, ellipse and seam settings; preview/apply is
   transactional and honors protected masks and alpha. The expanded focused
   Atlas core/material/UI/continuity/preset/tooltip suite passed (230 tests).
-  Full cross-file workflows and the integrated workspace remain incomplete.
+  Queued same-atlas Builder seam links now also participate in its image,
+  region, and detail undo/redo snapshots, including queue, remove, clear, and
+  correction operations. The expanded Atlas detection/seam/workspace/protection/
+  tooltip regressions passed (113 tests). The standalone two-image dialogs still
+  do not join Builder history. Full cross-file workflows and the integrated
+  workspace remain incomplete.
 - [x] Add independent horizontal/vertical repeat-frequency factors to the
   standalone cross-file material API and preview dialog; factors are bounded
   to 1–32 and saved in its JSON project. Existing v1 projects without these

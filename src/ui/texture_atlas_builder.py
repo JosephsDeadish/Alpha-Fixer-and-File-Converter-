@@ -763,6 +763,7 @@ class TextureAtlasBuilder(QWidget):
         self._history: list[tuple[Image.Image, list[dict]]] = []
         self._history_index = -1
         self._history_material_settings = []
+        self._history_seam_links = []
         self._updating_region_fields = False
         self._material_presets = self._read_material_presets()
         self._build_ui()
@@ -2101,6 +2102,7 @@ class TextureAtlasBuilder(QWidget):
             self._linked_reverse.isChecked(),
         ))
         self._refresh_queued_seam_link_list()
+        self._push_history()
         self._set_status(f"Queued {len(self._seam_links)} seam link(s).")
         self._schedule_autosave()
 
@@ -2109,13 +2111,16 @@ class TextureAtlasBuilder(QWidget):
         if 0 <= row < len(self._seam_links):
             self._seam_links.pop(row)
             self._refresh_queued_seam_link_list()
+            self._push_history()
             self._schedule_autosave()
 
-    def _clear_queued_seam_links(self) -> None:
+    def _clear_queued_seam_links(self, *, record_history: bool = True) -> None:
         changed = bool(self._seam_links)
         self._seam_links.clear()
         self._refresh_queued_seam_link_list()
         if changed:
+            if record_history:
+                self._push_history()
             self._schedule_autosave()
 
     def _blend_queued_seam_links(self) -> None:
@@ -2293,7 +2298,7 @@ class TextureAtlasBuilder(QWidget):
         except Exception:
             source_image.close()
             raise
-        self._clear_queued_seam_links()
+        self._clear_queued_seam_links(record_history=False)
         self._clear_history()
         if self._source_image is not None:
             self._source_image.close()
@@ -4772,6 +4777,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_details = []
         self._history_interior_sampling = []
         self._history_material_settings = []
+        self._history_seam_links = []
         self._history_index = -1
 
     def _push_history(self, *, material_settings: dict | None = None) -> None:
@@ -4789,6 +4795,9 @@ class TextureAtlasBuilder(QWidget):
         self._history_material_settings = self._history_material_settings[
             :self._history_index + 1
         ]
+        self._history_seam_links = self._history_seam_links[
+            :self._history_index + 1
+        ]
         tokens = [self._region_token(region) for region in self._regions]
         self._region_tokens = list(zip(self._regions, tokens))
         self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
@@ -4800,6 +4809,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_material_settings.append(
             copy.deepcopy(material_settings) if material_settings is not None else None
         )
+        self._history_seam_links.append(copy.deepcopy(self._seam_links))
         self._history_index = len(self._history) - 1
         max_bytes = MAX_ATLAS_PIXELS * 4 * 3
         while len(self._history) > 2 and sum(
@@ -4810,6 +4820,7 @@ class TextureAtlasBuilder(QWidget):
             self._history_details.pop(0)
             self._history_interior_sampling.pop(0)
             self._history_material_settings.pop(0)
+            self._history_seam_links.pop(0)
             if image is not self._working_image:
                 image.close()
             self._history_index -= 1
@@ -4827,7 +4838,7 @@ class TextureAtlasBuilder(QWidget):
         self._restore_history()
 
     def _restore_history(self) -> None:
-        self._clear_queued_seam_links()
+        self._clear_queued_seam_links(record_history=False)
         self._working_image, saved_regions = self._history[self._history_index]
         self._regions = copy.deepcopy(saved_regions)
         material_settings = self._history_material_settings[self._history_index]
@@ -4837,12 +4848,16 @@ class TextureAtlasBuilder(QWidget):
         self._interior_sampling_records = copy.deepcopy(
             self._history_interior_sampling[self._history_index]
         )
+        self._seam_links = self._validated_seam_links(
+            copy.deepcopy(self._history_seam_links[self._history_index])
+        )
         self._refresh_details(min(self._detail_list.currentRow(), len(self._detail_layers) - 1))
         self._region_tokens = list(zip(
             self._regions, self._history_region_tokens[self._history_index]
         ))
         self._selected = min(self._selected, len(self._regions) - 1)
         self._refresh_region_list()
+        self._refresh_queued_seam_link_list()
         self._refresh_canvas()
         self._refresh_interior_sampling_controls()
         self._schedule_material_preview()
@@ -4851,7 +4866,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _after_region_change(self, message: str, *, clear_links: bool = True) -> None:
         if clear_links:
-            self._clear_queued_seam_links()
+            self._clear_queued_seam_links(record_history=False)
         self._push_history()
         self._refresh_region_list()
         self._refresh_canvas()

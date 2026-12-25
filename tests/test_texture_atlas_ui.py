@@ -253,7 +253,7 @@ def test_queued_multi_edge_correction_protects_locks_and_supports_undo(atlas_bui
 
     builder.undo()
     assert np.array_equal(np.asarray(builder._working_image), before)
-    assert not builder._seam_links
+    assert len(builder._seam_links) == 2
 
 
 @pytest.mark.parametrize("template", [False, True])
@@ -289,7 +289,39 @@ def test_queued_seam_links_project_and_recovery_round_trip(atlas_builder, tmp_pa
     builder._delete_region()
     assert builder._seam_links == []
     builder.undo()
+    assert builder._seam_links == expected
+
+
+def test_queued_seam_link_edits_participate_in_undo_redo(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(10, 2, 4, 4)
+    builder._linked_first_region.setCurrentIndex(
+        builder._linked_first_region.findData(0)
+    )
+    builder._linked_second_region.setCurrentIndex(
+        builder._linked_second_region.findData(1)
+    )
+    builder._linked_second_edge.setCurrentIndex(
+        builder._linked_second_edge.findData("right")
+    )
+    builder._queue_linked_region_edge()
+    link = (0, "left", 1, "right", False)
+    assert builder._seam_links == [link]
+    builder.undo()
     assert builder._seam_links == []
+    builder.redo()
+    assert builder._seam_links == [link]
+
+    builder._seam_link_list.setCurrentRow(0)
+    builder._remove_queued_seam_link()
+    assert builder._seam_links == []
+    builder.undo()
+    assert builder._seam_links == [link]
+    builder._clear_queued_seam_links()
+    assert builder._seam_links == []
+    builder.undo()
+    assert builder._seam_links == [link]
 
 
 def test_invalid_and_legacy_seam_link_settings(atlas_builder, tmp_path):
