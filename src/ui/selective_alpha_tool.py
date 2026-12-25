@@ -368,6 +368,7 @@ class SelectiveAlphaCanvas(QWidget):
 
     # ── PyQt signals ─────────────────────────────────────────────────────
     mask_changed        = pyqtSignal(int)   # zone index whose mask was modified
+    mask_edit_finished  = pyqtSignal(int)
     zone_alpha_changed  = pyqtSignal(int)
     zone_color_changed  = pyqtSignal(int)
     active_zone_changed = pyqtSignal(int)
@@ -425,6 +426,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._active_zone:  int  = 0
         self._brush_size:   int  = 10
         self._eraser_size:  int  = 10
+        self._brush_stabilization: int = 0
         self._autocorrect:        bool = False
         self._show_zero_alpha:    bool = False
         self._show_alpha_labels:  bool = False
@@ -500,6 +502,9 @@ class SelectiveAlphaCanvas(QWidget):
 
     def set_eraser_size(self, v: int) -> None:
         self._eraser_size = max(1, int(v))
+
+    def set_brush_stabilization(self, value: int) -> None:
+        self._brush_stabilization = max(0, min(10, int(value)))
 
     def set_autocorrect(self, v: bool) -> None:
         self._autocorrect = bool(v)
@@ -1326,6 +1331,10 @@ class SelectiveAlphaCanvas(QWidget):
         if self._tool in ("freehand", "eraser"):
             is_erase = self._tool == "eraser"
             sz = self._eraser_size if is_erase else self._brush_size
+            if self._last_img_pt is not None and self._brush_stabilization:
+                blend = 1.0 / (self._brush_stabilization + 1.0)
+                img_x = round(self._last_img_pt[0] + (img_x - self._last_img_pt[0]) * blend)
+                img_y = round(self._last_img_pt[1] + (img_y - self._last_img_pt[1]) * blend)
             if self._last_img_pt is not None:
                 self._paint_line(
                     mask,
@@ -1416,6 +1425,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._repaint_timer.stop()
         self._repaint_pending = False
         self.update()
+        self.mask_edit_finished.emit(self._active_zone)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         if self._tool == "polygon" and event.button() == Qt.MouseButton.LeftButton:
@@ -2599,6 +2609,29 @@ class SelectiveAlphaTool(QWidget):
             lambda v: self._canvas.set_eraser_size(v)
         )
         sg.addWidget(self._eraser_spin, 0, 3)
+        stabilization_label = QLabel("Stabilization:")
+        stabilization_label.setAccessibleName("Brush stabilization label")
+        stabilization_label.setAccessibleDescription(
+            "Label for the freehand and eraser stroke stabilization control."
+        )
+        sg.addWidget(stabilization_label, 1, 0)
+        self._stabilization_spin = QSpinBox()
+        stabilization_label.setBuddy(self._stabilization_spin)
+        self._stabilization_spin.setAccessibleName("Brush stroke stabilization")
+        self._stabilization_spin.setAccessibleDescription(
+            "Smooths freehand brush and eraser movement. Zero follows the pointer "
+            "directly; higher values smooth more but add cursor lag."
+        )
+        self._stabilization_spin.setRange(0, 10)
+        self._stabilization_spin.setValue(0)
+        self._stabilization_spin.setToolTip(
+            "Smooth freehand and eraser strokes. 0 follows the pointer directly; "
+            "higher values smooth more but add cursor lag."
+        )
+        self._stabilization_spin.valueChanged.connect(
+            lambda value: self._canvas.set_brush_stabilization(value)
+        )
+        sg.addWidget(self._stabilization_spin, 1, 1)
 
         # Auto-correct sits inside the Tool Size group so it is clearly
         # associated with the drawing tools and is never hidden by the
@@ -2630,7 +2663,7 @@ class SelectiveAlphaTool(QWidget):
         )
         context_settings.setAccessibleName("Active tool settings")
         context_settings.setAccessibleDescription(
-            "Brush and eraser size, edge snapping, and tool-label display."
+            "Brush and eraser size, stroke stabilization, edge snapping, and tool-label display."
         )
         self._context_settings_widget = context_settings
         self._context_settings_layout = context_settings_layout
@@ -2656,7 +2689,7 @@ class SelectiveAlphaTool(QWidget):
         self._tool_settings_btn.setText("Tool settings")
         self._tool_settings_btn.setAccessibleName("Active tool settings")
         self._tool_settings_btn.setAccessibleDescription(
-            "Open brush size, eraser size, edge snapping, and tool-label controls."
+            "Open brush size, eraser size, stroke stabilization, edge snapping, and tool-label controls."
         )
         self._tool_settings_btn.setIcon(
             self._tool_icon_for(self._tool_settings_btn, "freehand")
@@ -3736,6 +3769,7 @@ class SelectiveAlphaTool(QWidget):
         )
         self._canvas.mask_changed.connect(self._on_mask_changed)
         self._canvas.mask_changed.connect(self._refresh_zone_layer_thumbnail)
+        self._canvas.mask_edit_finished.connect(self._on_mask_edit_finished)
         self._canvas.zone_alpha_changed.connect(self._invalidate_result)
         self._canvas.zone_alpha_changed.connect(
             self._on_canvas_zone_alpha_changed
@@ -4339,6 +4373,9 @@ class SelectiveAlphaTool(QWidget):
             self._refresh_zone_display_names()
             self._brush_spin.setValue(int(self._settings.get("sa_brush_size", 10)))
             self._eraser_spin.setValue(int(self._settings.get("sa_eraser_size", 10)))
+            self._stabilization_spin.setValue(
+                int(self._settings.get("sa_brush_stabilization", 0))
+            )
             self._tool_labels_toggle.setChecked(
                 bool(self._settings.get("sa_tool_labels", False))
             )
@@ -4399,6 +4436,9 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set("sa_zone_groups", list(self._zone_groups))
         self._settings.set("sa_brush_size",  self._brush_spin.value())
         self._settings.set("sa_eraser_size", self._eraser_spin.value())
+        self._settings.set(
+            "sa_brush_stabilization", self._stabilization_spin.value()
+        )
         self._settings.set("sa_autocorrect", self._autocorrect_chk.isChecked())
         self._settings.set("sa_tool_labels", self._tool_labels_toggle.isChecked())
         self._settings.set("sa_show_zero_alpha", self._history_overlay.highlight_checked())
@@ -4441,6 +4481,7 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_close_poly,   "sa_close_poly")
         mgr.register(self._brush_spin,       "sa_brush_spin")
         mgr.register(self._eraser_spin,      "sa_eraser_spin")
+        mgr.register(self._stabilization_spin, "sa_brush_stabilization")
         mgr.register(self._autocorrect_chk,  "sa_autocorrect")
         # Zoom buttons are in the floating overlay; register the overlay frame itself
         mgr.register(self._zoom_overlay, "sa_zoom_overlay")
@@ -6057,6 +6098,11 @@ class SelectiveAlphaTool(QWidget):
     def _schedule_zone_coverage(self, *_args) -> None:
         if not self._zone_coverage_timer.isActive():
             self._zone_coverage_timer.start()
+
+    def _on_mask_edit_finished(self, zone_idx: int) -> None:
+        if zone_idx == self._canvas.get_active_zone():
+            self._zone_coverage_timer.stop()
+            self._update_zone_coverage()
 
     def _on_coverage_image_changed(self) -> None:
         self._zone_coverage_counts = [None] * NUM_ZONES

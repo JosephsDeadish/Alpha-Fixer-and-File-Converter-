@@ -21,6 +21,7 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_az_slot_del",
     "sa_az_slot_rename",
     "sa_brush_spin",
+    "sa_brush_stabilization",
     "sa_canvas_only",
     "sa_canvas",
     "sa_clear_all",
@@ -107,11 +108,16 @@ def test_every_registered_painter_control_has_complete_mode_help():
         )
     for key in (
         "sa_zone_layers", "sa_zone_group", "sa_zone_duplicate",
-        "sa_tool_labels", "sa_canvas_only",
+        "sa_tool_labels", "sa_canvas_only", "sa_brush_stabilization",
     ):
         assert len({
             tuple(_MODE_TIPS[mode][0][key]) for mode in MODES
         }) == len(MODES)
+        assert all(
+            len(_MODE_TIPS[mode][0][key]) >= 2
+            and len(set(_MODE_TIPS[mode][0][key])) == len(_MODE_TIPS[mode][0][key])
+            for mode in MODES
+        )
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -191,6 +197,7 @@ def test_new_painter_controls_have_five_independent_variants_and_off_mode(app):
         for button, key in (
             (painter._tool_labels_toggle, "sa_tool_labels"),
             (painter._canvas_only_btn, "sa_canvas_only"),
+            (painter._stabilization_spin, "sa_brush_stabilization"),
         ):
             event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
             with patch.object(QToolTip, "showText") as show:

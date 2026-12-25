@@ -852,6 +852,11 @@ remains the home for full atlas editing.
   feathering, gradient painting, symmetry and restoration of original alpha.
   Preserve and improve the existing zone clipboard, slots, selections and
   paste workflows instead of introducing a competing clipboard.
+- [x] Add persisted 0–10 path stabilization for freehand brush and eraser
+  strokes in contextual Tool settings, defaulting to direct pointer tracking.
+  Completed strokes now refresh active-zone geometric coverage immediately,
+  while intermediate drag updates remain coalesced; undo/redo, persistence,
+  tooltip-mode, accessibility, and exact output-alpha regressions pass.
 - [ ] Add reusable multi-step Converter recipes for resizing, alpha transfer,
   edge cleanup and conversion. Extend existing metadata handling, collision
   policies, unchanged-file detection, failure reports/retry and resumable

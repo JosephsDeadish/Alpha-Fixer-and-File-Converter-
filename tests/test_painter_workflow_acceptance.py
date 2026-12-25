@@ -275,6 +275,18 @@ def test_external_zone_alpha_changes_sync_the_active_editor(painter, tmp_path):
     assert painter._ze_alpha_spin.value() == 32
 
 
+def test_stabilization_setting_is_accessible_and_persisted(painter):
+    assert painter._stabilization_spin.minimum() == 0
+    assert painter._stabilization_spin.maximum() == 10
+    assert painter._stabilization_spin.value() == 0
+    assert painter._stabilization_spin.accessibleName()
+    assert painter._stabilization_spin.accessibleDescription()
+    painter._stabilization_spin.setValue(6)
+    assert painter._canvas._brush_stabilization == 6
+    painter._save_settings()
+    assert painter._settings.get("sa_brush_stabilization") == 6
+
+
 def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path):
     open_image(painter, tmp_path)
     canvas = painter._canvas

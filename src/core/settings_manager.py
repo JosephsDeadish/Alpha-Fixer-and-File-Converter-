@@ -446,6 +446,7 @@ class SettingsManager:
         # Brush and eraser sizes in pixels
         "sa_brush_size": 10,
         "sa_eraser_size": 10,
+        "sa_brush_stabilization": 0,
         # Auto-correct (snap to edges) enabled
         "sa_autocorrect": False,
         # Show/hide zero-alpha highlight on canvas
@@ -880,6 +881,7 @@ class SettingsManager:
         "last_converter_quality": (1, 100),
         "sa_brush_size": (1, 200),
         "sa_eraser_size": (1, 200),
+        "sa_brush_stabilization": (0, 10),
         "sa_alpha_label_size": (8, 24),
     }
 
@@ -923,6 +925,7 @@ class SettingsManager:
         "custom_presets",
         # Selective Alpha Tool
         "sa_zone_alphas", "sa_zone_colors", "sa_brush_size", "sa_eraser_size",
+        "sa_brush_stabilization",
         "sa_zone_output_enabled", "sa_zone_priorities",
         "sa_autocorrect", "sa_show_zero_alpha", "sa_show_alpha_labels",
         "sa_alpha_label_size", "sa_alpha_label_background", "sa_alpha_label_selected_only",

@@ -2242,6 +2242,13 @@ _NORMAL: dict[str, list[str]] = {
         "Congratulations on finding the eraser size control. Now erase things at the right scale.",
         "Big eraser = erase large areas fast. Small eraser = surgical precision removal.",
     ],
+    "sa_brush_stabilization": [
+        "Smooth freehand and eraser paths; higher values add more cursor lag.",
+        "Set to zero for direct pointer tracking. Stabilization does not change brush size.",
+        "A little smoothing steadies hand-drawn mask edges; strong smoothing responds more slowly.",
+        "This affects freehand brush and eraser strokes, not geometric shapes.",
+        "Stabilization smooths the path while preserving ordinary binary mask coverage.",
+    ],
     "sa_autocorrect": [
         "Auto-correct: after releasing the mouse, strokes snap toward nearby strong image edges.",
         "Works with Brush, Line, and Fill; it does not change Rectangle, Ellipse, or Polygon shapes.",
@@ -4551,6 +4558,12 @@ _DUMBED: dict[str, list[str]] = {
         "Adjust eraser radius. Same idea as brush size but for erasing. Independent.",
         "Congratulations on finding the eraser size control. Now erase things at the right scale.",
         "Big eraser = erase large areas fast. Small eraser = surgical precision removal.",
+    ],
+    "sa_brush_stabilization": [
+        "Keep it at zero for direct tracking; raise it to smooth shaky freehand paths.",
+        "More stabilization steadies both brush and eraser strokes but follows the cursor later.",
+        "This setting affects freehand strokes only; line and shape tools remain exact.",
+        "Choose a low setting for light cleanup or a higher one for deliberate smooth curves.",
     ],
     "sa_autocorrect": [
         "Auto-correct snaps Brush and Line marks, and Fill results, toward nearby image edges.",
@@ -6914,6 +6927,12 @@ _VULGAR: dict[str, list[str]] = {
         "Big eraser for big mistakes. Small eraser for small mistakes. Some of us need the big one.",
         "Separate from the brush size because erasing and painting are not the same fucking operation.",
         "Crank this to 200 and you can wipe an entire zone's worth of paint in three angry drag strokes.",
+    ],
+    "sa_brush_stabilization": [
+        "Stabilization filters freehand brush and eraser motion; zero keeps the raw pointer path.",
+        "Higher settings steady the stroke more but increase cursor lag. The choice is yours.",
+        "It does not alter hardness, alpha, mask coverage, or exact-output values.",
+        "Use low values for detailed edges and higher values for smooth, deliberate curves.",
     ],
     "sa_autocorrect": [
         "Check this to snap Brush and Line marks, or Fill results, toward nearby image edges. You're welcome.",

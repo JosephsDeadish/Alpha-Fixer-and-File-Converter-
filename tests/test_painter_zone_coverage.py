@@ -75,6 +75,23 @@ def test_coverage_semantics_selection_and_nonmutation(painter):
     assert "4 / 120 pixels" in widget._zone_coverage_lbl.text()
 
 
+def test_zone_alpha_output_preserves_exact_values_and_uncovered_pixels():
+    source = Image.new("RGBA", (4, 1))
+    source.putdata([
+        (20, 30, 40, 7), (20, 30, 40, 19),
+        (20, 30, 40, 130), (20, 30, 40, 211),
+    ])
+    masks = [np.zeros((1, 4), dtype=bool) for _ in range(40)]
+    masks[0][0, 0] = True
+    masks[1][0, 1] = True
+    masks[2][0, 2] = True
+    alphas = [128] * 40
+    alphas[:3] = [0, 96, 255]
+    with apply_selective_alpha(source, masks, alphas) as result:
+        assert [result.getpixel((x, 0))[3] for x in range(4)] == [0, 96, 255, 211]
+    source.close()
+
+
 def test_lifecycle_and_coalesced_cache(painter, app):
     widget, path = painter
     c = widget._canvas
@@ -184,6 +201,40 @@ def test_drawing_fill_transform_paste_clear_and_history(painter, app):
     flush()
     assert "6 / 120 pixels" in widget._zone_coverage_lbl.text()
     assert "Alpha: 40 / 255" in widget._zone_coverage_lbl.text()
+
+
+def test_completed_brush_stroke_refreshes_coverage_and_stabilizes_path(painter, app):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    widget.resize(1100, 800)
+    widget.show()
+    app.processEvents()
+    canvas._zoom, canvas._pan_x, canvas._pan_y = 10, 0, 0
+    canvas.set_brush_size(1)
+    canvas.set_brush_stabilization(4)
+
+    def point(x, y):
+        return QPoint(x * 10 + 2, y * 10 + 2)
+
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point(2, 2))
+    QTest.mouseMove(canvas, point(10, 2))
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point(10, 2))
+
+    painted = canvas._masks[0]
+    assert np.count_nonzero(painted) > 0
+    assert np.nonzero(painted)[1].max() < 10
+    expected = int(np.count_nonzero(painted))
+    assert f"{expected:,} / 120 pixels" in widget._zone_coverage_lbl.text()
+    assert not widget._zone_coverage_timer.isActive()
+    assert len(canvas._undo_stack) == 1
+
+    canvas.undo_mask()
+    flush()
+    assert "0 / 120 pixels" in widget._zone_coverage_lbl.text()
+    canvas.redo_mask()
+    flush()
+    assert f"{expected:,} / 120 pixels" in widget._zone_coverage_lbl.text()
 
 
 @pytest.mark.parametrize("theme", ["", "QWidget { color: white; background: #222; }"])

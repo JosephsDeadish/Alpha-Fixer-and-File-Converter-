@@ -205,6 +205,7 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     widget._alpha_label_background_chk.setChecked(True)
     widget._alpha_label_selected_chk.setChecked(True)
     widget._tool_labels_toggle.setChecked(True)
+    widget._stabilization_spin.setValue(6)
     backup = tmp_path / "backup.json"
     settings.export_settings(str(backup))
     widget._history_overlay.set_labels_checked(False)
@@ -212,6 +213,7 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     widget._alpha_label_background_chk.setChecked(False)
     widget._alpha_label_selected_chk.setChecked(False)
     widget._tool_labels_toggle.setChecked(False)
+    widget._stabilization_spin.setValue(0)
     settings.import_settings(str(backup))
     widget._restore_settings()
     c = widget._canvas
@@ -219,6 +221,8 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     assert c._alpha_label_background and c._alpha_label_selected_only
     assert widget._tool_labels_toggle.isChecked()
     assert settings.get("sa_tool_labels") is True
+    assert widget._stabilization_spin.value() == 6
+    assert widget._canvas._brush_stabilization == 6
     reloaded_settings = SettingsManager()
     assert reloaded_settings.get("sa_tool_labels") is True
     reloaded_settings.sync()
