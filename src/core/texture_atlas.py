@@ -1256,6 +1256,7 @@ def build_silhouette_mapping_triangles(
     Interior handles use the same coordinates, but their positions are free
     strictly inside the triangulated silhouette and may not duplicate vertices.
     Their optional fifth value is a local-pixel radius for smooth UV falloff.
+    Overlapping falloffs combine with bounded, deterministic displacement weights.
     Existing pixel-cell-edge degeneracies are permitted but cannot worsen.
     """
     width, height = region.get("width"), region.get("height")
@@ -1398,13 +1399,15 @@ def build_silhouette_mapping_triangles(
             raise
 
     if interior_overrides:
+        ordered_handles = sorted(interior_overrides.items())
         mesh = insert_interior_vertices(
-            mesh, interior_overrides,
+            mesh, [point for point, _uv in ordered_handles],
             max_vertices=MAX_CONTOUR_VERTICES,
             max_triangles=MAX_CONTOUR_TRIANGLES,
             max_operations=MAX_CONTOUR_OPERATIONS,
         )
-        for point, uv in interior_overrides.items():
+        influence_deltas = {}
+        for point, uv in ordered_handles:
             radius = interior_influences[point]
             if radius <= 0:
                 continue
@@ -1418,11 +1421,19 @@ def build_silhouette_mapping_triangles(
                         continue
                     t = distance / radius
                     weight = 1 - 3 * t * t + 2 * t * t * t
-                    base = overrides.get(vertex, sample_uv(*vertex))
-                    overrides[vertex] = (
-                        base[0] + delta[0] * weight,
-                        base[1] + delta[1] * weight,
+                    accumulated, total = influence_deltas.get(vertex, ((0.0, 0.0), 0.0))
+                    influence_deltas[vertex] = (
+                        (accumulated[0] + delta[0] * weight,
+                         accumulated[1] + delta[1] * weight),
+                        total + weight,
                     )
+        for vertex, (accumulated, total) in influence_deltas.items():
+            base = overrides.get(vertex, sample_uv(*vertex))
+            divisor = max(1.0, total)
+            overrides[vertex] = (
+                base[0] + accumulated[0] / divisor,
+                base[1] + accumulated[1] / divisor,
+            )
         overrides.update(interior_overrides)
 
     present = {point for triangle in mesh for point in triangle}

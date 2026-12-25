@@ -477,10 +477,16 @@ working feature or focused test result does not complete a stage.
   unchanged. Focused material, Builder UI, preset, Details, contour, and tooltip
   regressions passed (234 tests); interactive canvas-add, influence, preset/project
   round-trip, and undo/redo coverage is included.
-- [ ] Continue arbitrary interior deformation with richer multi-handle falloff,
-  curved directional material flow, and editable automatic suggestions for
-  branching, radial, and architectural regions. Dominant-axis orientation remains
-  a 2D starting suggestion, not curved-flow or UV-topology reconstruction.
+- [x] Combine overlapping free-handle influence with deterministic, bounded
+  displacement weighting. Handle insertion and falloff accumulation now use stable
+  coordinate ordering, and overlapping weights are normalized instead of
+  amplifying UV displacement without limit. The focused mapping, UI, constrained
+  triangulation, and contour regression suites passed (166 tests), including
+  reversed input order, nearby deformation, and fixed boundary samples.
+- [ ] Continue arbitrary interior deformation with curved directional material
+  flow and editable automatic suggestions for branching, radial, and architectural
+  regions. Dominant-axis orientation remains a 2D starting suggestion, not
+  curved-flow or UV-topology reconstruction.
 - [x] Apply one planar material in atlas coordinates across unlocked rectangular
   and polygon regions in the current atlas, with non-destructive preview,
   alpha, shading, masks, locked-overlap protection and one undo checkpoint.
