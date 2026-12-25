@@ -2629,7 +2629,7 @@ class SelectiveAlphaTool(QWidget):
             "higher values smooth more but add cursor lag."
         )
         self._stabilization_spin.valueChanged.connect(
-            lambda value: self._canvas.set_brush_stabilization(value)
+            self._on_brush_stabilization_changed
         )
         sg.addWidget(self._stabilization_spin, 1, 1)
 
@@ -6503,6 +6503,10 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_ze_alpha_changed(self, value: int) -> None:
         self._canvas.set_zone_alpha_label(self._ze_cur_idx, value)
+        self._save_settings()
+
+    def _on_brush_stabilization_changed(self, value: int) -> None:
+        self._canvas.set_brush_stabilization(value)
         self._save_settings()
 
     def _on_ze_name_edited(self, text: str) -> None:
