@@ -49,12 +49,14 @@ def test_irregular_transparent_region_preserves_alpha_holes_and_placement():
 def test_eight_connected_selection_includes_diagonals_only_when_requested():
     pixels = np.asarray([
         [(80, 100, 120, 255), (10, 20, 30, 255)],
-        [(40, 50, 60, 255), (80, 100, 120, 255)],
+        [(40, 50, 60, 255), (81, 100, 120, 255)],
     ], dtype=np.uint8)
     image = Image.fromarray(pixels, "RGBA")
     try:
-        four = detect_seed_color_region(image, (0, 0))
-        eight = detect_seed_color_region(image, (0, 0), connectivity=8)
+        four = detect_seed_color_region(image, (0, 0), color_tolerance=1)
+        eight = detect_seed_color_region(
+            image, (0, 0), color_tolerance=1, connectivity=8,
+        )
         assert selected(four, image.size).sum() == 1
         assert selected(eight, image.size).sum() == 2
 

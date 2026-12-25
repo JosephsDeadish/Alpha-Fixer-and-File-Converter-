@@ -381,8 +381,9 @@ working feature or focused test result does not complete a stage.
 - [x] Add connected color selection on the current atlas with adjustable
   seed-relative RGB and alpha tolerances and a non-destructive preview.
   Selected bounds and masks use the existing region history. Selection is
-  four-connected, capped at 1,048,576 pixels and 8,192 runs, and cannot infer
-  soft edges outside the chosen tolerances. Detector and dialog tests passed
+  four-connected by default, with optional eight-connected diagonal growth,
+  capped at 1,048,576 pixels and 8,192 runs, and cannot infer soft edges outside
+  the chosen tolerances. Detector and dialog tests passed
   (29 tests). An optional neighbor-gradient limit now permits gradual texture
   variation while stopping at local color edges; the seed-relative color and
   alpha bounds still apply. Detector and dialog regressions passed (37 tests).
@@ -790,8 +791,10 @@ replacements for completed mapping, region, Details, or seam work.
   features while retaining connected growth and manual corrections. Optional
   detection review keeps candidates pending until accepted or discarded. These
   are 2D heuristics, not semantic material recognition or general
-  touching-pattern segmentation; broader opaque/pattern segmentation remains
-  open. Do not split repeating internal patterns into regions by default.
+  touching-pattern segmentation; eight-connectivity includes corner-touching
+  pixels but does not distinguish touching objects. Broader opaque/pattern
+  segmentation remains open. Do not split repeating internal patterns into
+  regions by default.
 - [ ] Complete cylindrical, contour, radial, perspective, tiled and directional
   material replacement with adjustable preservation of shading, highlights,
   structural detail, grain, transparency and original atlas placement. Existing
@@ -923,8 +926,12 @@ replacements for completed mapping, region, Details, or seam work.
 - [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
   and direction-aware preservation. Existing material mapping, shading
   preservation, Details masks, mesh conformation, and adaptive brushes remain
-  available as editable 2D building blocks; they do not yet infer clothing
-  boundaries, material direction or folds.
+  available as editable 2D building blocks. Fabric assets can be loaded from
+  the unified catalog and reused by Smart Apply, editable contour/silhouette
+  mesh and direction controls, and linked workspace material application.
+  Shading preservation modulates the replacement by source luminance and
+  preserves source alpha, but the workflow does not infer clothing boundaries,
+  fold direction or structure and is not automatic fold-conformed replacement.
 - [ ] Extend reusable material, detail, brush, mask and preset libraries with
   categories, favorites, thumbnails and offline user imports. Atlas Builder now
   provides a bounded local searchable catalog for material, fabric, complexion,
@@ -936,6 +943,12 @@ replacements for completed mapping, region, Details, or seam work.
   anatomy, and broader patterned/material-aware segmentation remain open.
 - [ ] Add texture-variant generation, LOD synchronization and game-texture
   export protections without silently changing source files or dimensions.
+  Atlas Builder can now export bounded per-atlas LOD PNG copies at synchronized
+  power-of-two halving levels, retaining normalized atlas layout and nearest-
+  sampled alpha; the source and current project are unchanged, and existing
+  output files are refused. Workspace-wide LOD coordination, embedded region/
+  project metadata, texture-variant policy and game-engine export protections
+  remain open.
 
 #### Additional cross-tool requirements
 

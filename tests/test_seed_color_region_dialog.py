@@ -101,15 +101,20 @@ def test_textured_region_controls_update_preview_without_changing_source(dialog)
 def test_connectivity_control_toggles_diagonal_growth(dialog):
     pixels = np.asarray([
         [(80, 100, 120, 255), (10, 20, 30, 255)],
-        [(40, 50, 60, 255), (80, 100, 120, 255)],
+        [(40, 50, 60, 255), (81, 100, 120, 255)],
     ], dtype=np.uint8)
     image = Image.fromarray(pixels, "RGBA")
     try:
         dialog.set_image(image)
+        dialog.color_tolerance.setValue(1)
         click_pixel(dialog, 0, 0)
-        assert selected(dialog.selected_region(), image.size).sum() == 1
+        area = lambda: sum(
+            right - left
+            for _row, left, right in dialog.selected_region()["mask_runs"]
+        )
+        assert area() == 1
         dialog.connectivity.setCurrentIndex(1)
-        assert selected(dialog.selected_region(), image.size).sum() == 2
+        assert area() == 2
         assert np.array_equal(np.asarray(image), pixels)
     finally:
         image.close()
