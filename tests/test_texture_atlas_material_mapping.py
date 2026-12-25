@@ -7,6 +7,37 @@ from PIL import Image, ImageDraw
 from src.core import texture_atlas
 
 
+def test_fold_guides_deform_sampling_mesh_without_moving_boundary():
+    rows = columns = 5
+    identity = [
+        [x / (columns - 1), y / (rows - 1)]
+        for y in range(rows) for x in range(columns)
+    ]
+    folded = texture_atlas.build_fold_guided_sampling_mesh(
+        identity, rows, columns, [{
+            "start": [0.1, 0.5], "end": [0.9, 0.5], "strength": 90,
+        }],
+    )
+    assert folded != identity
+    assert folded[0] == identity[0]
+    assert folded[columns - 1] == identity[columns - 1]
+    assert folded[-columns:] == identity[-columns:]
+    assert all(folded[row * columns][0] == identity[row * columns][0]
+               for row in range(rows))
+    texture_atlas.validate_material_sampling_mesh(folded, rows, columns)
+
+
+@pytest.mark.parametrize("guide", [
+    {"start": [-0.1, 0.5], "end": [0.9, 0.5], "strength": 30},
+    {"start": [0.2, 0.5], "end": [0.2, 0.5], "strength": 30},
+    {"start": [0.2, 0.5], "end": [0.8, 0.5], "strength": 101},
+])
+def test_fold_guide_mesh_rejects_invalid_guides(guide):
+    identity = [[0, 0], [1, 0], [0, 1], [1, 1]]
+    with pytest.raises(ValueError):
+        texture_atlas.build_fold_guided_sampling_mesh(identity, 2, 2, [guide])
+
+
 @pytest.mark.parametrize("repeat", [True, False])
 def test_mesh_identity_and_warp_preserve_placement_and_alpha(repeat):
     original = Image.fromarray(np.dstack((

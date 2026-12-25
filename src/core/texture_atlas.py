@@ -1498,6 +1498,76 @@ def validate_material_sampling_mesh(points, mesh_rows: int, mesh_columns: int) -
     return tuple(triangles)
 
 
+def build_fold_guided_sampling_mesh(
+    points, mesh_rows: int, mesh_columns: int, guides,
+) -> list[list[float]]:
+    """Bend an editable material sampling grid around bounded fold-guide lines.
+
+    Guide endpoints and the sampling grid use normalized region coordinates.
+    Grid boundaries remain pinned; invalid/folded candidates are progressively
+    attenuated until the existing mesh validator accepts them.
+    """
+    validate_material_sampling_mesh(points, mesh_rows, mesh_columns)
+    if type(guides) not in (tuple, list) or len(guides) > 32:
+        raise ValueError("Fold guides must be a list with at most 32 entries")
+    normalized = []
+    for guide in guides:
+        if type(guide) is not dict or set(guide) != {"start", "end", "strength"}:
+            raise ValueError("Invalid fold guide")
+        start, end, strength = guide["start"], guide["end"], guide["strength"]
+        if (type(start) not in (tuple, list) or len(start) != 2
+                or type(end) not in (tuple, list) or len(end) != 2
+                or any(type(value) not in (int, float) or isinstance(value, bool)
+                       or not math.isfinite(value) or not 0 <= value <= 1
+                       for value in (*start, *end))
+                or type(strength) not in (int, float) or isinstance(strength, bool)
+                or not math.isfinite(strength) or not -100 <= strength <= 100):
+            raise ValueError("Fold guide coordinates and strength are out of range")
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        if math.hypot(dx, dy) < 0.02:
+            raise ValueError("Fold guide endpoints must be distinct")
+        length = math.hypot(dx, dy)
+        normalized.append((
+            (float(start[0]), float(start[1])),
+            (dx / length, dy / length), length, float(strength) / 100,
+        ))
+    base = [[float(point[0]), float(point[1])] for point in points]
+    if not normalized or mesh_rows < 3 or mesh_columns < 3:
+        return base
+
+    for attenuation in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.0):
+        candidate = [point[:] for point in base]
+        for row in range(1, mesh_rows - 1):
+            for column in range(1, mesh_columns - 1):
+                index = row * mesh_columns + column
+                x, y = column / (mesh_columns - 1), row / (mesh_rows - 1)
+                shift_x = shift_y = 0.0
+                for ((start_x, start_y), (tangent_x, tangent_y),
+                     length, strength) in normalized:
+                    relative_x, relative_y = x - start_x, y - start_y
+                    along = max(0.0, min(
+                        length, relative_x * tangent_x + relative_y * tangent_y,
+                    ))
+                    closest_x = start_x + along * tangent_x
+                    closest_y = start_y + along * tangent_y
+                    distance_x, distance_y = x - closest_x, y - closest_y
+                    signed_distance = (
+                        tangent_x * distance_y - tangent_y * distance_x
+                    )
+                    falloff = math.exp(-((signed_distance / 0.24) ** 2))
+                    displacement = 0.65 * strength * attenuation * signed_distance * falloff
+                    shift_x += tangent_x * displacement
+                    shift_y += tangent_y * displacement
+                candidate[index][0] = max(0.001, min(0.999, x + shift_x))
+                candidate[index][1] = max(0.001, min(0.999, y + shift_y))
+        try:
+            validate_material_sampling_mesh(candidate, mesh_rows, mesh_columns)
+            return candidate
+        except ValueError:
+            continue
+    return base
+
+
 def triangulate_region_contours(region: dict) -> list:
     """Return a bounded even-odd triangulation for a region's editable silhouette."""
     if type(region) is not dict:
