@@ -55,6 +55,37 @@ def test_independent_repeat_factors_roundtrip_and_reject_invalid_values():
         }]) == []
 
 
+def test_radial_material_settings_roundtrip_and_validate_ranges():
+    values = {
+        "material_mapping": "radial",
+        "material_radial_center_x": 24.5,
+        "material_radial_center_y": 76,
+        "material_radial_radius": 175,
+        "material_radial_aspect": 220,
+        "material_radial_seam_width": 6,
+    }
+    normalized = normalize_material_presets([{
+        "name": "Elliptical wrap", "settings": values,
+    }])[0]["settings"]
+    for key, value in values.items():
+        assert normalized[key] == value
+    assert normalized["material_radial_center_x"] == 24.5
+
+    for key, value in (
+        ("material_radial_center_x", 101),
+        ("material_radial_center_y", -1),
+        ("material_radial_radius", 4),
+        ("material_radial_aspect", 0),
+        ("material_radial_seam_width", True),
+        ("material_radial_seam_width", 65),
+    ):
+        with pytest.raises(ValueError):
+            validate_material_settings({key: value})
+        assert normalize_material_presets([{
+            "name": "Invalid radial", "settings": {key: value},
+        }]) == []
+
+
 @pytest.mark.parametrize("key,value", [
     ("material_scale", float("nan")),
     ("material_opacity", True),

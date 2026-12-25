@@ -24,6 +24,11 @@ MATERIAL_PRESET_DEFAULTS = {
     "material_bend_x": 0.0,
     "material_bend_y": 0.0,
     "material_variation": 0.0,
+    "material_radial_center_x": 50.0,
+    "material_radial_center_y": 50.0,
+    "material_radial_radius": 100.0,
+    "material_radial_aspect": 100.0,
+    "material_radial_seam_width": 4,
     "material_mirror_x": False,
     "material_mirror_y": False,
     "material_custom_points": False,
@@ -48,6 +53,7 @@ _INTEGER_RANGES = {
     "material_offset_y": (-8192, 8192),
     "material_repeat_x": (1, 32),
     "material_repeat_y": (1, 32),
+    "material_radial_seam_width": (0, 64),
 }
 _FLOAT_RANGES = {
     "material_scale": (0.05, 16),
@@ -56,6 +62,10 @@ _FLOAT_RANGES = {
     "material_bend_x": (-100, 100),
     "material_bend_y": (-100, 100),
     "material_variation": (0, 1),
+    "material_radial_center_x": (0, 100),
+    "material_radial_center_y": (0, 100),
+    "material_radial_radius": (5, 400),
+    "material_radial_aspect": (10, 1000),
 }
 _BOOLEAN_KEYS = {
     "material_repeat",

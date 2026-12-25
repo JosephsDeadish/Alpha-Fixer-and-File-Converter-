@@ -106,6 +106,53 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert render.call_args.kwargs["variation"] == 0.6
 
 
+def test_radial_material_controls_preview_apply_and_restore(builder, tmp_path):
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("radial")
+    )
+    assert builder._material_radial_center_x.isEnabled()
+    builder._material_radial_center_x.setValue(28)
+    builder._material_radial_center_y.setValue(63)
+    builder._material_radial_radius.setValue(145)
+    builder._material_radial_aspect.setValue(180)
+    builder._material_radial_seam_width.setValue(3)
+    with patch("src.ui.texture_atlas_builder.apply_material", wraps=apply_material) as render:
+        QTest.qWait(150)
+    arguments = render.call_args.kwargs
+    assert arguments["radial_center"] == (0.28, 0.63)
+    assert arguments["radial_radius"] == 1.45
+    assert arguments["radial_aspect"] == 1.8
+    assert arguments["radial_seam_width"] == 3
+    assert builder._preview_kind == "material"
+
+    expected = builder._preview_image.tobytes()
+    builder._apply_material()
+    assert builder._working_image.tobytes() == expected
+    builder.undo()
+
+    settings = builder._project_settings()
+    path = tmp_path / "radial-material.json"
+    save_project(
+        path, "atlas.png", builder._working_image.size, builder._regions,
+        settings, builder._working_image,
+    )
+    builder._material_radial_center_x.setValue(50)
+    builder._restore_project_settings(load_project(path)["settings"])
+    assert builder._material_radial_center_x.value() == 28
+    assert builder._material_radial_center_y.value() == 63
+    assert builder._material_radial_radius.value() == 145
+    assert builder._material_radial_aspect.value() == 180
+    assert builder._material_radial_seam_width.value() == 3
+
+    builder._restore_project_settings({})
+    assert builder._material_radial_center_x.value() == 50
+    assert builder._material_radial_center_y.value() == 50
+    assert builder._material_radial_radius.value() == 100
+    assert builder._material_radial_aspect.value() == 100
+    assert builder._material_radial_seam_width.value() == 4
+    assert not builder._material_radial_center_x.isEnabled()
+
+
 def test_auto_alignment_suggests_editable_direction_and_keeps_value_for_ambiguous_shape(builder):
     builder._material_direction.setValue(20)
     with patch(

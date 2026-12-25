@@ -1343,6 +1343,9 @@ def _material_map(
     tile_pixels: np.ndarray | None = None,
     repeat_x: int = 1,
     repeat_y: int = 1,
+    radial_center: tuple[float, float] = (0.5, 0.5),
+    radial_radius: float = 1.0,
+    radial_aspect: float = 1.0,
 ) -> Image.Image:
     """Sample a bounded-size texture map in chunks of target coordinates."""
     width, height = size
@@ -1357,7 +1360,7 @@ def _material_map(
     cosine, sine = math.cos(radians), math.sin(radians)
     coordinate_width, coordinate_height = coordinate_size or size
     center_x, center_y = (coordinate_width - 1) / 2, (coordinate_height - 1) / 2
-    max_radius = max(1.0, min(width, height) / 2)
+    radial_scale = max(1.0, min(width, height) / 2) * radial_radius
     quad_width = quad_height = None
     if perspective_points is not None:
         quad_width = max(1.0, max(point[0] for point in perspective_points)
@@ -1375,18 +1378,18 @@ def _material_map(
         dx, dy = x - center_x, y - center_y
 
         if mapping == "radial":
-            radius = np.hypot(dx, dy)
-            angle_at_pixel = np.arctan2(dy, dx) - radians
+            radial_x = (x - radial_center[0] * (width - 1)) / radial_aspect
+            radial_y = y - radial_center[1] * (height - 1)
+            radius = np.hypot(radial_x, radial_y)
+            angle_at_pixel = np.arctan2(radial_y, radial_x) - radians
             if repeat:
-                radial_repeats = np.maximum(
-                    1, np.rint(2 * math.pi * radius / tile.width)
+                sample_x = (
+                    np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi) * tile.width
                 )
-                sample_x = (np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi)
-                            * radial_repeats * tile.width)
-                sample_y = radius
+                sample_y = radius / radial_scale * tile.height
             else:
                 sample_x = (angle_at_pixel % (2 * math.pi)) * tile.width / (2 * math.pi)
-                sample_y = radius * tile.height / max_radius
+                sample_y = radius / radial_scale * (tile.height - 1)
         elif mapping == "perspective":
             assert homography is not None and perspective_points is not None
             denominator = homography[6] * x + homography[7] * y + 1
@@ -1532,6 +1535,10 @@ def apply_material(
     mesh_resolution: int | None = None,
     coordinate_space: str = "region",
     bend: tuple[float, float] = (0.0, 0.0),
+    radial_center: tuple[float, float] = (0.5, 0.5),
+    radial_radius: float = 1.0,
+    radial_aspect: float = 1.0,
+    radial_seam_width: int = 4,
     _tile_cache: dict | None = None,
 ) -> Image.Image:
     """Apply a repeating or fitted 2D material within an atlas region.
@@ -1589,6 +1596,15 @@ def apply_material(
             or type(bend) not in (tuple, list) or len(bend) != 2
             or any(type(value) not in (int, float) or not math.isfinite(value)
                    or not -1 <= value <= 1 for value in bend)
+            or type(radial_center) not in (tuple, list) or len(radial_center) != 2
+            or any(type(value) not in (int, float) or isinstance(value, bool)
+                   or not math.isfinite(value) or not 0 <= value <= 1
+                   for value in radial_center)
+            or type(radial_radius) not in (int, float) or isinstance(radial_radius, bool)
+            or not math.isfinite(radial_radius) or not 0.05 <= radial_radius <= 4
+            or type(radial_aspect) not in (int, float) or isinstance(radial_aspect, bool)
+            or not math.isfinite(radial_aspect) or not 0.1 <= radial_aspect <= 10
+            or type(radial_seam_width) is not int or not 0 <= radial_seam_width <= 64
             or (mapping != "planar" and any(bend))
             or type(repeat) is not bool or type(preserve_shading) is not bool
             or (variation > 0 and not repeat)):
@@ -1717,6 +1733,12 @@ def apply_material(
                 material_rgba.close()
             if tile.width * tile.height > MAX_ATLAS_PIXELS:
                 raise ValueError("Scaled material tile exceeds the pixel working limit")
+            if mapping == "radial" and radial_seam_width:
+                seamless = correct_wrapping(
+                    tile, horizontal=True, blend_width=radial_seam_width,
+                )
+                tile.close()
+                tile = seamless
             if _tile_cache is not None:
                 _tile_cache["tile"] = tile
                 cached = True
@@ -1731,6 +1753,9 @@ def apply_material(
             coordinate_origin=box[:2] if coordinate_space == "atlas" else (0, 0),
             coordinate_size=original.size if coordinate_space == "atlas" else None,
             tile_pixels=_tile_cache["pixels"] if _tile_cache is not None else None,
+            radial_center=tuple(radial_center),
+            radial_radius=radial_radius,
+            radial_aspect=radial_aspect,
         )
         original_rgb = source.convert("RGB")
         material_rgb = fitted

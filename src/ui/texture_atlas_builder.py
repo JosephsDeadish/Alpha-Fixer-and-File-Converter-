@@ -729,6 +729,12 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_custom.toggled.connect(self._schedule_autosave)
         self._material_mesh_rows.valueChanged.connect(self._schedule_autosave)
         self._material_mesh_columns.valueChanged.connect(self._schedule_autosave)
+        for control in (
+            self._material_radial_center_x, self._material_radial_center_y,
+            self._material_radial_radius, self._material_radial_aspect,
+            self._material_radial_seam_width,
+        ):
+            control.valueChanged.connect(self._schedule_autosave)
         self._btn_recover.setVisible(self._recovery_path.is_file())
 
     def register_tooltips(self, mgr) -> None:
@@ -782,6 +788,11 @@ class TextureAtlasBuilder(QWidget):
             (self._material_mapping, "atlas_material_mapping"),
             (self._material_scope, "atlas_material_scope"),
             (self._material_direction, "atlas_material_direction"),
+            (self._material_radial_center_x, "atlas_material_radial_center"),
+            (self._material_radial_center_y, "atlas_material_radial_center"),
+            (self._material_radial_radius, "atlas_material_radial_radius"),
+            (self._material_radial_aspect, "atlas_material_radial_aspect"),
+            (self._material_radial_seam_width, "atlas_material_radial_seam"),
             (self._btn_align_material, "atlas_material_auto_align"),
             (self._material_mirror_x, "atlas_material_mirror"),
             (self._material_mirror_y, "atlas_material_mirror"),
@@ -1432,6 +1443,25 @@ class TextureAtlasBuilder(QWidget):
         self._material_scope.addItem("All unlocked regions (planar)", "all")
         self._material_direction = QDoubleSpinBox()
         self._material_direction.setRange(-180, 180)
+        self._material_radial_center_x = QDoubleSpinBox()
+        self._material_radial_center_x.setRange(0, 100)
+        self._material_radial_center_x.setValue(50)
+        self._material_radial_center_x.setSuffix(" %")
+        self._material_radial_center_y = QDoubleSpinBox()
+        self._material_radial_center_y.setRange(0, 100)
+        self._material_radial_center_y.setValue(50)
+        self._material_radial_center_y.setSuffix(" %")
+        self._material_radial_radius = QDoubleSpinBox()
+        self._material_radial_radius.setRange(5, 400)
+        self._material_radial_radius.setValue(100)
+        self._material_radial_radius.setSuffix(" %")
+        self._material_radial_aspect = QDoubleSpinBox()
+        self._material_radial_aspect.setRange(10, 1000)
+        self._material_radial_aspect.setValue(100)
+        self._material_radial_aspect.setSuffix(" %")
+        self._material_radial_seam_width = QSpinBox()
+        self._material_radial_seam_width.setRange(0, 64)
+        self._material_radial_seam_width.setValue(4)
         self._btn_align_material = QPushButton("Align to region")
         self._btn_align_material.clicked.connect(self._align_material_to_region)
         self._material_bend_x = QDoubleSpinBox()
@@ -1524,6 +1554,11 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mapping", self._material_mapping)
         form.addRow("Scope", self._material_scope)
         form.addRow("Direction °", self._material_direction)
+        form.addRow("Radial center X", self._material_radial_center_x)
+        form.addRow("Radial center Y", self._material_radial_center_y)
+        form.addRow("Radial radius", self._material_radial_radius)
+        form.addRow("Ellipse width / height", self._material_radial_aspect)
+        form.addRow("Circular seam blend width", self._material_radial_seam_width)
         form.addRow("Orientation help", self._btn_align_material)
         form.addRow("Horizontal bend", self._material_bend_x)
         form.addRow("Vertical bend", self._material_bend_y)
@@ -1569,7 +1604,10 @@ class TextureAtlasBuilder(QWidget):
         for control in (self._material_opacity, self._material_scale, self._material_rotation,
                         self._material_offset_x, self._material_offset_y, self._material_direction,
                         self._material_repeat_x, self._material_repeat_y,
-                        self._material_variation, self._material_bend_x, self._material_bend_y,
+                        self._material_variation,                         self._material_bend_x, self._material_bend_y,
+                        self._material_radial_center_x, self._material_radial_center_y,
+                        self._material_radial_radius, self._material_radial_aspect,
+                        self._material_radial_seam_width,
                         *(spin for point in self._material_points for spin in point),
                         *(spin for point in self._material_mesh_points for spin in point)):
             control.valueChanged.connect(self._schedule_material_preview)
@@ -1586,10 +1624,12 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_resolution.valueChanged.connect(self._set_mesh_resolution)
         self._material_mapping.currentIndexChanged.connect(self._material_mapping_changed)
         self._material_mapping.currentIndexChanged.connect(self._refresh_sampling_mesh_visibility)
+        self._material_mapping.currentIndexChanged.connect(self._update_radial_material_controls)
         self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
         self._canvas.material_point_selected.connect(self._select_sampling_mesh_point)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
         self._material_mapping_changed()
+        self._update_radial_material_controls()
         self._refresh_sampling_mesh_visibility()
         self._refresh_material_preset_list()
         return page
@@ -1683,6 +1723,11 @@ class TextureAtlasBuilder(QWidget):
             ("material_bend_x", self._material_bend_x),
             ("material_bend_y", self._material_bend_y),
             ("material_variation", self._material_variation),
+            ("material_radial_center_x", self._material_radial_center_x),
+            ("material_radial_center_y", self._material_radial_center_y),
+            ("material_radial_radius", self._material_radial_radius),
+            ("material_radial_aspect", self._material_radial_aspect),
+            ("material_radial_seam_width", self._material_radial_seam_width),
         ):
             control.setValue(values[key])
         mapping_index = self._material_mapping.findData(values["material_mapping"])
@@ -2940,6 +2985,15 @@ class TextureAtlasBuilder(QWidget):
         )
         self._schedule_material_preview()
 
+    def _update_radial_material_controls(self, *_args) -> None:
+        radial = self._material_mapping.currentData() == "radial"
+        for control in (
+            self._material_radial_center_x, self._material_radial_center_y,
+            self._material_radial_radius, self._material_radial_aspect,
+            self._material_radial_seam_width,
+        ):
+            control.setEnabled(radial)
+
     def _move_material_point(self, index: int, x: float, y: float) -> None:
         if self._material_mapping.currentData() == "silhouette_mesh":
             region = self._regions[self._selected]
@@ -3188,6 +3242,13 @@ class TextureAtlasBuilder(QWidget):
                            if self._material_repeat.isChecked() else 0.0),
                 mapping=mapping,
                 direction=self._material_direction.value(),
+                radial_center=(
+                    self._material_radial_center_x.value() / 100,
+                    self._material_radial_center_y.value() / 100,
+                ),
+                radial_radius=self._material_radial_radius.value() / 100,
+                radial_aspect=self._material_radial_aspect.value() / 100,
+                radial_seam_width=self._material_radial_seam_width.value(),
                 bend=((self._material_bend_x.value() / 100, self._material_bend_y.value() / 100)
                       if mapping == "planar" else (0.0, 0.0)),
                 mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
@@ -3709,6 +3770,11 @@ class TextureAtlasBuilder(QWidget):
             "material_mapping": self._material_mapping.currentData(),
             "material_scope": self._material_scope.currentData(),
             "material_direction": self._material_direction.value(),
+            "material_radial_center_x": self._material_radial_center_x.value(),
+            "material_radial_center_y": self._material_radial_center_y.value(),
+            "material_radial_radius": self._material_radial_radius.value(),
+            "material_radial_aspect": self._material_radial_aspect.value(),
+            "material_radial_seam_width": self._material_radial_seam_width.value(),
             "material_bend_x": self._material_bend_x.value(),
             "material_bend_y": self._material_bend_y.value(),
             "material_variation": self._material_variation.value(),
@@ -3842,6 +3908,23 @@ class TextureAtlasBuilder(QWidget):
             value = settings.get(key)
             if type(value) is int and control.minimum() <= value <= control.maximum():
                 control.setValue(value)
+        for key, control, default in (
+            ("material_radial_center_x", self._material_radial_center_x, 50),
+            ("material_radial_center_y", self._material_radial_center_y, 50),
+            ("material_radial_radius", self._material_radial_radius, 100),
+            ("material_radial_aspect", self._material_radial_aspect, 100),
+        ):
+            value = settings.get(key)
+            control.setValue(
+                value if type(value) in (int, float) and math.isfinite(value)
+                and control.minimum() <= value <= control.maximum() else default
+            )
+        radial_seam_width = settings.get("material_radial_seam_width")
+        self._material_radial_seam_width.setValue(
+            radial_seam_width if type(radial_seam_width) is int
+            and self._material_radial_seam_width.minimum() <= radial_seam_width
+            <= self._material_radial_seam_width.maximum() else 4
+        )
         if type(settings.get("material_shading")) is bool:
             self._material_shading.setChecked(settings["material_shading"])
         mapping = settings.get("material_mapping")

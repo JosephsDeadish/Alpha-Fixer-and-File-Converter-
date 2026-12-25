@@ -99,6 +99,98 @@ def test_material_repeat_factors_reject_invalid_values(key, value):
         )
 
 
+def test_radial_mapping_supports_center_radius_ellipse_and_angular_repeats():
+    alpha = np.arange(21 * 21, dtype=np.uint8).reshape(21, 21)
+    original = Image.fromarray(np.dstack((
+        np.full((21, 21, 3), 80, dtype=np.uint8), alpha,
+    )), "RGBA")
+    material = Image.new("RGB", (16, 12))
+    for y in range(12):
+        for x in range(16):
+            material.putpixel((x, y), (x * 16, y * 20, (x * 13 + y * 7) % 256))
+    region = {"x": 0, "y": 0, "width": 21, "height": 21}
+    try:
+        default = texture_atlas.apply_material(
+            original, region, material, mapping="radial",
+            preserve_shading=False, radial_seam_width=0,
+        )
+        customized = texture_atlas.apply_material(
+            original, region, material, mapping="radial",
+            radial_center=(0.3, 0.6), radial_radius=0.75,
+            radial_aspect=1.8, repeat_x=5, repeat_y=2,
+            rotation=27, preserve_shading=False, radial_seam_width=2,
+        )
+        assert default.tobytes() != customized.tobytes()
+        actual_alpha = customized.getchannel("A")
+        expected_alpha = original.getchannel("A")
+        try:
+            assert actual_alpha.tobytes() == expected_alpha.tobytes()
+        finally:
+            actual_alpha.close()
+            expected_alpha.close()
+        default.close()
+        customized.close()
+    finally:
+        original.close()
+        material.close()
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("radial_center", (True, 0.5)),
+    ("radial_center", (0.5, 1.1)),
+    ("radial_radius", 0),
+    ("radial_radius", float("nan")),
+    ("radial_aspect", 0.01),
+    ("radial_aspect", True),
+    ("radial_seam_width", True),
+    ("radial_seam_width", 65),
+])
+def test_radial_mapping_rejects_invalid_controls(key, value):
+    image = Image.new("RGBA", (8, 8), (40, 50, 60, 170))
+    material = Image.new("RGB", (4, 4), (200, 20, 40))
+    with pytest.raises(ValueError, match="Invalid material transform"):
+        texture_atlas.apply_material(
+            image, {"x": 0, "y": 0, "width": 8, "height": 8},
+            material, mapping="radial", **{key: value},
+        )
+    image.close()
+    material.close()
+
+
+def test_radial_seam_blending_reduces_discontinuity_at_angular_wrap():
+    image = Image.new("RGBA", (17, 17), (30, 40, 50, 173))
+    material = Image.new("RGB", (16, 4))
+    for y in range(4):
+        for x in range(16):
+            material.putpixel((x, y), (255 if x == 0 else 0, 20, 30))
+    region = {"x": 0, "y": 0, "width": 17, "height": 17}
+    try:
+        hard_seam = texture_atlas.apply_material(
+            image, region, material, mapping="radial", repeat_x=1,
+            preserve_shading=False, radial_seam_width=0,
+        )
+        blended_seam = texture_atlas.apply_material(
+            image, region, material, mapping="radial", repeat_x=1,
+            preserve_shading=False, radial_seam_width=3,
+        )
+        try:
+            hard_gap = abs(
+                hard_seam.getpixel((16, 7))[0] - hard_seam.getpixel((16, 9))[0]
+            )
+            blended_gap = abs(
+                blended_seam.getpixel((16, 7))[0]
+                - blended_seam.getpixel((16, 9))[0]
+            )
+            assert blended_gap < hard_gap
+            assert blended_seam.getpixel((16, 8))[3] == 173
+        finally:
+            hard_seam.close()
+            blended_seam.close()
+    finally:
+        image.close()
+        material.close()
+
+
 def test_suggest_material_direction_handles_axis_aligned_rotated_and_ambiguous_regions():
     assert texture_atlas.suggest_material_direction({
         "width": 24, "height": 5,
