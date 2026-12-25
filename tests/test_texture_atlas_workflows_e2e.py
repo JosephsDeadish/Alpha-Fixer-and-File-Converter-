@@ -10,7 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QListWidget,
-    QDoubleSpinBox, QPushButton,
+    QDoubleSpinBox, QPushButton, QSpinBox,
 )
 
 from src.core.settings_manager import SettingsManager
@@ -1137,10 +1137,28 @@ def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
         "wrap": False,
     }]
 
-    assert builder._apply_workspace_seams(
-        links, blend_width=1, strength=1.0,
-        color_tolerance=None, unify_corners=True,
-    )
+    with patch.object(
+            builder, "_confirm_workspace_material_preview",
+            return_value=False) as preview:
+        assert not builder._apply_workspace_seams(
+            links, blend_width=1, strength=1.0,
+            color_tolerance=None, unify_corners=True,
+        )
+    preview_tiles, total = preview.call_args.args
+    assert total == len(preview_tiles) == 2
+    assert preview.call_args.kwargs["title"] == "Synchronized Workspace Seam Preview"
+    for path, original_color in zip(projects, ((20, 40, 60), (220, 140, 80))):
+        with decode_project_image(load_project(path)) as image:
+            assert image.getpixel((1, 1)) == (*original_color, 73 if path == projects[0] else 191)
+
+    with patch.object(
+            builder, "_confirm_workspace_material_preview",
+            return_value=True) as preview:
+        assert builder._apply_workspace_seams(
+            links, blend_width=1, strength=1.0,
+            color_tolerance=None, unify_corners=True,
+        )
+    assert len(preview.call_args.args[0]) == 2
     left_project = load_project(projects[0])
     right_project = load_project(projects[1])
     with decode_project_image(left_project) as left_image:
@@ -1211,16 +1229,32 @@ def test_workspace_seam_graph_persists_edge_orientation_and_corner_policy(
         "links": [], "seams": [seam],
     }, manifest)
     builder._open_workspace_member(str(workspace_path), first["id"])
-    with patch(
-            "src.ui.texture_atlas_builder.QDialog.exec",
-            return_value=QDialog.DialogCode.Accepted), patch.object(
+
+    def edit_saved_pair(dialog):
+        queue = dialog.findChild(QListWidget, "workspaceSeamQueue")
+        queue.setCurrentRow(0)
+        edge = dialog.findChild(QComboBox, "workspaceSeamFirstEdge")
+        edge.setCurrentIndex(edge.findData("bottom"))
+        dialog.findChild(QComboBox, "workspaceSeamAlignment").setCurrentIndex(
+            dialog.findChild(QComboBox, "workspaceSeamAlignment").findData("start")
+        )
+        dialog.findChild(QSpinBox, "workspaceSeamOffset").setValue(7)
+        dialog.findChild(QCheckBox, "workspaceSeamReverse").setChecked(False)
+        dialog.findChild(QPushButton, "workspaceSeamUpdate").click()
+        return QDialog.DialogCode.Accepted
+
+    with patch.object(
+            QDialog, "exec", edit_saved_pair), patch.object(
             builder, "_apply_workspace_seams", return_value=True,
     ) as apply_seams:
         builder._open_workspace_seam_dialog()
     restored_queue = apply_seams.call_args.args[0]
     assert len(restored_queue) == 1
     assert restored_queue[0]["id"] == seam["id"]
-    assert restored_queue[0]["reverse"] is True
+    assert restored_queue[0]["first_edge"] == "bottom"
+    assert restored_queue[0]["alignment"] == "start"
+    assert restored_queue[0]["offset"] == 7
+    assert restored_queue[0]["reverse"] is False
     assert restored_queue[0]["unify_corners"] is True
     reopened = TextureAtlasBuilder(builder._settings)
     reopened._recovery_path = tmp_path / "seam-graph-reopen.atlas.json"
@@ -1228,11 +1262,11 @@ def test_workspace_seam_graph_persists_edge_orientation_and_corner_policy(
         reopened._open_workspace_member(str(workspace_path), first["id"])
         restored = read_workspace_seam_links(registry_path, read_workspace(workspace_path))
         assert restored[0]["id"] == seam["id"]
-        assert restored[0]["first_edge"] == "right"
+        assert restored[0]["first_edge"] == "bottom"
         assert restored[0]["second_edge"] == "left"
-        assert restored[0]["alignment"] == "center"
-        assert restored[0]["reverse"] is True
-        assert restored[0]["offset"] == 3
+        assert restored[0]["alignment"] == "start"
+        assert restored[0]["reverse"] is False
+        assert restored[0]["offset"] == 7
         assert restored[0]["unify_corners"] is True
     finally:
         reopened.close()

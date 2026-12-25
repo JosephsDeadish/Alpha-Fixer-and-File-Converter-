@@ -8482,6 +8482,8 @@ class TextureAtlasBuilder(QWidget):
             form = QFormLayout()
             first_region = QComboBox()
             second_region = QComboBox()
+            first_region.setObjectName("workspaceSeamFirstRegion")
+            second_region.setObjectName("workspaceSeamSecondRegion")
             for atlas_id, region_id, label, _region in endpoints:
                 value = (atlas_id, region_id)
                 first_region.addItem(label, value)
@@ -8489,6 +8491,8 @@ class TextureAtlasBuilder(QWidget):
             second_region.setCurrentIndex(min(1, second_region.count() - 1))
             first_edge = QComboBox()
             second_edge = QComboBox()
+            first_edge.setObjectName("workspaceSeamFirstEdge")
+            second_edge.setObjectName("workspaceSeamSecondEdge")
             for edge in ("left", "right", "top", "bottom"):
                 first_edge.addItem(edge.title(), edge)
                 second_edge.addItem(edge.title(), edge)
@@ -8499,12 +8503,14 @@ class TextureAtlasBuilder(QWidget):
             form.addRow("Second region", second_region)
             form.addRow("Second edge", second_edge)
             alignment = QComboBox()
+            alignment.setObjectName("workspaceSeamAlignment")
             for label, value in (
                     ("Normalized", "normalized"), ("Start", "start"),
                     ("Center", "center")):
                 alignment.addItem(label, value)
             form.addRow("Along-edge alignment", alignment)
             offset = QSpinBox()
+            offset.setObjectName("workspaceSeamOffset")
             offset.setRange(-500_000, 500_000)
             form.addRow("Second edge offset", offset)
             width = QSpinBox()
@@ -8525,11 +8531,15 @@ class TextureAtlasBuilder(QWidget):
             reverse = QCheckBox("Reverse edge direction")
             wrap = QCheckBox("Wrap offset along second edge")
             corners = QCheckBox("Unify connected seam corners")
+            reverse.setObjectName("workspaceSeamReverse")
+            wrap.setObjectName("workspaceSeamWrap")
+            corners.setObjectName("workspaceSeamCorners")
             for label, control in (
                     ("Reverse", reverse), ("Wrap", wrap), ("Corners", corners)):
                 form.addRow(label, control)
             layout.addLayout(form)
             queue = QListWidget()
+            queue.setObjectName("workspaceSeamQueue")
             queue.setAccessibleName("Queued cross-atlas seam links")
             layout.addWidget(queue, 1)
             for record in saved_seams:
@@ -8553,23 +8563,70 @@ class TextureAtlasBuilder(QWidget):
                 ))
             queue_row = QHBoxLayout()
             add = QPushButton("Queue edge pair")
+            update = QPushButton("Update selected pair")
+            update.setObjectName("workspaceSeamUpdate")
+            update.setEnabled(False)
             remove = QPushButton("Remove selected pair")
             add.clicked.connect(lambda: self._queue_workspace_seam_pair(
                 queue, first_region, first_edge, second_region, second_edge,
                 alignment, reverse, offset, wrap,
             ))
+            def load_selected_pair(row):
+                update.setEnabled(row >= 0)
+                if row < 0:
+                    return
+                record = queue.item(row).data(Qt.ItemDataRole.UserRole)
+                for control, value in (
+                        (first_region, record["first"]),
+                        (first_edge, record["first_edge"]),
+                        (second_region, record["second"]),
+                        (second_edge, record["second_edge"]),
+                        (alignment, record["alignment"])):
+                    index = control.findData(value)
+                    if index >= 0:
+                        control.setCurrentIndex(index)
+                reverse.setChecked(record["reverse"])
+                offset.setValue(record["offset"])
+                wrap.setChecked(record["wrap"])
+
+            def update_selected_pair():
+                row = queue.currentRow()
+                if row < 0:
+                    return
+                item = queue.item(row)
+                previous = item.data(Qt.ItemDataRole.UserRole)
+                record = {
+                    "id": previous.get("id", str(uuid.uuid4())),
+                    "first": first_region.currentData(),
+                    "first_edge": first_edge.currentData(),
+                    "second": second_region.currentData(),
+                    "second_edge": second_edge.currentData(),
+                    "alignment": alignment.currentData(),
+                    "reverse": reverse.isChecked(),
+                    "offset": offset.value(),
+                    "wrap": wrap.isChecked(),
+                }
+                item.setText(
+                    f"{first_region.currentText()} ({record['first_edge']}) ↔ "
+                    f"{second_region.currentText()} ({record['second_edge']})"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, record)
+
+            queue.currentRowChanged.connect(load_selected_pair)
+            update.clicked.connect(update_selected_pair)
             remove.clicked.connect(
                 lambda: queue.takeItem(queue.currentRow())
                 if queue.currentRow() >= 0 else None
             )
             queue_row.addWidget(add)
+            queue_row.addWidget(update)
             queue_row.addWidget(remove)
             layout.addLayout(queue_row)
             if self._tooltip_manager is not None:
                 for widget in (
                         first_region, second_region, first_edge, second_edge,
                         alignment, reverse, offset, wrap, width, strength,
-                        color_limit, color_tolerance, corners, queue):
+                            color_limit, color_tolerance, corners, queue, update):
                     self._tooltip_manager.register(widget, "atlas_workspace_seams")
             buttons = QDialogButtonBox(
                 QDialogButtonBox.StandardButton.Apply
@@ -8672,6 +8729,7 @@ class TextureAtlasBuilder(QWidget):
         protections = {}
         masks = []
         outputs = {}
+        preview_tiles = []
         edge_links = []
         before_manifest = workspace_path.read_bytes()
         before_projects = {}
@@ -8733,6 +8791,22 @@ class TextureAtlasBuilder(QWidget):
                 color_tolerance=color_tolerance,
                 unify_corners=unify_corners,
             )
+            for atlas_id, output in outputs.items():
+                preview = output.copy()
+                preview.thumbnail((256, 256), Image.Resampling.LANCZOS)
+                preview_tiles.append((
+                    f"{Path(projects[atlas_id]).name} · {atlas_id[:8]}",
+                    preview,
+                ))
+            if not self._confirm_workspace_material_preview(
+                    preview_tiles, len(outputs),
+                    title="Synchronized Workspace Seam Preview",
+                    message=(
+                        "Every linked atlas was corrected from the same original "
+                        "pixel snapshot. Cancel leaves project pixels unchanged."
+                    )):
+                self._set_status("Workspace seam correction cancelled.")
+                return False
             if workspace_path.read_bytes() != before_manifest:
                 raise ValueError("Workspace manifest changed during seam correction")
             for atlas_id, path in projects.items():
@@ -8754,6 +8828,8 @@ class TextureAtlasBuilder(QWidget):
                 mask.close()
             for mask in masks:
                 mask.close()
+            for _caption, preview in preview_tiles:
+                preview.close()
             for image in outputs.values():
                 image.close()
 

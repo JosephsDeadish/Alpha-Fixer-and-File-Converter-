@@ -843,9 +843,11 @@ replacements for completed mapping, region, Details, or seam work.
   results are committed through shared durable workspace history. The
   workspace-side links registry now also persists an editable edge graph with
   stable region IDs, edge correspondence, alignment, reversal, offset/wrap and
-  corner-unification policy; reopening the dialog restores the graph. Stale IDs
-  and invalid edge settings fail validation. Synchronized live previews remain
-  open.
+  corner-unification policy; reopening the dialog restores the graph. Queued
+  pairs can be selected and edited without changing their stable IDs. A
+  synchronized preview shows every participating atlas calculated from the
+  same source snapshot before commit; cancelling leaves project pixels
+  unchanged. Stale IDs and invalid edge settings fail validation.
 - [x] Integrate manifest-backed multi-atlas creation and browsing in Atlas
   Builder. Users can migrate selected legacy projects into a workspace, browse
   members, verify stable region IDs, and open a chosen project. Changed
@@ -855,8 +857,9 @@ replacements for completed mapping, region, Details, or seam work.
   reordering or adding regions; conflicting external member-file edits block
   overwrite. Explicit multi-atlas material operations now share the durable
   workspace transaction history; other member edits remain independent.
-  Persistent cross-file seam graphs and workspace-wide recovery of arbitrary
-  simultaneous unsaved working copies remain open.
+  Persistent cross-file seam graphs and their synchronized pre-commit preview
+  are integrated above. Workspace-wide recovery of arbitrary simultaneous
+  unsaved working copies remains open.
 - [ ] Extend workspace region texture transfer with persistent correspondence
   links, persistent per-target landmark sets and reusable layout templates.
   Perspective transfers now provide a focused editor for four normalized
