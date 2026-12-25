@@ -1194,9 +1194,6 @@ class TextureAtlasBuilder(QWidget):
         self._inspector.setMinimumWidth(270)
         self._inspector.addTab(self._build_region_panel(), "Regions")
         self._inspector.addTab(self._build_material_panel(), "Materials & Wrapping")
-        self._clothing_tab_index = self._inspector.addTab(
-            self._build_clothing_panel(), "Clothing & Fabric"
-        )
         self._inspector.addTab(self._build_seam_panel(), "Seams")
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
         self._inspector.addTab(
@@ -1213,6 +1210,9 @@ class TextureAtlasBuilder(QWidget):
         )
         self._asset_library_tab_index = self._inspector.addTab(
             self._build_asset_library_panel(), "Asset Library"
+        )
+        self._clothing_tab_index = self._inspector.addTab(
+            self._build_clothing_panel(), "Clothing & Fabric"
         )
         self._inspector.currentChanged.connect(self._material_tab_changed)
         self._workspace.addWidget(self._inspector)
