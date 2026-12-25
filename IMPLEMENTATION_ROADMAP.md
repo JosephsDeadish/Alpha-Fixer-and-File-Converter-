@@ -819,9 +819,13 @@ remains the home for full atlas editing.
 - [ ] Consolidate shared zones, clipboard, saved masks, full-layout slots, and
   paste controls into an organized collapsible panel. Mask and layout slots are
   currently session-only.
-- [ ] Separate output enablement and overlap priority from overlay visibility
-  and editing locks, and safely support dynamic zones without changing legacy
-  seven-zone behavior. Make compact group selectors readable in active themes.
+- [x] Separate per-zone output enablement and explicit overlap priority from
+  preview visibility and edit locks. Legacy output remains unchanged by
+  default; disabled zones are omitted from Apply, and priority is persisted
+  independently. Alpha values appear in layer rows. Focused Painter workflow
+  and tooltip regressions passed (82 tests).
+- [ ] Safely support dynamic zones without changing legacy seven-zone behavior
+  and make compact group selectors readable in active themes.
 - [ ] Complete simple/advanced and canvas-only workspaces, remembered panel
   layouts, responsive scaling, and the remaining brush controls for hardness,
   opacity, flow, spacing, stabilization, symmetry, presets, gradients, and

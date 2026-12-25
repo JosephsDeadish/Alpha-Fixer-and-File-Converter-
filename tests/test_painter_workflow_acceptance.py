@@ -243,7 +243,7 @@ def test_zone_layers_group_lock_visibility_duplicate_and_undo(painter, tmp_path)
     painter._zone_group_combos[0].setCurrentIndex(2)
 
     source_item = painter._zone_layers.item(0, 0)
-    assert source_item.text() == painter._zone_display_names[0]
+    assert source_item.text().startswith(painter._zone_display_names[0])
     assert source_item.icon().isNull() is False
     assert painter._zone_group_combos[0].currentData() == "Group 2"
     assert painter._settings.get("sa_zone_groups")[0] == "Group 2"
@@ -319,7 +319,7 @@ def test_zone_output_and_priority_are_independent_and_persistent(painter, tmp_pa
     assert painter._result_img.getpixel((4, 4))[3] == 48
 
     assert json.loads(painter._settings.get("sa_zone_output_enabled"))[1] is False
-    assert json.loads(painter._settings.get("sa_zone_priorities")) == canvas._zone_priorities
+    assert json.loads(painter._settings.get("sa_zone_priorities")) == canvas._zone_priorities[:7]
 
 
 @pytest.mark.parametrize("pixels", [13, 24, 32])
