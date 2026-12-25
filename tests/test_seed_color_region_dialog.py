@@ -64,6 +64,7 @@ def test_click_preview_tolerances_and_atlas_result_are_non_destructive(dialog):
         dialog.accept()
         assert dialog.result() == QDialog.DialogCode.Accepted
         assert dialog.selected_region()["x"] == 3
+        assert dialog.selected_seed() == (3, 2)
     finally:
         image.close()
 

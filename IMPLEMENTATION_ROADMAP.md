@@ -622,6 +622,14 @@ working feature or focused test result does not complete a stage.
   transparent boundaries. A majority-foreground opaque-object regression
   passed in the focused detector run (15 tests); explicit per-region alpha
   overrides are still absent.
+- [x] Add an explicit seed-based split for an existing editable region. The
+  connected selection is clipped to the parent's rectangle/polygon/contour/run
+  mask, and the operation replaces the parent with the disjoint remainder plus
+  a new child mask without changing source pixels or alpha. Locked regions and
+  seeds outside the active shape are rejected; undo/redo and project persistence
+  reuse existing region history. This is a manual 4-connected color split, not
+  automatic touching-pattern segmentation or a guarantee that similar-colored
+  objects can be separated.
 - [ ] Add explicit placement/orientation/dimension overrides and material
   continuity across regions and files. Current operations preserve the source
   extent and alpha by default and offer opacity/shading/variation controls, but
@@ -768,6 +776,14 @@ replacements for completed mapping, region, Details, or seam work.
   across a unified multi-atlas project, with shared transactions, undo/redo,
   saving and recovery. The existing workspace manifest and separate cross-file
   preview dialogs do not provide this integration.
+- [x] Integrate manifest-backed multi-atlas creation and browsing in Atlas
+  Builder. Users can migrate selected legacy projects into a workspace, browse
+  members, verify stable region IDs, and open a chosen project. Changed
+  definitions fail closed instead of silently rebinding IDs, and project
+  references remain workspace-relative. This is navigation and identity
+  validation only: members still edit independently, without shared material
+  transactions, cross-file seam graphs, shared undo/redo, or workspace-level
+  recovery.
 - [ ] Add atlas-to-atlas transfer between corresponding regions with editable
   landmarks and reusable layout templates, protecting unmatched regions,
   original placement and alpha by default.

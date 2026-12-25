@@ -9,6 +9,7 @@ from PyQt6.QtGui import QHelpEvent
 from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QSpinBox, QToolTip
 
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
+from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 
 
@@ -282,6 +283,35 @@ def test_atlas_resize_dialog_fields_register_cycling_help(app):
     finally:
         builder.close()
         builder.deleteLater()
+        app.processEvents()
+
+
+def test_seed_region_dialog_registers_independent_cycling_help(app):
+    manager = TooltipManager(Mock())
+    builder = TextureAtlasBuilder()
+    dialog = SeedColorRegionDialog(builder)
+    try:
+        builder.register_tooltips(manager)
+        builder._register_seed_dialog_tooltips(dialog)
+        controls = {
+            "atlas_seed_canvas": dialog.canvas,
+            "atlas_seed_color_tolerance": dialog.color_tolerance,
+            "atlas_seed_alpha_tolerance": dialog.alpha_tolerance,
+            "atlas_seed_gradient_mode": dialog.gradient_mode,
+            "atlas_seed_gradient_tolerance": dialog.gradient_tolerance,
+        }
+        assert all(manager._widget_keys[id(widget)] == key
+                   for key, widget in controls.items())
+        for key in controls:
+            variants = [
+                _MODE_TIPS[mode][0][key]
+                for mode in ("Normal", "Beginner", "No Filter 🤬")
+            ]
+            assert all(variants)
+            assert len({tips[0] for tips in variants}) == 3
+    finally:
+        dialog.close()
+        builder.close()
         app.processEvents()
 
 

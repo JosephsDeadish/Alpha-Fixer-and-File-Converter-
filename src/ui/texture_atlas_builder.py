@@ -2540,6 +2540,7 @@ class TextureAtlasBuilder(QWidget):
         finished = False
         try:
             dialog.load_button.setEnabled(False)
+            self._register_seed_dialog_tooltips(dialog)
             dialog.set_image(self._working_image)
             result = dialog.exec()
             finished = True
@@ -2574,6 +2575,7 @@ class TextureAtlasBuilder(QWidget):
         finished = False
         try:
             dialog.load_button.setEnabled(False)
+            self._register_seed_dialog_tooltips(dialog)
             dialog.set_image(self._working_image)
             dialog.setWindowTitle(f"Split {parent['name']} by Seed")
             dialog.status.setText(
@@ -2584,7 +2586,7 @@ class TextureAtlasBuilder(QWidget):
             finished = True
             if result != QDialog.DialogCode.Accepted:
                 return
-            seed = dialog._seed
+            seed = dialog.selected_seed()
             if seed is None:
                 return
             updated_parent, child = split_region_geometry(
@@ -2615,6 +2617,18 @@ class TextureAtlasBuilder(QWidget):
             if not finished:
                 dialog.reject()
             dialog.deleteLater()
+
+    def _register_seed_dialog_tooltips(self, dialog) -> None:
+        if self._tooltip_manager is None:
+            return
+        for widget, key in (
+            (dialog.canvas, "atlas_seed_canvas"),
+            (dialog.color_tolerance, "atlas_seed_color_tolerance"),
+            (dialog.alpha_tolerance, "atlas_seed_alpha_tolerance"),
+            (dialog.gradient_mode, "atlas_seed_gradient_mode"),
+            (dialog.gradient_tolerance, "atlas_seed_gradient_tolerance"),
+        ):
+            self._tooltip_manager.register(widget, key)
 
     def _select_region(self, index: int) -> None:
         self._selected = index if 0 <= index < len(self._regions) else -1

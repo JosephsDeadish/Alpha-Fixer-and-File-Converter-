@@ -8648,6 +8648,111 @@ _VULGAR["atlas_split_region"] = [
     "Only masks change; source pixels and alpha stay put.",
     "If boundaries are messy, refine the contours or split again.",
 ]
+_NORMAL["atlas_seed_canvas"] = [
+    "Click a visible pixel to preview its four-connected color component.",
+    "For a split, the selected parent mask restricts which pixels are eligible.",
+    "Transparent pixels cannot seed a component.",
+    "The preview is temporary; accept to create or split editable region masks.",
+    "Tune color, alpha, and optional neighbor-step tolerances before confirming.",
+]
+_DUMBED["atlas_seed_canvas"] = [
+    "Click a pixel to preview its connected color area.",
+    "A split stays inside the selected region.",
+    "You cannot start from a fully transparent pixel.",
+    "The preview changes no image pixels.",
+    "Adjust the tolerance controls before pressing OK.",
+]
+_VULGAR["atlas_seed_canvas"] = [
+    "Click a pixel to preview its connected color chunk.",
+    "When splitting, the current region boundary keeps it boxed in.",
+    "Transparent pixels won't seed anything.",
+    "This overlay is just a preview; source pixels don't get touched.",
+    "Tune the tolerances if the selected area looks wrong.",
+]
+_NORMAL["atlas_seed_color_tolerance"] = [
+    "Set the maximum per-channel RGB difference from the clicked seed.",
+    "A lower value separates nearby colors; a higher value includes more variation.",
+    "In local-gradient mode this remains a hard bound from the seed.",
+    "The selection is four-connected, so diagonal-only pixels stay separate.",
+    "Preview updates immediately without changing source pixels.",
+]
+_DUMBED["atlas_seed_color_tolerance"] = [
+    "Choose how different a color can be from the clicked pixel.",
+    "Lower values select less; higher values select more colors.",
+    "This still limits total color drift when gradient mode is on.",
+    "Diagonal-only pixels are not connected.",
+    "The preview changes no pixels in the image.",
+]
+_VULGAR["atlas_seed_color_tolerance"] = [
+    "Set how far RGB can drift from your clicked seed.",
+    "Lower is pickier; higher grabs more colors.",
+    "Gradient mode still can't exceed this seed-relative limit.",
+    "Diagonal pixels don't count as connected.",
+    "Change it freely; the image itself stays untouched.",
+]
+_NORMAL["atlas_seed_alpha_tolerance"] = [
+    "Set the maximum alpha difference allowed from the clicked pixel.",
+    "Fully transparent pixels are excluded regardless of tolerance.",
+    "A smaller value separates partially transparent boundaries more strictly.",
+    "Selection membership does not rewrite original alpha.",
+    "The updated component is previewed immediately.",
+]
+_DUMBED["atlas_seed_alpha_tolerance"] = [
+    "Choose how different transparency can be from the clicked pixel.",
+    "Fully transparent pixels are always left out.",
+    "Lower values separate alpha edges more strictly.",
+    "The original transparency numbers do not change.",
+    "The overlay updates as you adjust this value.",
+]
+_VULGAR["atlas_seed_alpha_tolerance"] = [
+    "Set the allowed alpha difference from the seed pixel.",
+    "Fully clear pixels stay excluded, no matter what.",
+    "Lower tolerance draws stricter transparency boundaries.",
+    "Original alpha values don't get rewritten.",
+    "The preview refreshes when this changes.",
+]
+_NORMAL["atlas_seed_gradient_mode"] = [
+    "Allow region growth across small local color steps.",
+    "Neighbor checks can follow gentle texture gradients that exceed one direct seed comparison.",
+    "The seed-relative RGB and alpha limits still apply.",
+    "Disable for strict seed-color selection.",
+    "Four-connectivity and the bounded run limit remain in force.",
+]
+_DUMBED["atlas_seed_gradient_mode"] = [
+    "Allow the selection to follow gradual color changes.",
+    "Each neighboring step still has a maximum size.",
+    "The overall seed-color and alpha limits still apply.",
+    "Turn it off for stricter color matching.",
+    "The selection stays connected and bounded.",
+]
+_VULGAR["atlas_seed_gradient_mode"] = [
+    "Let selection creep over small local color changes.",
+    "Every neighbor step still has a limit.",
+    "The overall seed-relative color and alpha caps still hold.",
+    "Turn it off for strict seed matching.",
+    "It stays four-connected and run-bounded.",
+]
+_NORMAL["atlas_seed_gradient_tolerance"] = [
+    "Set the maximum RGB difference between neighboring pixels.",
+    "A lower value stops growth at sharper texture edges.",
+    "A higher value follows stronger local gradients, within the seed tolerance.",
+    "This control applies only while local-gradient mode is enabled.",
+    "The region preview updates immediately.",
+]
+_DUMBED["atlas_seed_gradient_tolerance"] = [
+    "Choose how different neighboring colors can be.",
+    "Lower values stop at smaller edges.",
+    "Higher values follow more color change but keep the seed limit.",
+    "This works only when gradient mode is checked.",
+    "The preview updates right away.",
+]
+_VULGAR["atlas_seed_gradient_tolerance"] = [
+    "Set the largest allowed color step between neighbors.",
+    "Lower stops at sharper edges.",
+    "Higher follows stronger gradients, but the seed cap remains.",
+    "This does nothing unless gradient mode is on.",
+    "The overlay updates as you tweak it.",
+]
 
 _NORMAL["sa_reference_alpha_apply"] = [
     "When enabled, Apply restores the reference's exact alpha values over painted, enabled, unlocked zones.",

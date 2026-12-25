@@ -289,9 +289,10 @@ def test_builder_splits_touching_regions_through_seed_dialog_undoably(
     builder._selected = 0
 
     def accept_with_seed(dialog):
-        dialog._seed = (1, 1)
         dialog.color_tolerance.setValue(0)
-        return QDialog.DialogCode.Accepted
+        dialog._select_seed(1, 1)
+        dialog.accept()
+        return dialog.result()
 
     with patch.object(SeedColorRegionDialog, "exec", new=accept_with_seed):
         builder._split_region_by_seed()

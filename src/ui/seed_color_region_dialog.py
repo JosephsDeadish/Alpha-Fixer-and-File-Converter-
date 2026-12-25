@@ -245,6 +245,10 @@ class SeedColorRegionDialog(QDialog):
         """Return a detached region dictionary, or None when no region is selected."""
         return deepcopy(self._region)
 
+    def selected_seed(self) -> tuple[int, int] | None:
+        """Return the accepted seed coordinates without exposing mutable state."""
+        return tuple(self._seed) if self._region is not None and self._seed is not None else None
+
     def accept(self) -> None:
         if self._region is not None:
             super().accept()
@@ -252,10 +256,10 @@ class SeedColorRegionDialog(QDialog):
     def done(self, result: int) -> None:
         if result != QDialog.DialogCode.Accepted:
             self._region = None
+            self._seed = None
         if self._image is not None:
             self._image.close()
             self._image = None
-        self._seed = None
         self._display = QImage()
         self.canvas.set_images(self._display)
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
