@@ -16,8 +16,8 @@ from PyQt6.QtWidgets import (
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import decode_project_image, load_project, save_project
 from src.core.texture_atlas_workspace import (
-    read_workspace, read_workspace_links, resolve_region_ids,
-    write_workspace_links,
+    read_workspace, read_workspace_links, read_workspace_seam_links,
+    resolve_region_ids, write_workspace_links,
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
 from src.ui.atlas_details import (
@@ -1171,6 +1171,134 @@ def test_workspace_seam_links_preserve_alpha_locks_and_share_undo(
     finally:
         reopened.close()
         sip.delete(reopened)
+
+
+def test_workspace_seam_graph_persists_edge_orientation_and_corner_policy(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "seam-graph"
+    workspace_dir.mkdir()
+    projects = []
+    for name in ("coat-left", "coat-right"):
+        path = workspace_dir / f"{name}.atlas.json"
+        image = Image.new("RGBA", (8, 8), (50, 80, 100, 190))
+        save_project(
+            path, f"/assets/{name}.png", image.size,
+            [{"name": name, "x": 0, "y": 0, "width": 8, "height": 8,
+              "locked": False, "group": ""}], {}, image,
+        )
+        image.close()
+        projects.append(path)
+    workspace_path = workspace_dir / "garment.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(projects, workspace_path)
+    first, second = manifest["atlases"]
+    seam = {
+        "id": str(uuid.uuid4()),
+        "first": [first["id"], first["region_ids"][0]],
+        "first_edge": "right",
+        "second": [second["id"], second["region_ids"][0]],
+        "second_edge": "left",
+        "alignment": "center",
+        "reverse": True,
+        "offset": 3,
+        "wrap": False,
+        "unify_corners": True,
+    }
+    registry_path = workspace_path.with_name(workspace_path.name + ".links.json")
+    write_workspace_links(registry_path, {
+        "format": "formatomancer-texture-atlas-workspace-links",
+        "version": 1, "workspace_id": manifest["id"],
+        "links": [], "seams": [seam],
+    }, manifest)
+    builder._open_workspace_member(str(workspace_path), first["id"])
+    with patch(
+            "src.ui.texture_atlas_builder.QDialog.exec",
+            return_value=QDialog.DialogCode.Accepted), patch.object(
+            builder, "_apply_workspace_seams", return_value=True,
+    ) as apply_seams:
+        builder._open_workspace_seam_dialog()
+    restored_queue = apply_seams.call_args.args[0]
+    assert len(restored_queue) == 1
+    assert restored_queue[0]["id"] == seam["id"]
+    assert restored_queue[0]["reverse"] is True
+    assert restored_queue[0]["unify_corners"] is True
+    reopened = TextureAtlasBuilder(builder._settings)
+    reopened._recovery_path = tmp_path / "seam-graph-reopen.atlas.json"
+    try:
+        reopened._open_workspace_member(str(workspace_path), first["id"])
+        restored = read_workspace_seam_links(registry_path, read_workspace(workspace_path))
+        assert restored[0]["id"] == seam["id"]
+        assert restored[0]["first_edge"] == "right"
+        assert restored[0]["second_edge"] == "left"
+        assert restored[0]["alignment"] == "center"
+        assert restored[0]["reverse"] is True
+        assert restored[0]["offset"] == 3
+        assert restored[0]["unify_corners"] is True
+    finally:
+        reopened.close()
+        sip.delete(reopened)
+
+
+def test_workspace_lod_export_keeps_members_distinct_alpha_and_source_files(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    workspace_dir = tmp_path / "lod-workspace"
+    (workspace_dir / "first").mkdir(parents=True)
+    (workspace_dir / "second").mkdir()
+    projects = []
+    for folder, color, alpha in (
+            ("first", (230, 30, 20), 101), ("second", (20, 120, 210), 213)):
+        path = workspace_dir / folder / "shared.atlas.json"
+        pixels = np.empty((8, 8, 4), dtype=np.uint8)
+        pixels[:] = (*color, alpha)
+        pixels[2:6, 2:6, 3] = 0
+        image = Image.fromarray(pixels, "RGBA")
+        save_project(
+            path, f"/assets/{folder}-source.png", image.size,
+            [{"name": folder, "x": 1, "y": 1, "width": 6, "height": 6,
+              "locked": False, "group": ""}], {}, image,
+        )
+        image.close()
+        projects.append(path)
+    workspace_path = workspace_dir / "textures.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace(projects, workspace_path)
+    builder._open_workspace_member(
+        str(workspace_path), manifest["atlases"][0]["id"],
+    )
+    source_images = []
+    for path in projects:
+        with decode_project_image(load_project(path)) as image:
+            source_images.append(np.asarray(image).copy())
+    output = tmp_path / "game-textures"
+    output.mkdir()
+    item_answers = iter([
+        ("PNG", True), ("8192", True),
+        ("Require power-of-two dimensions", True),
+    ])
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getInt",
+            return_value=(2, True)), patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getItem",
+            side_effect=lambda *args: next(item_answers)), patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+            return_value=str(output)):
+        builder._export_workspace_texture_lods()
+
+    outputs = sorted(output.glob("*.png"))
+    assert len(outputs) == 4
+    assert len({path.name for path in outputs}) == 4
+    assert all("shared.atlas_" in path.name for path in outputs)
+    for path in outputs:
+        with Image.open(path) as variant:
+            assert variant.size in ((4, 4), (2, 2))
+            assert variant.mode == "RGBA"
+            alpha = np.asarray(variant)[:, :, 3]
+            assert 0 in alpha
+    for path, original in zip(projects, source_images):
+        project = load_project(path)
+        assert project["source"].startswith("/assets/")
+        with decode_project_image(project) as image:
+            np.testing.assert_array_equal(np.asarray(image), original)
 
 
 def test_workspace_autosave_recovers_unsaved_member_edits_and_stable_ids(

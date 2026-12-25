@@ -840,8 +840,12 @@ replacements for completed mapping, region, Details, or seam work.
   choose stable-ID region-edge pairs and edit alignment, reversal, offset/wrap,
   blend strength, color tolerance, and connected-corner behavior. Existing
   linked-edge correction is reused with locked-region and region-shape masks;
-  results are committed through shared durable workspace history. Persistent
-  seam graphs and synchronized live previews remain open.
+  results are committed through shared durable workspace history. The
+  workspace-side links registry now also persists an editable edge graph with
+  stable region IDs, edge correspondence, alignment, reversal, offset/wrap and
+  corner-unification policy; reopening the dialog restores the graph. Stale IDs
+  and invalid edge settings fail validation. Synchronized live previews remain
+  open.
 - [x] Integrate manifest-backed multi-atlas creation and browsing in Atlas
   Builder. Users can migrate selected legacy projects into a workspace, browse
   members, verify stable region IDs, and open a chosen project. Changed
@@ -946,9 +950,14 @@ replacements for completed mapping, region, Details, or seam work.
   Atlas Builder can now export bounded per-atlas LOD PNG copies at synchronized
   power-of-two halving levels, retaining normalized atlas layout and nearest-
   sampled alpha; the source and current project are unchanged, and existing
-  output files are refused. Workspace-wide LOD coordination, embedded region/
-  project metadata, texture-variant policy and game-engine export protections
-  remain open.
+  output files are refused. Workspace Builder now exports each member's own
+  rendered project image and Details overlays at the same halving levels, using
+  stable-atlas-ID filenames and preflighting all paths for collisions. The
+  export validates alpha-capable PNG/TGA format, a configurable maximum side
+  length, and optional power-of-two dimensions; each file is staged without
+  overwriting existing outputs. Source image pixels and UV placement are not
+  changed. Engine-specific metadata, compression profiles, texture-variant
+  policy and game-engine import validation remain open.
 
 #### Additional cross-tool requirements
 

@@ -53,7 +53,9 @@ from ..core.texture_atlas_asset_library import (
     save_asset_library, validate_asset_library,
 )
 from ..core.texture_atlas_variants import (
-    MAX_TEXTURE_LOD_LEVELS, generate_texture_lod_variants,
+    MAX_TEXTURE_EXPORT_DIMENSION, MAX_TEXTURE_LOD_LEVELS,
+    build_workspace_lod_export_plan, generate_texture_lod_variants,
+    save_texture_variant,
 )
 from ..core.texture_atlas_brushes import paint_texture_brush
 from ..core.linked_edge_correction import (
@@ -74,7 +76,8 @@ from ..core.texture_atlas_workspace import (
     read_workspace_layout_template_for_rebinding,
     resolve_region_ids,
     rebind_workspace_layout_template,
-    read_workspace_links, write_correspondence_template, write_workspace,
+    read_workspace_links, read_workspace_seam_links,
+    write_correspondence_template, write_workspace,
     write_workspace_layout_template, write_workspace_links,
 )
 from ..core.texture_atlas_workspace_history import (
@@ -1043,6 +1046,7 @@ class TextureAtlasBuilder(QWidget):
             (self._upscale, "atlas_upscale"),
             (self._btn_save_reconstruction, "atlas_save_reconstruction"),
             (self._btn_export_lod, "atlas_export_lod"),
+            (self._btn_workspace_export_lod, "atlas_workspace_lod"),
             (self._btn_save_template, "atlas_save_template"),
             (self._brush_mode, "atlas_brush_mode"),
             (self._brush_target, "atlas_brush_target"),
@@ -4437,6 +4441,11 @@ class TextureAtlasBuilder(QWidget):
         self._btn_export_lod = self._button(
             "Export synchronized LOD variants…", self._export_texture_lods, layout,
         )
+        self._btn_workspace_export_lod = self._button(
+            "Export all workspace LOD variants…",
+            self._export_workspace_texture_lods, layout,
+        )
+        self._btn_workspace_export_lod.setEnabled(False)
         self._btn_save_template = self._button("Save region template…", self._save_template_dialog, layout)
         return page
 
@@ -4470,8 +4479,7 @@ class TextureAtlasBuilder(QWidget):
                     "or remove the existing variants."
                 )
             for path, (_level, image) in zip(destinations, variants):
-                with staged_output_path(path, overwrite=False) as staged:
-                    image.save(staged, format="PNG")
+                save_texture_variant(image, path)
             self._set_status(
                 f"Exported {len(variants)} synchronized LOD textures; the source "
                 "atlas and UV layout were not changed."
@@ -4481,6 +4489,129 @@ class TextureAtlasBuilder(QWidget):
         finally:
             for _level, image in variants:
                 image.close()
+
+    def _export_workspace_texture_lods(self) -> None:
+        if (not self._atlas_workspace_path or self._workspace_atlas_id is None):
+            self._set_status("Open a multi-atlas workspace before exporting workspace LODs.")
+            return
+        levels, accepted = QInputDialog.getInt(
+            self, "Export workspace texture LODs", "Number of halving levels",
+            4, 1, MAX_TEXTURE_LOD_LEVELS,
+        )
+        if not accepted:
+            return
+        image_format, accepted = QInputDialog.getItem(
+            self, "Game texture format", "Alpha-capable format",
+            ("PNG", "TGA"), 0, False,
+        )
+        if not accepted:
+            return
+        dimensions, accepted = QInputDialog.getItem(
+            self, "Game texture dimensions", "Maximum exported side",
+            ("2048", "4096", "8192", str(MAX_TEXTURE_EXPORT_DIMENSION)),
+            2, False,
+        )
+        if not accepted:
+            return
+        layout_choice, accepted = QInputDialog.getItem(
+            self, "Game texture layout", "Power-of-two texture dimensions",
+            ("Allow rectangular dimensions", "Require power-of-two dimensions"),
+            0, False,
+        )
+        if not accepted:
+            return
+        directory = QFileDialog.getExistingDirectory(
+            self, "Choose a folder for workspace texture variants",
+        )
+        if not directory:
+            return
+        if not self._save_workspace_member():
+            return
+
+        max_dimension = int(dimensions)
+        require_power_of_two = (
+            layout_choice == "Require power-of-two dimensions"
+        )
+        exported = []
+        try:
+            workspace_path = Path(self._atlas_workspace_path).absolute()
+            workspace = read_workspace(workspace_path)
+            root = workspace_path.parent.resolve()
+            before_manifest = workspace_path.read_bytes()
+            project_snapshots = {}
+            projects = {}
+            members = []
+            for atlas in workspace["atlases"]:
+                project_path = (root / atlas["project"]).resolve()
+                if not project_path.is_relative_to(root):
+                    raise ValueError("Workspace project resolves outside the workspace")
+                raw = self._workspace_project_bytes(project_path)
+                project_snapshots[project_path] = raw
+                project = load_project(project_path)
+                projects[atlas["id"]] = (project_path, project)
+                members.append({
+                    "atlas_id": atlas["id"], "name": atlas["project"],
+                    "size": tuple(project["size"]),
+                })
+            plan = build_workspace_lod_export_plan(
+                members, directory, levels, image_format=image_format,
+                max_dimension=max_dimension,
+                require_power_of_two=require_power_of_two,
+            )
+            plans_by_atlas = {}
+            for item in plan:
+                plans_by_atlas.setdefault(item["atlas_id"], []).append(item)
+            for atlas_id, (project_path, project) in projects.items():
+                if (workspace_path.read_bytes() != before_manifest
+                        or self._workspace_project_bytes(project_path)
+                        != project_snapshots[project_path]):
+                    raise ValueError(
+                        "Workspace or a project changed during LOD export"
+                    )
+                source = self._workspace_project_image(project)
+                try:
+                    with render_details(
+                            source, project["regions"],
+                            project["settings"].get("detail_layers", [])) as atlas:
+                        variants = generate_texture_lod_variants(atlas, levels)
+                    try:
+                        expected = plans_by_atlas.get(atlas_id, [])
+                        if len(variants) != len(expected):
+                            raise ValueError(
+                                "Generated LOD levels no longer match the validated export plan"
+                            )
+                        for item, (level, image) in zip(expected, variants):
+                            if level != item["level"] or image.size != item["size"]:
+                                raise ValueError(
+                                    "Generated texture dimensions differ from the export plan"
+                                )
+                            save_texture_variant(
+                                image, item["path"], image_format=image_format,
+                                max_dimension=max_dimension,
+                                require_power_of_two=require_power_of_two,
+                            )
+                            exported.append(item["path"])
+                    finally:
+                        for _level, image in variants:
+                            image.close()
+                finally:
+                    source.close()
+            if workspace_path.read_bytes() != before_manifest or any(
+                    self._workspace_project_bytes(path) != original
+                    for path, original in project_snapshots.items()):
+                raise ValueError(
+                    "Workspace source projects changed while exporting variants"
+                )
+            self._set_status(
+                f"Exported {len(exported)} synchronized workspace textures "
+                f"as {image_format}; source files and atlas placement were preserved."
+            )
+        except Exception as error:
+            self._show_error(
+                "Workspace texture export failed",
+                f"{error}\n{len(exported)} validated output file(s) were already saved."
+                if exported else error,
+            )
 
     @staticmethod
     def _button(text: str, slot, layout) -> QPushButton:
@@ -4581,6 +4712,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_project_fingerprint = None
         self._btn_workspace_material.setEnabled(False)
         self._btn_workspace_seams.setEnabled(False)
+        self._btn_workspace_export_lod.setEnabled(False)
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
@@ -7388,6 +7520,7 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_member_dirty = False
             self._btn_workspace_material.setEnabled(True)
             self._btn_workspace_seams.setEnabled(True)
+            self._btn_workspace_export_lod.setEnabled(True)
             self._btn_save_workspace_member.setEnabled(True)
             self._set_status(
                 f"Opened workspace member {atlas['project']} · "
@@ -7787,6 +7920,16 @@ class TextureAtlasBuilder(QWidget):
                         )]
                         if links_path.is_file() else []
                     )
+                    seams = (
+                        [{
+                            **record,
+                            "first": list(record["first"]),
+                            "second": list(record["second"]),
+                        } for record in read_workspace_seam_links(
+                            links_path, current_workspace,
+                        )]
+                        if links_path.is_file() else []
+                    )
                     by_pair = {
                         (tuple(link["source"]), tuple(link["target"])): link
                         for link in links
@@ -7812,7 +7955,7 @@ class TextureAtlasBuilder(QWidget):
                         {
                             "format": "formatomancer-texture-atlas-workspace-links",
                             "version": 1, "workspace_id": current_workspace["id"],
-                            "links": links,
+                            "links": links, "seams": seams,
                         },
                         current_workspace,
                     )
@@ -8301,6 +8444,13 @@ class TextureAtlasBuilder(QWidget):
             return
         try:
             workspace = read_workspace(self._atlas_workspace_path)
+            links_path = Path(self._atlas_workspace_path).with_name(
+                Path(self._atlas_workspace_path).name + ".links.json"
+            )
+            saved_seams = (
+                read_workspace_seam_links(links_path, workspace)
+                if links_path.is_file() else []
+            )
             endpoints = []
             for atlas in workspace["atlases"]:
                 for region_id, region in resolve_region_ids(
@@ -8382,6 +8532,25 @@ class TextureAtlasBuilder(QWidget):
             queue = QListWidget()
             queue.setAccessibleName("Queued cross-atlas seam links")
             layout.addWidget(queue, 1)
+            for record in saved_seams:
+                first_label = next((
+                    label for atlas_id, region_id, label, _region in endpoints
+                    if (atlas_id, region_id) == record["first"]
+                ), "Unavailable region")
+                second_label = next((
+                    label for atlas_id, region_id, label, _region in endpoints
+                    if (atlas_id, region_id) == record["second"]
+                ), "Unavailable region")
+                item = QListWidgetItem(
+                    f"{first_label} ({record['first_edge']}) ↔ "
+                    f"{second_label} ({record['second_edge']})"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, record)
+                queue.addItem(item)
+            if saved_seams:
+                corners.setChecked(all(
+                    record["unify_corners"] for record in saved_seams
+                ))
             queue_row = QHBoxLayout()
             add = QPushButton("Queue edge pair")
             remove = QPushButton("Remove selected pair")
@@ -8414,12 +8583,31 @@ class TextureAtlasBuilder(QWidget):
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
             links = [
-                queue.item(index).data(Qt.ItemDataRole.UserRole)
+                copy.deepcopy(queue.item(index).data(Qt.ItemDataRole.UserRole))
                 for index in range(queue.count())
             ]
             if not links:
                 self._set_status("Queue at least one workspace seam link.")
                 return
+            for link in links:
+                link.setdefault("id", str(uuid.uuid4()))
+                link["first"] = list(link["first"])
+                link["second"] = list(link["second"])
+                link["unify_corners"] = corners.isChecked()
+            existing_region_links = (
+                [{
+                    "id": link["id"], "source": list(link["source"]),
+                    "target": list(link["target"]), "mirror": link["mirror"],
+                } for link in read_workspace_links(links_path, workspace)]
+                if links_path.is_file() else []
+            )
+            write_workspace_links(
+                links_path, {
+                    "format": "formatomancer-texture-atlas-workspace-links",
+                    "version": 1, "workspace_id": workspace["id"],
+                    "links": existing_region_links, "seams": links,
+                }, workspace,
+            )
             self._apply_workspace_seams(
                 links,
                 blend_width=width.value(),

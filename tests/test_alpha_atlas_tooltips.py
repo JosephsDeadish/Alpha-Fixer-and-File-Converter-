@@ -214,6 +214,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_restore_atlas": ("_btn_restore_atlas",), "atlas_upscale": ("_upscale",),
         "atlas_save_reconstruction": ("_btn_save_reconstruction",),
         "atlas_export_lod": ("_btn_export_lod",),
+        "atlas_workspace_lod": ("_btn_workspace_export_lod",),
         "atlas_save_template": ("_btn_save_template",),
         "atlas_brush_mode": ("_brush_mode",),
         "atlas_brush_target": ("_brush_target",),
@@ -389,6 +390,7 @@ def test_atlas_help_explains_critical_limits(mode):
         "atlas_save_template": ("template", "image"),
         "atlas_save_reconstruction": ("png",),
         "atlas_export_lod": ("alpha", "uv", "not overwritten"),
+        "atlas_workspace_lod": ("workspace", "png/tga", "power-of-two"),
     }.items():
         text = tips[key][0].lower()
         assert all(concept in text for concept in concepts), key

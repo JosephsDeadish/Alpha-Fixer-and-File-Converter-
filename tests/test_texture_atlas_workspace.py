@@ -13,6 +13,7 @@ from src.core.texture_atlas_workspace import (
     read_correspondence_template,
     read_workspace_layout_template,
     read_workspace_links,
+    read_workspace_seam_links,
     read_workspace,
     rebind_workspace_layout_template,
     read_workspace_layout_template_for_rebinding,
@@ -116,6 +117,62 @@ def test_workspace_region_links_validate_stable_endpoints_and_mirroring(tmp_path
                 "target": [target[0], str(uuid.uuid4())],
             }],
         }, workspace)
+
+
+def test_workspace_seam_graph_roundtrips_orientation_corners_and_legacy_links(
+        tmp_path):
+    first = tmp_path / "left.atlas.json"
+    second = tmp_path / "right.atlas.json"
+    _legacy_project(first, "/assets/left.png", [
+        {"name": "Left", "x": 0, "y": 0, "width": 4, "height": 4},
+    ])
+    _legacy_project(second, "/assets/right.png", [
+        {"name": "Right", "x": 4, "y": 0, "width": 4, "height": 4},
+    ])
+    workspace = migrate_legacy_projects([
+        (first, "left.atlas.json"), (second, "right.atlas.json"),
+    ])
+    first_atlas, second_atlas = workspace["atlases"]
+    seam = {
+        "id": str(uuid.uuid4()),
+        "first": [first_atlas["id"], first_atlas["region_ids"][0]],
+        "first_edge": "right",
+        "second": [second_atlas["id"], second_atlas["region_ids"][0]],
+        "second_edge": "top",
+        "alignment": "center",
+        "reverse": True,
+        "offset": -13,
+        "wrap": True,
+        "unify_corners": True,
+    }
+    document = {
+        "format": "formatomancer-texture-atlas-workspace-links",
+        "version": 1, "workspace_id": workspace["id"],
+        "links": [], "seams": [seam],
+    }
+    path = tmp_path / "workspace.links.json"
+    write_workspace_links(path, document, workspace)
+    assert read_workspace_seam_links(path, workspace) == [{
+        **seam,
+        "first": tuple(seam["first"]),
+        "second": tuple(seam["second"]),
+    }]
+    assert read_workspace_links(path, workspace) == []
+
+    legacy = dict(document)
+    legacy.pop("seams")
+    write_workspace_links(path, legacy, workspace)
+    assert read_workspace_seam_links(path, workspace) == []
+
+    malformed = dict(document, seams=[{**seam, "first_edge": "diagonal"}])
+    with pytest.raises(ValueError, match="Invalid or duplicate"):
+        write_workspace_links(path, malformed, workspace)
+
+    stale = dict(document, seams=[{
+        **seam, "second": [second_atlas["id"], str(uuid.uuid4())],
+    }])
+    with pytest.raises(ValueError, match="unknown region"):
+        write_workspace_links(path, stale, workspace)
 
 
 def test_workspace_layout_template_roundtrips_mapping_landmarks_and_link_state(

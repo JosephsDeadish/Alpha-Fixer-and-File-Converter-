@@ -205,16 +205,75 @@ def read_correspondence_template(path, workspace):
     return validate_correspondence_template(document, workspace)
 
 
+def _validate_workspace_seam_links(seam_links, workspace):
+    validate_workspace(workspace)
+    if (type(seam_links) is not list
+            or len(seam_links) > MAX_WORKSPACE_LINKS):
+        raise ValueError("Invalid or oversized workspace seam links")
+    region_refs = {
+        (atlas["id"], region_id)
+        for atlas in workspace["atlases"] for region_id in atlas["region_ids"]
+    }
+    allowed_edges = {"left", "right", "top", "bottom"}
+    allowed_alignment = {"normalized", "start", "center"}
+    ids, pairs, normalized = set(), set(), []
+
+    def reference(value):
+        if (type(value) not in (list, tuple) or len(value) != 2
+                or any(type(part) is not str for part in value)
+                or tuple(value) not in region_refs):
+            raise ValueError("Workspace seam link contains an unknown region")
+        return tuple(value)
+
+    for link in seam_links:
+        if (type(link) is not dict or set(link) != {
+                "id", "first", "first_edge", "second", "second_edge",
+                "alignment", "reverse", "offset", "wrap", "unify_corners",
+        } or not _is_uuid(link["id"]) or link["id"] in ids
+                or type(link["first_edge"]) is not str
+                or link["first_edge"] not in allowed_edges
+                or type(link["second_edge"]) is not str
+                or link["second_edge"] not in allowed_edges
+                or type(link["alignment"]) is not str
+                or link["alignment"] not in allowed_alignment
+                or type(link["reverse"]) is not bool
+                or type(link["wrap"]) is not bool
+                or type(link["unify_corners"]) is not bool
+                or type(link["offset"]) is not int
+                or not -500_000 <= link["offset"] <= 500_000):
+            raise ValueError("Invalid or duplicate workspace seam link")
+        ids.add(link["id"])
+        first, second = reference(link["first"]), reference(link["second"])
+        if first == second:
+            raise ValueError("Workspace seam link endpoints must be distinct")
+        pair = (
+            first, link["first_edge"], second, link["second_edge"],
+        )
+        if pair in pairs:
+            raise ValueError("Duplicate workspace seam edge correspondence")
+        pairs.add(pair)
+        normalized.append({
+            "id": link["id"], "first": first,
+            "first_edge": link["first_edge"], "second": second,
+            "second_edge": link["second_edge"], "alignment": link["alignment"],
+            "reverse": link["reverse"], "offset": link["offset"],
+            "wrap": link["wrap"], "unify_corners": link["unify_corners"],
+        })
+    return normalized
+
+
 def _validate_workspace_links(document, workspace):
     validate_workspace(workspace)
-    if (type(document) is not dict or set(document) != {
-            "format", "version", "workspace_id", "links"
-    } or document["format"] != "formatomancer-texture-atlas-workspace-links"
+    if (type(document) is not dict or set(document) not in (
+            {"format", "version", "workspace_id", "links"},
+            {"format", "version", "workspace_id", "links", "seams"},
+    ) or document["format"] != "formatomancer-texture-atlas-workspace-links"
             or type(document["version"]) is not int or document["version"] != 1
             or document["workspace_id"] != workspace["id"]
             or type(document["links"]) is not list
             or len(document["links"]) > MAX_WORKSPACE_LINKS):
         raise ValueError("Invalid or mismatched workspace region links")
+    _validate_workspace_seam_links(document.get("seams", []), workspace)
     region_refs = {
         (atlas["id"], region_id)
         for atlas in workspace["atlases"] for region_id in atlas["region_ids"]
@@ -280,6 +339,13 @@ def read_workspace_links(path, workspace):
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid workspace region links JSON") from error
     return _validate_workspace_links(document, workspace)
+
+
+def read_workspace_seam_links(path, workspace):
+    """Read persisted edge correspondences, retaining legacy link-file support."""
+    document = _read_json(path)
+    _validate_workspace_links(document, workspace)
+    return _validate_workspace_seam_links(document.get("seams", []), workspace)
 
 
 def _validate_workspace_layout_template(document, workspace):
