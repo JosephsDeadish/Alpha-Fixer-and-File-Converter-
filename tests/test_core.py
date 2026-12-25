@@ -8827,6 +8827,7 @@ class TestRound46SelectiveAlphaUIFixes(unittest.TestCase):
         tool._paste_preview_check.isChecked.return_value = False
         tool._canvas.has_image.return_value = True
         tool._canvas.get_active_zone.return_value = 3
+        tool._canvas.is_zone_locked.return_value = False
         tool._canvas.set_mask_from_array.return_value = True
         tool._sound = None
         tool._paste_single_zone = lambda *args, **kwargs: SelectiveAlphaTool._paste_single_zone(

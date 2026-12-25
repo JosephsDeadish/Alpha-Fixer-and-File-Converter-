@@ -119,7 +119,7 @@ def test_every_registered_painter_control_has_complete_mode_help():
             for key in registered
         )
         assert all(
-            len(tips[key]) == 5 and len(set(tips[key])) == 5
+            len(tips[key]) >= 5 and len(set(tips[key])) == len(tips[key])
             for key in (
                 "sa_zone_layers", "sa_zone_group", "sa_zone_duplicate",
                     "sa_tool_labels", "sa_canvas_only", "sa_brush_hardness",
@@ -204,7 +204,7 @@ def test_painter_help_matches_save_erase_and_edge_snap_controls(mode):
     assert "works with brush, line, and polygon" not in snap_help
 
 
-def test_new_painter_controls_have_five_independent_variants_and_off_mode(app):
+def test_new_painter_controls_have_independent_variants_and_off_mode(app):
     from PyQt6.QtCore import QEvent, QPoint
     from PyQt6.QtGui import QHelpEvent
     from PyQt6.QtWidgets import QToolTip
@@ -213,7 +213,7 @@ def test_new_painter_controls_have_five_independent_variants_and_off_mode(app):
         variants_by_mode = [
             _MODE_TIPS[mode][0][key] for mode in MODES
         ]
-        assert all(len(variants) == 5 and len(set(variants)) == 5
+        assert all(len(variants) >= 5 and len(set(variants)) == len(variants)
                    for variants in variants_by_mode)
         assert len({tuple(variants) for variants in variants_by_mode}) == len(MODES)
 

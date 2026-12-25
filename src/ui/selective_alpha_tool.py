@@ -3897,7 +3897,7 @@ class SelectiveAlphaTool(QWidget):
         self._use_shared_alpha.setEnabled(False)
         iv.addWidget(self._use_shared_alpha)
         self._reference_alpha_advanced_toggle = QPushButton(
-            "Reference placement and comparison"
+            "Ref. alpha"
         )
         self._reference_alpha_advanced_toggle.setCheckable(True)
         self._reference_alpha_advanced_toggle.setAccessibleName(
