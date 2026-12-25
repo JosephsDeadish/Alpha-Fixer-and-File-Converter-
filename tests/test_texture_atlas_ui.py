@@ -116,7 +116,7 @@ def test_radial_tiling_controls_refresh_preview_and_persist(atlas_builder, tmp_p
 
     builder._show_tiling_preview()
     assert builder._preview_image.size == builder._working_image.size
-    assert "4 sectors" in builder._status_label.text()
+    assert "4 sectors" in builder._status.text()
 
     settings = builder._project_settings()
     assert settings["tile_radial"] is True
