@@ -17,15 +17,19 @@ def app():
 
 
 @pytest.fixture
-def painter(app):
-    widget = SelectiveAlphaTool()
-    with patch("src.ui.selective_alpha_tool.Image.open",
-               side_effect=lambda _: Image.new("RGBA", (5, 5), (10, 20, 30, 40))):
-        assert widget._canvas.load_image("memory")
-    yield widget
-    widget._canvas.unload_image()
-    widget.close()
-    app.processEvents()
+def painter(app, tmp_path_factory):
+    with patch(
+        "src.ui.selective_alpha_tool.user_data_directory",
+        return_value=tmp_path_factory.mktemp("painter-user-data"),
+    ):
+        widget = SelectiveAlphaTool()
+        with patch("src.ui.selective_alpha_tool.Image.open",
+                   side_effect=lambda _: Image.new("RGBA", (5, 5), (10, 20, 30, 40))):
+            assert widget._canvas.load_image("memory")
+        yield widget
+        widget._canvas.unload_image()
+        widget.close()
+        app.processEvents()
 
 
 def _source_and_route(painter, path, source):
@@ -575,6 +579,7 @@ def test_saved_slot_thumbnail_compact_and_large_font(painter, app, font_size):
     painter.setFont(QFont("Sans", font_size))
     painter.resize(760, 700)
     painter.show()
+    painter._inspector_tabs.setCurrentIndex(2)
     painter._single_slots_toggle.setChecked(True)
     app.processEvents()
     for widget in (painter._slot_combo, painter._slot_dimensions_lbl, painter._slot_thumbnail,
@@ -741,6 +746,7 @@ def test_mode_control_works_with_compact_and_large_fonts(painter, app, font_size
     painter.setFont(QFont("Sans", font_size))
     painter.resize(760, 700)
     painter.show()
+    painter._inspector_tabs.setCurrentIndex(1)
     app.processEvents()
     combo = painter._paste_mode_combo
     assert combo.width() > 0 and combo.height() >= combo.minimumSizeHint().height()

@@ -22,12 +22,15 @@ boundary automatically.
 """
 
 import logging
+import base64
 import hashlib
 import json
 import math
 import os
 import time
 import weakref
+import zlib
+from pathlib import Path
 from typing import Optional
 
 # File extensions that do not support a full per-pixel alpha channel.
@@ -39,6 +42,8 @@ _NO_ALPHA_EXTS = frozenset({".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".gif"})
 import numpy as np
 from PIL import Image, ImageDraw
 from ..core.settings_manager import SELECTIVE_ALPHA_UI_ZONE_COUNT
+from ..core.app_paths import user_data_directory
+from ..core.atomic_output import staged_output_path
 
 from PyQt6.QtCore import (
     Qt, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QTimer, pyqtSignal,
@@ -2226,6 +2231,7 @@ class SelectiveAlphaTool(QWidget):
         # Per-zone custom names set by the user (None = auto-derived from colour).
         self._zone_custom_names: list[Optional[str]] = [None] * NUM_ZONES
         self._setup_ui()
+        self._restore_slot_store()
         self._restore_settings()
         self._adapt_timer.start(0)
 
@@ -4829,6 +4835,7 @@ class SelectiveAlphaTool(QWidget):
         zone_name = ZONE_NAMES[active_zone] if active_zone < len(ZONE_NAMES) else f"Zone {active_zone + 1}"
         self._mask_slot_info[slot_idx] = zone_name
         self._update_slot_combo_item(slot_idx)
+        self._persist_slot_store()
         # Refresh info label if this slot is currently selected
         if self._slot_combo.currentIndex() == slot_idx:
             self._on_slot_selected(slot_idx)
@@ -4871,6 +4878,167 @@ class SelectiveAlphaTool(QWidget):
         else:
             label = f"{prefix}  —  {info}"
         self._slot_combo.setItemText(idx, label)
+
+    @staticmethod
+    def _decode_slot_mask(record: object, budget: list[int]) -> Optional[np.ndarray]:
+        if record is None:
+            return None
+        if not isinstance(record, dict):
+            raise ValueError("Invalid saved mask record")
+        shape = record.get("shape")
+        encoded = record.get("data")
+        if (not isinstance(shape, list) or len(shape) != 2
+                or any(type(value) is not int or value <= 0 for value in shape)
+                or not isinstance(encoded, str)):
+            raise ValueError("Invalid saved mask dimensions")
+        height, width = shape
+        byte_count = height * width
+        budget[0] += byte_count
+        if byte_count > 32_000_000 or budget[0] > 128 * 1024 * 1024:
+            raise ValueError("Saved masks exceed the storage limit")
+        compressed = base64.b64decode(encoded, validate=True)
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(compressed, byte_count + 1)
+        if (len(raw) != byte_count or not decoder.eof
+                or decoder.unused_data or decoder.unconsumed_tail):
+            raise ValueError("Invalid compressed saved mask")
+        return np.frombuffer(raw, dtype=np.uint8).reshape((height, width)).copy()
+
+    @staticmethod
+    def _encode_slot_mask(mask: Optional[np.ndarray], budget: list[int]):
+        if mask is None:
+            return None
+        if (not isinstance(mask, np.ndarray) or mask.ndim != 2
+                or mask.dtype != np.uint8 or not all(mask.shape)):
+            raise ValueError("Invalid saved mask")
+        height, width = map(int, mask.shape)
+        byte_count = height * width
+        budget[0] += byte_count
+        if byte_count > 32_000_000 or budget[0] > 128 * 1024 * 1024:
+            raise ValueError("Saved masks exceed the storage limit")
+        raw = np.ascontiguousarray(mask).tobytes()
+        return {
+            "shape": [height, width],
+            "data": base64.b64encode(zlib.compress(raw)).decode("ascii"),
+        }
+
+    def _slot_store_path(self) -> Path:
+        return Path(user_data_directory()) / "alpha_painter_slots.json"
+
+    def _restore_slot_store(self) -> None:
+        path = self._slot_store_path()
+        try:
+            if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
+                return
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or payload.get("version") != 1:
+                raise ValueError("Unsupported saved-slot format")
+            single = payload.get("single")
+            layouts = payload.get("layouts")
+            if (not isinstance(single, list) or not single
+                    or len(single) > self._MASK_SLOT_COUNT
+                    or not isinstance(layouts, list) or not layouts
+                    or len(layouts) > self._AZ_SLOT_COUNT):
+                raise ValueError("Invalid saved-slot collections")
+            budget = [0]
+            masks, infos, names = [], [], []
+            for entry in single:
+                if not isinstance(entry, dict):
+                    raise ValueError("Invalid single-zone slot")
+                info, name = entry.get("info"), entry.get("name")
+                if (not isinstance(info, str) or len(info) > 160
+                        or not isinstance(name, str) or len(name) > 80):
+                    raise ValueError("Invalid single-zone slot metadata")
+                masks.append(self._decode_slot_mask(entry.get("mask"), budget))
+                infos.append(info)
+                names.append(name)
+
+            layout_masks, layout_alphas, layout_infos, layout_names = [], [], [], []
+            for entry in layouts:
+                if not isinstance(entry, dict):
+                    raise ValueError("Invalid full-layout slot")
+                info, name = entry.get("info"), entry.get("name")
+                records, alpha_data = entry.get("masks"), entry.get("alphas")
+                if (not isinstance(info, str) or len(info) > 160
+                        or not isinstance(name, str) or len(name) > 80
+                        or not isinstance(records, list) or len(records) != NUM_ZONES
+                        or not isinstance(alpha_data, dict)):
+                    raise ValueError("Invalid full-layout slot metadata")
+                decoded_alphas = {}
+                for key, value in alpha_data.items():
+                    if (not isinstance(key, str) or not key.isdecimal()
+                            or type(value) is not int
+                            or not 0 <= int(key) < NUM_ZONES or not 0 <= value <= 255):
+                        raise ValueError("Invalid saved alpha value")
+                    decoded_alphas[int(key)] = value
+                layout_masks.append([
+                    self._decode_slot_mask(mask_record, budget)
+                    for mask_record in records
+                ])
+                layout_alphas.append(decoded_alphas)
+                layout_infos.append(info)
+                layout_names.append(name)
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError,
+                zlib.error, MemoryError, OverflowError) as exc:
+            logger.warning("Ignoring invalid Alpha Painter saved slots at %s: %s", path, exc)
+            return
+
+        self._mask_slots, self._mask_slot_info, self._mask_slot_names = masks, infos, names
+        self._az_slots, self._az_slot_alphas = layout_masks, layout_alphas
+        self._az_slot_info, self._az_slot_names = layout_infos, layout_names
+        self._slot_combo.clear()
+        for idx in range(len(masks)):
+            self._slot_combo.addItem("")
+            self._update_slot_combo_item(idx)
+        self._az_slot_combo.clear()
+        for idx in range(len(layout_masks)):
+            self._az_slot_combo.addItem("")
+            self._update_az_slot_combo_item(idx)
+        self._btn_slot_del.setEnabled(len(masks) > 1)
+        self._btn_slot_add.setEnabled(len(masks) < self._MASK_SLOT_COUNT)
+        self._btn_az_slot_del.setEnabled(len(layout_masks) > 1)
+        self._btn_az_slot_add.setEnabled(len(layout_masks) < self._AZ_SLOT_COUNT)
+        self._on_slot_selected(self._slot_combo.currentIndex())
+        self._on_az_slot_selected(self._az_slot_combo.currentIndex())
+
+    def _persist_slot_store(self) -> None:
+        budget = [0]
+        try:
+            payload = {
+                "version": 1,
+                "single": [
+                    {
+                        "name": self._mask_slot_names[index],
+                        "info": self._mask_slot_info[index],
+                        "mask": self._encode_slot_mask(mask, budget),
+                    }
+                    for index, mask in enumerate(self._mask_slots)
+                ],
+                "layouts": [
+                    {
+                        "name": self._az_slot_names[index],
+                        "info": self._az_slot_info[index],
+                        "masks": [
+                            self._encode_slot_mask(mask, budget) for mask in snapshot
+                        ] if snapshot is not None else [None] * NUM_ZONES,
+                        "alphas": {
+                            str(zone): alpha
+                            for zone, alpha in self._az_slot_alphas[index].items()
+                        } if snapshot is not None else {},
+                    }
+                    for index, snapshot in enumerate(self._az_slots)
+                ],
+            }
+            serialized = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+            encoded = serialized.encode("utf-8")
+            if len(encoded) > 64 * 1024 * 1024:
+                raise ValueError("Saved slots exceed the storage limit")
+            path = self._slot_store_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with staged_output_path(path) as staged:
+                Path(staged).write_bytes(encoded)
+        except (OSError, ValueError, TypeError, MemoryError, OverflowError) as exc:
+            logger.warning("Could not persist Alpha Painter saved slots: %s", exc)
 
     def _on_slot_selected(self, idx: int) -> None:
         """Update info label and paste button state when the combo selection changes."""
@@ -4942,6 +5110,7 @@ class SelectiveAlphaTool(QWidget):
         self._mask_slots[idx] = None
         self._mask_slot_info[idx] = "(empty)"
         self._update_slot_combo_item(idx)
+        self._persist_slot_store()
         self._on_slot_selected(idx)
 
     def _on_slot_add(self) -> None:
@@ -4954,6 +5123,7 @@ class SelectiveAlphaTool(QWidget):
         self._mask_slot_names.append("")
         self._slot_combo.addItem(f"Slot {idx + 1}  —  (empty)")
         self._slot_combo.setCurrentIndex(idx)
+        self._persist_slot_store()
         self._btn_slot_del.setEnabled(len(self._mask_slots) > 1)
         self._btn_slot_add.setEnabled(len(self._mask_slots) < self._MASK_SLOT_COUNT)
 
@@ -4977,6 +5147,7 @@ class SelectiveAlphaTool(QWidget):
                 self._slot_combo.setItemText(i, f"{custom}  —  (empty)")
             else:
                 self._slot_combo.setItemText(i, f"{custom}  —  {self._mask_slot_info[i]}")
+        self._persist_slot_store()
         new_idx = min(idx, self._slot_combo.count() - 1)
         self._slot_combo.setCurrentIndex(new_idx)
         self._on_slot_selected(new_idx)
@@ -4997,6 +5168,7 @@ class SelectiveAlphaTool(QWidget):
         new_name = new_name.strip()
         self._mask_slot_names[idx] = new_name
         self._update_slot_combo_item(idx)
+        self._persist_slot_store()
         self._on_slot_selected(idx)
 
     def _on_copy_all_zones(self) -> None:
@@ -5024,6 +5196,7 @@ class SelectiveAlphaTool(QWidget):
         self._az_slot_alphas[idx] = alphas
         self._az_slot_info[idx] = "all zones"
         self._update_az_slot_combo_item(idx)
+        self._persist_slot_store()
         self._on_az_slot_selected(idx)
         if self._sound is not None:
             self._sound.play_mask_copy()
@@ -5229,6 +5402,7 @@ class SelectiveAlphaTool(QWidget):
         self._az_slot_alphas[idx] = {}
         self._az_slot_info[idx] = "(empty)"
         self._update_az_slot_combo_item(idx)
+        self._persist_slot_store()
         self._on_az_slot_selected(idx)
 
     def _on_az_slot_add(self) -> None:
@@ -5242,6 +5416,7 @@ class SelectiveAlphaTool(QWidget):
         self._az_slot_names.append("")
         self._az_slot_combo.addItem(f"Slot {idx + 1}  —  (empty)")
         self._az_slot_combo.setCurrentIndex(idx)
+        self._persist_slot_store()
         self._btn_az_slot_del.setEnabled(len(self._az_slots) > 1)
         self._btn_az_slot_add.setEnabled(len(self._az_slots) < self._AZ_SLOT_COUNT)
 
@@ -5266,6 +5441,7 @@ class SelectiveAlphaTool(QWidget):
                 self._az_slot_combo.setItemText(i, f"{custom}  —  (empty)")
             else:
                 self._az_slot_combo.setItemText(i, f"{custom}  —  {self._az_slot_info[i]}")
+        self._persist_slot_store()
         new_idx = min(idx, self._az_slot_combo.count() - 1)
         self._az_slot_combo.setCurrentIndex(new_idx)
         self._on_az_slot_selected(new_idx)
@@ -5286,6 +5462,7 @@ class SelectiveAlphaTool(QWidget):
         new_name = new_name.strip()
         self._az_slot_names[idx] = new_name
         self._update_az_slot_combo_item(idx)
+        self._persist_slot_store()
         self._on_az_slot_selected(idx)
 
     # ------------------------------------------------------------------
@@ -5436,6 +5613,7 @@ class SelectiveAlphaTool(QWidget):
         self._az_slot_alphas[idx] = alphas
         self._az_slot_info[idx] = f"{num_z} zone(s) from Alpha tool"
         self._update_az_slot_combo_item(idx)
+        self._persist_slot_store()
         self._on_az_slot_selected(idx)
         self._import_shared_status.setText(
             f"✅ {num_z} shared zone(s) saved to Full Layout Slot {idx + 1}."

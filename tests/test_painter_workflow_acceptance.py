@@ -24,7 +24,9 @@ def app():
 @pytest.fixture
 def painter(app, tmp_path):
     with patch("src.core.settings_manager._settings_ini_path",
-               return_value=str(tmp_path / "settings.ini")):
+               return_value=str(tmp_path / "settings.ini")), \
+            patch("src.ui.selective_alpha_tool.user_data_directory",
+                  return_value=tmp_path / "user-data"):
         settings = SettingsManager()
         widget = SelectiveAlphaTool(settings)
         widget._offer_delete_original = Mock()
@@ -857,6 +859,53 @@ def test_full_layout_slot_restores_alpha_and_supports_undo(painter, tmp_path, so
     assert canvas._zone_alphas[:2] == [12, 34]
     canvas.redo_mask()
     assert canvas._zone_alphas[:2] == [73, 196]
+
+
+def test_saved_masks_and_layouts_persist_across_painter_instances(painter, tmp_path):
+    widget = painter
+    settings = widget._settings
+    open_image(widget, tmp_path, size=(5, 4))
+    single = np.zeros((4, 5), dtype=np.uint8)
+    single[1:3, 2:5] = 255
+    widget._canvas.set_mask_from_array(0, single)
+    widget._on_save_to_slot_current()
+    widget._mask_slot_names[0] = "Reusable shape"
+    widget._mask_slot_info[0] = "Zone 1"
+    widget._canvas.set_zone_alpha_label(0, 37)
+    widget._on_copy_all_zones()
+    widget._az_slot_names[0] = "Whole layout"
+    widget._persist_slot_store()
+
+    reopened = SelectiveAlphaTool(settings)
+    try:
+        assert reopened._mask_slot_names[0] == "Reusable shape"
+        np.testing.assert_array_equal(reopened._mask_slots[0], single)
+        assert reopened._az_slot_names[0] == "Whole layout"
+        assert reopened._az_slot_alphas[0][0] == 37
+        np.testing.assert_array_equal(reopened._az_slots[0][0], single)
+    finally:
+        reopened.close()
+        sip.delete(reopened)
+
+
+def test_invalid_saved_slot_store_keeps_default_empty_slots(painter):
+    widget = painter
+    path = widget._slot_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        '{"version":1,"single":[{"mask":{"shape":[3,3],"data":"bad"}}]}',
+        encoding="utf-8",
+    )
+
+    reopened = SelectiveAlphaTool(widget._settings)
+    try:
+        assert len(reopened._mask_slots) == reopened._MASK_SLOT_INIT
+        assert all(mask is None for mask in reopened._mask_slots)
+        assert len(reopened._az_slots) == reopened._AZ_SLOT_INIT
+        assert all(layout is None for layout in reopened._az_slots)
+    finally:
+        reopened.close()
+        sip.delete(reopened)
 
 
 @patch("src.ui.selective_alpha_tool.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes)
