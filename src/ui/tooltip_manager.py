@@ -1907,6 +1907,11 @@ _NORMAL: dict[str, list[str]] = {
         "Your Labels choice is saved and included in Alpha Painter settings backups.",
         "When the palette is too narrow, icons take priority over optional names.",
     ],
+    "sa_tool_settings": [
+        "Open the active tool's size, edge-snap, and label controls in the contextual toolbar.",
+        "Brush and eraser size, edge snapping, and palette labels are grouped here to keep the canvas controls compact.",
+        "These settings affect the selected tool or workspace presentation; they do not change existing masks.",
+    ],
     "sa_canvas_only": [
         "Hide the tool palette and inspector to give the canvas more room.",
         "Toggle again to restore the panels, their previous visibility, splitter sizes, and focus.",
@@ -4267,6 +4272,11 @@ _DUMBED: dict[str, list[str]] = {
         "Your label preference is saved and travels with Alpha Painter settings exports.",
         "If space gets tight, the palette keeps its icons visible before adding names.",
     ],
+    "sa_tool_settings": [
+        "Open the contextual tool controls for brush and eraser size, edge snapping, and palette labels.",
+        "These controls live in the top toolbar so the left tool rail can stay narrow.",
+        "Changing a tool setting does not alter masks that are already painted.",
+    ],
     "sa_canvas_only": [
         "Hide the palette and inspector for a bigger canvas. Press it again to get them back.",
         "The panels return with their earlier visibility, splitter proportions, and focused control.",
@@ -6620,6 +6630,11 @@ _VULGAR: dict[str, list[str]] = {
         "Your label choice is saved and included in settings exports, because apparently even labels need paperwork.",
         "When space gets tight, tool names vanish before the icons do. The palette has priorities.",
         "Scalable vector icons stay put whether labels are on or off. No emoji roulette.",
+    ],
+    "sa_tool_settings": [
+        "Top-toolbar menu for brush size, eraser size, edge snapping, and tool labels. The controls aren't gone; they're just not hogging the rail.",
+        "Open this to change the active tool's settings without turning the left palette into a damn control panel.",
+        "These are edit preferences, not a destructive action. Your existing masks stay put.",
     ],
     "sa_canvas_only": [
         "Hide the palette and inspector; give that canvas room to breathe, you space-hungry menace.",

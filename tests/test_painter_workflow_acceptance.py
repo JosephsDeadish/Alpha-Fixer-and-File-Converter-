@@ -52,6 +52,23 @@ def open_image(painter, tmp_path, size=(32, 24), name="source.png"):
     return path, pixels
 
 
+def test_zoom_controls_render_theme_aware_icons(painter):
+    icons = [button.icon() for button in painter._zoom_overlay._zoom_buttons]
+    images = [icon.pixmap(QSize(18, 18)).toImage() for icon in icons]
+    assert all(not image.isNull() for image in images)
+    assert all(
+        any(image.pixelColor(x, y).alpha() for y in range(image.height())
+            for x in range(image.width()))
+        for image in images
+    )
+    signatures = [
+        tuple(image.pixelColor(x, y).rgba()
+              for y in range(image.height()) for x in range(image.width()))
+        for image in images
+    ]
+    assert len(set(signatures)) == len(images), pixels
+
+
 def draw(painter, app, tool, start, end):
     painter._tool_btns[tool].click()
     canvas = painter._canvas

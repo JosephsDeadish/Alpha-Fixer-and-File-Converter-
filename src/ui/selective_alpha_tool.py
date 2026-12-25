@@ -170,6 +170,21 @@ class _PainterToolIconEngine(QIconEngine):
             painter.drawLine(QPointF(12, 20), QPointF(15, 17))
             painter.drawLine(QPointF(4, 12), QPointF(7, 9))
             painter.drawLine(QPointF(4, 12), QPointF(7, 15))
+        elif self._tool in ("zoom_in", "zoom_out"):
+            painter.drawEllipse(QRectF(3.5, 3.5, 13, 13))
+            painter.drawLine(QPointF(15.5, 15.5), QPointF(21, 21))
+            painter.drawLine(QPointF(7, 10), QPointF(13, 10))
+            if self._tool == "zoom_in":
+                painter.drawLine(QPointF(10, 7), QPointF(10, 13))
+        elif self._tool == "zoom_fit":
+            painter.drawRect(QRectF(5, 5, 14, 14))
+            for x1, y1, x2, y2 in (
+                (2.5, 8, 2.5, 2.5), (2.5, 2.5, 8, 2.5),
+                (16, 2.5, 21.5, 2.5), (21.5, 2.5, 21.5, 8),
+                (2.5, 16, 2.5, 21.5), (2.5, 21.5, 8, 21.5),
+                (16, 21.5, 21.5, 21.5), (21.5, 16, 21.5, 21.5),
+            ):
+                painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
         painter.restore()
 
 
@@ -1576,24 +1591,27 @@ class _FloatingZoomOverlay(QFrame):
         row = QGridLayout(self)
         row.setContentsMargins(4, 3, 4, 3)
         row.setSpacing(3)
-        btn_out = QPushButton("－")
+        btn_out = QPushButton()
         btn_out.setToolTip("Zoom out  (Ctrl+scroll)")
         btn_out.setAccessibleDescription(btn_out.toolTip())
         btn_out.clicked.connect(zoom_out_cb)
-        btn_fit = QPushButton("⊡")
+        btn_fit = QPushButton()
         btn_fit.setToolTip("Reset zoom / fit to window")
         btn_fit.setAccessibleDescription(btn_fit.toolTip())
         btn_fit.clicked.connect(zoom_fit_cb)
-        btn_in = QPushButton("＋")
+        btn_in = QPushButton()
         btn_in.setToolTip("Zoom in  (Ctrl+scroll)")
         btn_in.setAccessibleDescription(btn_in.toolTip())
         btn_in.clicked.connect(zoom_in_cb)
         self._zoom_buttons = (btn_out, btn_fit, btn_in)
+        self._zoom_icon_keys = ("zoom_out", "zoom_fit", "zoom_in")
         for column, (button, name) in enumerate(zip(
             self._zoom_buttons, ("Zoom out", "Fit Painter canvas to window", "Zoom in"),
         )):
             button.setProperty("previewOverlay", True)
             button.setAccessibleName(name)
+            button.setIconSize(QSize(18, 18))
+            button.setFixedSize(38, 28)
             row.addWidget(button, 0, column)
         self._zoom_lbl = QLabel("100%")
         self._zoom_lbl.setProperty("previewZoomValue", True)
@@ -1606,8 +1624,18 @@ class _FloatingZoomOverlay(QFrame):
         self._position_timer.timeout.connect(self._refresh_position)
         if parent is not None:
             parent.installEventFilter(self)
+        self.refresh_icons()
         self.adjustSize()
         self.raise_()
+
+    def refresh_icons(self) -> None:
+        for button, key in zip(self._zoom_buttons, self._zoom_icon_keys):
+            palette = button.palette()
+            normal = palette.color(QPalette.ColorRole.ButtonText)
+            checked = palette.color(QPalette.ColorRole.HighlightedText)
+            if checked == normal:
+                checked = palette.color(QPalette.ColorRole.Highlight)
+            button.setIcon(QIcon(_PainterToolIconEngine(key, normal, checked)))
 
     def set_zoom(self, zoom: float) -> None:
         """Update the zoom percentage label."""
@@ -4151,6 +4179,9 @@ class SelectiveAlphaTool(QWidget):
         canvas_button = getattr(self, "_canvas_only_btn", None)
         if canvas_button is not None:
             canvas_button.setIcon(self._tool_icon_for(canvas_button, "canvas"))
+        zoom_overlay = getattr(self, "_zoom_overlay", None)
+        if zoom_overlay is not None:
+            zoom_overlay.refresh_icons()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -4390,6 +4421,7 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_show_highlights, "sa_show_highlights")
         mgr.register(self._btn_save,            "sa_save_btn")
         mgr.register(self._tool_labels_toggle,  "sa_tool_labels")
+        mgr.register(self._tool_settings_btn,   "sa_tool_settings")
         mgr.register(self._canvas_only_btn,     "sa_canvas_only")
         mgr.register(self._tool_btns["freehand"], "sa_tool_freehand")
         mgr.register(self._tool_btns["line"],     "sa_tool_line")

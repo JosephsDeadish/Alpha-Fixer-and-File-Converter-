@@ -52,6 +52,7 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_tool_rect",
     "sa_tool_transform",
     "sa_tool_labels",
+    "sa_tool_settings",
     "sa_zone_alpha_spin",
     "sa_zone_clear",
     "sa_zone_copy_mask",
