@@ -5,7 +5,10 @@ from unittest.mock import Mock, patch
 import pytest
 from PyQt6.QtCore import QEvent, QObject, QPoint
 from PyQt6.QtGui import QFont, QHelpEvent
-from PyQt6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QPushButton, QToolTip, QWidget
+from PyQt6.QtWidgets import (
+    QApplication, QListWidget, QListWidgetItem, QPushButton, QMenu, QToolTip,
+    QWidget,
+)
 
 from src.ui.tooltip_manager import TooltipManager
 
@@ -301,6 +304,64 @@ def test_register_surfaces_incomplete_variants_without_clearing_native_or_access
     assert widget.accessibleName() == "Accessible help"
     assert widget.accessibleDescription() == "Accessible description"
     widget.deleteLater()
+
+
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
+def test_dynamic_menu_actions_cycle_in_selected_mode(app, mode):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    settings = Mock()
+    settings.get.return_value = mode
+    manager = TooltipManager(settings)
+    menu = QMenu()
+    action = menu.addAction("Add files")
+    other_action = menu.addAction("Clear list")
+    manager.register_menu_actions(
+        menu, {action: "add_files", other_action: "clear_list"}
+    )
+    menu.show()
+    app.processEvents()
+    position = menu.actionGeometry(action).center()
+    event = QHelpEvent(QEvent.Type.ToolTip, position, menu.mapToGlobal(position))
+    other_position = menu.actionGeometry(other_action).center()
+    other_event = QHelpEvent(
+        QEvent.Type.ToolTip, other_position, menu.mapToGlobal(other_position),
+    )
+    variants = _MODE_TIPS[mode][0]["add_files"]
+    try:
+        with patch.object(QToolTip, "showText") as show:
+            for expected in (*variants, variants[0]):
+                assert manager.eventFilter(menu, event)
+                assert show.call_args.args[1] == expected
+                assert manager.eventFilter(menu, event)
+                assert show.call_args.args[1] == expected
+                assert manager.eventFilter(menu, other_event)
+            assert action.toolTip() == _MODE_TIPS["Normal"][0]["add_files"][0]
+    finally:
+        menu.close()
+        menu.deleteLater()
+        app.processEvents()
+
+
+def test_dynamic_menu_rejects_noncycling_variants(app, monkeypatch):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    menu = QMenu()
+    action = menu.addAction("Add files")
+    manager = TooltipManager(Mock())
+    monkeypatch.setitem(_MODE_TIPS["No Filter 🤬"][0], "add_files", ["same", "same"])
+    with pytest.raises(KeyError, match="No Filter"):
+        manager.register_menu_actions(menu, {action: "add_files"})
+    menu.deleteLater()
+
+
+def test_every_public_tooltip_key_has_distinct_cycle_variants():
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        for key, variants in _MODE_TIPS[mode][0].items():
+            assert len(variants) >= 2, (mode, key)
+            assert len({text.casefold().strip() for text in variants}) == len(variants), (mode, key)
 
 
 def test_mode_switch_hides_stale_tip_and_new_widgets_resolve_current_mode(app):

@@ -10291,6 +10291,351 @@ for _tip_key, (_first, _second) in _RECIPE_AND_FRAME_TIPS.items():
     _DUMBED[_tip_key] = [f"Tip: {_first}", f"Remember: {_second}"]
     _VULGAR[_tip_key] = [f"Here's the deal: {_first}", f"Keep in mind: {_second}"]
 
+_DYNAMIC_MENU_TIPS = {
+    "alpha_menu_copy_full_alpha": (
+        [
+            "Transfer the source image's full 8-bit alpha channel to Alpha Painter as a restoration reference.",
+            "This sends the original alpha values, including partial transparency, to Alpha Painter.",
+            "Use this to share the source alpha channel with Alpha Painter without changing the current preview.",
+        ],
+        [
+            "Send the image's original transparency values to Alpha Painter as a reference.",
+            "This keeps partial transparency values; it does not flatten them to on or off.",
+            "Alpha Painter receives the source alpha channel, while this preview stays unchanged.",
+        ],
+        [
+            "Send the original 8-bit transparency channel to Alpha Painter as a reference; partial alpha survives.",
+            "This copies source alpha values to Alpha Painter without changing the preview. No flattening.",
+            "Share the source transparency with Alpha Painter. The current preview does not get edited.",
+        ],
+    ),
+    "alpha_menu_copy_detected_zones": (
+        [
+            "Send all detected alpha-value zones to Alpha Painter. Import them there to use them on the canvas.",
+            "Copies the detected zone masks to Alpha Painter; this action does not apply them to the preview.",
+            "Transfer the detected zones to Alpha Painter, then choose its canvas-import action.",
+        ],
+        [
+            "Copy every detected transparency zone to Alpha Painter; import them there before painting.",
+            "This sends zone masks to Alpha Painter. It does not change this image.",
+            "Move the detected zones to Alpha Painter, then use its canvas import control.",
+        ],
+        [
+            "Ship every detected alpha zone to Alpha Painter; import them there before they touch the canvas.",
+            "Copies the masks, not a finished edit. Alpha Painter still needs its canvas-import step.",
+            "Send the detected zones across. This preview stays put until you apply the masks elsewhere.",
+        ],
+    ),
+    "alpha_menu_copy_detected_zone": (
+        [
+            "Copy this detected zone mask to Alpha Painter's zone clipboard; paste it onto a zone there.",
+            "Transfers one alpha-value mask to the Alpha Painter clipboard without replacing its full layout.",
+            "Send this zone to Alpha Painter, then use Paste Mask on the destination zone.",
+        ],
+        [
+            "Copy one detected mask to Alpha Painter's zone clipboard, then paste it onto a zone.",
+            "This transfers one mask; it does not replace Alpha Painter's whole layout.",
+            "Send this single zone across and paste it where you need it in Alpha Painter.",
+        ],
+        [
+            "Copy just this mask to Alpha Painter's zone clipboard; paste it where it belongs.",
+            "One zone moves. The full Alpha Painter layout does not get bulldozed.",
+            "Send this mask over, then use Paste Mask on the destination. One zone, no surprise takeover.",
+        ],
+    ),
+    "alpha_menu_import_channel": (
+        [
+            "Load one channel from another image and copy it into a selected channel of the queued images.",
+            "The reference image is resized to fit before its chosen channel is copied.",
+            "Choose a source image, source channel, and destination channel for the current queue.",
+        ],
+        [
+            "Choose an image and copy one of its channels into a selected channel of the queued images.",
+            "The chosen reference channel is resized to fit the target images.",
+            "Pick the source image and channel, then choose where that channel should go.",
+        ],
+        [
+            "Import a channel from another image into the queue's selected channel; the reference gets resized to fit.",
+            "Choose the source image, its channel, and the destination channel. No mystery routing.",
+            "Copy one reference channel into a target channel across the queued images.",
+        ],
+    ),
+    "alpha_menu_swap_channels": (
+        [
+            "Swap the values of two selected image channels across the current preview or processing queue.",
+            "Choose two different channels to exchange their pixel values.",
+            "Use this to exchange channel data; it does not export a file by itself.",
+        ],
+        [
+            "Choose two channels and exchange their values in the current images.",
+            "Select different channels; each receives the other's values.",
+            "This changes channel routing for the preview or processing queue, not the output file directly.",
+        ],
+        [
+            "Exchange two channels' pixel values across the preview or queue. Pick two different channels.",
+            "Each selected channel gets the other's data; no file export happens from this command.",
+            "Swap channel contents. Don't expect this menu item to export anything by itself.",
+        ],
+    ),
+    "alpha_menu_clear_channel_operation": (
+        [
+            "Remove the active channel operation from the current adjustment settings.",
+            "Clears the selected channel operation; it does not clear the image queue.",
+            "Use this to stop applying the currently configured channel operation.",
+        ],
+        [
+            "Turn off the active channel operation in the current adjustment settings.",
+            "This clears the channel operation, not the queued images.",
+            "Remove the current channel rule so processing no longer uses it.",
+        ],
+        [
+            "Clear the active channel operation. The image queue stays right where it is.",
+            "This removes the channel rule, not your files or queue.",
+            "Stop applying the current channel operation; it won't export or clear images.",
+        ],
+    ),
+    "alpha_menu_export_original_channel": (
+        [
+            "Export the selected channel from the original, unadjusted preview image.",
+            "Choose R, G, B, or A to save that channel from the source-side preview.",
+            "This exports original preview data, not the adjusted result.",
+        ],
+        [
+            "Save one channel from the original preview, before adjustments.",
+            "Pick R, G, B, or A from the source-side image.",
+            "This saves the original channel values, not the adjusted preview.",
+        ],
+        [
+            "Export a channel from the original preview—before adjustments get their mitts on it.",
+            "Choose R, G, B, or A from the source side. This is not the adjusted output.",
+            "Save the original preview's selected channel; the adjusted side is a different menu.",
+        ],
+    ),
+    "alpha_menu_export_adjusted_channel": (
+        [
+            "Export the selected channel from the adjusted, processed preview image.",
+            "Choose R, G, B, or A to save that channel from the result-side preview.",
+            "This exports adjusted preview data, not the original source channel.",
+        ],
+        [
+            "Save one channel from the adjusted preview after processing.",
+            "Pick R, G, B, or A from the result-side image.",
+            "This saves the adjusted channel values, not the untouched source data.",
+        ],
+        [
+            "Export a channel from the adjusted preview after processing did its thing.",
+            "Choose R, G, B, or A from the result side; the original gets its own menu.",
+            "Save the processed channel values, not the untouched original.",
+        ],
+    ),
+    "gif_menu_export_frame": (
+        [
+            "Export only the selected timeline frame as a PNG; the timeline and project remain unchanged.",
+            "Saves one current frame at its original dimensions with alpha preserved.",
+            "Use this to make a PNG copy of this frame without changing the animation.",
+        ],
+        [
+            "Save this one timeline frame as a PNG; the animation is not changed.",
+            "The frame keeps its original size and transparency.",
+            "This makes a separate PNG copy of the selected frame.",
+        ],
+        [
+            "Export this single frame as PNG. Timeline and project stay untouched.",
+            "Original dimensions and alpha stay intact; no animation surgery.",
+            "Make a PNG copy of the selected frame without altering the GIF project.",
+        ],
+    ),
+    "gif_menu_export_source_frames": (
+        [
+            "Export all retained frames from this source in current timeline order, including repeated imports.",
+            "The exported PNG sequence keeps original size and alpha; removed frames are not restored.",
+            "Choose a new folder to save every retained frame from this source as PNG files.",
+        ],
+        [
+            "Save all frames still in the timeline from this source, in their current order.",
+            "Each PNG keeps its original size and transparency; deleted frames stay deleted.",
+            "Pick a new folder for the source's retained PNG frames.",
+        ],
+        [
+            "Dump this source's retained frames to PNGs in current timeline order, repeats included.",
+            "Original size and alpha stay. Removed frames don't magically respawn.",
+            "Choose a new folder for the surviving source frames. Deleted means deleted.",
+        ],
+    ),
+    "preview_menu_copy_rgba": (
+        [
+            "Copy the inspected pixel coordinates and RGBA values from the comparison preview.",
+            "This copies the current hover inspection text to the clipboard.",
+            "Inspect a pixel first, then use this action to copy its reported RGBA values.",
+        ],
+        [
+            "Copy the pixel position and RGBA values shown by the preview inspector.",
+            "Hover over a pixel first; this copies the current inspection to the clipboard.",
+            "Use this to copy the inspected pixel's color and transparency numbers.",
+        ],
+        [
+            "Copy the inspected pixel's coordinates and RGBA values. Hover first; mind-reading isn't included.",
+            "Puts the current preview inspection text on the clipboard.",
+            "Copy the shown color and alpha numbers after inspecting a pixel.",
+        ],
+    ),
+    "sa_menu_paste_shared_zone": (
+        [
+            "Replace the active Alpha Painter zone mask with the shared zone from Alpha Fixer.",
+            "Applies the shared zone directly to the active zone; its alpha value is retained.",
+            "Paste one shared mask onto the selected zone. Use Undo to restore the prior mask.",
+        ],
+        [
+            "Put the shared Alpha Fixer mask onto the active Alpha Painter zone.",
+            "This changes the selected zone mask and keeps its alpha value.",
+            "Apply one shared mask to the selected zone; Undo can restore the old mask.",
+        ],
+        [
+            "Replace the active zone's mask with the shared one. Its alpha value stays put.",
+            "One shared mask goes straight onto the selected zone; Undo is your escape hatch.",
+            "Apply the shared mask to this zone. It changes the mask, not the zone's alpha setting.",
+        ],
+    ),
+    "sa_menu_paste_all_shared_zones": (
+        [
+            "Replace the current Alpha Painter masks with all shared zones and their alpha values.",
+            "Applies every shared zone to the current image; Undo restores the previous masks and alpha.",
+            "Use this to replace the current zone layout with the full shared set from Alpha Fixer.",
+        ],
+        [
+            "Replace the current masks with all shared zones, keeping their alpha values.",
+            "This changes the full zone layout; Undo restores the previous masks and alpha.",
+            "Apply the complete shared set to the current image instead of just one zone.",
+        ],
+        [
+            "Replace the whole current mask layout with shared zones, alpha values included. Big move.",
+            "All shared masks get applied; Undo can bring back the previous masks and alpha.",
+            "Swap the current layout for the full Alpha Fixer set. One zone is not the whole party.",
+        ],
+    ),
+    "main_menu_tutorial": (
+        [
+            "Open the interactive, step-by-step tutorial for the application.",
+            "The tutorial introduces the main tools and common workflows.",
+            "Use this to open the guided walkthrough; it does not change your files.",
+        ],
+        [
+            "Open the guided tutorial for the application's tools.",
+            "The walkthrough explains common tasks one step at a time.",
+            "This opens help; it does not edit your project or preferences.",
+        ],
+        [
+            "Open the step-by-step tutorial. Your files stay the hell out of it.",
+            "A guided tour of the tools, not a surprise file operation.",
+            "Get the walkthrough without changing a damn thing in your project.",
+        ],
+    ),
+    "main_menu_shortcuts": (
+        [
+            "View keyboard shortcuts for the application tools and builders.",
+            "Open the shortcut reference, including the F1 help binding.",
+            "Use this to review available key bindings without changing them.",
+        ],
+        [
+            "Show the keyboard shortcut list for the tools and builders.",
+            "Review key bindings here; this does not change any shortcuts.",
+            "Open the shortcut reference, including F1.",
+        ],
+        [
+            "Show the shortcuts. No need to memorize the whole damn keyboard.",
+            "Review bindings for the tools and builders; nothing changes here.",
+            "Open the shortcut list, F1 included. Your bindings stay put.",
+        ],
+    ),
+    "main_menu_about": (
+        [
+            "Show the application version and feature information.",
+            "Open About to review the product details and included capabilities.",
+            "This displays app information; it does not change settings.",
+        ],
+        [
+            "Open the About dialog to see the version and features.",
+            "This shows information about the application.",
+            "Review the app details here; settings remain unchanged.",
+        ],
+        [
+            "Show the version and feature list. It's the app's damn name tag.",
+            "Open About for product details; no preferences get changed.",
+            "See what version and features you're running, without changing settings.",
+        ],
+    ),
+    "main_menu_export_backup": (
+        [
+            "Save current preferences to a JSON backup for safekeeping or transfer.",
+            "Exports preferences; history and unlock progress are not included.",
+            "Create a recovery copy of settings without changing the active preferences.",
+        ],
+        [
+            "Save a JSON copy of your preferences.",
+            "This backup excludes history and unlock progress.",
+            "Make a settings backup; current preferences are not changed.",
+        ],
+        [
+            "Export preferences to JSON. History and unlock progress aren't in this damn backup.",
+            "Make a settings recovery copy; the active settings stay untouched.",
+            "Save your preferences for transfer or safekeeping, not your history.",
+        ],
+    ),
+    "main_menu_import_backup": (
+        [
+            "Restore preferences from a previously exported JSON backup.",
+            "Import applies supported preferences immediately; some changes need restart.",
+            "This restores settings, not history or unlock progress.",
+        ],
+        [
+            "Load preferences from a JSON backup.",
+            "Imported settings apply now; some may need an app restart.",
+            "This restores preferences, not history or unlock progress.",
+        ],
+        [
+            "Import the JSON preferences backup. This does not resurrect history or unlock progress.",
+            "Settings apply right away; a few may need a restart. Read the damn prompt.",
+            "Restore preferences, not your history. Keep expectations realistic.",
+        ],
+    ),
+    "main_menu_open_gif_builder": (
+        [
+            "Open GIF Builder to create an animation from image frames.",
+            "Use GIF Builder to arrange frames, set timing, and export an animation.",
+            "Open the separate GIF Builder window; current tool contents stay unchanged.",
+        ],
+        [
+            "Open GIF Builder to arrange images into an animation.",
+            "Set frame order and timing, then export from the builder.",
+            "This opens the builder without changing the current tool.",
+        ],
+        [
+            "Open GIF Builder and make an animation from frames. No current work gets clobbered.",
+            "Arrange frames, set timing, and export over there.",
+            "Launch the GIF tool; your current tab's work stays put.",
+        ],
+    ),
+    "main_menu_open_video_builder": (
+        [
+            "Open Video Builder to combine, trim, and adjust video or image clips.",
+            "Use the builder timeline to edit clips and export a video.",
+            "Open the separate Video Builder window; current tool contents stay unchanged.",
+        ],
+        [
+            "Open Video Builder to arrange and adjust clips.",
+            "Trim the timeline and export a video from the builder.",
+            "This opens the builder without changing the current tool.",
+        ],
+        [
+            "Open Video Builder to combine and trim clips, then export. Your current tab survives.",
+            "Edit on the builder timeline; no sneaky changes to this tool.",
+            "Launch the video window and keep the current work right where it is.",
+        ],
+    ),
+}
+for _tip_key, _modes in _DYNAMIC_MENU_TIPS.items():
+    _NORMAL[_tip_key], _DUMBED[_tip_key], _VULGAR[_tip_key] = _modes
+
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),
     "Beginner":         (_DUMBED, _FALLBACK_DUMBED),
@@ -10322,17 +10667,21 @@ def normalize_tooltip_mode(mode: str | None) -> str:
 
 
 def _validate_tip_key(tip_key: str) -> None:
-    """Reject missing/incomplete registry entries instead of hiding them with fallback copy."""
+    """Reject missing, incomplete, or non-cycling public tooltip entries."""
     if not isinstance(tip_key, str):
         raise TypeError("Tooltip keys must be strings.")
     missing_modes = []
     for mode in ("Normal", "Beginner", "No Filter 🤬"):
         variants = _MODE_TIPS[mode][0].get(tip_key)
-        if not variants or any(not isinstance(text, str) or not text.strip() for text in variants):
+        if (
+            not variants
+            or any(not isinstance(text, str) or not text.strip() for text in variants)
+            or len({text.casefold().strip() for text in variants if isinstance(text, str)}) < 2
+        ):
             missing_modes.append(mode)
     if missing_modes:
         raise KeyError(
-            f"Tooltip key {tip_key!r} has no complete variants for: "
+            f"Tooltip key {tip_key!r} needs at least two distinct non-empty variants for: "
             + ", ".join(missing_modes)
         )
 
@@ -10444,6 +10793,7 @@ class TooltipManager(QObject):
         # Map QTabWidget id → QTabBar so we can handle tooltip events that
         # Qt dispatches to the container rather than the bar child.
         self._tab_widget_to_bar: dict[int, object] = {}
+        self._menu_action_keys: dict[int, tuple[object, dict[int, tuple[object, str]]]] = {}
         # Active theme name injected by MainWindow on every theme change.
         self._active_theme_name: str = ""
         self._app_stylesheet: str | None = None
@@ -10563,6 +10913,32 @@ class TooltipManager(QObject):
         except Exception:
             pass
 
+    def register_menu_actions(self, menu, action_keys: dict) -> None:
+        """Register dynamic QMenu actions for mode-aware cycling tooltips."""
+        mapping: dict[int, tuple[object, str]] = {}
+        for action, tip_key in action_keys.items():
+            _validate_tip_key(tip_key)
+            # Retain Normal help for accessibility and in case the manager is
+            # not installed; the app event filter substitutes the active mode.
+            action.setToolTip(_MODE_TIPS["Normal"][0][tip_key][0])
+            mapping[id(action)] = (action, tip_key)
+
+        menu_id = id(menu)
+        self._menu_action_keys[menu_id] = (menu, mapping)
+        import functools as _functools
+        import weakref as _weakref
+        manager_ref = _weakref.ref(self)
+
+        def _menu_cleanup(captured_id, *_args):
+            manager = manager_ref()
+            if manager is not None:
+                manager._menu_action_keys.pop(captured_id, None)
+
+        try:
+            menu.destroyed.connect(_functools.partial(_menu_cleanup, menu_id))
+        except Exception:
+            pass
+
     def mode(self) -> str:
         default = _SettingsManager._DEFAULTS.get("tooltip_mode", "No Filter 🤬")
         mode = normalize_tooltip_mode(self._settings.get("tooltip_mode", default))
@@ -10620,6 +10996,24 @@ class TooltipManager(QObject):
             return True
 
         obj_id = id(obj)
+        menu_record = self._menu_action_keys.get(obj_id)
+        if menu_record is None:
+            for menu_id, (registered_menu, _action_map) in self._menu_action_keys.items():
+                try:
+                    if registered_menu is obj:
+                        obj_id = menu_id
+                        menu_record = self._menu_action_keys.get(menu_id)
+                        break
+                except RuntimeError:
+                    pass
+        if menu_record is not None:
+            try:
+                action = obj.actionAt(event.pos())
+            except (RuntimeError, AttributeError):
+                action = None
+            action_record = menu_record[1].get(id(action)) if action is not None else None
+            if action_record is not None and action_record[0] is action:
+                return self._show_tip_for_key(obj, event, action_record[1])
 
         # Check if this is a registered QTabBar with per-tab keys
         tab_keys = self._tab_bar_keys.get(obj_id)

@@ -3,11 +3,16 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QEvent, QPoint
-from PyQt6.QtGui import QHelpEvent
-from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QSpinBox, QToolTip
+from PyQt6.QtGui import QHelpEvent, QImage
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QSpinBox, QToolTip, QWidget,
+)
+from PyQt6 import sip
 
+from src.ui.alpha_tool import AlphaFixerTab
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
@@ -60,6 +65,54 @@ def test_alpha_adjuster_registered_controls_keep_complete_mode_variants():
         assert registered <= tips.keys()
         assert all(tips[key] and all(text.strip() for text in tips[key])
                    for key in registered)
+
+
+def test_alpha_preview_context_menu_registers_dynamic_actions(app):
+    image = QImage(4, 4, QImage.Format.Format_RGBA8888)
+    image.fill(0x80402010)
+    host = QWidget()
+    host._compare = QWidget(host)
+    host._compare.before_image = lambda: image
+    host._compare.after_image = lambda: image
+    host._channel_operation = "copy"
+    host._tooltip_mgr = TooltipManager(Mock())
+    host.alpha_channel_shared = Mock()
+    host.zone_masks_shared = Mock()
+    host._choose_channel_import = Mock()
+    host._choose_channel_swap = Mock()
+    host._clear_channel_operation = Mock()
+    host._export_preview_channel = Mock()
+    observed = set()
+
+    def inspect_menu(menu, *_args):
+        manager = host._tooltip_mgr
+        mapping = manager._menu_action_keys[id(menu)][1]
+        observed.update(key for _action, key in mapping.values())
+        for submenu in menu.findChildren(type(menu)):
+            observed.update(
+                key for _action, key in manager._menu_action_keys[id(submenu)][1].values()
+            )
+        return None
+
+    with patch(
+        "src.core.selective_alpha_processor.detect_alpha_zones",
+        return_value=[(128, np.ones((4, 4), dtype=np.uint8))],
+    ), patch("src.ui.alpha_tool.QMenu.exec", inspect_menu):
+        AlphaFixerTab._show_preview_context_menu(host, QPoint())
+
+    assert observed == {
+        "alpha_menu_copy_full_alpha",
+        "alpha_menu_copy_detected_zones",
+        "alpha_menu_copy_detected_zone",
+        "alpha_menu_import_channel",
+        "alpha_menu_swap_channels",
+        "alpha_menu_clear_channel_operation",
+        "alpha_menu_export_original_channel",
+        "alpha_menu_export_adjusted_channel",
+    }
+    host.close()
+    sip.delete(host)
+    app.processEvents()
 
 
 @pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])

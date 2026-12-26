@@ -950,6 +950,12 @@ class BeforeAfterWidget(QWidget):
         menu = QMenu(self)
         copy = menu.addAction("Copy inspected RGBA values")
         copy.setEnabled(bool(inspection))
+        menu.setToolTipsVisible(True)
+        tooltip_manager = getattr(self.window(), "_tooltip_mgr", None)
+        if tooltip_manager is not None:
+            tooltip_manager.register_menu_actions(
+                menu, {copy: "preview_menu_copy_rgba"},
+            )
         try:
             if menu.exec(event.globalPos()) is copy:
                 QApplication.clipboard().setText(inspection)

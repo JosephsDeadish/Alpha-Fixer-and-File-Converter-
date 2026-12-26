@@ -2882,6 +2882,12 @@ class GifBuilderDialog(QDialog):
             "imports, in current timeline order. Original size and alpha are kept; "
             "removed frames are not restored. A new folder is required."
         )
+        tooltip_manager = self._resolve_tooltip_mgr()
+        if tooltip_manager is not None:
+            tooltip_manager.register_menu_actions(menu, {
+                frame_action: "gif_menu_export_frame",
+                source_action: "gif_menu_export_source_frames",
+            })
         action = menu.exec(position)
         if action is frame_action:
             self._export_png(entry)

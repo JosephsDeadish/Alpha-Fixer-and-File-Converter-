@@ -94,19 +94,26 @@ def test_hover_and_keyboard_copy(app, comparison):
 
 
 def test_context_copy_uses_clicked_pixel_and_releases_menu(app, comparison):
+    from src.ui.tooltip_manager import TooltipManager
+
     point = QPoint(350, 150)
     event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point, comparison.mapToGlobal(point))
+    manager = TooltipManager(Mock())
+    comparison._tooltip_mgr = manager
+    registered = []
 
     def choose(menu, _position):
         action = menu.actions()[0]
         assert action.text() == "Copy inspected RGBA values"
         assert action.isEnabled()
+        registered.append(manager._menu_action_keys[id(menu)][1][id(action)][1])
         comparison._clear_inspection()
         return action
 
     with patch.object(QMenu, "exec", choose):
         comparison.contextMenuEvent(event)
     assert app.clipboard().text() == comparison.inspect_pixel(point)
+    assert registered == ["preview_menu_copy_rgba"]
     assert event.isAccepted()
 
 

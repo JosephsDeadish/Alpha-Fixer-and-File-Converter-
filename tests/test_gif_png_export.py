@@ -95,6 +95,37 @@ def test_menu_dispatches_clicked_entry(builder):
     export.assert_called_once_with(widget._frames[1])
 
 
+def test_frame_context_menu_registers_both_mode_aware_exports(builder):
+    from src.ui.tooltip_manager import TooltipManager
+
+    _, widget, _, _ = builder
+    settings = Mock()
+    settings.get.return_value = "Beginner"
+    manager = TooltipManager(settings)
+    widget._tooltip_mgr = manager
+    registered = {}
+
+    def choose(menu, _position):
+        registered.update({
+            action.text(): manager._menu_action_keys[id(menu)][1][id(action)][1]
+            for action in menu.actions()
+            if not action.isSeparator()
+        })
+        assert all(
+            action.toolTip() for action in menu.actions() if not action.isSeparator()
+        )
+        return menu.actions()[0]
+
+    with patch("src.ui.gif_builder.QMenu.exec", choose), \
+            patch.object(widget, "_export_png"):
+        widget._show_frame_context_menu(widget._frames[1], QPoint())
+
+    assert registered == {
+        "Export This Frame as PNG…": "gif_menu_export_frame",
+        "Export Source Frames as PNG… (1 frames)": "gif_menu_export_source_frames",
+    }
+
+
 def test_single_png_preserves_alpha_native_size_and_project(builder, tmp_path):
     _, widget, info, error = builder
     widget._width_slider.setValue(2)

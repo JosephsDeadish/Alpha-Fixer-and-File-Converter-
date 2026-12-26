@@ -4560,6 +4560,15 @@ class MainWindow(QMainWindow):
         )
         act_import.setStatusTip("Import preferences from a JSON recovery backup.")
         act_import.triggered.connect(self._import_settings)
+        if self._tooltip_mgr is not None:
+            self._tooltip_mgr.register_menu_actions(menu, {
+                act_tutorial: "main_menu_tutorial",
+                act_shortcuts: "main_menu_shortcuts",
+                act_about: "main_menu_about",
+                act_patreon: "patreon_btn",
+                act_export: "main_menu_export_backup",
+                act_import: "main_menu_import_backup",
+            })
         # Show the menu just below the Help button
         btn = self._btn_help
         pos = btn.mapToGlobal(btn.rect().bottomLeft())
@@ -4594,6 +4603,13 @@ class MainWindow(QMainWindow):
             "Open Settings to adjust theme, backup/recovery, sound, and visual effects."
         )
         act_settings.triggered.connect(self._open_settings)
+        menu.setToolTipsVisible(True)
+        if self._tooltip_mgr is not None:
+            self._tooltip_mgr.register_menu_actions(menu, {
+                act_gif: "main_menu_open_gif_builder",
+                act_video: "main_menu_open_video_builder",
+                act_settings: "settings_btn",
+            })
         chosen = menu.exec(event.globalPos())
         if chosen is act_gif:
             self._open_or_focus_gif_builder()

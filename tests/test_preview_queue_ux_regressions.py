@@ -931,6 +931,36 @@ def test_full_layout_paste_availability_is_independent_of_single_clipboard(paint
     assert not states["Paste All Zones"]
 
 
+def test_painter_context_menu_actions_register_mode_aware_help(painter, tmp_path):
+    from src.ui.tooltip_manager import TooltipManager
+
+    open_painter_image(painter, tmp_path)
+    manager = TooltipManager(Mock())
+    painter._tooltip_mgr = manager
+    observed = {}
+
+    def inspect_menu(menu, *_args):
+        observed.update({
+            " ".join(action.text().split()):
+                manager._menu_action_keys[id(menu)][1][id(action)][1]
+            for action in menu.actions()
+            if not action.isSeparator()
+        })
+        return None
+
+    with patch.object(QMenu, "exec", inspect_menu):
+        painter._canvas._show_context_menu(QPoint(0, 0))
+
+    assert observed == {
+        "Copy Zone": "sa_zone_copy_mask",
+        "Paste Zone": "sa_zone_paste_mask",
+        "Copy All Zones": "sa_copy_all_zones",
+        "Paste All Zones": "sa_paste_all_zones",
+        "📋 Paste Shared Zone from Alpha Fixer": "sa_menu_paste_shared_zone",
+        "📋 Paste All Shared Zones from Alpha Fixer": "sa_menu_paste_all_shared_zones",
+    }
+
+
 def test_failed_painter_load_preserves_existing_edits_and_save_target(painter, tmp_path):
     path = open_painter_image(painter, tmp_path)
     painter._canvas.set_mask_from_array(0, np.ones((8, 8), dtype=np.uint8))

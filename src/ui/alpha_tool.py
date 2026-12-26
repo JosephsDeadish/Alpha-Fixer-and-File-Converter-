@@ -2531,6 +2531,7 @@ class AlphaFixerTab(QWidget):
         zones = detect_alpha_zones(bgra)
 
         menu = QMenu(self)
+        menu_action_keys = {}
         copy_alpha = menu.addAction("Copy full alpha channel → Alpha Painter")
         copy_alpha.setToolTip(
             "Transfer the raw 8-bit alpha channel, including intermediate values, "
@@ -2558,6 +2559,7 @@ class AlphaFixerTab(QWidget):
                 "The app switches to the Alpha Painter tab automatically.\n"
                 "Use 'Import Shared Zones to Canvas' or 'Save Shared Zones → Full Zone Layout Slot' there."
             )
+            menu_action_keys[copy_all] = "alpha_menu_copy_detected_zones"
             copy_all.triggered.connect(lambda: self.zone_masks_shared.emit(zones))
 
             menu.addSeparator()
@@ -2572,6 +2574,7 @@ class AlphaFixerTab(QWidget):
                     "zone clipboard. The app switches there automatically.\n"
                     "Use 'Paste Mask' on any zone to apply it immediately."
                 )
+                menu_action_keys[act] = "alpha_menu_copy_detected_zone"
                 # Capture loop variables explicitly to avoid late-binding closure issues.
                 def _make_single_zone_handler(av, bm):
                     def _handler():
@@ -2597,11 +2600,35 @@ class AlphaFixerTab(QWidget):
             ("Export adjusted channel", self._compare.after_image),
         ):
             export_menu = channels_menu.addMenu(label)
+            export_menu.setToolTipsVisible(True)
             for channel in ("R", "G", "B", "A"):
                 action = export_menu.addAction(channel)
                 action.triggered.connect(
                     lambda _checked=False, image_getter=image_getter, channel=channel:
                     self._export_preview_channel(image_getter(), channel)
+                )
+
+        menu.setToolTipsVisible(True)
+        channels_menu.setToolTipsVisible(True)
+        tooltip_manager = getattr(self.window(), "_tooltip_mgr", None)
+        if tooltip_manager is not None:
+            menu_action_keys[copy_alpha] = "alpha_menu_copy_full_alpha"
+            tooltip_manager.register_menu_actions(menu, menu_action_keys)
+            tooltip_manager.register_menu_actions(channels_menu, {
+                import_channel: "alpha_menu_import_channel",
+                swap_channels: "alpha_menu_swap_channels",
+                clear_operation: "alpha_menu_clear_channel_operation",
+            })
+            for export_menu, key in zip(
+                channels_menu.findChildren(QMenu),
+                (
+                    "alpha_menu_export_original_channel",
+                    "alpha_menu_export_adjusted_channel",
+                ),
+            ):
+                tooltip_manager.register_menu_actions(
+                    export_menu,
+                    {action: key for action in export_menu.actions()},
                 )
 
         menu.exec(self._compare.mapToGlobal(pos))

@@ -1891,6 +1891,17 @@ class SelectiveAlphaCanvas(QWidget):
             "Replace the current masks with the shared zones from Alpha Fixer,\n"
             "including their alpha values. Undo restores the previous masks and alpha values."
         )
+        menu.setToolTipsVisible(True)
+        tooltip_manager = getattr(self.window(), "_tooltip_mgr", None)
+        if tooltip_manager is not None:
+            tooltip_manager.register_menu_actions(menu, {
+                act_copy: "sa_zone_copy_mask",
+                act_paste: "sa_zone_paste_mask",
+                act_copy_all: "sa_copy_all_zones",
+                act_paste_all: "sa_paste_all_zones",
+                act_paste_alpha: "sa_menu_paste_shared_zone",
+                act_paste_all_alpha: "sa_menu_paste_all_shared_zones",
+            })
         try:
             chosen = menu.exec(self.mapToGlobal(pos))
             if chosen is act_copy:
