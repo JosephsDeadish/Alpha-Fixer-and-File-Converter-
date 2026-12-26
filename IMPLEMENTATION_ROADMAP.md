@@ -1656,11 +1656,12 @@ remains the home for full atlas editing.
   counted by successful visibility/status API rather than nonempty summary
   text. The DDS manifest now matches the decoder's unsupported-bitcount error.
   The macOS bundled FFmpeg/ffprobe checks both failed with dyld missing-symbol
-  errors; subprocess library-path restoration has been added. Focused Linux
-  regressions pass, but neither platform fix is acceptance-complete until
-  fresh packaged runs pass. Follow-up runs `52013711123` and `52013711144`
-  are `action_required` with no jobs; owner approval is required before they
-  can validate the pushed changes.
+  errors; frozen child-process library-path restoration now covers direct and
+  imageio FFmpeg launches. Focused Linux regressions pass, but neither
+  platform fix is acceptance-complete until fresh packaged runs pass.
+  Follow-up runs `52014988094` and `52014988078` on `e349139` are
+  `action_required` with no jobs; owner approval is required before they can
+  validate the pushed changes.
 - [ ] Update user/developer documentation and this roadmap with actual results;
   list remaining limitations explicitly.
 - [ ] Release only after every required gate above is complete and verified.
