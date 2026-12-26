@@ -14,8 +14,11 @@ from PyQt6.QtWidgets import (
 )
 
 from src.core.settings_manager import SettingsManager
-from src.ui.main_window import MainWindow, _resolve_trail_appearance
+from src.ui.main_window import (
+    MainWindow, _ToastNotification, _resolve_trail_appearance,
+)
 from src.ui.settings_dialog import SettingsDialog
+from src.ui.theme_engine import HIDDEN_THEMES, PRESET_THEMES, THEME_AMBIENT_MAP
 from src.version import APP_DISPLAY_NAME
 
 
@@ -465,6 +468,245 @@ def test_panda_dark_theme_flock_precedence(enabled, use_theme, style, expected):
     MainWindow._apply_bg_flock(window)
 
     effects.set_bg_flock.assert_called_once_with(*expected)
+
+
+_THEME_FLOCK_EMOJI = {
+    "bats": "🦇", "fairies": "🧚", "fish": "🐟", "butterflies": "🦋",
+    "birds": "🐦", "stars": "⭐", "petals": "🌸", "sharks": "🦈",
+}
+
+
+@pytest.mark.parametrize(
+    "theme",
+    {**PRESET_THEMES, **HIDDEN_THEMES}.values(),
+    ids=lambda theme: theme["name"],
+)
+def test_theme_flock_resolution_is_explicit_for_every_builtin_theme(theme):
+    values = {
+        "effects_disabled": False,
+        "bg_flock_enabled": True,
+        "use_theme_flock": True,
+        "bg_flock_style": "bats",
+    }
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.return_value = theme
+    effects = Mock()
+    window = SimpleNamespace(_settings=settings, _click_effects=effects)
+
+    MainWindow._apply_bg_flock(window)
+
+    flock = theme.get("_flock")
+    if flock:
+        effects.set_bg_flock.assert_called_once_with(
+            True,
+            _THEME_FLOCK_EMOJI.get(flock, theme.get("_icon", "🐼")),
+            theme.get("_trail_color", "#e94560"),
+        )
+    else:
+        effects.set_bg_flock.assert_called_once_with(False)
+    assert values["bg_flock_style"] == "bats"
+
+
+def test_panda_dark_theme_ambient_and_flock_are_separate_owned_effects(app):
+    from src.ui.click_effects import ClickEffectsOverlay
+
+    values = {
+        "effects_disabled": False,
+        "click_effects_enabled": False,
+        "custom_emoji": "✨",
+        "bg_flock_enabled": True,
+        "use_theme_flock": True,
+        "bg_flock_style": "bats",
+        "bg_ambient_enabled": True,
+        "use_theme_ambient": True,
+        "bg_ambient_type": "snow",
+    }
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
+    host = QWidget()
+    host.resize(480, 320)
+    host._settings = settings
+    host._click_effects = ClickEffectsOverlay(host)
+    try:
+        MainWindow._apply_visual_effects_to_overlay(host, host._click_effects)
+        overlay = host._click_effects
+        assert not overlay._enabled
+        assert not overlay._bg_flock_enabled
+        assert overlay._bg_ambient_enabled
+        assert overlay._bg_ambient_type == "bamboo"
+        assert overlay._bamboo_leaf is not None
+        assert overlay._bamboo_leaf._timer.isActive()
+        assert values["bg_flock_style"] == "bats"
+    finally:
+        host._click_effects.pause_for_minimize()
+        host.close()
+        sip.delete(host)
+
+
+def test_master_effects_off_wins_without_changing_saved_component_styles():
+    values = {
+        "effects_disabled": True,
+        "click_effects_enabled": True,
+        "custom_emoji": "🌟",
+        "hold_effects_enabled": True,
+        "hold_effects_key": "fire",
+        "use_theme_hold_effects": False,
+        "bg_drip_enabled": True,
+        "use_theme_drip": False,
+        "bg_drip_type": "water",
+        "bg_flock_enabled": True,
+        "use_theme_flock": False,
+        "bg_flock_style": "sharks",
+        "bg_ambient_enabled": True,
+        "use_theme_ambient": False,
+        "bg_ambient_type": "snow",
+    }
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
+    effects = Mock()
+    window = SimpleNamespace(_settings=settings, _click_effects=effects)
+
+    MainWindow._apply_visual_effects_to_overlay(window, effects)
+
+    effects.set_enabled.assert_called_once_with(False)
+    effects.set_effect.assert_called_once_with("default")
+    effects.set_hold_effects.assert_called_once_with(False)
+    effects.set_bg_drip.assert_called_once_with("blood", False)
+    effects.set_bg_flock.assert_called_once_with(False)
+    effects.set_bg_ambient.assert_called_once_with("none", False)
+    assert values["bg_drip_type"] == "water"
+    assert values["bg_flock_style"] == "sharks"
+    assert values["bg_ambient_type"] == "snow"
+
+
+def test_main_and_settings_overlays_share_effect_resolution():
+    values = {
+        "effects_disabled": False,
+        "click_effects_enabled": True,
+        "custom_emoji": "🌟 ✨",
+        "hold_effects_enabled": True,
+        "hold_effects_key": "bubble",
+        "use_theme_hold_effects": False,
+        "bg_drip_enabled": True,
+        "use_theme_drip": False,
+        "bg_drip_type": "water",
+        "bg_flock_enabled": True,
+        "use_theme_flock": False,
+        "bg_flock_style": "sharks",
+        "trail_color": "#aa00ff",
+        "bg_ambient_enabled": True,
+        "use_theme_ambient": False,
+        "bg_ambient_type": "snow",
+    }
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
+    window = SimpleNamespace(_settings=settings)
+    main_overlay, settings_overlay = Mock(), Mock()
+
+    MainWindow._apply_visual_effects_to_overlay(window, main_overlay)
+    MainWindow._apply_visual_effects_to_overlay(window, settings_overlay)
+
+    assert main_overlay.method_calls == settings_overlay.method_calls
+    assert main_overlay.set_bg_flock.call_args.args == (True, "🦈", "#e94560")
+
+
+@pytest.mark.parametrize(
+    "theme",
+    {**PRESET_THEMES, **HIDDEN_THEMES}.values(),
+    ids=lambda theme: theme["name"],
+)
+def test_theme_drip_and_ambient_resolvers_use_only_declared_theme_values(theme):
+    from src.ui.main_window import MainWindow
+
+    values = {
+        "effects_disabled": False,
+        "bg_drip_enabled": True,
+        "use_theme_drip": True,
+        "bg_drip_type": "blood",
+        "bg_ambient_enabled": True,
+        "use_theme_ambient": True,
+        "bg_ambient_type": "snow",
+    }
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.return_value = theme
+    effects = Mock()
+    window = SimpleNamespace(_settings=settings, _click_effects=effects)
+
+    MainWindow._apply_bg_drip(window)
+    MainWindow._apply_bg_ambient(window)
+
+    effect = theme.get("_effect", "default")
+    drip = ("blood" if effect in ("gore", "shark") else
+            "water" if effect in ("ocean", "ripple", "mermaid") else None)
+    if drip:
+        effects.set_bg_drip.assert_called_once_with(drip, True)
+    else:
+        effects.set_bg_drip.assert_called_once_with("blood", False)
+    ambient = THEME_AMBIENT_MAP.get(theme["name"])
+    effects.set_bg_ambient.assert_called_once_with(
+        ambient or "none", bool(ambient),
+    )
+
+
+def test_disabling_notification_overlay_dismisses_live_toasts_immediately(
+        app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+        settings.set("notif_overlay_enabled", True)
+        window = MainWindow(settings)
+    try:
+        window.show()
+        window._show_notification("Test notification", timeout_ms=60_000)
+        app.processEvents()
+        assert len(window._active_toasts) == 1
+        toast = next(iter(window._active_toasts))
+
+        window._last_settings_apply_state = window._settings_apply_state()
+        settings.set("notif_overlay_enabled", False)
+        window._apply_settings_now()
+        app.processEvents()
+
+        assert toast.isHidden()
+        assert not window._active_toasts
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
+def test_notification_toast_tracks_parent_resize_and_stays_on_screen(app):
+    parent = QWidget()
+    parent.setGeometry(40, 50, 360, 240)
+    parent.show()
+    toast = _ToastNotification.show_in(parent, "Position test")
+    try:
+        parent.setGeometry(120, 130, 500, 320)
+        app.processEvents()
+        available = parent.screen().availableGeometry()
+        top_left = toast.pos()
+        assert available.left() <= top_left.x()
+        assert available.top() <= top_left.y()
+        assert top_left.x() + toast.width() - 1 <= available.right()
+        assert top_left.y() + toast.height() - 1 <= available.bottom()
+        origin = parent.mapToGlobal(parent.rect().topLeft())
+        expected_x = min(
+            origin.x() + parent.width() - 14 - toast.width(),
+            available.right() - toast.width(),
+        )
+        assert top_left.x() == max(available.left() + 14, expected_x)
+    finally:
+        toast.close()
+        toast.deleteLater()
+        parent.close()
+        sip.delete(parent)
+        app.processEvents()
 
 
 def test_effects_off_stops_theme_animation_and_restores_saved_effect(app):

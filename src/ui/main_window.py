@@ -777,6 +777,7 @@ class _ToastNotification(QWidget):
         toast = cls(message, icon=icon, accent=accent,
                     timeout_ms=timeout_ms, parent=parent)
         toast._reposition(parent)
+        parent.installEventFilter(toast)
         toast.show()
         toast.raise_()
         toast._show_timer.start()
@@ -784,11 +785,30 @@ class _ToastNotification(QWidget):
 
     def _reposition(self, parent: "QWidget") -> None:
         margin = 14
-        pr = parent.rect()
         tw, th = self.width(), self.height()
-        x = pr.right() - tw - margin
-        y = pr.bottom() - th - margin
-        self.move(parent.mapToGlobal(QPoint(x, y)))
+        origin = parent.mapToGlobal(QPoint(0, 0))
+        screen = parent.screen()
+        available = screen.availableGeometry() if screen is not None else QRect(
+            origin.x(), origin.y(), parent.width(), parent.height())
+        right = origin.x() + parent.width() - margin
+        bottom = origin.y() + parent.height() - margin
+        x = min(right - tw, available.right() - tw)
+        y = min(bottom - th, available.bottom() - th)
+        x = max(available.left() + margin, x)
+        y = max(available.top() + margin, y)
+        self.move(x, y)
+
+    def eventFilter(self, watched, event):
+        if watched is self.parentWidget() and event.type() in (
+                QEvent.Type.Move, QEvent.Type.Resize, _SCREEN_CHANGE_INTERNAL):
+            self._reposition(watched)
+        return False
+
+    def closeEvent(self, event) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.removeEventFilter(self)
+        super().closeEvent(event)
 
     def _start_fade(self) -> None:
         self._show_timer.stop()
@@ -1177,6 +1197,7 @@ class MainWindow(QMainWindow):
         self._settings_dialog = None
         self._opening_settings_dialog: bool = False
         self._settings_dialog_active: bool = False
+        self._active_toasts: set[_ToastNotification] = set()
         # Custom background overlay (item 81)
         self._bg_overlay: "QLabel | None" = None
         self._bg_movie: "QMovie | None" = None
@@ -1638,21 +1659,22 @@ class MainWindow(QMainWindow):
         self._selective_alpha_tab.register_tooltips(mgr)
         self._texture_atlas_tab.register_tooltips(mgr)
 
-    def _apply_theme_effect(self):
+    def _apply_theme_effect(self, overlay=None):
         """Set the click-effects overlay to match the active theme's effect key."""
-        if self._click_effects is None:
+        overlay = overlay if overlay is not None else self._click_effects
+        if overlay is None:
             return
         if self._settings.get("effects_disabled", False):
-            self._click_effects.set_enabled(False)
+            overlay.set_enabled(False)
             # set_enabled() stops click-linked animations, but theme-owned
             # animations such as the shark fin are managed by set_effect().
-            self._click_effects.set_effect("default")
+            overlay.set_effect("default")
             return
-        self._click_effects.set_effect(resolve_click_effect(self._settings))
+        overlay.set_effect(resolve_click_effect(self._settings))
         # Push the user's custom emoji list to the custom spawner
         custom_raw = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
         custom_emoji = custom_raw.split() if custom_raw.strip() else DEFAULT_CUSTOM_EMOJI.split()
-        self._click_effects.set_custom_emoji(custom_emoji)
+        overlay.set_custom_emoji(custom_emoji)
 
     def _apply_button_anim(self) -> None:
         """Enable or disable button press animations to match the active settings."""
@@ -1699,16 +1721,17 @@ class MainWindow(QMainWindow):
             key = self._settings.get("hold_effects_key", "bubble")
         overlay.set_hold_effects(True, key)
 
-    def _apply_bg_drip(self) -> None:
+    def _apply_bg_drip(self, overlay=None) -> None:
         """Apply the background drip effect based on current settings."""
-        if self._click_effects is None:
+        overlay = overlay if overlay is not None else self._click_effects
+        if overlay is None:
             return
         if self._settings.get("effects_disabled", False):
-            self._click_effects.set_bg_drip("blood", False)
+            overlay.set_bg_drip("blood", False)
             return
         enabled = self._settings.get("bg_drip_enabled", False)
         if not enabled:
-            self._click_effects.set_bg_drip("blood", False)
+            overlay.set_bg_drip("blood", False)
             return
         if self._settings.get("use_theme_drip", False):
             theme = self._settings.get_theme()
@@ -1720,25 +1743,26 @@ class MainWindow(QMainWindow):
                 drip_type = "water"
             else:
                 # Theme has no defined drip — respect that and disable drip.
-                self._click_effects.set_bg_drip("blood", False)
+                overlay.set_bg_drip("blood", False)
                 return
         else:
             drip_type = self._settings.get("bg_drip_type", "blood")
         if not drip_type or drip_type == "none":
-            self._click_effects.set_bg_drip("blood", False)
+            overlay.set_bg_drip("blood", False)
             return
-        self._click_effects.set_bg_drip(drip_type, True)
+        overlay.set_bg_drip(drip_type, True)
 
-    def _apply_bg_flock(self) -> None:
+    def _apply_bg_flock(self, overlay=None) -> None:
         """Apply the background flock effect based on current settings."""
-        if self._click_effects is None:
+        overlay = overlay if overlay is not None else self._click_effects
+        if overlay is None:
             return
         if self._settings.get("effects_disabled", False):
-            self._click_effects.set_bg_flock(False)
+            overlay.set_bg_flock(False)
             return
         enabled = self._settings.get("bg_flock_enabled", False)
         if not enabled:
-            self._click_effects.set_bg_flock(False)
+            overlay.set_bg_flock(False)
             return
         _FLOCK_EMOJI = {
             "bats":        "🦇",
@@ -1759,24 +1783,25 @@ class MainWindow(QMainWindow):
             # on a Goth or Panda theme just because it's the default.
             theme_flock = theme.get("_flock")
             if not theme_flock:
-                self._click_effects.set_bg_flock(False)
+                overlay.set_bg_flock(False)
                 return
             emoji = _FLOCK_EMOJI.get(theme_flock, theme.get("_icon", "🐼"))
         else:
             flock_style = self._settings.get("bg_flock_style", "bats")
             emoji = _FLOCK_EMOJI.get(flock_style, theme.get("_icon", "🐼"))
-        self._click_effects.set_bg_flock(True, emoji, trail_color)
+        overlay.set_bg_flock(True, emoji, trail_color)
 
-    def _apply_bg_ambient(self) -> None:
+    def _apply_bg_ambient(self, overlay=None) -> None:
         """Apply the background ambient effect based on current settings."""
-        if self._click_effects is None:
+        overlay = overlay if overlay is not None else self._click_effects
+        if overlay is None:
             return
         if self._settings.get("effects_disabled", False):
-            self._click_effects.set_bg_ambient("none", False)
+            overlay.set_bg_ambient("none", False)
             return
         enabled = self._settings.get("bg_ambient_enabled", False)
         if not enabled:
-            self._click_effects.set_bg_ambient("none", False)
+            overlay.set_bg_ambient("none", False)
             return
         use_theme_ambient = self._settings.get("use_theme_ambient", False)
         if use_theme_ambient:
@@ -1785,15 +1810,30 @@ class MainWindow(QMainWindow):
             ambient_key = THEME_AMBIENT_MAP.get(theme.get("name", ""))
             if not ambient_key:
                 # This theme has no defined ambient — respect that and disable.
-                self._click_effects.set_bg_ambient("none", False)
+                overlay.set_bg_ambient("none", False)
                 return
-            self._click_effects.set_bg_ambient(ambient_key, True)
+            overlay.set_bg_ambient(ambient_key, True)
         else:
             ambient_type = self._settings.get("bg_ambient_type", "snow")
             if not ambient_type or ambient_type == "none":
-                self._click_effects.set_bg_ambient("none", False)
+                overlay.set_bg_ambient("none", False)
             else:
-                self._click_effects.set_bg_ambient(ambient_type, True)
+                overlay.set_bg_ambient(ambient_type, True)
+
+    def _apply_visual_effects_to_overlay(self, overlay) -> None:
+        """Apply the same live effect resolution to main and dialog overlays."""
+        if overlay is None:
+            return
+        self._apply_theme_effect(overlay)
+        enabled = (
+            self._settings.get("click_effects_enabled", False)
+            and not self._settings.get("effects_disabled", False)
+        )
+        overlay.set_enabled(enabled)
+        self._apply_hold_effects_to(overlay)
+        self._apply_bg_drip(overlay)
+        self._apply_bg_flock(overlay)
+        self._apply_bg_ambient(overlay)
 
     # ------------------------------------------------------------------
     # Easter-egg discovery system
@@ -2170,12 +2210,27 @@ class MainWindow(QMainWindow):
         try:
             theme = self._settings.get_theme()
             accent = theme.get("accent", "#ffcc00")
-            _ToastNotification.show_in(
+            toast = _ToastNotification.show_in(
                 self, f"{message}", icon=icon,
                 accent=accent, timeout_ms=timeout_ms
             )
+            self._active_toasts.add(toast)
+            toast.destroyed.connect(
+                lambda _obj=None, item=toast: self._active_toasts.discard(item)
+            )
         except Exception:
             pass
+
+    def _dismiss_all_notifications(self) -> None:
+        """Immediately remove existing floating notifications when disabled."""
+        toasts = tuple(self._active_toasts)
+        self._active_toasts.clear()
+        for toast in toasts:
+            try:
+                toast.close()
+                toast.deleteLater()
+            except RuntimeError:
+                pass
 
     def _apply_cursor(self):
         app = QApplication.instance()
@@ -3408,69 +3463,7 @@ class MainWindow(QMainWindow):
                 dlg_overlay.raise_()
                 # Mirror the current effect setting but don't count clicks toward
                 # secret-theme unlocks (leave click_registered unconnected).
-                theme = self._settings.get_theme()
-                effect_key = resolve_click_effect(self._settings, theme)
-                if self._settings.get("effects_disabled", False):
-                    effect_key = "default"
-                dlg_overlay.set_effect(effect_key)
-                custom_emoji = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
-                dlg_overlay.set_custom_emoji(custom_emoji.split() if custom_emoji.strip() else [])
-                dlg_overlay.set_enabled(
-                    self._settings.get("click_effects_enabled", False)
-                    and not self._settings.get("effects_disabled", False)
-                )
-                self._apply_hold_effects_to(dlg_overlay)
-                # Mirror bg drip / flock / ambient so all effects show in the dialog too.
-                if (self._settings.get("bg_drip_enabled", False)
-                        and not self._settings.get("effects_disabled", False)):
-                    use_theme_drip = self._settings.get("use_theme_drip", False)
-                    if use_theme_drip:
-                        eff = theme.get("_effect", "default")
-                        if eff in ("gore", "shark"):
-                            drip_type = "blood"
-                        elif eff in ("ocean", "ripple", "mermaid"):
-                            drip_type = "water"
-                        else:
-                            # Theme has no drip — disable it on the dialog overlay too.
-                            dlg_overlay.set_bg_drip("blood", False)
-                            drip_type = None
-                    else:
-                        drip_type = self._settings.get("bg_drip_type", "blood")
-                    if drip_type:
-                        dlg_overlay.set_bg_drip(drip_type, True)
-                if (self._settings.get("bg_flock_enabled", False)
-                        and not self._settings.get("effects_disabled", False)):
-                    use_theme_flock = self._settings.get("use_theme_flock", False)
-                    _FLOCK_EMOJI_DLG = {
-                        "bats": "🦇", "fairies": "🧚", "fish": "🐟",
-                        "butterflies": "🦋", "birds": "🐦",
-                        "stars": "⭐", "petals": "🌸", "sharks": "🦈",
-                    }
-                    if use_theme_flock:
-                        # Use the theme's specific _flock emoji key (same as _apply_bg_flock)
-                        theme_flock = theme.get("_flock")
-                        if theme_flock:
-                            flock_emoji = _FLOCK_EMOJI_DLG.get(theme_flock, theme.get("_icon", "🐼"))
-                            flock_color = theme.get("_trail_color", "#e94560")
-                            dlg_overlay.set_bg_flock(True, flock_emoji, flock_color)
-                        # If theme has no flock, don't show flock in dialog either
-                    else:
-                        flock_style = self._settings.get("bg_flock_style", "bats")
-                        flock_emoji = _FLOCK_EMOJI_DLG.get(flock_style, "🦇")
-                        flock_color = self._settings.get("trail_color", "#e94560")
-                        dlg_overlay.set_bg_flock(True, flock_emoji, flock_color)
-                if (self._settings.get("bg_ambient_enabled", False)
-                        and not self._settings.get("effects_disabled", False)):
-                    use_theme_ambient = self._settings.get("use_theme_ambient", False)
-                    if use_theme_ambient:
-                        from .theme_engine import THEME_AMBIENT_MAP
-                        ambient_key = THEME_AMBIENT_MAP.get(theme.get("name", ""))
-                        if ambient_key:
-                            dlg_overlay.set_bg_ambient(ambient_key, True)
-                    else:
-                        ambient_type = self._settings.get("bg_ambient_type", "none")
-                        if ambient_type and ambient_type != "none":
-                            dlg_overlay.set_bg_ambient(ambient_type, True)
+                self._apply_visual_effects_to_overlay(dlg_overlay)
             except Exception:
                 dlg_overlay = None
 
@@ -3508,75 +3501,9 @@ class MainWindow(QMainWindow):
             if _ov is None:
                 return
             try:
-                if self._settings.get("effects_disabled", False):
-                    _ov.set_enabled(False)
-                    _ov.set_effect("default")
-                    _ov.set_hold_effects(False)
-                    _ov.set_bg_drip("blood", False)
-                    _ov.set_bg_flock(False)
-                    _ov.set_bg_ambient("none", False)
-                    return
-                _theme = self._settings.get_theme()
-                _effect_key = resolve_click_effect(self._settings, _theme)
-                _ov.set_effect(_effect_key)
-                _custom = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
-                _ov.set_custom_emoji(_custom.split() if _custom.strip() else [])
-                _ov.set_enabled(self._settings.get("click_effects_enabled", False))
-                self._apply_hold_effects_to(_ov)
+                self._apply_visual_effects_to_overlay(_ov)
                 if self._click_effects is not None:
                     self._click_effects.set_hold_effects(False)
-                # Drip
-                if self._settings.get("bg_drip_enabled", False):
-                    _use_drip = self._settings.get("use_theme_drip", False)
-                    if _use_drip:
-                        _eff = _theme.get("_effect", "default")
-                        if _eff in ("gore", "shark"):
-                            _drip = "blood"
-                        elif _eff in ("ocean", "ripple", "mermaid"):
-                            _drip = "water"
-                        else:
-                            # Theme has no drip — disable it to match main window.
-                            _ov.set_bg_drip("blood", False)
-                            _drip = None
-                    else:
-                        _drip = self._settings.get("bg_drip_type", "blood")
-                    if _drip:
-                        _ov.set_bg_drip(_drip, True)
-                else:
-                    _ov.set_bg_drip("blood", False)
-                # Flock
-                _FLOCK_EM = {
-                    "bats": "🦇", "fairies": "🧚", "fish": "🐟",
-                    "butterflies": "🦋", "birds": "🐦",
-                    "stars": "⭐", "petals": "🌸", "sharks": "🦈",
-                }
-                if self._settings.get("bg_flock_enabled", False):
-                    _use_tf = self._settings.get("use_theme_flock", False)
-                    if _use_tf:
-                        _tf = _theme.get("_flock")
-                        if _tf:
-                            _ov.set_bg_flock(True, _FLOCK_EM.get(_tf, _theme.get("_icon", "🐼")),
-                                             _theme.get("_trail_color", "#e94560"))
-                        else:
-                            _ov.set_bg_flock(False)
-                    else:
-                        _fs = self._settings.get("bg_flock_style", "bats")
-                        _ov.set_bg_flock(True, _FLOCK_EM.get(_fs, "🦇"),
-                                         self._settings.get("trail_color", "#e94560"))
-                else:
-                    _ov.set_bg_flock(False)
-                # Ambient
-                if self._settings.get("bg_ambient_enabled", False):
-                    _use_ta = self._settings.get("use_theme_ambient", False)
-                    if _use_ta:
-                        from .theme_engine import THEME_AMBIENT_MAP as _TAM
-                        _ak = _TAM.get(_theme.get("name", ""))
-                        _ov.set_bg_ambient(_ak or "none", bool(_ak))
-                    else:
-                        _at = self._settings.get("bg_ambient_type", "none")
-                        _ov.set_bg_ambient(_at, bool(_at and _at != "none"))
-                else:
-                    _ov.set_bg_ambient("none", False)
             except Exception:
                 pass
 
@@ -3622,8 +3549,7 @@ class MainWindow(QMainWindow):
 
         self._settings_dialog_active = True
         if self._click_effects is not None:
-            self._click_effects.set_enabled(False)
-            self._click_effects.set_hold_effects(False)
+            self._click_effects.pause_for_minimize()
         try:
             dlg.exec()
         except Exception as _dlg_exc:
@@ -3644,11 +3570,7 @@ class MainWindow(QMainWindow):
         # Restore from current preferences, including edits made in Settings.
         if self._click_effects is not None:
             try:
-                self._click_effects.set_enabled(
-                    self._settings.get("click_effects_enabled", False)
-                    and not self._settings.get("effects_disabled", False)
-                )
-                self._apply_hold_effects()
+                self._apply_visual_effects_to_overlay(self._click_effects)
             except Exception:
                 pass
         # Restore the main-window trail overlay that was paused while the
@@ -3760,6 +3682,7 @@ class MainWindow(QMainWindow):
                     "banner_use_theme_anim", "banner_anim_style",
                 )),
             ),
+            "notifications": get_values(("notif_overlay_enabled", "use_theme_notif")),
             "font_scale": get_values(("font_size", "ui_scale")),
             "cursor": get_values((
                 "cursor_enabled", "use_theme_cursor", "cursor_anim_enabled", "cursor",
@@ -3882,6 +3805,8 @@ class MainWindow(QMainWindow):
                 self._apply_custom_background,
             ):
                 _apply(method)
+            if self._settings.get("effects_disabled", False):
+                _apply(self._dismiss_all_notifications)
             if self._click_effects is not None:
                 _apply(lambda: self._click_effects.set_enabled(
                     self._settings.get("click_effects_enabled", False)
@@ -3889,6 +3814,9 @@ class MainWindow(QMainWindow):
                     and not self._settings_dialog_active
                 ))
             _apply(self._sync_dialog_click_overlays)
+
+        if "notifications" in changed and not self._settings.get("notif_overlay_enabled", True):
+            _apply(self._dismiss_all_notifications)
 
         if "shortcuts" in changed:
             _apply(self._apply_shortcut_settings)

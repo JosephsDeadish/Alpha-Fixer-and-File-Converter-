@@ -4161,8 +4161,9 @@ class ButtonPressAnimator(QObject):
         group.addAnimation(a_hover)
         group.addAnimation(a_drop)
         self._start(group)
-        # Spawn click particles from the button centre
-        self._do_shatter(btn)
+        # Keep the button visible for the geometry animation; shatter also
+        # hides it and starts a competing geometry/visibility animation.
+        self._do_shatter_particles(btn)
 
     # ------------------------------------------------------------------
 

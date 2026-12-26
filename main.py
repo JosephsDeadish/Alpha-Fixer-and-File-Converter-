@@ -2257,7 +2257,8 @@ def main():
 
     # Show animated themed splash screen only when enabled in settings
     splash = None
-    if settings.get("show_splash_screen", False):
+    if (settings.get("show_splash_screen", False)
+            and not settings.get("effects_disabled", False)):
         splash = ThemeSplashScreen(settings)
         splash.show()
         app.processEvents()

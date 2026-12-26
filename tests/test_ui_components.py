@@ -3198,6 +3198,24 @@ class TestButtonPressAnimator(unittest.TestCase):
 
         animator._animate(btn)
 
+    def test_abduct_keeps_button_visible_and_does_not_start_shatter(self):
+        from unittest.mock import patch
+        from PyQt6.QtWidgets import QPushButton
+        from src.ui.click_effects import ButtonPressAnimator
+
+        self._parent.show()
+        btn = QPushButton("Close", self._parent)
+        btn.show()
+        animator = ButtonPressAnimator(self._parent)
+        with patch.object(animator, "_do_shatter") as shatter, \
+                patch.object(animator, "_do_shatter_particles") as particles:
+            animator._do_abduct(btn)
+            self._app.processEvents()
+
+        self.assertTrue(btn.isVisible())
+        shatter.assert_not_called()
+        particles.assert_called_once_with(btn)
+
 
 # ---------------------------------------------------------------------------
 # _AlphaPreviewLoader (before/after background processor)
