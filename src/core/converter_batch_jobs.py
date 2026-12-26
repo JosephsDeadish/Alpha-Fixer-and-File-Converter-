@@ -245,45 +245,53 @@ class ConverterBatchJournal:
     def claim(self) -> Iterator[None]:
         """Acquire exclusive ownership for any persisted Converter execution."""
         lock_path = self.root / "active.lock"
-        stream = lock_path.open("a+b")
+        if not self._thread_lock.acquire(blocking=False):
+            raise BatchJobBusy("Another persisted Converter batch is active.")
+        stream = None
+        os_lock_acquired = False
         try:
-            with self._thread_lock:
-                if os.name == "nt":
-                    import msvcrt
+            stream = lock_path.open("a+b")
+            if os.name == "nt":
+                import msvcrt
 
+                stream.seek(0)
+                if stream.read(1) == b"":
                     stream.seek(0)
-                    if stream.read(1) == b"":
-                        stream.seek(0)
-                        stream.write(b"\0")
-                        stream.flush()
-                    stream.seek(0)
-                    try:
-                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                    except OSError as exc:
-                        raise BatchJobBusy("Another persisted Converter batch is active.") from exc
-                else:
-                    import fcntl
+                    stream.write(b"\0")
+                    stream.flush()
+                stream.seek(0)
+                try:
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError as exc:
+                    raise BatchJobBusy("Another persisted Converter batch is active.") from exc
+            else:
+                import fcntl
 
-                    try:
-                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError as exc:
-                        raise BatchJobBusy("Another persisted Converter batch is active.") from exc
+                try:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as exc:
+                    raise BatchJobBusy("Another persisted Converter batch is active.") from exc
+            os_lock_acquired = True
             yield
         finally:
-            if not stream.closed:
-                try:
-                    if os.name == "nt":
-                        import msvcrt
+            try:
+                if stream is not None:
+                    try:
+                        if os_lock_acquired:
+                            if os.name == "nt":
+                                import msvcrt
 
-                        stream.seek(0)
-                        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
+                                stream.seek(0)
+                                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                            else:
+                                import fcntl
 
-                        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                stream.close()
+                                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    stream.close()
+            finally:
+                self._thread_lock.release()
 
     def verify_inputs(self, job_id: str) -> dict:
         """Reject any changed/missing source, alias, or recipe reference input."""
