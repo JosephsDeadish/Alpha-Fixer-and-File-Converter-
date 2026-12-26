@@ -1435,7 +1435,8 @@ class ConverterTab(QWidget):
             self._status_lbl.setText(ready_text)
         if dds_selected and not self._dds_compression_available:
             self._dds_variant_combo.setToolTip(
-                "Compressed DDS variants require ImageMagick/wand.\n"
+                "Compressed DDS variants (BC1/DXT1, BC2/DXT3, BC3/DXT5) "
+                "require ImageMagick/wand.\n"
                 "Auto, RGB, and RGBA DDS output still work without it."
             )
         elif dds_selected:

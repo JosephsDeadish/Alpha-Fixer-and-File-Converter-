@@ -318,14 +318,15 @@ def _gif_builder_capability_details() -> str:
             lines.append(f"• ffprobe detail/probing ready: {ffprobe_exe}")
             lines.append("• Multi-stream video imports offer manual video/audio stream selection or the automatic preference.")
         else:
-            lines.append("• ffprobe detail/probing and manual stream selection are unavailable; grouped failure diagnostics stay less specific.")
+            lines.append("• Manual stream selection is unavailable while ffprobe is missing; grouped failure diagnostics stay less specific.")
     else:
         lines.extend([
             "",
             "Limited mode details:",
             "• Image, animated-GIF, and animated-WebP workflows remain available.",
             "• Video-source imports and odd-container probing need imageio, imageio-ffmpeg, and ffmpeg.",
-            "• Manual multi-stream selection is not available yet.",
+            "• When video tools are available, ffmpeg may expose a playable stream or salvageable still frame.",
+            "• Manual stream selection is unavailable while ffprobe is missing.",
         ])
     return "\n".join(lines)
 

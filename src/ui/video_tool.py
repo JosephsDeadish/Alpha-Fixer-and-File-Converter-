@@ -6314,6 +6314,8 @@ class VideoToolDialog(QDialog):
 
         if not is_mp4:
             hint = "GIF export is always silent."
+            if audio_plan_hint:
+                hint += " " + audio_plan_hint
         elif not self._mp4_export_available:
             hint = "MP4 export audio controls are unavailable until the video backend is installed and working."
         elif not has_video_clips:

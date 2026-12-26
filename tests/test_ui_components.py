@@ -7407,7 +7407,10 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             if gb._get_ffprobe_exe():
                 self.assertIn("manual video/audio stream selection", capability)
             else:
-                self.assertIn("manual stream selection are unavailable", capability)
+                self.assertIn(
+                    "manual stream selection is unavailable",
+                    capability.lower(),
+                )
         finally:
             dialog.close()
             dialog.deleteLater()
