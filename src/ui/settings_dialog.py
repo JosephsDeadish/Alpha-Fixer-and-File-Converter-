@@ -2794,14 +2794,14 @@ class SettingsDialog(QDialog):
             spacing = spacing_map.get(spacing_key, 4)
             radius = radius_map.get(radius_key, 6)
             padding = padding_map.get(padding_key, 6)
-            self._scale_preview_button.setMinimumHeight(btn_h)
-            self._scale_preview_combo.setMinimumHeight(btn_h)
             self._scale_preview_combo.setStyleSheet(
                 f"QComboBox {{ min-height: {btn_h}px; background-color: {bg}; color: {text}; border-radius: {radius}px; }}"
             )
             self._scale_preview_button.setStyleSheet(
                 f"QPushButton {{ min-height: {btn_h}px; background-color: {accent}; color: {text}; border-radius: {radius}px; }}"
             )
+            self._scale_preview_button.setMinimumHeight(btn_h)
+            self._scale_preview_combo.setMinimumHeight(btn_h)
             self._scale_preview_frame.setStyleSheet(
                 f"#scalePreviewFrame {{ background-color: {surface}; color: {text}; border: 1px solid {accent}; border-radius: {radius}px; }}"
             )

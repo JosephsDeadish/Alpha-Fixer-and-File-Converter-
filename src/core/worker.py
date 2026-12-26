@@ -405,14 +405,14 @@ class ConverterWorker(QThread):
     ) -> int:
         base_workers = min(8, max(1, (cpu_count or os.cpu_count() or 1)))
         if not file_sizes:
-            return base_workers
+            return max(1, min(total_files, base_workers))
         largest = max(file_sizes)
         total_bytes = sum(file_sizes)
         if largest >= _LARGE_FILE_BYTES:
             return 1
         if total_bytes >= _HEAVY_BATCH_BYTES and total_files > 1:
             return min(base_workers, 2)
-        return base_workers
+        return max(1, min(total_files, base_workers))
 
     def run(self):
         total = len(self._files)

@@ -2,7 +2,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QLineEdit, QToolTip
 
 
@@ -161,7 +161,17 @@ class ClockTimecodeEdit(QLineEdit):
             menu.deleteLater()
             if had_focus:
                 self.setFocus(Qt.FocusReason.PopupFocusReason)
+                QTimer.singleShot(
+                    0, lambda: self.setFocus(Qt.FocusReason.PopupFocusReason)
+                    if self.isVisible() and self.isEnabled() else None
+                )
             self._context_menu_open = False
+
+    def focusOutEvent(self, event) -> None:
+        if self._context_menu_open:
+            event.accept()
+            return
+        super().focusOutEvent(event)
 
     def _commit(self) -> None:
         if self._context_menu_open or not self.isModified():

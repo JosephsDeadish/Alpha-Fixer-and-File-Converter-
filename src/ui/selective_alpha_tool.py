@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 import weakref
 import zlib
@@ -475,6 +476,7 @@ class SelectiveAlphaCanvas(QWidget):
 
         # ── zoom / pan ────────────────────────────────────────────────
         self._zoom:  float = 1.0
+        self._fit_zoom_exceeded_limit = False
         self._pan_x: float = 0.0
         self._pan_y: float = 0.0
         self._panning:          bool = False
@@ -1058,12 +1060,15 @@ class SelectiveAlphaCanvas(QWidget):
         """Fit and centre the image within the current widget dimensions."""
         if not self.has_image() or self.width() <= 0 or self.height() <= 0:
             self._zoom  = 1.0
+            self._fit_zoom_exceeded_limit = False
             self._pan_x = self._pan_y = 0.0
             self.zoom_changed.emit(self._zoom)
             return
         scale_x = self.width()  / self._img_w
         scale_y = self.height() / self._img_h
-        self._zoom  = min(scale_x, scale_y) * 0.97
+        fit_zoom = min(scale_x, scale_y) * 0.97
+        self._fit_zoom_exceeded_limit = fit_zoom > 32.0
+        self._zoom  = min(fit_zoom, 32.0)
         self._pan_x = (self.width()  - self._img_w * self._zoom) / 2.0
         self._pan_y = (self.height() - self._img_h * self._zoom) / 2.0
         self.zoom_changed.emit(self._zoom)
@@ -1074,6 +1079,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._pan_x = cx - (cx - self._pan_x) * (new_zoom / self._zoom)
         self._pan_y = cy - (cy - self._pan_y) * (new_zoom / self._zoom)
         self._zoom  = new_zoom
+        self._fit_zoom_exceeded_limit = False
         self.zoom_changed.emit(self._zoom)
         self.update()
 
@@ -1348,6 +1354,7 @@ class SelectiveAlphaCanvas(QWidget):
             self._pan_x = mx - (mx - self._pan_x) * (new_zoom / self._zoom)
             self._pan_y = my - (my - self._pan_y) * (new_zoom / self._zoom)
             self._zoom  = new_zoom
+            self._fit_zoom_exceeded_limit = False
             self.zoom_changed.emit(self._zoom)
             self.update()
         else:
@@ -2545,6 +2552,11 @@ class SelectiveAlphaTool(QWidget):
     @classmethod
     def _filled_full_layout_slot_text(cls, info: str) -> str:
         detail = str(info or "saved layout").strip()
+        if detail.casefold() in {"(empty)", "empty"}:
+            return (
+                "Empty — save all current zones here, or store imported shared "
+                "zones in this slot so the full layout can be reused on another image."
+            )
         return f"Saved: {detail} — paste all zones onto the current image, rename for reuse, or clear this slot."
 
     def __init__(self, settings_manager=None, sound_engine=None, parent: QWidget | None = None) -> None:
@@ -2772,10 +2784,6 @@ class SelectiveAlphaTool(QWidget):
         self._btn_save.setEnabled(False)
         self._btn_save.setStyleSheet("QPushButton:enabled { font-weight: bold; }")
         image_actions.addWidget(self._btn_save)
-        wf_lay.insertLayout(0, image_actions)
-        wf_lay.removeItem(image_actions)
-        toolbar_main.insertLayout(0, image_actions)
-
         # Row 3: Clear All Zones
         self._btn_clear_all = QPushButton("Clear All")
         self._clear_all_full_text = self._btn_clear_all.text()
@@ -2786,8 +2794,6 @@ class SelectiveAlphaTool(QWidget):
             "Erases every painted zone and starts over."
         )
         self._btn_clear_all.clicked.connect(self._on_clear_all)
-        wf_lay.removeWidget(self._btn_clear_all)
-        toolbar_main.addWidget(self._btn_clear_all)
 
         lv.addWidget(wf_box)
 
@@ -2829,7 +2835,7 @@ class SelectiveAlphaTool(QWidget):
         tg.setSpacing(4)
         tools_layout.addLayout(tg)
 
-        self._tool_btns: dict[str, QPushButton] = {}
+        self._tool_btns: dict[str, QToolButton] = {}
         tool_defs = [
             ("freehand",   "Brush",     0, 0),
             ("line",       "Line",      0, 1),
@@ -2847,7 +2853,13 @@ class SelectiveAlphaTool(QWidget):
         self._tool_group.setExclusive(True)
 
         for key, label, row, col in tool_defs:
-            btn = QPushButton(label if self._tool_labels_toggle.isChecked() else "")
+            btn = QToolButton()
+            btn.setText(label)
+            btn.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+                if self._tool_labels_toggle.isChecked()
+                else Qt.ToolButtonStyle.ToolButtonIconOnly
+            )
             btn.setCheckable(True)
             btn.setMinimumHeight(24)
             btn.setMinimumWidth(0)
@@ -3454,7 +3466,8 @@ class SelectiveAlphaTool(QWidget):
         zone_alpha_label.setBuddy(self._ze_alpha_spin)
         self._ze_alpha_spin.setAccessibleName("Active zone alpha (0–255)")
         self._ze_alpha_spin.setAccessibleDescription(
-            "Sets the target output alpha for pixels covered by the active zone. "
+            "Sets the transparency level used for target output alpha on pixels "
+            "covered by the active zone. "
             "This is distinct from mask coverage and highlight overlay opacity. "
             "0 is transparent; 255 is opaque."
         )
@@ -4217,9 +4230,11 @@ class SelectiveAlphaTool(QWidget):
         inspector_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         inspector_layout.addWidget(inspector_tabs, 1)
         lv.removeWidget(wf_box)
+        wf_box.setParent(self)
+        root.insertWidget(0, wf_box)
+        self._capability_lbl.setParent(self)
         self._session_status_lbl.setParent(self)
         self._next_step_lbl.setParent(self)
-        wf_box.deleteLater()
         left_panel.deleteLater()
 
         # ── Keep the inspector reachable with a single scroll surface.
@@ -4589,8 +4604,12 @@ class SelectiveAlphaTool(QWidget):
         compact_icons = not show_labels or available < full_button_width
         for key, button in self._tool_btns.items():
             text = "" if compact_icons else self._tool_labels[key]
-            if button.text() != text:
-                button.setText(text)
+            button.setText(text)
+            button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonIconOnly
+                if compact_icons
+                else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
         if compact_icons != self._tool_icons_compact:
             self._tools_box.setTitle(
                 "Tools" if compact_icons else self._tools_box_full_title
@@ -4676,9 +4695,6 @@ class SelectiveAlphaTool(QWidget):
     def _on_tool_labels_toggled(self, _visible: bool) -> None:
         self._palette_scroll.setMinimumWidth(144 if _visible else 60)
         self._palette_scroll.setMaximumWidth(190 if _visible else 68)
-        if _visible:
-            for key, button in self._tool_btns.items():
-                button.setText(self._tool_labels[key])
         self._adapt_timer.start(0)
         self._save_settings()
 
@@ -5129,6 +5145,17 @@ class SelectiveAlphaTool(QWidget):
 
     def _update_status(self) -> None:
         """Refresh the persistent workspace status and active-tool context."""
+        if not self._canvas.has_image():
+            self._tool_context_lbl.setText("Brush · choose a tool to begin")
+            self._status_lbl.clear()
+            self._status_lbl.hide()
+            self._refresh_session_status()
+            return
+        if self._canvas._fit_zoom_exceeded_limit:
+            self._status_lbl.clear()
+            self._status_lbl.hide()
+            self._refresh_session_status()
+            return
         tool = getattr(self._canvas, "_tool", "freehand")
         tool_names = {
             "freehand": "Brush · B",
@@ -5153,12 +5180,41 @@ class SelectiveAlphaTool(QWidget):
         self._status_lbl.setText(
             f"{active_tool.split(' · ', 1)[0]}  ·  {zone_name}  ·  {size} px  ·  {zoom}%"
         )
+        self._status_lbl.show()
+        self._sync_guidance_palette()
         self._refresh_session_status()
 
     def get_status_bar_text(self) -> str:
         return self._status_lbl.text() if hasattr(self, "_status_lbl") else ""
 
+    def _sync_guidance_palette(self) -> None:
+        stylesheet = self.styleSheet()
+        global_rule = re.search(r"QWidget\s*\{([^}]*)\}", stylesheet)
+        pane_rule = re.search(r"QTabWidget::pane\s*\{([^}]*)\}", stylesheet)
+        if global_rule is None:
+            return
+        text = re.search(r"(?:^|;)\s*color\s*:\s*([^;]+)", global_rule.group(1))
+        surface = (
+            re.search(r"(?:^|;)\s*background-color\s*:\s*([^;]+)", pane_rule.group(1))
+            if pane_rule is not None else None
+        )
+        if text is None:
+            return
+        text_color = QColor(text.group(1).strip())
+        surface_color = QColor(surface.group(1).strip()) if surface else QColor()
+        if not text_color.isValid():
+            return
+        for label in self.findChildren(QLabel):
+            if not label.property("toolGuidance") and label is not self._capability_lbl:
+                continue
+            palette = label.palette()
+            palette.setColor(QPalette.ColorRole.WindowText, text_color)
+            if surface_color.isValid() and label is self._capability_lbl:
+                palette.setColor(QPalette.ColorRole.Window, surface_color)
+            label.setPalette(palette)
+
     def _refresh_session_status(self, *_args) -> None:
+        self._sync_guidance_palette()
         self._sync_paste_actions()
         self._session_status_lbl.clear()
         self._next_step_lbl.clear()

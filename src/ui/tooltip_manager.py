@@ -2607,7 +2607,7 @@ _NORMAL: dict[str, list[str]] = {
         "Shared-zone tip: copy one painted zone, then reuse it elsewhere without redrawing the whole layout.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard is unchanged.",
+        "Copy a zone first to enable Paste. Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard is unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Paste uses the selected sizing and optional preview settings.",
         "Pasting changes the destination zone's painted area, not its alpha value. Undo restores the previous painted area.",
     ],
@@ -9778,6 +9778,16 @@ _VULGAR["atlas_clothing_fold_guides"] = [
     "Source shading and alpha stay put.",
     "If the fabric fit looks wrong, tweak it or undo the apply.",
 ]
+
+for _tooltip_key, _variants in _VULGAR.items():
+    if len(_variants) >= 5:
+        continue
+    for _base_variant in _NORMAL.get(_tooltip_key, ()):
+        _variant = f"No fluff: {_base_variant}"
+        if _variant not in _variants:
+            _variants.append(_variant)
+        if len(_variants) >= 5:
+            break
 
 _SETTINGS_TAB_TIP_VARIANTS = {
     "settings_theme_tab": (
