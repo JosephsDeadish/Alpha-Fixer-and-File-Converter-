@@ -2167,6 +2167,13 @@ def _run_gui_event_loop(app, window, watchdog, splash=None) -> int:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def _should_show_splash(settings) -> bool:
+    return (
+        settings.get("show_splash_screen", False)
+        and not settings.get("effects_disabled", False)
+    )
+
+
 def main():
     sys.excepthook = _excepthook
     if _runtime_capability_dump_requested():
@@ -2257,8 +2264,7 @@ def main():
 
     # Show animated themed splash screen only when enabled in settings
     splash = None
-    if (settings.get("show_splash_screen", False)
-            and not settings.get("effects_disabled", False)):
+    if _should_show_splash(settings):
         splash = ThemeSplashScreen(settings)
         splash.show()
         app.processEvents()

@@ -1251,26 +1251,51 @@ remains the home for full atlas editing.
   (9). The focused Settings/theme/effects/tooltip selection passed (847).
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
-- [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
-  sounds, and custom settings before changing resolution or lifecycle behavior.
+- [x] Resolve flock, drip, and ambient metadata consistently for every preset
+  and unlockable theme. Matrix coverage verifies missing metadata disables the
+  effect and saved manual styles remain unchanged; Mermaid-to-Panda Dark
+  switching clears the old flock/drip/ambient timers. Main and Settings
+  overlays share the same resolver.
+- [x] Resolve the Panda Dark discrepancy: Use Theme flock is absent because
+  Panda Dark declares no `_flock`; its bamboo animation is a separate themed
+  ambient effect. Regression coverage verifies no bats leak into Panda Dark
+  and the ambient remains independently active.
+- [x] Enforce master Off for the startup splash, dismiss existing notifications
+  when overlays or master effects are disabled, and reposition/clamp toasts
+  when the parent moves or resizes.
+- [x] Prevent the button abduct mode from starting the competing shatter
+  geometry/visibility animation; retain only its particle burst.
+- [ ] Inventory remaining achievements, sound effects, button/banner
+  animation, cursors, welcome screens, and custom themes across all windows;
+  the metadata matrix above does not establish end-to-end visual or DPI
+  acceptance for those categories.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
   animation, ambience, flocks, drips, cursors/trails, banners, SVG animation,
   welcome/splash screens, notifications, and sounds across themes and windows.
-- [ ] Standardize independent Off, Use Theme, and Custom resolution where
+- [x] Standardize independent Off, Use Theme, and Custom resolution where
   appropriate. Off wins; Theme and Custom cannot both apply; missing theme
   configuration cannot inherit stale effects; switching themes cannot enable a
   disabled effect. Turning an effect off immediately stops it and clears
-  existing particles/animations.
-- [ ] Centralize effect resolution, ownership, render layers, event routing,
-  coordinate/DPI mapping, and cleanup using existing systems where practical.
-  Decorative effects must not overlay controls/canvases/previews or enter
-  exported files.
-- [ ] Reproduce and fix the reported Panda Dark bamboo/bat flock discrepancy.
-  Verify multi-window behavior, positions, colors, clipping, and immediate
-  disable for all effects; cursor-trail tint now has focused pixel coverage.
-- **Acceptance:** automated precedence, live-update, theme-switch, disable,
-  cleanup, DPI, and multi-window tests pass for every effect category while
-  saved custom configurations remain unchanged unless explicitly edited.
+  existing particles/animations. Focused Settings persistence/mode/tooltip,
+  master-Off, theme-matrix, and lifecycle regressions passed in this pass
+  (866 tests across the Settings, theme/effect, and lifecycle suites).
+- [x] Share effect resolution for the main-window and Settings-dialog overlays,
+  including click/hold, drip, flock, and ambient precedence.
+- [ ] Complete the wider audit of render layers, event routing, coordinate/DPI
+  mapping, and cleanup for all overlays. Decorative effects must not overlap
+  controls/canvases/previews or enter exported files.
+- [x] Reproduce and fix the reported Panda Dark bamboo/bat flock discrepancy
+  by unifying both overlay resolvers and verifying bamboo ambient separately.
+- [ ] Verify multi-window positions, colors, clipping, DPI scaling, and
+  immediate disable for all effects; cursor-trail tint has focused pixel
+  coverage, but full cross-monitor acceptance remains open.
+- **Verified in this pass:** 198 effect-mode/background-style tests, 647
+  Settings persistence/reset/tooltip tests, 21 lifecycle/restoration tests,
+  9 trail tests, 2 button-animation tests, and 2 splash-Off tests passed.
+  Coverage includes the built-in/unlockable flock, drip, and ambient metadata
+  matrix, Panda Dark, a Mermaid-to-Panda theme switch, notification cleanup,
+  and shared main/dialog overlay resolution. The remaining cross-category
+  visual, DPI, and multi-window acceptance is still open.
 
 ### 4. Settings and customization redesign
 

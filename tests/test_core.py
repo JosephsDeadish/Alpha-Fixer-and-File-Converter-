@@ -55,6 +55,26 @@ class TestLinuxRuntimeAudit(unittest.TestCase):
             self.assertFalse(main._check_system_libs())
 
 
+class TestSplashEffectsPreference(unittest.TestCase):
+    def test_master_effects_off_suppresses_opted_in_splash(self):
+        import main
+        settings = mock.Mock()
+        settings.get.side_effect = lambda key, default=None: {
+            "show_splash_screen": True,
+            "effects_disabled": True,
+        }.get(key, default)
+        self.assertFalse(main._should_show_splash(settings))
+
+    def test_splash_remains_available_when_effects_are_enabled(self):
+        import main
+        settings = mock.Mock()
+        settings.get.side_effect = lambda key, default=None: {
+            "show_splash_screen": True,
+            "effects_disabled": False,
+        }.get(key, default)
+        self.assertTrue(main._should_show_splash(settings))
+
+
 class TestOptionalFeatureReadinessNotice(unittest.TestCase):
     def setUp(self):
         import main

@@ -708,12 +708,17 @@ def test_theme_drip_and_ambient_resolvers_use_only_declared_theme_values(theme):
     )
 
 
-def test_disabling_notification_overlay_dismisses_live_toasts_immediately(
-        app, tmp_path):
+@pytest.mark.parametrize(
+    ("disabled_key", "disabled_value"),
+    [("notif_overlay_enabled", False), ("effects_disabled", True)],
+)
+def test_disabling_notifications_dismisses_live_toasts_immediately(
+        app, tmp_path, disabled_key, disabled_value):
     with patch("src.core.settings_manager._settings_ini_path",
                return_value=str(tmp_path / "settings.ini")):
         settings = SettingsManager()
         settings.set("notif_overlay_enabled", True)
+        settings.set("effects_disabled", False)
         window = MainWindow(settings)
     try:
         window.show()
@@ -723,7 +728,7 @@ def test_disabling_notification_overlay_dismisses_live_toasts_immediately(
         toast = next(iter(window._active_toasts))
 
         window._last_settings_apply_state = window._settings_apply_state()
-        settings.set("notif_overlay_enabled", False)
+        settings.set(disabled_key, disabled_value)
         window._apply_settings_now()
         app.processEvents()
 
