@@ -687,17 +687,17 @@ def test_search_keeps_visibility_changes_made_while_filtering(app, dialog):
 
 def test_click_effect_reset_resets_manual_style_without_other_theme_changes(app, dialog):
     widget, manager = dialog
+    original = manager.get_theme()
     widget._use_theme_effect_check.setChecked(False)
     widget._effect_combo.setCurrentIndex(widget._effect_combo.findData("fire"))
-    assert manager.get_theme()["_effect"] == "fire"
-    original = manager.get_theme()
+    assert manager.get_theme() == original
     widget._reset_setting("click_effects")
-    assert manager.get_theme() == {**original, "_effect": "default"}
+    assert manager.get_theme() == original
     assert manager.get("last_effect_key_pref") == "default"
     assert widget._effect_combo.currentData() == "default"
     widget._use_theme_effect_check.setChecked(True)
     widget._use_theme_effect_check.setChecked(False)
-    assert manager.get_theme()["_effect"] == "default"
+    assert manager.get_theme() == original
 
 
 def test_master_disable_live_updates_dialog_trails_banner_and_background(

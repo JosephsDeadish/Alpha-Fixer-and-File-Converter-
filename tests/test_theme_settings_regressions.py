@@ -563,6 +563,7 @@ def test_click_effect_theme_toggle_updates_display_without_saving_manual_choice(
     from src.ui.theme_engine import THEME_EFFECTS
 
     widget, manager = dialog
+    theme_effect = manager.get_theme()["_effect"]
     widget._click_effects_theme_check.setChecked(True)
     widget._use_theme_effect_check.setChecked(False)
     widget._effect_combo.setCurrentIndex(widget._effect_combo.findData("shark"))
@@ -575,7 +576,7 @@ def test_click_effect_theme_toggle_updates_display_without_saving_manual_choice(
     widget._use_theme_effect_check.setChecked(False)
     assert widget._effect_combo.currentData() == "shark"
     assert widget._effect_combo.isEnabled()
-    assert manager.get_theme()["_effect"] == "shark"
+    assert manager.get_theme()["_effect"] == theme_effect
 
 
 @pytest.mark.parametrize("method", ["preset", "import"])
@@ -603,7 +604,7 @@ def test_programmatic_theme_change_preserves_manual_effect_for_restoration(
     try:
         reopened._use_theme_effect_check.setChecked(False)
         assert reopened._effect_combo.currentData() == "shark"
-        assert manager.get_theme()["_effect"] == "shark"
+        assert manager.get_theme()["_effect"] == theme["_effect"]
     finally:
         reopened.close()
         sip.delete(reopened)
@@ -654,7 +655,7 @@ def test_theme_effect_display_and_manual_choice_survive_toggles(dialog, name, ke
 
     widget._use_theme_effect_check.setChecked(False)
     widget._effect_combo.setCurrentIndex(widget._effect_combo.findData(key))
-    assert manager.get_theme()["_effect"] == key
+    assert manager.get("last_effect_key_pref") == key
     widget._click_effects_theme_check.setChecked(False)
     widget._click_effects_theme_check.setChecked(True)
     widget._use_theme_effect_check.setChecked(True)
@@ -664,7 +665,7 @@ def test_theme_effect_display_and_manual_choice_survive_toggles(dialog, name, ke
     reopened = SettingsDialog(manager)
     try:
         assert reopened._effect_combo.currentData() == key
-        assert manager.get_theme()["_effect"] == key
+        assert manager.get("last_effect_key_pref") == key
     finally:
         reopened.close()
         sip.delete(reopened)

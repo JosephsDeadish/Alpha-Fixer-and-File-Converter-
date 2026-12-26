@@ -31,7 +31,7 @@ from .selective_alpha_tool import SelectiveAlphaTool, _selective_alpha_capabilit
 from .texture_atlas_builder import TextureAtlasBuilder
 from .settings_dialog import SettingsDialog
 from .theme_engine import (
-    build_stylesheet, THEME_EFFECTS,
+    build_stylesheet, resolve_click_effect,
     get_theme_svg_path,
     get_theme_tab_labels, get_theme_icon,
 )
@@ -1648,19 +1648,7 @@ class MainWindow(QMainWindow):
             # animations such as the shark fin are managed by set_effect().
             self._click_effects.set_effect("default")
             return
-        theme = self._settings.get_theme()
-        theme_name = theme.get("name", "Panda Dark")
-        # Built-in themes use their mapped effect; custom themes use their metadata.
-        if self._settings.get("use_theme_effect", False):
-            effect_key = THEME_EFFECTS.get(theme_name, theme.get("_effect", "default"))
-        else:
-            # Prefer the theme dict's own _effect key (which the user may have
-            # customised in the settings dialog) over the hardcoded THEME_EFFECTS
-            # map.  This ensures that changing the "Click Effect Style" combo in
-            # Settings → Theme is actually respected even for preset themes.
-            # Fall back to THEME_EFFECTS only when no _effect key is stored.
-            effect_key = theme.get("_effect") or THEME_EFFECTS.get(theme_name, "default")
-        self._click_effects.set_effect(effect_key)
+        self._click_effects.set_effect(resolve_click_effect(self._settings))
         # Push the user's custom emoji list to the custom spawner
         custom_raw = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
         custom_emoji = custom_raw.split() if custom_raw.strip() else DEFAULT_CUSTOM_EMOJI.split()
@@ -3421,12 +3409,9 @@ class MainWindow(QMainWindow):
                 # Mirror the current effect setting but don't count clicks toward
                 # secret-theme unlocks (leave click_registered unconnected).
                 theme = self._settings.get_theme()
-                effect_key = (theme.get("_effect")
-                              or THEME_EFFECTS.get(theme.get("name", ""), "default"))
-                if self._settings.get("use_theme_effect", False):
-                    effect_key = THEME_EFFECTS.get(
-                        theme.get("name", ""), theme.get("_effect", "default")
-                    )
+                effect_key = resolve_click_effect(self._settings, theme)
+                if self._settings.get("effects_disabled", False):
+                    effect_key = "default"
                 dlg_overlay.set_effect(effect_key)
                 custom_emoji = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
                 dlg_overlay.set_custom_emoji(custom_emoji.split() if custom_emoji.strip() else [])
@@ -3525,18 +3510,14 @@ class MainWindow(QMainWindow):
             try:
                 if self._settings.get("effects_disabled", False):
                     _ov.set_enabled(False)
+                    _ov.set_effect("default")
                     _ov.set_hold_effects(False)
                     _ov.set_bg_drip("blood", False)
                     _ov.set_bg_flock(False)
                     _ov.set_bg_ambient("none", False)
                     return
                 _theme = self._settings.get_theme()
-                _effect_key = (_theme.get("_effect")
-                               or THEME_EFFECTS.get(_theme.get("name", ""), "default"))
-                if self._settings.get("use_theme_effect", False):
-                    _effect_key = THEME_EFFECTS.get(
-                        _theme.get("name", ""), _theme.get("_effect", "default")
-                    )
+                _effect_key = resolve_click_effect(self._settings, _theme)
                 _ov.set_effect(_effect_key)
                 _custom = self._settings.get("custom_emoji", DEFAULT_CUSTOM_EMOJI)
                 _ov.set_custom_emoji(_custom.split() if _custom.strip() else [])
@@ -3793,7 +3774,8 @@ class MainWindow(QMainWindow):
                 "use_theme_flock", "bg_flock_style", "bg_ambient_enabled",
                 "use_theme_ambient", "bg_ambient_type", "hold_effects_enabled",
                 "use_theme_hold_effects", "hold_effects_key",
-            )),
+            )) + (settings.get("last_effect_key_pref", ""),
+                  settings.get("click_effect_manual_independent", False)),
             "click_effects_enabled": settings.get("click_effects_enabled", False),
             "effects_disabled": settings.get("effects_disabled", False),
             "button_animation": get_values((
@@ -4745,7 +4727,6 @@ class MainWindow(QMainWindow):
             # --- click effects overlay ---
             if effects_enabled and self._click_effects is not None:
                 from .click_effects import ClickEffectsOverlay
-                from .theme_engine import THEME_EFFECTS
                 _ov = next(
                     (child for child in dlg.children() if isinstance(child, ClickEffectsOverlay)),
                     None,
@@ -4754,10 +4735,7 @@ class MainWindow(QMainWindow):
                     _ov = ClickEffectsOverlay(dlg)
                 _ov.setGeometry(dlg.rect())
                 _ov.raise_()
-                theme = self._settings.get_theme()
-                effect_key = (theme.get("_effect")
-                              or THEME_EFFECTS.get(theme.get("name", ""), "default"))
-                _ov.set_effect(effect_key)
+                _ov.set_effect(resolve_click_effect(self._settings))
                 custom_emoji = self._settings.get("custom_emoji", "")
                 _ov.set_custom_emoji(custom_emoji.split() if custom_emoji.strip() else [])
                 _ov.set_enabled(True)

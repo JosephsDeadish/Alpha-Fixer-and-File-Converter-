@@ -331,6 +331,9 @@ class SettingsManager:
         # Click effects
         "click_effects_enabled": False,
         "use_theme_effect": False,
+        # Older versions used theme_data._effect as the active manual style;
+        # their last-effect preference could be stale.
+        "click_effect_manual_independent": False,
         # Master override for the visual-effects category.  When true, saved
         # individual effect preferences remain untouched but every decorative
         # effect is suppressed.
@@ -925,7 +928,8 @@ class SettingsManager:
         "hold_effects_enabled", "hold_effects_key", "use_theme_hold_effects",
         "last_trail_style_pref", "last_effect_key_pref", "last_cursor_key_pref",
         "last_sound_profile_pref", "last_btn_anim_pref",
-        "click_effects_enabled", "use_theme_effect", "effects_disabled", "tooltip_mode", "tooltip_style",
+        "click_effects_enabled", "use_theme_effect", "click_effect_manual_independent",
+        "effects_disabled", "tooltip_mode", "tooltip_style",
         "bg_drip_enabled", "bg_drip_type", "use_theme_drip",
         "bg_flock_enabled", "use_theme_flock", "bg_flock_style",
         "bg_ambient_enabled", "bg_ambient_type", "use_theme_ambient",
@@ -1159,5 +1163,9 @@ class SettingsManager:
                 validated[key] = value
         for key, value in validated.items():
             self._qs.setValue(key, value)
+        if ("theme_data" in validated
+                and "click_effect_manual_independent" not in validated
+                and ("use_theme_effect" in validated or "last_effect_key_pref" in validated)):
+            self._qs.setValue("click_effect_manual_independent", False)
         self._qs.sync()
         return list(validated)

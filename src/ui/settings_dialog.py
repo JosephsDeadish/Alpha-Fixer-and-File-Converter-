@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .theme_engine import (DEFAULT_THEME, PRESET_THEMES, HIDDEN_THEMES, THEME_DESCRIPTIONS,
-                           THEME_EFFECTS, _painted_color, _readable_color)
+                           THEME_EFFECTS, resolve_click_effect, _painted_color, _readable_color)
 from .tooltip_manager import TOOLTIP_MODES, TOOLTIP_MODE_ITEM_TIPS, normalize_tooltip_mode
 from ..core.settings_manager import (
     DEFAULT_CUSTOM_EMOJI,
@@ -462,6 +462,7 @@ class SettingsDialog(QDialog):
         init_h = min(680, max(min_h, ag.height() - 100)) if ag is not None else min_h
         self.resize(init_w, init_h)
         self._setup_ui()
+        self._setup_effect_modes()
         self._load_values()
         self.theme_changed.connect(self._update_checkbox_indicators)
         if tooltip_mgr is not None:
@@ -1586,10 +1587,10 @@ class SettingsDialog(QDialog):
         self._bg_drip_combo.addItem("🩸 Blood Drip", userData="blood")
         self._bg_drip_combo.addItem("💧 Water Drip", userData="water")
         self._bg_drip_combo.setToolTip(
-            "Choose the drip style when 'Use theme drip' is off.\n"
+            "Choose the drip style in Custom mode.\n"
             "Blood Drip: crimson tear-shaped drops fall from the top.\n"
             "Water Drip: translucent cyan drops fall from the top.\n"
-            "To disable drip, uncheck 'Enable background drip' above."
+            "Choose Off above to disable drip."
         )
         bg_drip_inner.addWidget(self._bg_drip_combo, 1)
         bg_drip_sub_layout.addLayout(bg_drip_inner)
@@ -1676,8 +1677,8 @@ class SettingsDialog(QDialog):
         self._bg_flock_combo.addItem("🦈 Sharks", userData="sharks")
         self._bg_flock_combo.setToolTip(
             "Choose the emoji used for the background flock.\n"
-            "Visible but disabled while 'Use theme flock' is checked.\n"
-            "Uncheck it to restore your manual flock style."
+            "Visible but disabled in Use Theme mode.\n"
+            "Choose Custom to restore your manual flock style."
         )
         self._bg_flock_inner_widget = QWidget()
         _bfi_row = QHBoxLayout(self._bg_flock_inner_widget)
@@ -1747,8 +1748,8 @@ class SettingsDialog(QDialog):
         self._bg_ambient_combo.addItem("🎋 Bamboo Leaves", userData="bamboo")
         self._bg_ambient_combo.setToolTip(
             "Choose the ambient background animation style.\n"
-            "Visible but disabled while 'Use theme ambient' is checked.\n"
-            "Uncheck it to restore your manual ambient style."
+            "Visible but disabled in Use Theme mode.\n"
+            "Choose Custom to restore your manual ambient style."
         )
         self._bg_ambient_inner_widget = QWidget()
         _bai_row = QHBoxLayout(self._bg_ambient_inner_widget)
@@ -3102,6 +3103,9 @@ class SettingsDialog(QDialog):
         self._individual_reset_combo.addItem("Custom cursor", "cursor")
         self._individual_reset_combo.addItem("Click effects", "click_effects")
         self._individual_reset_combo.addItem("Hold-click effects", "hold_effects")
+        self._individual_reset_combo.addItem("Background drip", "background_drip")
+        self._individual_reset_combo.addItem("Background flock", "background_flock")
+        self._individual_reset_combo.addItem("Background ambient", "background_ambient")
         self._individual_reset_combo.addItem("Background effects", "background_effects")
         self._individual_reset_combo.addItem("Button press animation", "button_animation")
         self._individual_reset_combo.addItem("Banner animation", "banner_animation")
@@ -3378,10 +3382,79 @@ class SettingsDialog(QDialog):
             getattr(self, "_animated_banner_check", None),
             getattr(self, "_notif_overlay_check", None),
             getattr(self, "_custom_bg_check", None),
+            getattr(self, "_click_effect_sub", None),
+            getattr(self, "_hold_effect_sub", None),
+            getattr(self, "_bg_drip_sub", None),
+            getattr(self, "_bg_flock_sub", None),
+            getattr(self, "_bg_ambient_sub", None),
         )
         for control in effect_controls:
             if control is not None:
                 control.setEnabled(not disabled)
+        for mode, _enabled, _themed in getattr(self, "_effect_modes", ()):
+            mode.setEnabled(not disabled)
+
+    def _setup_effect_modes(self) -> None:
+        """Present the existing independent effect preferences as three modes."""
+        self._effect_modes = []
+        for attr, label, enabled, themed in (
+            ("_click_effect_mode", "Click effect", self._click_effects_theme_check, self._use_theme_effect_check),
+            ("_hold_effect_mode", "Hold-click effect", self._hold_effects_check, self._use_theme_hold_check),
+            ("_drip_effect_mode", "Background drip", self._bg_drip_check, self._use_theme_drip_check),
+            ("_flock_effect_mode", "Background flock", self._bg_flock_check, self._use_theme_flock_check),
+            ("_ambient_effect_mode", "Background ambient", self._bg_ambient_check, self._use_theme_ambient_check),
+        ):
+            row = QWidget()
+            row.setProperty("customBgTransparent", True)
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            caption = QLabel(f"{label} mode:")
+            mode = QComboBox()
+            mode.setAccessibleName(f"{label} mode")
+            mode.setToolTip(
+                "Off disables this effect. Use Theme follows the active theme; "
+                "Custom restores your own style. Changes preview live."
+            )
+            mode.setAccessibleDescription(mode.toolTip())
+            for text, value in (("Off", "off"), ("Use Theme", "theme"), ("Custom", "custom")):
+                mode.addItem(text, value)
+            caption.setBuddy(mode)
+            layout.addWidget(caption)
+            layout.addWidget(mode, 1)
+            enabled.parentWidget().layout().replaceWidget(enabled, row)
+            enabled.hide()
+            themed.hide()
+            setattr(self, attr, mode)
+            self._effect_modes.append((mode, enabled, themed))
+
+            def sync_mode(_checked=False, *, mode=mode, enabled=enabled, themed=themed):
+                value = "off" if not enabled.isChecked() else (
+                    "theme" if themed.isChecked() else "custom")
+                with QSignalBlocker(mode):
+                    mode.setCurrentIndex(mode.findData(value))
+
+            def change_mode(_index, *, mode=mode, enabled=enabled, themed=themed):
+                value = mode.currentData()
+                # The legacy controls each emit settings_changed. Publish only
+                # after both preferences have reached the selected mode.
+                with QSignalBlocker(self):
+                    if value == "off":
+                        enabled.setChecked(False)
+                    else:
+                        themed.setChecked(value == "theme")
+                        enabled.setChecked(True)
+                self.settings_changed.emit()
+
+            enabled.toggled.connect(sync_mode)
+            themed.toggled.connect(sync_mode)
+            mode.currentIndexChanged.connect(change_mode)
+
+    def _sync_effect_modes(self) -> None:
+        for mode, enabled, themed in self._effect_modes:
+            value = "off" if not enabled.isChecked() else (
+                "theme" if themed.isChecked() else "custom")
+            with QSignalBlocker(mode):
+                mode.setCurrentIndex(mode.findData(value))
 
     def _on_master_effects_changed(self, checked: bool) -> None:
         self._settings.set("effects_disabled", bool(checked))
@@ -3421,9 +3494,12 @@ class SettingsDialog(QDialog):
             "cursor": {"cursor_enabled": False, "cursor": "Default", "use_theme_cursor": False,
                        "cursor_anim_enabled": True},
             "click_effects": {"click_effects_enabled": False, "use_theme_effect": False,
-                              "last_effect_key_pref": "default"},
+                              "last_effect_key_pref": "default", "click_effect_manual_independent": True},
             "hold_effects": {"hold_effects_enabled": False, "hold_effects_key": "bubble",
                              "use_theme_hold_effects": False},
+            "background_drip": {"bg_drip_enabled": False, "bg_drip_type": "blood", "use_theme_drip": False},
+            "background_flock": {"bg_flock_enabled": False, "bg_flock_style": "bats", "use_theme_flock": False},
+            "background_ambient": {"bg_ambient_enabled": False, "bg_ambient_type": "none", "use_theme_ambient": False},
             "background_effects": {"bg_drip_enabled": False, "bg_drip_type": "blood", "use_theme_drip": False,
                                    "bg_flock_enabled": False, "bg_flock_style": "bats", "use_theme_flock": False,
                                    "bg_ambient_enabled": False, "bg_ambient_type": "none", "use_theme_ambient": False},
@@ -3437,11 +3513,6 @@ class SettingsDialog(QDialog):
             self._settings.set(key, value)
         if setting_id == "tooltip":
             self._notify_tooltip_mode_change()
-        if setting_id == "click_effects":
-            self._theme = dict(self._theme)
-            self._theme["_effect"] = "default"
-            self._settings.set_theme(self._theme)
-            self.theme_changed.emit(self._theme)
         self._settings.sync()
         self._load_values()
         self.settings_changed.emit()
@@ -3603,7 +3674,7 @@ class SettingsDialog(QDialog):
         self._theme_preset_combo.setCurrentIndex(self._active_theme_combo_index())
         self._update_delete_btn()
 
-        self._set_effect_combo(t.get("_effect", "default"))
+        self._set_effect_combo(resolve_click_effect(self._settings, t))
         self._update_emoji_display()
 
         self._sound_check.setChecked(self._settings.get("sound_enabled", False))
@@ -3947,9 +4018,11 @@ class SettingsDialog(QDialog):
         self._last_trail_style = str(
             self._settings.get("last_trail_style_pref",
                                self._settings.get("trail_style", "dots")))
+        legacy_manual = (not self._settings.get("click_effect_manual_independent", False)
+                         and not self._settings.get("use_theme_effect", False))
         self._last_effect_key = str(
-            self._settings.get("last_effect_key_pref",
-                               self._theme.get("_effect", "default")))
+            (None if legacy_manual else self._settings.get("last_effect_key_pref", ""))
+            or self._theme.get("_effect", "default"))
         self._last_cursor_key = str(
             self._settings.get("last_cursor_key_pref",
                                self._settings.get("cursor", "Default")))
@@ -3985,6 +4058,7 @@ class SettingsDialog(QDialog):
         self._refresh_recent_background_combo(self._custom_bg_path_edit.text().strip())
         self._update_custom_bg_state()
         self._sync_use_theme_combos()
+        self._sync_effect_modes()
         for c in controls:
             c.blockSignals(False)
 
@@ -4006,19 +4080,24 @@ class SettingsDialog(QDialog):
         mgr.register(self._custom_bg_browse_btn, "settings_bg_browse")
         mgr.register(self._custom_bg_recent_combo, "settings_bg_recent")
         mgr.register(self._effect_combo, "effect_combo")
+        mgr.register(self._click_effect_mode, "use_theme_effect")
         mgr.register(self._emoji_combo, "custom_emoji")
         mgr.register(self._btn_emoji_add, "emoji_add_btn")
         mgr.register(self._btn_emoji_clear, "emoji_clear_btn")
         mgr.register(self._bg_drip_check, "bg_drip_check")
+        mgr.register(self._drip_effect_mode, "use_theme_drip")
         mgr.register(self._use_theme_drip_check, "use_theme_drip")
         mgr.register(self._bg_drip_combo, "bg_drip_combo")
         mgr.register(self._bg_flock_check, "bg_flock_check")
+        mgr.register(self._flock_effect_mode, "settings_use_theme_flock")
         mgr.register(self._use_theme_flock_check, "settings_use_theme_flock")
         mgr.register(self._bg_flock_combo, "bg_flock_combo")
         mgr.register(self._hold_effects_check, "settings_hold_effects")
+        mgr.register(self._hold_effect_mode, "settings_use_theme_hold")
         mgr.register(self._use_theme_hold_check, "settings_use_theme_hold")
         mgr.register(self._hold_key_combo, "settings_hold_style")
         mgr.register(self._bg_ambient_check, "bg_ambient_check")
+        mgr.register(self._ambient_effect_mode, "use_theme_ambient")
         mgr.register(self._use_theme_ambient_check, "use_theme_ambient")
         mgr.register(self._bg_ambient_combo, "bg_ambient_combo")
         mgr.register(self._tooltip_mode_combo, "tooltip_mode_combo")
@@ -4191,6 +4270,13 @@ class SettingsDialog(QDialog):
     # Preset & custom theme management
     # ------------------------------------------------------------------
 
+    def _preserve_legacy_click_effect(self) -> None:
+        if (self._settings.get("click_effects_enabled", False)
+                and not self._settings.get("use_theme_effect", False)
+                and not self._settings.get("click_effect_manual_independent", False)):
+            self._settings.set("last_effect_key_pref", self._theme.get("_effect", "default"))
+            self._settings.set("click_effect_manual_independent", True)
+
     def _on_preset_selected_live(self, _text: str = "") -> None:
         """Immediately load + apply the selected preset when combo changes."""
         selection = self._theme_preset_combo.currentData()
@@ -4198,21 +4284,27 @@ class SettingsDialog(QDialog):
             return
         kind, name = selection
         if kind == "preset" and name in PRESET_THEMES:
-            self._theme = dict(PRESET_THEMES[name])
+            theme = dict(PRESET_THEMES[name])
         elif kind == "hidden" and name in HIDDEN_THEMES:
-            self._theme = dict(HIDDEN_THEMES[name])
+            theme = dict(HIDDEN_THEMES[name])
         else:
             saved = self._settings.get_saved_themes()
             if name in saved:
-                self._theme = dict(saved[name])
+                theme = dict(saved[name])
             else:
                 return  # "— Custom (unsaved) —" or separator line
+        self._preserve_legacy_click_effect()
+        self._theme = theme
+        if (not self._settings.get("click_effect_manual_independent", False)
+                and (not self._settings.get("use_theme_effect", False)
+                     or not self._settings.get("last_effect_key_pref", ""))):
+            self._last_effect_key = self._theme.get("_effect", "default")
         self._active_theme_selection = selection
         # Update color swatches to reflect the new preset
         for key, btn in self._color_buttons.items():
             btn.set_color(self._theme.get(key, "#888888"))
         with QSignalBlocker(self._effect_combo):
-            self._set_effect_combo(self._theme.get("_effect", "default"))
+            self._set_effect_combo(resolve_click_effect(self._settings, self._theme))
         # Persist and broadcast immediately
         self._settings.set_theme(self._theme)
         # These controls read the persisted theme, so save before synchronizing.
@@ -4238,12 +4330,10 @@ class SettingsDialog(QDialog):
             return
         if not self._confirm_saved_theme_replacement(name):
             return
-        # Ensure the stored dict has the correct display name and the current
-        # effect key (the latter may not have been written if the user never
-        # changed the effect combo away from its pre-selected value).
         self._theme["name"] = name
-        self._theme["_effect"] = self._effect_combo.currentData() or "default"
-        self._settings.save_named_theme(name, dict(self._theme))
+        saved_theme = dict(self._theme)
+        saved_theme["_effect"] = resolve_click_effect(self._settings, self._theme)
+        self._settings.save_named_theme(name, saved_theme)
         self._settings.set_theme(self._theme)
         self._sync_use_theme_combos()
         self._active_theme_selection = ("saved", name)
@@ -4352,7 +4442,7 @@ class SettingsDialog(QDialog):
         if not confirm_normalized_save_path(self, chosen_path, path):
             return
         export_data = dict(self._theme)
-        export_data["_effect"] = self._effect_combo.currentData() or "default"
+        export_data["_effect"] = resolve_click_effect(self._settings, self._theme)
         try:
             with staged_output_path(path, preserve_existing_mode=True) as staged_path, \
                     open(staged_path, "w", encoding="utf-8") as f:
@@ -4412,17 +4502,22 @@ class SettingsDialog(QDialog):
         name = theme_data["name"]
         if not self._confirm_saved_theme_replacement(name):
             return
+        self._preserve_legacy_click_effect()
         self._settings.save_named_theme(name, theme_data)
         self._active_theme_selection = ("saved", name)
         self._theme_search.clear()
         self._rebuild_theme_combo(select=f"★ {name}", filter_text=self._current_filter_text())
         # Apply immediately
         self._theme = dict(theme_data)
+        if (not self._settings.get("click_effect_manual_independent", False)
+                and (not self._settings.get("use_theme_effect", False)
+                     or not self._settings.get("last_effect_key_pref", ""))):
+            self._last_effect_key = self._theme.get("_effect", "default")
         # Sync color buttons to the imported theme
         for key, btn in self._color_buttons.items():
             btn.set_color(self._theme.get(key, "#888888"))
         with QSignalBlocker(self._effect_combo):
-            self._set_effect_combo(self._theme.get("_effect", "default"))
+            self._set_effect_combo(resolve_click_effect(self._settings, self._theme))
         self._settings.set_theme(self._theme)
         self._sync_use_theme_combos()
         self.theme_changed.emit(self._theme)
@@ -4619,13 +4714,11 @@ class SettingsDialog(QDialog):
                 self._set_cursor_combo(cursor_spec)
 
     def _on_effect_changed_live(self) -> None:
-        """Sync the effect key into the theme dict and persist immediately."""
-        self._theme["_effect"] = self._effect_combo.currentData() or "default"
-        self._settings.set_theme(self._theme)
-        # Track last manual selection so it can be restored on "Use theme" uncheck (item 1).
+        """Persist the manual effect without changing the active theme."""
         if not self._use_theme_effect_check.isChecked():
-            self._last_effect_key = self._theme["_effect"]
+            self._last_effect_key = self._effect_combo.currentData() or "default"
             self._settings.set("last_effect_key_pref", self._last_effect_key)
+            self._settings.set("click_effect_manual_independent", True)
         self.settings_changed.emit()
 
     # ------------------------------------------------------------------
@@ -5065,6 +5158,10 @@ class SettingsDialog(QDialog):
         enabled = self._click_effects_theme_check.isChecked()
         self._settings.set("click_effects_enabled", enabled)
         use_theme = self._use_theme_effect_check.isChecked()
+        if enabled and not use_theme and not self._settings.get("click_effect_manual_independent", False):
+            self._last_effect_key = self._effect_combo.currentData() or "default"
+            self._settings.set("last_effect_key_pref", self._last_effect_key)
+            self._settings.set("click_effect_manual_independent", True)
         self._click_effect_sub.setVisible(enabled)
         # Item 1: keep combo visible but disabled when "Use theme" is on.
         self._effect_inner_widget.setVisible(True)
@@ -5114,8 +5211,8 @@ class SettingsDialog(QDialog):
             self._effect_combo.blockSignals(True)
             self._set_effect_combo(self._last_effect_key)
             self._effect_combo.blockSignals(False)
-            self._theme["_effect"] = self._last_effect_key
-            self._settings.set_theme(self._theme)
+            self._settings.set("last_effect_key_pref", self._last_effect_key)
+            self._settings.set("click_effect_manual_independent", True)
         self.settings_changed.emit()
 
     def _on_tooltip_mode_changed(self) -> None:

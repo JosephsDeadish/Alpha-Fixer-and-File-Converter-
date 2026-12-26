@@ -1160,6 +1160,9 @@ remains the home for full atlas editing.
   without resume; unsupported journal locations also fall back explicitly.
   Non-cooperating writers can still race final replacement. Focused journal and
   Converter tests passed (101); an earlier broader run passed 276 with 3 skipped.
+  Windows durability and safe recovery of selected GIF frames remain open;
+  an attempted implementation was not retained because it blocked ordinary
+  Windows, GIF and overwrite conversions.
 - [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
   reverse, ping-pong, and multi-frame timing adjustments. Support animated WebP
   and APNG import/export with timing and transparency validation; encoders that
@@ -1184,7 +1187,9 @@ remains the home for full atlas editing.
   and preset tests passed (53). A combined Video run completed without a stall
   but had 452 passed, 12 skipped, and 8 compact/high-font layout failures;
   it preceded final encoder and project changes. Large-media validation and
-  the layout failures remain open.
+  full combined validation remain open. Subsequent layout changes passed the
+  Video layout module (28 tests) and the bounded layout/workspace selection
+  (38 tests); the entire combined Video selection has not been rerun.
 - [x] Transfer Alpha Fixer's adjusted preview directly into Texture Atlas
   Builder as a detached RGBA image, preserving dimensions and source pixels;
   continue to use existing in-memory handoffs in the other inspected paths.
@@ -1234,6 +1239,13 @@ remains the home for full atlas editing.
   removing unrelated particles or interrupting active hold effects.
   Background-style regressions passed (21 tests). Other effect categories and
   multi-window/DPI acceptance remain open.
+- [ ] Add independent effect modes across all categories. Click, hold, drip,
+  flock and ambient controls now expose Off, Use Theme and Custom; independent
+  drip, flock and ambient resets were added. Custom click selection is retained
+  across theme switches, with compatibility handling for older preferences
+  and theme save/export. Focused effect-mode tests passed (32), as did nine
+  existing regression cases. Other categories, dedicated previews and complete
+  effect ownership coverage remain open.
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
@@ -1266,6 +1278,8 @@ remains the home for full atlas editing.
   The master effects control is now included in category search, and hidden
   categories are excluded from search results. Settings acceptance, tooltip,
   and checkbox-state tests passed (62 tests). The wider redesign remains open.
+  Settings tooltip cycling now includes distinct variants for 42 keys; focused
+  tooltip checks passed (66). Other registered controls still need an audit.
   Background-style/lifecycle regressions passed (39 tests) before the final
   search changes. Earlier, broader tooltip/theme settings (641 tests) and
   settings/trail/live-restoration (51 tests) passed before later edits; they

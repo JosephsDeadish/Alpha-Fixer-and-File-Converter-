@@ -1916,6 +1916,18 @@ THEME_EFFECTS = {t["name"]: t.get("_effect", "default") for t in {
     **PRESET_THEMES, **HIDDEN_THEMES,
 }.values()}
 
+
+def resolve_click_effect(settings, theme: dict | None = None) -> str:
+    """Resolve the manual click preference separately from theme metadata."""
+    theme = theme if theme is not None else settings.get_theme()
+    theme_effect = theme.get("_effect") or "default"
+    if settings.get("use_theme_effect", False):
+        return THEME_EFFECTS.get(theme.get("name", ""), theme_effect)
+    if not settings.get("click_effect_manual_independent", False):
+        return theme_effect
+    return settings.get("last_effect_key_pref", theme_effect) or theme_effect
+
+
 # Which ambient background style each theme is associated with.
 # Only themes explicitly listed here get an automatic ambient when
 # "Use theme ambient" is checked.  Themes not listed = no themed ambient.

@@ -27,6 +27,22 @@ NEW_CONTROLS = {
     "_panel_padding_combo", "_individual_reset_combo", "_btn_reset_setting",
     "_btn_close",
 }
+CUSTOMIZATION_KEYS = {
+    "settings_search", "settings_master_effects", "settings_custom_bg",
+    "settings_use_theme_bg", "settings_bg_path", "settings_bg_browse",
+    "settings_bg_recent", "settings_hold_effects", "settings_use_theme_hold",
+    "settings_hold_style", "settings_use_theme_flock", "settings_sound_path",
+    "settings_sound_browse", "settings_sound_clear", "settings_cursor_enable",
+    "settings_button_height", "settings_widget_spacing", "settings_border_radius",
+    "settings_panel_padding", "settings_reset_category", "settings_reset_selected",
+    "settings_close", "settings_effects_tab", "export_custom_theme",
+    "import_custom_theme", "delete_custom_theme", "reset_all_settings",
+    "reset_unlocks_btn", "notif_overlay_check", "use_theme_notif_check",
+    "ui_scale_combo", "history_max_spin", "history_max_conv_spin",
+    "history_max_alpha_spin", "history_max_sel_spin", "history_max_gif_spin",
+    "history_max_video_spin", "history_track_converter", "history_track_alpha",
+    "history_track_sel_alpha", "history_track_gif", "history_track_video",
+}
 
 
 def _registrations():
@@ -70,6 +86,44 @@ def test_registered_settings_controls_have_complete_variants():
             variants = _MODE_TIPS[mode][0][key]
             assert len(variants) >= 2
             assert all(isinstance(tip, str) and tip.strip() for tip in variants)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_customization_tips_are_distinct_without_generic_filler(mode):
+    for key in CUSTOMIZATION_KEYS:
+        variants = _MODE_TIPS[mode][0][key]
+        assert len(variants) >= 2
+        assert len({tip.casefold().strip() for tip in variants}) == len(variants)
+        for i, tip in enumerate(variants):
+            assert all(tip not in other and other not in tip
+                       for other in variants[i + 1:]), (key, variants)
+            assert "label and section heading" not in tip
+            assert "label and nearby heading" not in tip
+            assert "tooltip has done its damn job" not in tip
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_customization_tips_cycle_on_return_not_mouse_movement(app, mode):
+    settings = type("Settings", (), {"get": lambda self, key, default=None: mode})()
+    manager = TooltipManager(settings)
+    from PyQt6.QtWidgets import QPushButton
+
+    first, other = QPushButton(), QPushButton()
+    manager.register(first, "settings_custom_bg")
+    manager.register(other, "settings_bg_browse")
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    variants = _MODE_TIPS[mode][0]["settings_custom_bg"]
+    try:
+        with patch.object(QToolTip, "showText") as show:
+            for expected in (*variants, variants[0]):
+                assert manager.eventFilter(first, event)
+                assert show.call_args.args[1] == expected
+                assert manager.eventFilter(first, event)
+                assert show.call_args.args[1] == expected
+                assert manager.eventFilter(other, event)
+    finally:
+        sip.delete(first)
+        sip.delete(other)
 
 
 @pytest.mark.parametrize("mode", MODES)

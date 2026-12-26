@@ -10050,6 +10050,198 @@ for _tip_key, _variants in _SETTINGS_TAB_TIP_VARIANTS.items():
     for _tips, _extra in zip((_NORMAL, _DUMBED, _VULGAR), _variants):
         _tips[_tip_key] = [_tips[_tip_key][0], *_extra]
 
+# These controls previously cycled through the same explanation with generic
+# filler appended. Each second tip now gives a control-specific perspective.
+_SETTINGS_CONTROL_SECOND_TIPS = {
+    "settings_search": (
+        "Clear the search to see the full settings dialog again.",
+        "Erase your search to see all the settings again.",
+        "Clear the search to bring all the damn settings back.",
+    ),
+    "settings_master_effects": (
+        "The master switch suppresses effects without changing their individual saved choices.",
+        "Your individual effect choices are remembered while effects are off.",
+        "Your individual effect choices aren't deleted when you silence the damn visuals.",
+    ),
+    "settings_custom_bg": (
+        "A custom background can come from a local file or the active theme.",
+        "Pick your own background file or use the theme's background.",
+        "Use your own background file or let the theme supply the damn background.",
+    ),
+    "settings_use_theme_bg": (
+        "Uncheck this to return from the theme background to your selected custom file.",
+        "Want your own background back? Turn off the theme option.",
+        "Turn off the theme option to get your own background file back, damn it.",
+    ),
+    "settings_bg_path": (
+        "This field accepts a local background file path, including a dropped file.",
+        "Drag a background file onto this field instead of typing its path.",
+        "Drop a background file here if typing its damn path sounds tedious.",
+    ),
+    "settings_bg_browse": (
+        "Use the file chooser to select a local background image, GIF, or video.",
+        "Open the file picker to find your background picture, GIF, or video.",
+        "Open the file picker and choose the damn image, GIF, or video.",
+    ),
+    "settings_bg_recent": (
+        "Selecting a recent background puts its path back into the file field.",
+        "Reuse a recent background without typing its path again.",
+        "Reuse a recent background without typing the damn path again.",
+    ),
+    "settings_hold_effects": (
+        "Hold-click effects include Bubble, Blood Drip, and Screen Shake.",
+        "Hold the mouse button to see the selected effect when enabled.",
+        "Enable this to give a held click a bubble, blood drip, or damn shake.",
+    ),
+    "settings_use_theme_hold": (
+        "Turn off theme selection to choose the hold-click effect yourself.",
+        "Uncheck this if you want to pick the hold effect yourself.",
+        "Uncheck this to pick your own hold-click effect instead of the damn theme's.",
+    ),
+    "settings_hold_style": (
+        "Manual hold-click styles are available when the theme option is unchecked.",
+        "Turn off the theme choice before picking Bubble, Blood Drip, or Screen Shake.",
+        "Uncheck the theme choice before picking your own damn hold-click style.",
+    ),
+    "settings_use_theme_flock": (
+        "Some themes do not define a flock; disable theme selection to pick one manually.",
+        "If the theme has no flock, uncheck this to choose one yourself.",
+        "No flock in your theme? Uncheck this and pick your own damn style.",
+    ),
+    "settings_sound_path": (
+        "Leave the custom click sound path empty to use the profile's built-in sound.",
+        "No custom sound? Leave this empty for the built-in click sound.",
+        "Leave the damn path empty to use the profile's built-in click sound.",
+    ),
+    "settings_sound_browse": (
+        "Select a custom click sound file; supported playback formats vary by system.",
+        "Use the file picker to find a sound for mouse clicks.",
+        "Pick a click sound file; your system decides which damn formats play.",
+    ),
+    "settings_sound_clear": (
+        "Removing the custom path restores the selected profile's built-in click sound.",
+        "Clear your chosen sound to get the built-in click back.",
+        "Remove the custom path and let the profile's built-in click sound return, damn it.",
+    ),
+    "settings_cursor_enable": (
+        "Disabling the custom cursor restores the normal cursor but keeps your style choice.",
+        "Turn this off for the normal cursor; your custom style is remembered.",
+        "Switch back to the normal cursor without losing your damn custom style.",
+    ),
+    "settings_button_height": (
+        "Compact reduces the minimum height; Comfortable makes buttons and combo boxes easier to hit.",
+        "Use Compact to fit more controls or Comfortable for taller targets.",
+        "Compact fits more; Comfortable gives your pointer a bigger damn target.",
+    ),
+    "settings_widget_spacing": (
+        "Tight spacing fits more controls in tool panels; Relaxed leaves more room between them.",
+        "Choose Tight to pack controls together or Relaxed to spread them apart.",
+        "Pack tool-panel controls tight or give them some damn breathing room.",
+    ),
+    "settings_border_radius": (
+        "Corner rounding affects buttons, panels, and input fields.",
+        "Make the corners of buttons, panels, and inputs square or round.",
+        "Make buttons, panels, and inputs square or round as you damn well please.",
+    ),
+    "settings_panel_padding": (
+        "Minimal padding fits more panel content; Spacious leaves more room inside.",
+        "Choose Minimal for more room for content or Spacious for extra padding.",
+        "Cram more content into panels or leave some damn space around it.",
+    ),
+    "settings_reset_category": (
+        "Picking a category does not reset anything; use Reset Selected Setting afterward.",
+        "This list only chooses what to reset; the reset button does the work.",
+        "Choosing a category doesn't reset a damn thing until you use the reset button.",
+    ),
+    "settings_reset_selected": (
+        "Confirm to restore only the selected category; other preferences are retained.",
+        "After you confirm, only the chosen category returns to its defaults.",
+        "Confirm the reset for this category and leave the other preferences the hell alone.",
+    ),
+    "settings_close": (
+        "No separate Save button is needed: Settings changes are saved automatically.",
+        "Your changes save as you make them, so you can simply close Settings.",
+        "Changes save automatically; just close the damn Settings window when finished.",
+    ),
+    "settings_effects_tab": (
+        "Use the master disable to suppress visual effects without losing individual choices.",
+        "The master switch turns visual effects off together and remembers your choices.",
+        "The master switch silences the damn visuals without deleting your individual choices.",
+    ),
+    "export_custom_theme": (
+        "A JSON preferences backup excludes history and unlock progress, which remain in the app.",
+        "Your JSON backup saves preferences, not history or unlock progress.",
+        "The JSON backup saves preferences; history and unlock progress stay the hell here.",
+    ),
+    "import_custom_theme": (
+        "Restore preferences from JSON and restart to apply everything; history and unlock progress are not imported.",
+        "After restoring JSON preferences, restart; your history and unlock progress stay here.",
+        "Restore JSON preferences and restart; your history and unlock progress aren't in the damn backup.",
+    ),
+    "delete_custom_theme": (
+        "Confirm before deleting a saved theme; built-in themes are protected. Export a preferences backup first if needed.",
+        "A saved theme needs confirmation before deletion. Built-in themes stay safe; back up preferences first if needed.",
+        "Confirm deletion of the saved theme; built-in themes are safe. Back up preferences first if you want the damn theme back.",
+    ),
+    "reset_all_settings": (
+        "Confirm to reset preferences, unlocks, history, and custom themes; back up preferences first and restart afterward.",
+        "Back up preferences first: confirming this resets them along with unlocks, history, and custom themes. Restart afterward.",
+        "Back up preferences first, then confirm to reset them, unlocks, history, and custom themes. Restart the damn app afterward.",
+    ),
+    "reset_unlocks_btn": (
+        "Confirm to clear unlock flags and click/file counters; history and other preferences remain.",
+        "After you confirm, unlocks and click/file counters reset, but history and other preferences stay.",
+        "Confirm to clear unlock flags and click/file counters while leaving history and other preferences the hell alone.",
+    ),
+    "notif_overlay_check": (
+        "Turning off the floating achievement overlay does not remove the separate status-bar summary.",
+        "Turn off the floating banner if you prefer the short status-bar message.",
+        "Hide the floating achievement banner; the status bar still gets its damn summary.",
+    ),
+    "use_theme_notif_check": (
+        "Disable theme styling to use the default notification colors and emoji.",
+        "Uncheck this to return notification colors and emoji to their default look.",
+        "Uncheck this to ditch the theme's notification colors and emoji for the damn defaults.",
+    ),
+    "ui_scale_combo": (
+        "UI scale changes the base font size immediately, without restarting the application.",
+        "Change this to resize the app's text and controls right away.",
+        "Resize the app's text and controls without a damn restart.",
+    ),
+    "history_max_spin": (
+        "Tool-specific nonzero limits override the shared limit; oldest entries are trimmed first.",
+        "A tool's own limit can override this number; the oldest entries go first.",
+        "Per-tool limits override this one, and the oldest history goes first, damn it.",
+    ),
+}
+for _tip_key, _tool in (
+    ("history_max_conv_spin", "File Converter"),
+    ("history_max_alpha_spin", "Alpha Fixer"),
+    ("history_max_sel_spin", "Alpha Painter"),
+    ("history_max_gif_spin", "GIF Builder"),
+    ("history_max_video_spin", "Video Builder"),
+):
+    _SETTINGS_CONTROL_SECOND_TIPS[_tip_key] = (
+        f"Use a nonzero value to override the shared history limit for {_tool}.",
+        f"Give {_tool} its own history limit, or use 0 for the shared one.",
+        f"Give {_tool} its own damn history limit; 0 follows the shared limit.",
+    )
+for _tip_key, _tool, _activity in (
+    ("history_track_converter", "File Converter", "batches"),
+    ("history_track_alpha", "Alpha Fixer", "batches"),
+    ("history_track_sel_alpha", "Alpha Painter", "runs"),
+    ("history_track_gif", "GIF Builder", "exports"),
+    ("history_track_video", "Video Builder", "exports"),
+):
+    _SETTINGS_CONTROL_SECOND_TIPS[_tip_key] = (
+        f"Turn this off to stop recording new {_tool} {_activity} in history.",
+        f"Uncheck this if you don't want new {_tool} {_activity} recorded.",
+        f"Stop logging new {_tool} {_activity} by unchecking this damn box.",
+    )
+for _tip_key, _second_tips in _SETTINGS_CONTROL_SECOND_TIPS.items():
+    for _tips, _second in zip((_NORMAL, _DUMBED, _VULGAR), _second_tips):
+        _tips[_tip_key] = [_tips[_tip_key][0], _second]
+
 _RECIPE_AND_FRAME_TIPS = {
     "conv_recipe_name": ("Name the saved recipe.", "Choose a unique, descriptive preset name."),
     "conv_recipe_steps": ("Select a recipe step to edit it.", "Steps run in the displayed order."),

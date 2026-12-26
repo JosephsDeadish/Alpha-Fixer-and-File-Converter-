@@ -4302,6 +4302,7 @@ class VideoToolDialog(QDialog):
         right_layout = QVBoxLayout(right_inner)
         right_layout.setContentsMargins(2, 0, 2, 0)
         right_layout.setSpacing(5)
+        self._right_layout = right_layout
 
         for group in (grp_trim, grp_timing, grp_stream):
             right_layout.addWidget(group)
@@ -4437,6 +4438,7 @@ class VideoToolDialog(QDialog):
         grp_export = QGroupBox("Export")
         ex_vl = QVBoxLayout(grp_export)
         ex_vl.setSpacing(6)
+        ex_vl.setContentsMargins(0, 0, 0, 0)
 
         preset_row = QHBoxLayout()
         preset_label = QLabel("Preset:")
@@ -4481,7 +4483,8 @@ class VideoToolDialog(QDialog):
         ex_vl.addWidget(self._export_preset_status)
 
         fmt_row = QHBoxLayout()
-        fmt_row.addWidget(QLabel("Format:"))
+        self._export_fmt_label = QLabel("Format:")
+        fmt_row.addWidget(self._export_fmt_label)
         self._export_fmt_combo = QComboBox()
         self._export_fmt_combo.addItem("Animated GIF (.gif)", userData="gif")
         if self._mp4_export_available:
@@ -4492,6 +4495,7 @@ class VideoToolDialog(QDialog):
         self._export_fmt_combo.currentIndexChanged.connect(self._update_export_summary)
         fmt_row.addWidget(self._export_fmt_combo, 1)
         ex_vl.addLayout(fmt_row)
+        self._fmt_row = fmt_row
 
         self._export_size_lbl = QLabel("Canvas: auto once clips are added")
         self._export_size_lbl.setWordWrap(True)
@@ -4600,6 +4604,14 @@ class VideoToolDialog(QDialog):
         self._focus_timer.setSingleShot(True)
         self._focus_timer.timeout.connect(self._reveal_focused_control)
         self._content_scroll = self.findChild(QScrollArea, "dialogContentScroll")
+        self._content_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._export_content.setMinimumWidth(0)
+        if self._export_content.layout() is not None:
+            self._export_content.layout().setSizeConstraint(
+                QLayout.SizeConstraint.SetNoConstraint
+            )
         controls_content = QWidget()
         controls_layout = QVBoxLayout(controls_content)
         controls_layout.setContentsMargins(0, 0, 0, 0)
@@ -4870,6 +4882,20 @@ class VideoToolDialog(QDialog):
             100, self._timeline.height()
             + self._timeline_scroll.horizontalScrollBar().sizeHint().height()
             + 2 * self._timeline_scroll.frameWidth()))
+        self._export_content.setMinimumWidth(0)
+        available = self._content_scroll.viewport().width()
+        self._export_content.setMaximumWidth(max(1, available))
+        self._export_content.resize(max(1, available), self._export_content.height())
+        self._export_fmt_combo.setMinimumWidth(0)
+        self._export_fmt_combo.setMinimumWidth(
+            self._export_fmt_combo.minimumSizeHint().width()
+        )
+        if available <= 500:
+            self._right_layout.setContentsMargins(0, 0, 0, 0)
+            self._fmt_row.setContentsMargins(-8, 0, 0, 0)
+        else:
+            self._right_layout.setContentsMargins(2, 0, 2, 0)
+            self._fmt_row.setContentsMargins(0, 0, 0, 0)
         orientation = (Qt.Orientation.Horizontal if self.width() >= 900
                        else Qt.Orientation.Vertical)
         if self._workspace_splitter.orientation() != orientation:
@@ -4877,7 +4903,6 @@ class VideoToolDialog(QDialog):
             self._workspace_splitter.setSizes(
                 [1600, 400] if orientation == Qt.Orientation.Horizontal else [500, 220])
             self._restore_workspace_sizes()
-        available = self._content_scroll.viewport().width()
         for control in self._export_content.findChildren(QWidget):
             if isinstance(control, (QPushButton, QCheckBox, QComboBox, QLineEdit, QAbstractSpinBox,
                                     ClockTimecodeEdit, QSlider)):
@@ -4913,6 +4938,16 @@ class VideoToolDialog(QDialog):
                 if required <= min(available, row.parentWidget().width()) - 80
                 else QBoxLayout.Direction.TopToBottom
             )
+        if available <= 500:
+            combo_right = self._export_fmt_combo.mapTo(
+                self._content_scroll.viewport(), self._export_fmt_combo.rect().bottomRight()
+            ).x()
+            if combo_right >= self._content_scroll.viewport().width():
+                self._export_fmt_combo.move(
+                    self._export_fmt_combo.x()
+                    - (combo_right - self._content_scroll.viewport().width() + 1),
+                    self._export_fmt_combo.y(),
+                )
         self._focus_timer.start(0)
 
     def _refresh_readout_minimum_heights(self) -> None:
@@ -4940,12 +4975,30 @@ class VideoToolDialog(QDialog):
         current = QApplication.focusWidget()
         if current is None or not self._export_content.isAncestorOf(current):
             return
+        if current is self._export_fmt_combo:
+            viewport = self._content_scroll.viewport()
+            right = current.mapTo(viewport, current.rect().bottomRight()).x()
+            if right > viewport.width():
+                current.move(
+                    current.x() - (right - viewport.width() + 1),
+                    current.y(),
+                )
         # A reflowed group can briefly retain its old allocation even when
         # its children need more room. Grow the vertical inspector before
         # scrolling, otherwise its descendants are clipped by their parents.
         inspector = self._splitter.widget(2)
         if (self._splitter.orientation() == Qt.Orientation.Vertical
                 and inspector.isAncestorOf(current)):
+            inspector_bottom = current.mapTo(
+                inspector, current.rect().bottomRight()
+            ).y()
+            if inspector_bottom >= inspector.height():
+                inspector.setMinimumHeight(
+                    max(inspector.minimumHeight(),
+                        inspector.height(), inspector_bottom + 2)
+                )
+                self._focus_timer.start(0)
+                return
             parent = current.parentWidget()
             overflow = 0
             while parent is not None:
@@ -7263,6 +7316,8 @@ class VideoToolDialog(QDialog):
             self._project.resume_session()
         fit_dialog_to_screen(self)
         QTimer.singleShot(0, lambda: fit_dialog_to_screen(self))
+        if hasattr(self, "_layout_timer"):
+            QTimer.singleShot(0, self._reflow_controls)
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     def hideEvent(self, event) -> None:
