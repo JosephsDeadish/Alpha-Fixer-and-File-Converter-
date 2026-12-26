@@ -118,6 +118,14 @@ jobs:
       - name: Install application and test dependencies
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Verify crash-safe Converter recovery on Windows
+        run: |
+          python -m pytest `
+            tests/test_converter_batch_jobs.py `
+            tests/test_atomic_output_noreplace.py `
+            tests/test_malformed_image_resources.py::test_converter_gif_expansion_abandonment_releases_all_staging `
+            tests/test_malformed_image_resources.py::test_gif_frame_cleanup_preserves_cache_referenced_by_resumable_job -v
+
       - name: Run native pointer, workspace, and DPI acceptance tests
         run: |
           python -m pytest `

@@ -307,9 +307,8 @@ class ConverterTab(QWidget):
         self._preview_debounce.setSingleShot(True)
         self._preview_debounce.setInterval(150)
         self._preview_debounce.timeout.connect(self._update_converted_preview)
-        # Temp directory used to hold extracted GIF frames between the picker
-        # dialog and the conversion worker.  Created on demand; cleaned up when
-        # a new batch starts (old temp files no longer needed).
+        # Persistent staging for selected GIF frames so interrupted batches can
+        # be resumed after the application exits.
         self._gif_temp_dir: Path | None = None
         self._gif_frame_sources: dict[str, str] = {}
         # Flag: True when the 'before' side of the compare widget is showing an
@@ -3065,7 +3064,8 @@ class ConverterTab(QWidget):
                             logical_path = str(
                                 Path(src).parent / f"{stem}_frame{frame_no + 1:04d}.png"
                             )
-                            composite.save(frame_path, format="PNG")
+                            with staged_output_path(frame_path, durable=True) as staged:
+                                composite.save(staged, format="PNG")
                             result.append(frame_path)
                             logical_sources[frame_path] = logical_path
                             self._gif_frame_sources[frame_path] = str(Path(src).resolve())

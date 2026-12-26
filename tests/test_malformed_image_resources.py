@@ -232,7 +232,6 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
     active_outcome = outcome
 
     def temporary_directory(**kwargs):
-        kwargs["dir"] = folder
         directory = Path(real_mkdtemp(**kwargs))
         directories.append(directory)
         return str(directory)
@@ -288,10 +287,9 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
                 assert len(expanded) == len(logical_sources) == 6
                 assert harness._gif_temp_dir is not None
                 assert directories[-1].is_dir()
-                assert all(
-                    Path(frame_path).is_relative_to(journal_root / "selected_frames")
-                    for frame_path in expanded
-                )
+                assert all(Path(frame_path).resolve().is_relative_to(
+                    (journal_root / "selected_frames").resolve()
+                ) for frame_path in expanded)
                 assert_released(owned_images)
                 for index, frame_path in enumerate(expanded):
                     source = Path(queue[index // 3])

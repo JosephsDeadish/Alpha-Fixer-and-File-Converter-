@@ -292,10 +292,14 @@ working feature or focused test result does not complete a stage.
   precise-frame, and workspace suites then passed (218 passed, 1 skipped).
   That run preceded the final settings edits. Nine selected GIF cases also
   passed with Pillow 10.0.0.
-- [ ] Re-run targeted layout, lifecycle, project/recovery, cancellation, and
-  large-media tests; resolve real crashes, clipping, overflow, and acceptance
-  failures without hiding controls, raising minimum sizes as a workaround, or
-  weakening tests.
+- [x] Re-run targeted Converter/Video layout, project/recovery, cancellation,
+  large-media, and Qt lifecycle checks. Converter behavior/journal/layout and
+  malformed-image regressions passed (335 passed, 3 skipped, 2,653 subtests);
+  combined Video tests passed (498 passed, 12 skipped, 7 subtests), including
+  a 3,000-frame random-seek clip. The Linux 15-cycle MainWindow resource
+  plateau, GIF shutdown, and GIF frame-picker style-change checks passed
+  (8 tests). These focused passes do not resolve the historical whole-suite
+  abort/hang or establish native Windows execution.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
@@ -1154,15 +1158,17 @@ remains the home for full atlas editing.
   with the same saved source root and recipe used for batch matching; preview
   does not replace the explicit per-batch match review.
 - [ ] Add resumable persisted Converter batch jobs with safe restart and
-  changed-input detection. POSIX batches now journal publication and reconcile
-  completed outputs and collision policies on restart, verifying inputs and
-  recipe references. GIF frame expansions and non-POSIX platforms still run
-  without resume; unsupported journal locations also fall back explicitly.
-  Non-cooperating writers can still race final replacement. Focused journal and
-  Converter tests passed (101); an earlier broader run passed 276 with 3 skipped.
-  Windows durability and safe recovery of selected GIF frames remain open;
-  an attempted implementation was not retained because it blocked ordinary
-  Windows, GIF and overwrite conversions.
+  changed-input detection. Journaling and restart reconciliation now support
+  Windows using flushed journal/output data and write-through atomic
+  `MoveFileExW` publication. Selected GIF frames are staged durably beside the
+  journal; both extracted frames and their original GIF are fingerprinted, and
+  cache files remain while a job is resumable. Linux journal/worker/atomic,
+  Converter, and interrupted-GIF recovery tests passed (335 passed, 3 skipped,
+  2,653 subtests). Native Windows execution remains unverified: the Windows
+  workflow now includes these regressions but is approval-gated (`action_required`).
+  Non-cooperating writers can still race a final overwrite after the journal's
+  last destination check; changed inputs and ambiguous restart states fail
+  closed.
 - [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
   reverse, ping-pong, and multi-frame timing adjustments. Support animated WebP
   and APNG import/export with timing and transparency validation; encoders that
@@ -1181,15 +1187,14 @@ remains the home for full atlas editing.
   reorderable timeline, saved export presets, and incremental rendering remain
   supported. Video Builder also streams animated WebP and APNG through FFmpeg;
   finalization rejects encoder errors and checks output metadata.
-- [ ] Extend named Video export presets to persist transform settings and
-  validate timeline responsiveness with large-media projects. Presets now save
-  and restore transforms; legacy presets default to no transforms. Focused Video export
-  and preset tests passed (53). A combined Video run completed without a stall
-  but had 452 passed, 12 skipped, and 8 compact/high-font layout failures;
-  it preceded final encoder and project changes. Large-media validation and
-  full combined validation remain open. Subsequent layout changes passed the
-  Video layout module (28 tests) and the bounded layout/workspace selection
-  (38 tests); the entire combined Video selection has not been rerun.
+- [x] Extend named Video export presets to persist transform settings and
+  validate timeline responsiveness with large-media projects. Presets save and
+  restore transforms; legacy presets default to no transforms. The combined
+  Video suite now passes (498 passed, 12 skipped, 7 subtests), including the
+  3,000-frame random-seek acceptance and a synthetic 128-clip preview scrub
+  that holds only the current reader. This rerun verifies the previously
+  reported compact/high-font layout failures no longer reproduce. Native
+  Windows/DPI execution and whole-repository stability remain separate gates.
 - [x] Transfer Alpha Fixer's adjusted preview directly into Texture Atlas
   Builder as a detached RGBA image, preserving dimensions and source pixels;
   continue to use existing in-memory handoffs in the other inspected paths.

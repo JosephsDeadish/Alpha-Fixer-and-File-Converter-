@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,7 @@ def test_persisted_gif_frame_tracks_frame_cache_and_original_gif(tmp_path):
     frame = tmp_path / "jobs" / "selected_frames" / "frame.png"
     logical_frame = tmp_path / "frame_0001.png"
     _write(source, b"original gif")
+    frame.parent.mkdir(parents=True)
     _write(frame, b"composited selected frame")
     journal = ConverterBatchJournal(tmp_path / "jobs")
     job_id = _job(
@@ -201,7 +203,10 @@ def test_reserved_destination_change_and_symlink_are_rejected(tmp_path):
         journal.reconcile(job_id, 0)
 
     link = tmp_path / "link.png"
-    link.symlink_to(source)
+    try:
+        link.symlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation unavailable")
     other = _job(journal, source, suffix="_other")
     with pytest.raises(BatchJobError, match="symbolic-link"):
         journal.reserve_destination(other, 0, str(link))
@@ -244,9 +249,13 @@ def test_journal_writes_fsync_file_and_parent_directory(tmp_path, monkeypatch):
     journal = ConverterBatchJournal(tmp_path / "jobs")
     job_id = _job(journal, source)
     assert journal.get(job_id)["job_id"] == job_id
-    assert fsync_calls and directory_syncs == [
-        tmp_path, tmp_path / "jobs", tmp_path / "jobs"
-    ]
+    assert fsync_calls
+    expected_directory_syncs = (
+        [tmp_path / "jobs", tmp_path / "jobs"]
+        if os.name == "nt"
+        else [tmp_path, tmp_path / "jobs", tmp_path / "jobs"]
+    )
+    assert directory_syncs == expected_directory_syncs
     monkeypatch.setattr(jobs_module.os, "fsync", real_fsync)
 
 
