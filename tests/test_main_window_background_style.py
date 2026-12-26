@@ -1,5 +1,5 @@
 from contextlib import ExitStack
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -34,6 +34,16 @@ def restore_application_typography_and_stylesheet(app):
     yield
     app.setFont(original_font)
     app.setStyleSheet(original_stylesheet)
+
+
+def _effect_resolver_host(settings, click_effects=None):
+    host = SimpleNamespace(_settings=settings, _click_effects=click_effects)
+    for name in (
+        "_apply_theme_effect", "_apply_hold_effects_to", "_apply_bg_drip",
+        "_apply_bg_flock", "_apply_bg_ambient",
+    ):
+        setattr(host, name, MethodType(getattr(MainWindow, name), host))
+    return host
 
 
 def test_trail_appearance_resolver_is_available_at_module_scope():
@@ -527,11 +537,10 @@ def test_panda_dark_theme_ambient_and_flock_are_separate_owned_effects(app):
     settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
     host = QWidget()
     host.resize(480, 320)
-    host._settings = settings
-    host._click_effects = ClickEffectsOverlay(host)
+    overlay = ClickEffectsOverlay(host)
+    resolver_host = _effect_resolver_host(settings, overlay)
     try:
-        MainWindow._apply_visual_effects_to_overlay(host, host._click_effects)
-        overlay = host._click_effects
+        MainWindow._apply_visual_effects_to_overlay(resolver_host, overlay)
         assert not overlay._enabled
         assert not overlay._bg_flock_enabled
         assert overlay._bg_ambient_enabled
@@ -540,7 +549,53 @@ def test_panda_dark_theme_ambient_and_flock_are_separate_owned_effects(app):
         assert overlay._bamboo_leaf._timer.isActive()
         assert values["bg_flock_style"] == "bats"
     finally:
-        host._click_effects.pause_for_minimize()
+        overlay.pause_for_minimize()
+        host.close()
+        sip.delete(host)
+
+
+def test_theme_switch_stops_effects_missing_from_new_theme(app):
+    from src.ui.click_effects import ClickEffectsOverlay
+
+    values = {
+        "effects_disabled": False,
+        "click_effects_enabled": False,
+        "custom_emoji": "✨",
+        "bg_flock_enabled": True,
+        "use_theme_flock": True,
+        "bg_flock_style": "bats",
+        "bg_drip_enabled": True,
+        "use_theme_drip": True,
+        "bg_drip_type": "blood",
+        "bg_ambient_enabled": True,
+        "use_theme_ambient": True,
+        "bg_ambient_type": "snow",
+    }
+    theme_state = {"theme": PRESET_THEMES["Mermaid"]}
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: values.get(key, default)
+    settings.get_theme.side_effect = lambda: theme_state["theme"]
+    host = QWidget()
+    host.resize(480, 320)
+    overlay = ClickEffectsOverlay(host)
+    resolver_host = _effect_resolver_host(settings, overlay)
+    try:
+        MainWindow._apply_visual_effects_to_overlay(resolver_host, overlay)
+        assert overlay._bg_flock_enabled
+        assert overlay._bg_drip_enabled
+        assert overlay._bg_ambient_type == "bubbles"
+        assert overlay._bubble_rise._timer.isActive()
+
+        theme_state["theme"] = PRESET_THEMES["Panda Dark"]
+        MainWindow._apply_visual_effects_to_overlay(resolver_host, overlay)
+
+        assert not overlay._bg_flock_enabled
+        assert not overlay._bg_drip_enabled
+        assert overlay._bg_ambient_type == "bamboo"
+        assert not overlay._bubble_rise._timer.isActive()
+        assert overlay._bamboo_leaf._timer.isActive()
+    finally:
+        overlay.pause_for_minimize()
         host.close()
         sip.delete(host)
 
@@ -567,7 +622,7 @@ def test_master_effects_off_wins_without_changing_saved_component_styles():
     settings.get.side_effect = lambda key, default=None: values.get(key, default)
     settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
     effects = Mock()
-    window = SimpleNamespace(_settings=settings, _click_effects=effects)
+    window = _effect_resolver_host(settings, effects)
 
     MainWindow._apply_visual_effects_to_overlay(window, effects)
 
@@ -604,7 +659,7 @@ def test_main_and_settings_overlays_share_effect_resolution():
     settings = Mock()
     settings.get.side_effect = lambda key, default=None: values.get(key, default)
     settings.get_theme.return_value = PRESET_THEMES["Panda Dark"]
-    window = SimpleNamespace(_settings=settings)
+    window = _effect_resolver_host(settings)
     main_overlay, settings_overlay = Mock(), Mock()
 
     MainWindow._apply_visual_effects_to_overlay(window, main_overlay)

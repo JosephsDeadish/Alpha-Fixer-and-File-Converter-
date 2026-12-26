@@ -1659,13 +1659,14 @@ class MainWindow(QMainWindow):
         self._selective_alpha_tab.register_tooltips(mgr)
         self._texture_atlas_tab.register_tooltips(mgr)
 
-    def _apply_theme_effect(self, overlay=None):
+    def _apply_theme_effect(self, overlay=None, disable_when_off: bool = True):
         """Set the click-effects overlay to match the active theme's effect key."""
         overlay = overlay if overlay is not None else self._click_effects
         if overlay is None:
             return
         if self._settings.get("effects_disabled", False):
-            overlay.set_enabled(False)
+            if disable_when_off:
+                overlay.set_enabled(False)
             # set_enabled() stops click-linked animations, but theme-owned
             # animations such as the shark fin are managed by set_effect().
             overlay.set_effect("default")
@@ -1824,7 +1825,7 @@ class MainWindow(QMainWindow):
         """Apply the same live effect resolution to main and dialog overlays."""
         if overlay is None:
             return
-        self._apply_theme_effect(overlay)
+        self._apply_theme_effect(overlay, disable_when_off=False)
         enabled = (
             self._settings.get("click_effects_enabled", False)
             and not self._settings.get("effects_disabled", False)
