@@ -253,6 +253,12 @@ working feature or focused test result does not complete a stage.
   are available.
   Approval is not a passing result; the previous `51493960912` and
   `51493960854` runs were also action-required.
+- [ ] For code commit `9550aa9`, the new
+  [Windows build 52021887550](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52021887550)
+  and
+  [fresh-machine validation 52021887530](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52021887530)
+  are `action_required` with zero jobs. The repository owner must approve and
+  run both; neither is a validation pass.
 - [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
   its unused color variable. `shellcheck` and `bash -n` both pass.
 - [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
@@ -300,6 +306,30 @@ working feature or focused test result does not complete a stage.
   plateau, GIF shutdown, and GIF frame-picker style-change checks passed
   (8 tests). These focused passes do not resolve the historical whole-suite
   abort/hang or establish native Windows execution.
+- 2026-12-26 workflow triage: Windows Converter recovery and packaged
+  FFmpeg/ffprobe checks passed in
+  [run 52015716138](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52015716138);
+  offline Windows package/video checks also passed. Remaining failures were
+  the four Windows Atlas inspector/Smart Apply DPI cases, compact Converter
+  focus reveal in both package modes, the unsupported-bitcount DDS manifest
+  case, and macOS FFmpeg/ffprobe dyld symbol resolution in both package modes.
+  The Atlas mesh controls now use a bounded, vertically scrollable editor and
+  long material/region form rows wrap; the Converter reveal keeps a four-pixel
+  viewport margin. The unchanged DDS manifest now passes because the loader
+  reports both the fallback error and Pillow's specific unsupported-bitcount
+  detail. Frozen macOS children now use the PyInstaller bundle root for their
+  private dylib search path instead of inheriting host/Qt loader paths; this
+  macOS change still requires package-runner confirmation.
+  Focused Atlas/Converter UI tests passed (175); the combined Atlas,
+  Converter-layout, DDS, and subprocess-environment tests passed (104). The
+  exact downloaded DDS sample also passed its unchanged manifest expectation.
+  Linux reproductions passed where the Windows failures do not reproduce.
+  Runs
+  [52021887550](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52021887550)
+  and
+  [52021887530](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52021887530)
+  cover commit `9550aa9` but are `action_required` with zero jobs; await owner
+  approval before treating Windows/macOS package checks as verified.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
