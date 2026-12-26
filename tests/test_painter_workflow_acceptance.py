@@ -69,6 +69,32 @@ def test_zoom_controls_render_theme_aware_icons(painter):
     assert len(set(signatures)) == len(images), pixels
 
 
+def test_dynamic_zones_keep_stable_ids_and_restore_workspace_layout(painter, app):
+    assert painter._zone_count == 7
+    assert painter._zone_layers.rowCount() == 7
+    painter.show()
+    app.processEvents()
+    painter._add_dynamic_zone()
+    stable_id = painter._zone_ids[7]
+    assert painter._zone_count == 8
+    assert painter._active_zone_combo.itemData(7) == stable_id
+    assert painter._zone_layers.item(7, 0).data(Qt.ItemDataRole.UserRole) == stable_id
+    painter._inspector_tabs.setCurrentIndex(2)
+    painter._reference_alpha_advanced_toggle.setChecked(True)
+    painter._save_settings()
+
+    restored = SelectiveAlphaTool(painter._settings)
+    try:
+        assert restored._zone_count == 8
+        assert restored._zone_ids[7] == stable_id
+        assert restored._active_zone_combo.itemData(7) == stable_id
+        assert restored._inspector_tabs.currentIndex() == 2
+        assert restored._reference_alpha_advanced_toggle.isChecked()
+    finally:
+        restored.close()
+        sip.delete(restored)
+
+
 def draw(painter, app, tool, start, end):
     painter._tool_btns[tool].click()
     canvas = painter._canvas

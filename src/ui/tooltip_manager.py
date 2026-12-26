@@ -2580,6 +2580,10 @@ _NORMAL: dict[str, list[str]] = {
         "When painted masks overlap, the lower-numbered zone wins when Apply writes alpha.",
         "Masks keep their existing zone order regardless of visibility or group assignment.",
     ],
+    "sa_zone_add": [
+        "Add an editable zone with its own stable identity; the original seven keep their existing positions.",
+        "Create another mask layer without changing the legacy seven-zone setup.",
+    ],
     "sa_zone_group": [
         "Assign this mask to a named organizational group; this does not change paint order or Apply behavior.",
         "Use groups to keep related masks organized. Grouping does not merge masks.",
@@ -4959,6 +4963,10 @@ _DUMBED: dict[str, list[str]] = {
         "If masks overlap, the lower-numbered zone still wins when alpha is applied.",
         "Switch layers here, then paint. Visibility and group labels never erase zone data.",
     ],
+    "sa_zone_add": [
+        "Add another editable zone; the first seven stay where you expect them.",
+        "Make a new mask layer with its own saved identity. The old zones are not rearranged.",
+    ],
     "sa_zone_group": [
         "Choose a group label to organize this zone. Its mask and overlap order stay the same.",
         "Groups are folders in spirit: they help organize, but do not combine or alter masks.",
@@ -4985,7 +4993,7 @@ _DUMBED: dict[str, list[str]] = {
         "Copy one painted zone, then reuse it elsewhere instead of redrawing the whole thing.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace wipes its existing paint; Add coverage keeps it and adds the copy. The source clipboard stays unchanged.",
+        "Paste the zone clipboard into the active zone. Replace replaces what was here; Add coverage keeps it and adds the copy. The source clipboard stays unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Your selected sizing and optional preview settings apply.",
         "Paste changes the painted area, not the destination's alpha value. Undo can bring the old area back. Phew.",
     ],
@@ -7446,6 +7454,11 @@ _VULGAR: dict[str, list[str]] = {
         "Switch layers here; visibility and grouping don't delete or reorder the paint.",
         "Output enablement and edit locking are separate from preview visibility.",
     ],
+    "sa_zone_add": [
+        "Add a stable-ID zone up to the engine limit; the original seven don't get shuffled.",
+        "More mask layers, same old seven. No existing zone gets overwritten.",
+        "Give the canvas another mask to babysit; existing zones keep their IDs.",
+    ],
     "sa_zone_group": [
         "Set an organizational group. It won't merge masks or change which zone wins.",
         "Group related zones for tidiness. Same independent masks, less chaos.",
@@ -7474,7 +7487,7 @@ _VULGAR: dict[str, list[str]] = {
         "Copy the shared zone once and reuse that damn thing anywhere else instead of tracing it again.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard stays unchanged.",
+        "Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. No fluff: the source clipboard stays unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. The selected sizing and optional preview settings still fucking matter.",
         "Paste changes the painted area, not the destination's alpha value. Undo brings the old area back if you screwed up.",
         "Pick the destination zone before pasting: only that zone's paint is changed.",

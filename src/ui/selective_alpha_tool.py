@@ -5202,6 +5202,7 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._btn_slot_rename,     "sa_slot_rename")
         mgr.register(self._active_zone_combo,   "sa_active_zone_combo")
         mgr.register(self._zone_layers,         "sa_zone_layers")
+        mgr.register(self._btn_zone_add,        "sa_zone_add")
         mgr.register(self._btn_zone_duplicate,  "sa_zone_duplicate")
         for group_combo in self._zone_group_combos:
             mgr.register(group_combo, "sa_zone_group")
