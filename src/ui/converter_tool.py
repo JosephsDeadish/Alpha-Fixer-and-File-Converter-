@@ -15,15 +15,17 @@ from .alpha_tool import _FileCollectThread
 from PyQt6.QtGui import QImage, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QComboBox, QSpinBox, QCheckBox, QFileDialog,
+    QComboBox, QSpinBox, QCheckBox, QFileDialog, QInputDialog,
     QProgressBar, QGroupBox, QGridLayout, QScrollArea,
     QLineEdit, QSplitter, QMessageBox, QTextEdit,
     QAbstractSpinBox, QSlider, QApplication, QBoxLayout, QSizePolicy,
 )
 
 from ..core.alpha_processor import collect_files, SUPPORTED_READ
+from ..core.atomic_output import staged_output_path
+from ..core.conversion_recipes import recipe_target_format, validate_recipe
 from ..core.file_converter import (
-    OUTPUT_FORMAT_LIST, FORMAT_DESCRIPTIONS, DDS_VARIANT_OPTIONS,
+    OUTPUT_FORMAT_LIST, SUPPORTED_OUTPUT_FORMATS, FORMAT_DESCRIPTIONS, DDS_VARIANT_OPTIONS,
     dds_compression_available, get_gif_frame_count, optional_pillow_output_limits,
     output_format_discards_alpha, output_format_unavailable_reason,
 )
@@ -429,6 +431,7 @@ class ConverterTab(QWidget):
         self._last_batch_import_note = ""
         self._last_thumb_pause_count = 0
         self._dds_compression_available = dds_compression_available()
+        self._recipe_presets = self._load_recipe_presets()
         speed_layout = QHBoxLayout(self._gif_speed_widget)
         speed_layout.setContentsMargins(4, 2, 4, 2)
         speed_layout.setSpacing(8)
@@ -725,7 +728,51 @@ class ConverterTab(QWidget):
             control.setAccessibleName(name)
 
         rv.addWidget(grp_resize)
-        self._advanced_controls = (self._grp_encoding, grp_resize)
+
+        self._grp_recipe = QGroupBox("Conversion Recipe (optional)")
+        self._grp_recipe_full_title = self._grp_recipe.title()
+        recipe_layout = QGridLayout(self._grp_recipe)
+        recipe_layout.setContentsMargins(8, 12, 8, 10)
+        recipe_layout.setHorizontalSpacing(8)
+        recipe_layout.setVerticalSpacing(6)
+        self._recipe_combo = QComboBox()
+        self._recipe_combo.setAccessibleName("Named conversion recipe")
+        self._recipe_combo.setToolTip(
+            "Choose a remembered recipe. Its ordered pixel operations run after the "
+            "Resize controls; a final Convert step can select the output format."
+        )
+        recipe_layout.addWidget(self._recipe_combo, 0, 0, 1, 2)
+        self._btn_recipe_edit = QPushButton("Edit JSON…")
+        self._btn_recipe_import = QPushButton("Import…")
+        self._btn_recipe_export = QPushButton("Export…")
+        self._btn_recipe_remove = QPushButton("Remove")
+        for button, name, tip in (
+            (self._btn_recipe_edit, "Edit conversion recipe",
+             "Create or edit a named recipe as ordered JSON steps."),
+            (self._btn_recipe_import, "Import conversion recipe",
+             "Import and validate one named recipe from a JSON file."),
+            (self._btn_recipe_export, "Export conversion recipe",
+             "Export the selected named recipe as a JSON file."),
+            (self._btn_recipe_remove, "Remove conversion recipe",
+             "Remove the selected saved recipe. This does not change output files."),
+        ):
+            button.setAccessibleName(name)
+            button.setToolTip(tip)
+            button.setAccessibleDescription(tip)
+        recipe_buttons = QHBoxLayout()
+        for button in (
+            self._btn_recipe_edit, self._btn_recipe_import,
+            self._btn_recipe_export, self._btn_recipe_remove,
+        ):
+            recipe_buttons.addWidget(button)
+        recipe_layout.addLayout(recipe_buttons, 1, 0, 1, 2)
+        self._recipe_summary = QLabel("No recipe selected.")
+        self._recipe_summary.setWordWrap(True)
+        self._recipe_summary.setProperty("toolGuidance", True)
+        recipe_layout.addWidget(self._recipe_summary, 2, 0, 1, 2)
+        rv.addWidget(self._grp_recipe)
+        self._populate_recipe_combo()
+        self._advanced_controls = (self._grp_encoding, grp_resize, self._grp_recipe)
         for control in self._advanced_controls:
             control.hide()
         QWidget.setTabOrder(self._fmt_combo, self._advanced_toggle)
@@ -788,6 +835,10 @@ class ConverterTab(QWidget):
             (log_btn_row, [self._failure_actions_lbl, self._btn_retry_failed,
                            self._btn_keep_failed, self._btn_skip_failed,
                            self._btn_export_failures]),
+            (recipe_buttons, [
+                self._btn_recipe_edit, self._btn_recipe_import,
+                self._btn_recipe_export, self._btn_recipe_remove,
+            ]),
         )
         self._responsive_grids = (
             (go_layout, [(lbl_out, self._out_dir_edit, self._btn_out_dir),
@@ -862,6 +913,11 @@ class ConverterTab(QWidget):
         )
         self._keep_metadata_check.toggled.connect(lambda _value: self._preview_debounce.start())
         self._advanced_toggle.toggled.connect(self._set_advanced_expanded)
+        self._recipe_combo.currentIndexChanged.connect(self._on_recipe_changed)
+        self._btn_recipe_edit.clicked.connect(self._edit_recipe)
+        self._btn_recipe_import.clicked.connect(self._import_recipe)
+        self._btn_recipe_export.clicked.connect(self._export_recipe)
+        self._btn_recipe_remove.clicked.connect(self._remove_recipe)
         for signal in (self._quality_spin.valueChanged,
                        self._dds_variant_combo.currentIndexChanged,
                        self._keep_metadata_check.toggled, self._resize_check.toggled,
@@ -997,6 +1053,9 @@ class ConverterTab(QWidget):
         self._grp_encoding.setTitle(
             "Encoding" if compact else self._grp_encoding_full_title
         )
+        self._grp_recipe.setTitle(
+            "Recipe" if compact else self._grp_recipe_full_title
+        )
         self._keep_metadata_check.setText(
             "Preserve metadata" if compact else "Preserve metadata (EXIF/ICC)"
         )
@@ -1033,7 +1092,7 @@ class ConverterTab(QWidget):
         for layout, controls in self._responsive_rows:
             width = min(available, layout.parentWidget().width()) - 40
             required = sum(control.minimumSizeHint().width() for control in controls)
-            required += layout.spacing() * (len(controls) - 1)
+            required += max(0, layout.spacing()) * (len(controls) - 1)
             layout.setDirection(
                 QBoxLayout.Direction.TopToBottom if required > width
                 else QBoxLayout.Direction.LeftToRight
@@ -1150,6 +1209,12 @@ class ConverterTab(QWidget):
         mgr.register(self._status_lbl, "conv_status_lbl")
         mgr.register(self._lock_aspect_check, "lock_aspect_check")
         mgr.register(self._advanced_toggle, "conv_advanced_toggle")
+        mgr.register(self._recipe_combo, "conv_recipe_controls")
+        for button in (
+            self._btn_recipe_edit, self._btn_recipe_import,
+            self._btn_recipe_export, self._btn_recipe_remove,
+        ):
+            mgr.register(button, "conv_recipe_controls")
         mgr.register(self._dds_variant_combo, "conv_dds_variant")
         mgr.register(self._dds_array_layer_check, "conv_dds_layer_check")
         mgr.register(self._dds_array_layer_spin, "conv_dds_layer_index")
@@ -1166,6 +1231,7 @@ class ConverterTab(QWidget):
         mgr.register(self._grp_fmt, "conv_output_format_group")
         mgr.register(self._grp_out, "conv_output_group")
         mgr.register(self._grp_resize, "conv_resize_group")
+        mgr.register(self._grp_recipe, "conv_recipe_group")
         mgr.register(self._lbl_files, "conv_files_lbl")
         mgr.register(self._lbl_out, "conv_out_dir_lbl")
         mgr.register(self._lbl_suffix, "conv_suffix_lbl")
@@ -1191,6 +1257,10 @@ class ConverterTab(QWidget):
             "Format" if self._is_compact_layout() else self._grp_fmt_full_title
         )
         self._grp_resize.setTitle(f"{icon}  Resize (optional)")
+        self._grp_recipe_full_title = f"{icon}  Conversion Recipe (optional)"
+        self._grp_recipe.setTitle(
+            "Recipe" if self._is_compact_layout() else self._grp_recipe_full_title
+        )
         self._preview_lbl.setText(f"{icon}  Source / Output Preview  ◀▶ drag to compare")
 
     # ------------------------------------------------------------------
@@ -1619,7 +1689,16 @@ class ConverterTab(QWidget):
         self._stop_preview_loader()
 
         fmt_data = self._fmt_combo.currentData()
-        target_fmt = fmt_data[0] if fmt_data else "PNG"
+        selected_fmt = fmt_data[0] if fmt_data else "PNG"
+        recipe = self._active_recipe()
+        target_fmt = recipe_target_format(recipe, selected_fmt) if recipe else selected_fmt
+        if output_format_unavailable_reason(target_fmt):
+            target_fmt = "PNG"
+        if recipe:
+            from ..core.conversion_recipes import recipe_may_add_alpha
+
+            if recipe_may_add_alpha(recipe) and output_format_discards_alpha(target_fmt):
+                target_fmt = "PNG"
         quality = self._quality_spin.value()
         self._preview_request_id += 1
         request_id = self._preview_request_id
@@ -1679,6 +1758,7 @@ class ConverterTab(QWidget):
         self._preview_loader = _ConverterPreviewLoader(
             path, target_fmt, quality, resize=resize,
             keep_metadata=self._keep_metadata_check.isChecked(),
+            recipe=recipe,
         )
         self._preview_loader.ready.connect(
             lambda src_qi, out_qi, src_meta, out_meta, rid=request_id, expected_path=path:
@@ -1801,6 +1881,207 @@ class ConverterTab(QWidget):
         if fmt_data:
             self._settings.set("last_converter_format", fmt_data[0])
 
+    def _load_recipe_presets(self) -> list[dict]:
+        raw = self._settings.get("converter_named_recipes", "[]")
+        if isinstance(raw, str) and len(raw.encode("utf-8")) > 512 * 1024:
+            return []
+        try:
+            payload = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(payload, list) or len(payload) > 100:
+            return []
+        recipes = []
+        seen_names = set()
+        for item in payload:
+            try:
+                recipe = validate_recipe(item)
+            except (TypeError, ValueError):
+                continue
+            key = recipe["name"].casefold()
+            if key in seen_names:
+                continue
+            seen_names.add(key)
+            recipes.append(recipe)
+        return recipes
+
+    def _populate_recipe_combo(self, selected_name: str | None = None) -> None:
+        if selected_name is None:
+            selected_name = self._settings.get("converter_selected_recipe", "")
+        self._recipe_combo.blockSignals(True)
+        self._recipe_combo.clear()
+        self._recipe_combo.addItem("No recipe", userData=None)
+        selected_index = 0
+        for recipe in self._recipe_presets:
+            self._recipe_combo.addItem(recipe["name"], userData=recipe)
+            if recipe["name"] == selected_name:
+                selected_index = self._recipe_combo.count() - 1
+        self._recipe_combo.setCurrentIndex(selected_index)
+        self._recipe_combo.blockSignals(False)
+        self._on_recipe_changed(selected_index)
+
+    def _persist_recipe_presets(self) -> None:
+        serialized = json.dumps(self._recipe_presets, ensure_ascii=False)
+        if len(serialized.encode("utf-8")) > 512 * 1024:
+            raise ValueError("Saved recipes exceed the 512 KiB settings limit.")
+        self._settings.set("converter_named_recipes", serialized)
+        if hasattr(self._settings, "sync"):
+            self._settings.sync()
+
+    def _active_recipe(self) -> dict | None:
+        recipe = self._recipe_combo.currentData()
+        return validate_recipe(recipe) if recipe else None
+
+    def _on_recipe_changed(self, index: int) -> None:
+        recipe = self._recipe_combo.itemData(index) if index >= 0 else None
+        name = recipe["name"] if isinstance(recipe, dict) else ""
+        if self._settings.get("converter_selected_recipe", "") != name:
+            self._settings.set("converter_selected_recipe", name)
+        self._btn_recipe_export.setEnabled(bool(recipe))
+        self._btn_recipe_remove.setEnabled(bool(recipe))
+        if not recipe:
+            self._recipe_summary.setText("No recipe selected.")
+        else:
+            steps = []
+            for step in recipe["steps"]:
+                operation = step["operation"].replace("_", " ").title()
+                if operation == "Resize":
+                    operation += f" {step['width']} × {step['height']}"
+                elif operation == "Convert":
+                    operation += f" to {step['format']}"
+                steps.append(operation)
+            self._recipe_summary.setText("Order: " + " → ".join(steps))
+        if hasattr(self, "_preview_debounce"):
+            self._preview_debounce.start()
+
+    def _edit_recipe(self) -> None:
+        current = self._active_recipe()
+        draft = current or {
+            "name": "New recipe",
+            "steps": [{"operation": "edge_cleanup", "radius": 4}],
+        }
+        instructions = (
+            "Edit a named JSON recipe. Ordered operations: resize, alpha_transfer, "
+            "channel, edge_cleanup, convert (convert must be last). "
+            "Alpha transfer requires reference_path; channel uses source/target and "
+            "channel_operation (copy or swap)."
+        )
+        text, accepted = QInputDialog.getMultiLineText(
+            self, "Edit Conversion Recipe", instructions,
+            json.dumps(draft, indent=2, ensure_ascii=False),
+        )
+        if not accepted:
+            return
+        if len(text.encode("utf-8")) > 256 * 1024:
+            QMessageBox.warning(
+                self, "Invalid Recipe", "Recipe JSON is limited to 256 KiB."
+            )
+            return
+        try:
+            recipe = validate_recipe(json.loads(text))
+        except (TypeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
+            QMessageBox.warning(self, "Invalid Recipe", str(exc))
+            return
+
+        old_name = current["name"] if current else None
+        duplicate = next(
+            (item for item in self._recipe_presets
+             if item["name"].casefold() == recipe["name"].casefold()
+             and item["name"] != old_name),
+            None,
+        )
+        if duplicate:
+            QMessageBox.warning(self, "Recipe Name Exists", "Choose a unique recipe name.")
+            return
+        if old_name:
+            self._recipe_presets = [
+                recipe if item["name"] == old_name else item
+                for item in self._recipe_presets
+            ]
+        else:
+            self._recipe_presets.append(recipe)
+        try:
+            self._persist_recipe_presets()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Recipe Not Saved", str(exc))
+            return
+        self._populate_recipe_combo(recipe["name"])
+
+    def _import_recipe(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Conversion Recipe", "", "Recipe JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            if os.path.getsize(path) > 256 * 1024:
+                raise ValueError("Recipe files are limited to 256 KiB.")
+            with open(path, "r", encoding="utf-8") as stream:
+                recipe = validate_recipe(json.load(stream))
+        except (OSError, UnicodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
+            QMessageBox.warning(self, "Recipe Import Failed", str(exc))
+            return
+        existing = next(
+            (item for item in self._recipe_presets
+             if item["name"].casefold() == recipe["name"].casefold()),
+            None,
+        )
+        if existing and QMessageBox.question(
+            self, "Replace Recipe?",
+            f"A recipe named “{recipe['name']}” already exists. Replace it?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        if existing:
+            self._recipe_presets = [
+                recipe if item["name"].casefold() == recipe["name"].casefold() else item
+                for item in self._recipe_presets
+            ]
+        else:
+            self._recipe_presets.append(recipe)
+        try:
+            self._persist_recipe_presets()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Recipe Not Saved", str(exc))
+            return
+        self._populate_recipe_combo(recipe["name"])
+
+    def _export_recipe(self) -> None:
+        recipe = self._active_recipe()
+        if not recipe:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Conversion Recipe", f"{recipe['name']}.json",
+            "Recipe JSON (*.json)",
+        )
+        if not path:
+            return
+        if Path(path).suffix.lower() != ".json":
+            path += ".json"
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            with staged_output_path(path) as staged:
+                Path(staged).write_text(
+                    json.dumps(recipe, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+        except OSError as exc:
+            QMessageBox.warning(self, "Recipe Export Failed", str(exc))
+
+    def _remove_recipe(self) -> None:
+        recipe = self._active_recipe()
+        if not recipe:
+            return
+        if QMessageBox.question(
+            self, "Remove Recipe?",
+            f"Remove the saved recipe “{recipe['name']}”?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._recipe_presets = [
+            item for item in self._recipe_presets if item["name"] != recipe["name"]
+        ]
+        self._persist_recipe_presets()
+        self._populate_recipe_combo("")
+
     # ------------------------------------------------------------------
     # Processing
     # ------------------------------------------------------------------
@@ -1817,7 +2098,10 @@ class ConverterTab(QWidget):
         fmt_data = self._fmt_combo.currentData()
         if not fmt_data:
             return
-        target_format, target_ext = fmt_data
+        selected_format, selected_ext = fmt_data
+        recipe = self._active_recipe()
+        target_format = recipe_target_format(recipe, selected_format) if recipe else selected_format
+        target_ext = SUPPORTED_OUTPUT_FORMATS.get(target_format, selected_ext)
         actual_target_format = target_format
         actual_target_ext = target_ext
         format_unavailable = output_format_unavailable_reason(target_format)
@@ -1849,6 +2133,16 @@ class ConverterTab(QWidget):
         # it with the files already in the queue.
         # ------------------------------------------------------------------
         if actual_target_format == "GIF":
+            if recipe and any(
+                step["operation"] != "convert" for step in recipe["steps"]
+            ):
+                QMessageBox.warning(
+                    self,
+                    "GIF Recipe Not Supported",
+                    "GIF output is composed in GIF Builder. Remove pixel-operation "
+                    "steps from this recipe or choose a single-frame output format.",
+                )
+                return
             selected = []
             if self._dds_array_layer_check.isChecked():
                 selected.append("DDS array layer")
@@ -1931,6 +2225,7 @@ class ConverterTab(QWidget):
             "suffix": suffix,
             "output_dir": out_dir or "",
             "recursive": self._recursive_check.isChecked(),
+            "recipe": recipe,
         }
         # Remember where output files will go for the completion message.
         self._last_run_out_dir = out_dir or None
@@ -1977,6 +2272,7 @@ class ConverterTab(QWidget):
             tim_palette_index=tim_palette_index,
             suffix=suffix,
             source_aliases=logical_sources,
+            recipe=recipe,
         )
         self._worker.progress.connect(self._on_progress)
         self._worker.file_done.connect(self._on_file_done)

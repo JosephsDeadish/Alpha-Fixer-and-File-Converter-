@@ -11,6 +11,7 @@ from src.core.conversion_recipes import (
     validate_recipe,
 )
 from src.core.file_converter import convert_file
+from src.core.worker import ConverterWorker
 
 
 def test_recipe_validation_normalizes_steps_and_final_format():
@@ -111,6 +112,50 @@ def test_convert_file_applies_recipe_before_staged_format_save(tmp_path):
     with Image.open(output_path) as result:
         assert result.size == (4, 1)
         assert [result.getpixel((x, 0))[3] for x in range(4)] == [12, 12, 24, 24]
+
+
+def test_converter_worker_runs_recipe_through_existing_batch_output_routing(tmp_path):
+    source_path = tmp_path / "sources" / "nested" / "source.png"
+    output_path = tmp_path / "outputs" / "nested" / "source.png"
+    source_path.parent.mkdir(parents=True)
+    with Image.new("RGB", (2, 1), (20, 40, 60)) as source:
+        source.save(source_path)
+    worker = ConverterWorker(
+        files=[str(source_path)],
+        target_format="PNG",
+        target_ext=".png",
+        output_dir=str(tmp_path / "outputs"),
+        input_root=str(tmp_path / "sources"),
+        recipe={
+            "name": "Batch size",
+            "steps": [{"operation": "resize", "width": 6, "height": 3}],
+        },
+    )
+
+    worker.run()
+
+    with Image.open(output_path) as output:
+        assert output.size == (6, 3)
+
+
+def test_recipe_alpha_transfer_uses_alpha_safe_batch_fallback():
+    recipe = {
+        "name": "Preserve alpha",
+        "steps": [{
+            "operation": "alpha_transfer",
+            "reference_path": "/unused/reference.png",
+        }],
+    }
+    worker = ConverterWorker(
+        files=[],
+        target_format="JPEG",
+        target_ext=".jpg",
+        recipe=recipe,
+    )
+
+    assert worker._resolve_effective_target("unused.png") == (
+        "PNG", ".png", "JPEG cannot preserve recipe transparency — auto-saved as PNG."
+    )
 
 
 def test_recipe_alpha_transfer_rejects_missing_reference(tmp_path):

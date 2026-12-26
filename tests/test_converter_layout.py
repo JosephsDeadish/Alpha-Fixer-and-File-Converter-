@@ -59,7 +59,8 @@ def converter(app):
             {"source": str(source), "reason": "Generated failure", "output": ""}
         ]
         for button in (widget._btn_retry_failed, widget._btn_keep_failed,
-                       widget._btn_skip_failed, widget._btn_export_failures):
+                       widget._btn_skip_failed, widget._btn_export_failures,
+                       widget._btn_recipe_export, widget._btn_recipe_remove):
             button.setEnabled(True)
         try:
             yield widget
@@ -95,6 +96,62 @@ def test_primary_queue_actions_have_explicit_accessible_names(converter):
         assert control.accessibleName() == expected_name
 
 
+def test_recipe_json_editor_saves_remembers_and_previews(converter, monkeypatch):
+    recipe = {
+        "name": "Review export",
+        "steps": [
+            {"operation": "channel", "source": "R", "target": "A", "channel_operation": "copy"},
+            {"operation": "edge_cleanup", "radius": 2, "alpha_threshold": 0},
+            {"operation": "convert", "format": "PNG"},
+        ],
+    }
+    monkeypatch.setattr(
+        "src.ui.converter_tool.QInputDialog.getMultiLineText",
+        lambda *_args: (json.dumps(recipe), True),
+    )
+
+    converter._edit_recipe()
+    converter._preview_debounce.stop()
+    converter._refresh_preview(converter._file_list.item(0).text())
+
+    assert converter._recipe_combo.currentText() == "Review export"
+    assert converter._recipe_combo.currentData() == recipe
+    assert converter._settings.get("converter_selected_recipe") == "Review export"
+    assert json.loads(converter._settings.get("converter_named_recipes")) == [recipe]
+    assert "Channel → Edge Cleanup → Convert to PNG" in converter._recipe_summary.text()
+    assert ImmediatePreview.last_created._recipe == recipe
+
+
+def test_recipe_import_and_export_round_trip(converter, monkeypatch, tmp_path):
+    recipe = {
+        "name": "Alpha preset",
+        "steps": [{
+            "operation": "alpha_transfer",
+            "reference_path": str(tmp_path / "reference.png"),
+            "placement": "fit",
+            "resampling": "nearest",
+        }],
+    }
+    import_path = tmp_path / "recipe.json"
+    import_path.write_text(json.dumps(recipe), encoding="utf-8")
+    monkeypatch.setattr(
+        "src.ui.converter_tool.QFileDialog.getOpenFileName",
+        lambda *_args: (str(import_path), "Recipe JSON (*.json)"),
+    )
+
+    converter._import_recipe()
+    assert converter._recipe_combo.currentData() == recipe
+
+    export_path = tmp_path / "exported.json"
+    monkeypatch.setattr(
+        "src.ui.converter_tool.QFileDialog.getSaveFileName",
+        lambda *_args: (str(export_path), "Recipe JSON (*.json)"),
+    )
+    converter._export_recipe()
+
+    assert json.loads(export_path.read_text(encoding="utf-8")) == recipe
+
+
 def controls(widget):
     return [
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
@@ -104,6 +161,8 @@ def controls(widget):
         widget._dds_array_layer_check, widget._keep_metadata_check,
         widget._tim_palette_check, widget._resize_check,
         widget._width_spin, widget._height_spin, widget._lock_aspect_check,
+        widget._recipe_combo, widget._btn_recipe_edit, widget._btn_recipe_import,
+        widget._btn_recipe_export, widget._btn_recipe_remove,
         widget._btn_retry_failed, widget._btn_keep_failed, widget._btn_skip_failed,
         widget._btn_export_failures,
     ]

@@ -1298,7 +1298,8 @@ class _ConverterPreviewLoader(QThread):
     _live_threads: set = set()
 
     def __init__(self, path: str, target_fmt: str, quality: int, max_size: int = 512,
-                 *, resize: tuple[int, int] | None = None, keep_metadata: bool = False):
+                 *, resize: tuple[int, int] | None = None, keep_metadata: bool = False,
+                 recipe: dict | None = None):
         super().__init__()
         self._path = path
         self._target_fmt = target_fmt.upper()
@@ -1306,6 +1307,7 @@ class _ConverterPreviewLoader(QThread):
         self._max_size = max_size
         self._resize = resize
         self._keep_metadata = keep_metadata
+        self._recipe = recipe
         self._abort = False
 
     def start(self, priority=QThread.Priority.InheritPriority) -> None:
@@ -1334,6 +1336,18 @@ class _ConverterPreviewLoader(QThread):
                 SUPPORTED_OUTPUT_FORMATS, _image_metadata, _open_image, tiff_first_page_note,
                 _is_compressed_svg, SVGZ_PREVIEW_PIXEL_LIMIT, SVGPixelLimitError,
             )
+            if self._recipe:
+                from src.core.conversion_recipes import validate_recipe
+
+                normalized_recipe = validate_recipe(self._recipe)
+                if any(
+                    step["operation"] == "resize"
+                    and step["width"] * step["height"] > 4_000_000
+                    for step in normalized_recipe["steps"]
+                ):
+                    raise SVGPixelLimitError(
+                        "Recipe preview is limited to 4,000,000 output pixels."
+                    )
 
             def metadata_labels(image):
                 labels = []
@@ -1417,6 +1431,12 @@ class _ConverterPreviewLoader(QThread):
                 resized = img.resize(self._resize, Image.LANCZOS)
                 img.close()
                 img = resized
+            if self._recipe:
+                from src.core.conversion_recipes import apply_recipe, validate_recipe
+
+                processed = apply_recipe(img, validate_recipe(self._recipe))
+                img.close()
+                img = processed
             fmt = self._target_fmt
             save_img = img
             if fmt == "JPEG":

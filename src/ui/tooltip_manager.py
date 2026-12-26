@@ -914,6 +914,18 @@ _NORMAL: dict[str, list[str]] = {
         "Leave resize disabled to convert without changing image dimensions.",
         "The resize group — optional scaling applied after format conversion.",
     ],
+    "conv_recipe_group": [
+        "Save ordered pixel operations as named recipes, then preview them before conversion.",
+        "Recipes can resize, transfer alpha, copy or swap channels, clean transparent edges, and choose a final format.",
+        "Use Edit JSON to change operation order; import and export recipes as JSON files.",
+        "A recipe's final Convert step can override the format dropdown; otherwise the dropdown stays in charge.",
+    ],
+    "conv_recipe_controls": [
+        "Choose a saved recipe, edit its ordered steps, or import and export a reusable recipe file.",
+        "Recipe presets are remembered locally. Editing the JSON array changes operation order.",
+        "Alpha transfer needs a readable reference image; missing inputs are reported as conversion failures.",
+        "Recipes preview in the existing Before/After pane and run through the regular conversion queue.",
+    ],
     "conv_files_lbl": [
         "The list below shows files and folders queued for conversion.",
         "Drag and drop files or folders directly onto the list to add them.",
@@ -3611,6 +3623,16 @@ _DUMBED: dict[str, list[str]] = {
         "Check 'Enable resize' and set dimensions. That's the whole thing.",
         "Lock aspect ratio = one dimension changes, the other follows. Proportional.",
         "Leave disabled if you want the same image dimensions, just a different format.",
+    ],
+    "conv_recipe_group": [
+        "Use named, ordered recipes for resize, alpha, channels, edge cleanup, and format selection.",
+        "Edit the JSON steps to configure order, then save that preset for later.",
+        "Import or export a preset as JSON and inspect the Before/After preview.",
+    ],
+    "conv_recipe_controls": [
+        "Choose a recipe, edit its JSON, import one, export one, or remove the saved preset.",
+        "The recipe list and selected preset are remembered in app settings.",
+        "The queue still uses the regular worker, per-file failures, and safe output staging.",
     ],
     "conv_files_lbl": [
         "This is the list of files and folders queued for conversion.",
@@ -6614,6 +6636,16 @@ _VULGAR: dict[str, list[str]] = {
         "Leave it disabled if you don't need resizing. Nobody forces you to use every feature.",
         "Only turn this on if you actually want smaller or bigger files, not because checkboxes tempt you.",
         "Resize controls: the place where good images go to get weird if you type reckless numbers.",
+    ],
+    "conv_recipe_group": [
+        "Named recipes run ordered resize, alpha transfer, channel, edge-cleanup, and format steps.",
+        "Edit the JSON array to reorder steps, then keep that recipe around for the next batch.",
+        "Preview the result, or import/export a recipe file to share the settings.",
+    ],
+    "conv_recipe_controls": [
+        "Pick a saved recipe, edit its steps, import/export JSON, or delete the preset.",
+        "The selected recipe is remembered, so it sticks around after you close the app.",
+        "A bad reference path will fail that file; it won't silently wreck the batch.",
     ],
     "conv_files_lbl": [
         "Files and folders queued for conversion. Nothing revolutionary.",

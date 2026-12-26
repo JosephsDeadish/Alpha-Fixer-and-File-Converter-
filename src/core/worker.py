@@ -37,10 +37,10 @@ from .alpha_processor import (
     apply_alpha_postprocess,
 )
 from .file_converter import (
-    SUPPORTED_OUTPUT_FORMATS, convert_file, build_output_path, output_format_discards_alpha,
+    convert_file, build_output_path, output_format_discards_alpha,
     get_tiff_page_count, tiff_first_page_note, _is_compressed_svg,
 )
-from .conversion_recipes import recipe_may_add_alpha, recipe_target_format, validate_recipe
+from .conversion_recipes import recipe_may_add_alpha, validate_recipe
 from .presets import AlphaPreset
 from src.ui._ui_utils import staged_output_path
 
@@ -333,11 +333,8 @@ class ConverterWorker(QThread):
         super().__init__(parent)
         self._files = list(files)
         self._recipe = validate_recipe(recipe) if recipe else None
-        self._target_format = (
-            recipe_target_format(self._recipe, target_format)
-            if self._recipe else target_format
-        )
-        self._target_ext = SUPPORTED_OUTPUT_FORMATS.get(self._target_format, target_ext)
+        self._target_format = target_format
+        self._target_ext = target_ext
         self._output_dir = output_dir
         self._input_root = input_root
         self._quality = quality

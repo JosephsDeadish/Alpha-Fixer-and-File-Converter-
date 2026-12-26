@@ -147,9 +147,12 @@ def apply_recipe(image: Image.Image, recipe: dict) -> Image.Image:
                         resampling=step["resampling"],
                         placement=step["placement"],
                     )
+                transferred = current.convert("RGBA")
                 try:
-                    transferred = current.convert("RGBA")
                     transferred.putalpha(alpha)
+                except Exception:
+                    transferred.close()
+                    raise
                 finally:
                     alpha.close()
                 current.close()
