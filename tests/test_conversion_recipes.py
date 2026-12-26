@@ -1,0 +1,126 @@
+"""Tests for ordered File Converter recipe operations."""
+import json
+
+import pytest
+from PIL import Image
+
+from src.core.conversion_recipes import (
+    apply_recipe,
+    recipe_may_add_alpha,
+    recipe_target_format,
+    validate_recipe,
+)
+from src.core.file_converter import convert_file
+
+
+def test_recipe_validation_normalizes_steps_and_final_format():
+    recipe = validate_recipe({
+        "name": "  Web export  ",
+        "steps": [
+            {"operation": "resize", "width": 12, "height": 8},
+            {"operation": "edge_cleanup", "radius": 2},
+            {"operation": "convert", "format": "WEBP"},
+        ],
+    })
+
+    assert recipe == {
+        "name": "Web export",
+        "steps": [
+            {"operation": "resize", "width": 12, "height": 8, "resampling": "lanczos"},
+            {"operation": "edge_cleanup", "radius": 2, "alpha_threshold": 0},
+            {"operation": "convert", "format": "WEBP"},
+        ],
+    }
+    assert recipe_target_format(recipe, "PNG") == "WEBP"
+    assert not recipe_may_add_alpha(recipe)
+    assert json.loads(json.dumps(recipe)) == recipe
+
+
+@pytest.mark.parametrize("steps", [
+    [{"operation": "unknown"}],
+    [{"operation": "resize", "width": True, "height": 4}],
+    [{"operation": "resize", "width": 9000, "height": 9000}],
+    [{"operation": "convert", "format": "PNG"}, {"operation": "edge_cleanup"}],
+])
+def test_recipe_rejects_unknown_unsafe_or_misordered_steps(steps):
+    with pytest.raises(ValueError):
+        validate_recipe({"name": "invalid", "steps": steps})
+
+
+def test_recipe_applies_channel_copy_and_resize_in_order():
+    source = Image.new("RGBA", (2, 1))
+    source.putdata([(10, 80, 200, 255), (30, 100, 220, 255)])
+    recipe = {
+        "name": "Channel resize",
+        "steps": [
+            {"operation": "channel", "source": "R", "target": "A"},
+            {"operation": "resize", "width": 4, "height": 1, "resampling": "nearest"},
+        ],
+    }
+
+    result = apply_recipe(source, recipe)
+
+    assert result.size == (4, 1)
+    assert [result.getpixel((x, 0))[3] for x in range(4)] == [10, 10, 30, 30]
+    assert source.getpixel((0, 0)) == (10, 80, 200, 255)
+    result.close()
+    source.close()
+
+
+def test_recipe_transfers_reference_alpha_and_keeps_source_unchanged(tmp_path):
+    reference_path = tmp_path / "reference.png"
+    with Image.new("RGBA", (2, 1)) as reference:
+        reference.putdata([(0, 0, 0, 0), (0, 0, 0, 200)])
+        reference.save(reference_path)
+    source = Image.new("RGB", (2, 1), (70, 90, 110))
+    recipe = {
+        "name": "Alpha",
+        "steps": [{
+            "operation": "alpha_transfer",
+            "reference_path": str(reference_path),
+            "placement": "stretch",
+        }],
+    }
+
+    result = apply_recipe(source, recipe)
+
+    assert result.mode == "RGBA"
+    assert [result.getpixel((x, 0))[3] for x in range(2)] == [0, 200]
+    assert source.mode == "RGB"
+    assert recipe_may_add_alpha(recipe)
+    result.close()
+    source.close()
+
+
+def test_convert_file_applies_recipe_before_staged_format_save(tmp_path):
+    source_path = tmp_path / "source.png"
+    output_path = tmp_path / "output.png"
+    with Image.new("RGBA", (2, 1)) as source:
+        source.putdata([(12, 80, 170, 255), (24, 90, 180, 255)])
+        source.save(source_path)
+    recipe = {
+        "name": "Pixelated alpha",
+        "steps": [
+            {"operation": "channel", "source": "R", "target": "A"},
+            {"operation": "resize", "width": 4, "height": 1, "resampling": "nearest"},
+        ],
+    }
+
+    convert_file(str(source_path), str(output_path), "PNG", recipe=recipe)
+
+    with Image.open(output_path) as result:
+        assert result.size == (4, 1)
+        assert [result.getpixel((x, 0))[3] for x in range(4)] == [12, 12, 24, 24]
+
+
+def test_recipe_alpha_transfer_rejects_missing_reference(tmp_path):
+    recipe = {
+        "name": "Missing",
+        "steps": [{
+            "operation": "alpha_transfer",
+            "reference_path": str(tmp_path / "missing.png"),
+        }],
+    }
+    with Image.new("RGB", (1, 1), (1, 2, 3)) as source:
+        with pytest.raises((FileNotFoundError, OSError)):
+            apply_recipe(source, recipe)

@@ -1109,6 +1109,7 @@ def convert_file(
     _output_is_staged: bool = False,
     dds_array_layer: Optional[int] = None,
     tim_palette_index: Optional[int] = None,
+    recipe: Optional[dict] = None,
 ) -> str:
     """
     Convert a single image file.
@@ -1148,12 +1149,20 @@ def convert_file(
                 convert_file(input_path, staged, target_format, quality, resize,
                              keep_metadata, dds_variant, cancel_check,
                              _output_is_staged=True, dds_array_layer=dds_array_layer,
-                             tim_palette_index=tim_palette_index)
+                             tim_palette_index=tim_palette_index, recipe=recipe)
             return output_path
     if (Path(output_path).suffix.lower() in (".tif", ".tiff")
             and Path(input_path).suffix.lower() not in (".dds", ".svg", ".svgz", ".xnb", ".tim")):
         with Image.open(input_path) as source:
             if source.format == "TIFF":
+                if recipe and any(
+                    step.get("operation") != "convert"
+                    for step in recipe.get("steps", [])
+                ):
+                    raise ValueError(
+                        "Pixel recipes on TIFF-to-TIFF conversion are not supported; "
+                        "use a single-page output format to apply the recipe."
+                    )
                 if resize:
                     resize = _validated_resize(resize)
                 # Direct callers may overwrite the input. Close its handle before
@@ -1195,6 +1204,14 @@ def convert_file(
                     f"Not enough memory to resize image to {w}×{h}. "
                     "Try a smaller target size."
                 )
+
+        if recipe:
+            from .conversion_recipes import apply_recipe, validate_recipe
+
+            processed = apply_recipe(img, validate_recipe(recipe))
+            if img is not src_img:
+                img.close()
+            img = processed
 
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
 
