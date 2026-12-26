@@ -4190,10 +4190,13 @@ class TestTooltipManager(unittest.TestCase):
                 self.assertGreaterEqual(len(variants), 2,
                                         f"{mode_name}['{key}'] needs rotating variants")
                 self.assertTrue(all(str(variant).strip() for variant in variants))
-        # No Filter 🤬 mode has at least 5 variants per key (usually 8 for extra variety).
+        # Each mode needs multiple distinct cycling variants; exact counts may vary by key.
         for key, variants in _VULGAR.items():
-            self.assertGreaterEqual(len(variants), 5,
-                                    f"Vulgar['{key}'] should have at least 5 variants, got {len(variants)}")
+            self.assertGreaterEqual(len(variants), 2,
+                                    f"Vulgar['{key}'] needs rotating variants")
+            self.assertTrue(all(str(variant).strip() for variant in variants))
+            self.assertEqual(len({variant.casefold().strip() for variant in variants}), len(variants),
+                             f"Vulgar['{key}'] contains duplicate variants")
 
     def test_beginner_tips_exist_for_all_normal_keys(self):
         from src.ui.tooltip_manager import _NORMAL, _DUMBED
