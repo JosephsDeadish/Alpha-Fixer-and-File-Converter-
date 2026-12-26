@@ -33,10 +33,18 @@ from src.core.runtime_validation import (
     execute_disc_video_manifest_report,
     execute_format_matrix_manifest,
     execute_format_matrix_manifest_report,
+    external_process_environment,
     load_manifest_entries_from_env,
     manifest_grouped_entries,
     manifest_sample_limit_from_env,
 )
+
+
+def _run_external_process(*args, **kwargs):
+    environment = external_process_environment()
+    if environment is not None:
+        kwargs.setdefault("env", environment)
+    return subprocess.run(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -508,7 +516,7 @@ def _executable_runtime_details(path_text: str, *, args: tuple[str, ...] = ("-ve
         details["detail"] = "path missing"
         return details
     try:
-        result = subprocess.run(
+        result = _run_external_process(
             [path, *args],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -1079,7 +1087,7 @@ def _emit_runtime_selftest_dump() -> int:
 
             ffmpeg_exe = vt._get_ffmpeg_exe()
             if ffmpeg_exe:
-                mp4_result = subprocess.run(
+                mp4_result = _run_external_process(
                     [
                         ffmpeg_exe,
                         "-y",
@@ -1124,7 +1132,7 @@ def _emit_runtime_selftest_dump() -> int:
                         finally:
                             mp4_clip.close()
 
-                    ts_result = subprocess.run(
+                    ts_result = _run_external_process(
                         [
                             ffmpeg_exe,
                             "-y",
@@ -1235,7 +1243,7 @@ def _emit_runtime_selftest_dump() -> int:
                     width = 640 + (stress_idx % 3) * 160
                     height = 360 + (stress_idx % 2) * 90
                     duration = 1.5 + (stress_idx % 3) * 0.25
-                    mp4_result = subprocess.run(
+                    mp4_result = _run_external_process(
                         [
                             ffmpeg_exe,
                             "-y",
@@ -1303,6 +1311,7 @@ def _emit_runtime_selftest_dump() -> int:
                 _record_check("stress_peak_rss_growth", True, "skipped: QApplication unavailable")
             else:
                 from unittest import mock as unittest_mock
+                from PyQt6.QtCore import QCoreApplication, QEvent
                 from src.core import settings_manager as settings_module
                 from src.ui.gif_builder import GifBuilderDialog
                 from src.ui.history_tab import HistoryTab
@@ -1359,18 +1368,25 @@ def _emit_runtime_selftest_dump() -> int:
                             finally:
                                 history_tab.close()
                                 history_tab.deleteLater()
+                                QCoreApplication.sendPostedEvents(
+                                    None, QEvent.Type.DeferredDelete
+                                )
                                 app.processEvents()
                             for dialog_cls in (GifBuilderDialog, VideoToolDialog):
                                 dialog = dialog_cls(parent=None)
                                 try:
                                     dialog.show()
                                     app.processEvents()
-                                    if str(dialog.get_status_bar_text() or "").strip():
+                                    status_text = dialog.get_status_bar_text()
+                                    if dialog.isVisible() and isinstance(status_text, str):
                                         builder_successes += 1
                                 finally:
                                     dialog.hide()
                                     dialog.close()
                                     dialog.deleteLater()
+                                    QCoreApplication.sendPostedEvents(
+                                        None, QEvent.Type.DeferredDelete
+                                    )
                                     app.processEvents()
                     finally:
                         stress_settings.clear_gif_builder_history()

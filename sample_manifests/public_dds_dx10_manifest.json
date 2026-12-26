@@ -162,7 +162,7 @@
       "group": "unsupported bitcount",
       "expect": "fail",
       "detail_contains": [
-        "Unsupported DDS pixel format"
+        "Unsupported bitcount"
       ]
     }
   ]

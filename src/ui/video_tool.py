@@ -47,6 +47,8 @@ import weakref
 from threading import Lock
 from typing import Callable, Optional
 
+from src.core.runtime_validation import external_process_environment
+
 from ._ui_utils import (
     DialogContentScrollArea,
     fit_dialog_to_screen,
@@ -77,6 +79,14 @@ from PyQt6.QtWidgets import (
     QFrame, QPlainTextEdit, QTextEdit, QLineEdit, QAbstractSpinBox,
     QScrollArea, QSizePolicy, QLayout, QBoxLayout, QToolButton,
 )
+
+
+def _run_external_media_process(*args, **kwargs):
+    environment = external_process_environment()
+    if environment is not None:
+        kwargs.setdefault("env", environment)
+    return subprocess.run(*args, **kwargs)
+
 
 _VIDEO_EXTS = {
     # Common containers
@@ -422,7 +432,7 @@ def _concat_segmented_video_source(
         else:
             command.extend(["-c", "copy"])
         command.append(output_path)
-        result = subprocess.run(
+        result = _run_external_media_process(
             command,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -731,7 +741,7 @@ def _probe_media_details(
     if not ffprobe_exe:
         return None
     try:
-        result = subprocess.run(
+        result = _run_external_media_process(
             [
                 ffprobe_exe,
                 "-v", "error",
@@ -1397,7 +1407,7 @@ def _remux_video_source(
     temp_file.close()
     for ffmpeg_exe in ffmpeg_candidates:
         try:
-            result = subprocess.run(
+            result = _run_external_media_process(
                 [
                     ffmpeg_exe,
                     "-y",
@@ -1462,7 +1472,7 @@ def _extract_visual_still_frame(path: str, details: Optional[dict[str, object]] 
     still_path = temp_file.name
     temp_file.close()
     try:
-        result = subprocess.run(
+        result = _run_external_media_process(
             [
                 ffmpeg_exe,
                 "-y",
@@ -1520,7 +1530,7 @@ def _transcode_video_source(
     temp_file.close()
     for ffmpeg_exe in ffmpeg_candidates:
         try:
-            result = subprocess.run(
+            result = _run_external_media_process(
                 [
                     ffmpeg_exe,
                     "-y",
@@ -2559,7 +2569,7 @@ def _video_has_audio_stream(path: str) -> bool:
     ffprobe_exe = _get_ffprobe_exe()
     if ffprobe_exe:
         try:
-            result = subprocess.run(
+            result = _run_external_media_process(
                 [
                     ffprobe_exe,
                     "-v", "error",
@@ -2582,7 +2592,7 @@ def _video_has_audio_stream(path: str) -> bool:
     if not ffmpeg_exe:
         return False
     try:
-        result = subprocess.run(
+        result = _run_external_media_process(
             [ffmpeg_exe, "-v", "error", "-i", path, "-map", "0:a:0", "-f", "null", "-"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

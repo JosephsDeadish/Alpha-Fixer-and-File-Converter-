@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -13,6 +14,20 @@ from urllib.request import Request, urlopen
 from src.version import APP_NAME, __version__
 
 logger = logging.getLogger(__name__)
+
+
+def external_process_environment() -> dict[str, str] | None:
+    """Restore host library search paths for subprocesses launched by frozen macOS apps."""
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        return None
+    environment = os.environ.copy()
+    for variable in ("DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"):
+        original = environment.pop(f"{variable}_ORIG", None)
+        if original is None:
+            environment.pop(variable, None)
+        else:
+            environment[variable] = original
+    return environment
 
 
 def load_manifest_entries(raw_or_path: str) -> list[dict[str, object]]:

@@ -218,6 +218,24 @@ def test_windows_durable_replace_requests_write_through(monkeypatch, tmp_path, r
     )
 
 
+def test_durable_stage_is_opened_read_write_before_fsync(monkeypatch, tmp_path):
+    opened_modes = []
+    original_open = Path.open
+
+    def record_stage_open(path, mode="r", *args, **kwargs):
+        if path.name.startswith(".alpha_fixer_save_") and mode == "r+b":
+            opened_modes.append(mode)
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", record_stage_open)
+    destination = tmp_path / "durable.png"
+    with atomic_output.staged_output_path(destination, durable=True) as staged:
+        Path(staged).write_bytes(b"complete output")
+
+    assert opened_modes == ["r+b"]
+    assert destination.read_bytes() == b"complete output"
+
+
 @pytest.mark.parametrize("failure", [errno.EEXIST, errno.EACCES, errno.EIO])
 def test_other_link_failures_are_not_masked(tmp_path, monkeypatch, failure):
     original = OSError(failure, "link failed")

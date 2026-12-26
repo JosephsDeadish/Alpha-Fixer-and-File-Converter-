@@ -133,7 +133,7 @@ def staged_output_path(
                 else:
                     staged.chmod(mode)
             if durable:
-                with staged.open("rb") as stream:
+                with staged.open("r+b") as stream:
                     os.fsync(stream.fileno())
             if before_publish is not None:
                 before_publish(str(staged))

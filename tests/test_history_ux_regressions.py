@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PyQt6.QtGui import QMovie
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -213,6 +213,35 @@ def test_animation_only_runs_while_history_tree_is_visible(app, tmp_path):
     finally:
         tree.close()
         sip.delete(tree)
+
+
+def test_gif_history_teardown_releases_animated_preview(app, tmp_path):
+    path = tmp_path / "history-preview.gif"
+    frames = [Image.new("RGB", (12, 8), color) for color in ("red", "blue")]
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=100, loop=0)
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "history-settings.ini")):
+        settings = SettingsManager()
+        settings.add_gif_builder_history({
+            "timestamp": "2026-01-01T00:00:00",
+            "output": str(path),
+            "frame_count": 2,
+            "success": 1,
+            "errors": 0,
+            "files": [],
+            "status": "ok",
+        })
+        history = HistoryTab(settings)
+        history.refresh()
+        movie = history._gif_anim_delegate._movies[str(path)]
+        history.close()
+        history.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+        assert sip.isdeleted(movie)
+        path.rename(tmp_path / "released-preview.gif")
+        settings.sync()
+        sip.delete(settings._qs)
 
 
 def test_invalid_gif_keeps_static_fallback_without_idle_timer(app, tmp_path):

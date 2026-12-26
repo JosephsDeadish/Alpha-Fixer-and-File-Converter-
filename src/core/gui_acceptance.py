@@ -146,8 +146,22 @@ def run_gui_acceptance(app, window, output_directory: str) -> None:
                             focus_visible(tab, first)
                             QTest.keyClick(first, Qt.Key.Key_Backtab)
                             assert app.focusWidget() is tab._advanced_toggle
-                        for scroll in (tab._content_scroll, tab._left_scroll, tab._right_scroll):
-                            assert scroll.horizontalScrollBar().maximum() == 0
+                        for scroll_name, scroll in (
+                            ("content", tab._content_scroll),
+                            ("left", tab._left_scroll),
+                            ("right", tab._right_scroll),
+                        ):
+                            horizontal_bar = scroll.horizontalScrollBar()
+                            assert horizontal_bar.maximum() == 0, (
+                                f"horizontal overflow: theme={theme_name}, size={size_name}, "
+                                f"tool={tool_name}, expanded={expanded}, scroll={scroll_name}, "
+                                f"maximum={horizontal_bar.maximum()}, "
+                                f"viewport={scroll.viewport().size()}, "
+                                f"content={scroll.widget().size()}, "
+                                f"content_minimum={scroll.widget().minimumSize()}, "
+                                f"content_hint={scroll.widget().minimumSizeHint()}, "
+                                f"window={window.size()}"
+                            )
                         for label in (tab._advanced_hint, tab._advanced_status):
                             assert label.height() >= label.heightForWidth(label.width()), label.text()
                         focus_visible(tab, tab._advanced_toggle)
