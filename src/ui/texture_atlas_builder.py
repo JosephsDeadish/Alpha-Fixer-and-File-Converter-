@@ -14,7 +14,7 @@ import tempfile
 import uuid
 
 from PIL import Image, ImageChops, ImageOps
-from PyQt6.QtCore import QPointF, QRectF, Qt, QStandardPaths, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
@@ -40,6 +40,7 @@ from ..core.texture_atlas import (
     suggest_material_flow_handles, tiled_preview,
     validate_material_mesh, validate_material_sampling_mesh, _region_shape_mask,
 )
+from ..core.app_paths import legacy_application_data_directory
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_complexion import (
     MAX_COMPLEXION_PIXELS, apply_complexion_tone, sample_complexion_color,
@@ -875,13 +876,8 @@ class TextureAtlasBuilder(QWidget):
         )
         self._body_layout = default_body_layout("realistic")
         self._body_layout_updating = False
-        app_data = QStandardPaths.writableLocation(
-            QStandardPaths.StandardLocation.AppDataLocation
-        )
-        self._asset_library_path = (
-            Path(app_data) / "atlas_assets.json"
-            if app_data else Path.home() / ".formatomancer" / "atlas_assets.json"
-        )
+        app_data = legacy_application_data_directory()
+        self._asset_library_path = app_data / "atlas_assets.json"
         self._asset_library_error = ""
         try:
             self._asset_library = load_asset_library(self._asset_library_path)
@@ -890,10 +886,7 @@ class TextureAtlasBuilder(QWidget):
             self._asset_library_error = str(error)
         self._build_ui()
         self._setup_shortcuts()
-        self._recovery_path = (
-            Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
-            / "texture_atlas_recovery.atlas.json"
-        )
+        self._recovery_path = app_data / "texture_atlas_recovery.atlas.json"
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(1500)
@@ -950,6 +943,15 @@ class TextureAtlasBuilder(QWidget):
             (self._region_name, "atlas_region_name"),
             (self._region_group, "atlas_region_group"),
             (self._region_locked, "atlas_region_locked"),
+            (self._detail_list, "atlas_detail_layer_actions"),
+            (self._detail_before_after, "atlas_detail_display"),
+            (self._detail_snap, "atlas_detail_snap"),
+            (self._detail_visible, "atlas_detail_visibility"),
+            (self._detail_blend, "atlas_detail_settings"),
+            (self._contour_sampling_edit, "atlas_contour_sampling"),
+            (self._contour_sampling_selection, "atlas_contour_sampling"),
+            (self._contour_sampling_pin, "atlas_contour_sampling"),
+            (self._contour_sampling_reset, "atlas_contour_sampling"),
             (self._btn_duplicate, "atlas_duplicate"),
             (self._btn_delete, "atlas_delete"),
             (self._btn_extract_selected, "atlas_extract_selected"),
@@ -1114,10 +1116,22 @@ class TextureAtlasBuilder(QWidget):
             mgr.register(widget, key)
         for control in self._brush_adaptation.values():
             mgr.register(control, "atlas_brush_adaptation")
+        for button in self._detail_action_buttons:
+            mgr.register(button, "atlas_detail_layer_actions")
+        for button in self._detail_mask_buttons:
+            mgr.register(button, "atlas_detail_mask_actions")
+        for button in self._detail_color_match_buttons:
+            mgr.register(button, "atlas_detail_color_match")
+        for button in self._detail_conformation_buttons:
+            mgr.register(button, "atlas_detail_conformation")
+        for key, control in self._detail_controls.items():
+            mgr.register(
+                control,
+                "atlas_detail_tone" if key in ("brightness", "warmth")
+                else "atlas_detail_settings",
+            )
         for widget in self._region_spins.values():
             mgr.register(widget, "atlas_region_geometry")
-        for key in ("brightness", "warmth"):
-            mgr.register(self._detail_controls[key], "atlas_detail_tone")
         for point in self._material_points:
             for widget in point:
                 mgr.register(widget, "atlas_material_perspective_point")
@@ -1263,12 +1277,19 @@ class TextureAtlasBuilder(QWidget):
         self._detail_list.currentRowChanged.connect(self._detail_selection_changed)
         layout.addWidget(self._detail_list)
         row = QHBoxLayout()
-        for text, slot in (("Import…", self._import_detail), ("Remove", self._remove_detail),
-                           ("Mirror Copy", self._mirror_detail), ("Down", lambda: self._move_detail(-1)),
-                           ("Up", lambda: self._move_detail(1))):
+        self._detail_action_buttons = []
+        for text, name, slot in (
+            ("Import…", "Import detail layer", self._import_detail),
+            ("Remove", "Remove selected detail layer", self._remove_detail),
+            ("Mirror Copy", "Mirror-copy selected detail layer", self._mirror_detail),
+            ("Down", "Move selected detail layer down", lambda: self._move_detail(-1)),
+            ("Up", "Move selected detail layer up", lambda: self._move_detail(1)),
+        ):
             button = QPushButton(text)
+            button.setAccessibleName(name)
             button.clicked.connect(slot)
             row.addWidget(button)
+            self._detail_action_buttons.append(button)
         layout.addLayout(row)
         mirror_axis_row = QHBoxLayout()
         self._detail_mirror_custom_axis = QCheckBox("Custom mirror axis")
@@ -1310,25 +1331,42 @@ class TextureAtlasBuilder(QWidget):
         linked_style_row.addWidget(linked_pixels)
         layout.addLayout(linked_style_row)
         mask_row = QHBoxLayout()
-        for text, slot in (("Import Mask…", self._import_detail_mask),
-                           ("Clear Mask", self._clear_detail_mask)):
+        self._detail_mask_buttons = []
+        for text, name, slot in (
+            ("Import Mask…", "Import detail mask", self._import_detail_mask),
+            ("Clear Mask", "Clear selected detail mask", self._clear_detail_mask),
+        ):
             button = QPushButton(text)
+            button.setAccessibleName(name)
             button.clicked.connect(slot)
             mask_row.addWidget(button)
+            self._detail_mask_buttons.append(button)
         layout.addLayout(mask_row)
         match_row = QHBoxLayout()
-        for text, slot in (("Match Nearby", self._sample_detail_color),
-                           ("Pick Match Color…", self._pick_detail_color)):
+        self._detail_color_match_buttons = []
+        for text, name, slot in (
+            ("Match Nearby", "Match detail color to nearby pixels", self._sample_detail_color),
+            ("Pick Match Color…", "Choose detail color-match sample", self._pick_detail_color),
+        ):
             button = QPushButton(text)
+            button.setAccessibleName(name)
             button.clicked.connect(slot)
             match_row.addWidget(button)
+            self._detail_color_match_buttons.append(button)
         layout.addLayout(match_row)
         conform_row = QHBoxLayout()
-        for text, slot in (("Conform to Selected Region Mesh", self._conform_detail_to_region),
-                           ("Clear Conformation", self._clear_detail_conformation)):
+        self._detail_conformation_buttons = []
+        for text, name, slot in (
+            ("Conform to Selected Region Mesh", "Conform detail to selected region mesh",
+             self._conform_detail_to_region),
+            ("Clear Conformation", "Clear detail mesh conformation",
+             self._clear_detail_conformation),
+        ):
             button = QPushButton(text)
+            button.setAccessibleName(name)
             button.clicked.connect(slot)
             conform_row.addWidget(button)
+            self._detail_conformation_buttons.append(button)
         layout.addLayout(conform_row)
         self._detail_before_after = QCheckBox("Show original (before)")
         self._detail_before_after.setAccessibleName("Show original atlas before detail layers")
@@ -1340,6 +1378,7 @@ class TextureAtlasBuilder(QWidget):
         layout.addWidget(self._detail_snap)
         form = QFormLayout()
         self._detail_visible = QCheckBox("Visible")
+        self._detail_visible.setAccessibleName("Show selected detail layer")
         self._detail_visible.toggled.connect(self._detail_changed)
         form.addRow("", self._detail_visible)
         self._detail_blend = QComboBox()
@@ -3949,12 +3988,16 @@ class TextureAtlasBuilder(QWidget):
         self._btn_reset_sampling_mesh = QPushButton("Reset mapping mesh")
         self._btn_reset_sampling_mesh.clicked.connect(self._reset_sampling_mesh)
         self._contour_sampling_edit = QCheckBox("Edit contour sampling handles")
+        self._contour_sampling_edit.setAccessibleName("Edit contour material sampling handles")
         self._contour_sampling_edit.setToolTip(
             "Drag material sampling coordinates for contour vertices; the silhouette stays fixed."
         )
         self._contour_sampling_selection = QComboBox()
+        self._contour_sampling_selection.setAccessibleName("Selected contour sampling handle")
         self._contour_sampling_pin = QCheckBox("Pin selected contour handle")
+        self._contour_sampling_pin.setAccessibleName("Pin selected contour sampling handle")
         self._contour_sampling_reset = QPushButton("Reset contour sampling")
+        self._contour_sampling_reset.setAccessibleName("Reset contour material sampling")
         self._contour_sampling_edit.toggled.connect(self._schedule_material_preview)
         self._contour_sampling_edit.toggled.connect(
             lambda _checked: self._sync_contour_sampling(

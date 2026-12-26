@@ -10715,6 +10715,176 @@ for _tip_key, (_first, _second) in _RECIPE_AND_FRAME_TIPS.items():
     _VULGAR[_tip_key] = [f"Here's the deal: {_first}", f"Keep in mind: {_second}"]
 
 _DYNAMIC_MENU_TIPS = {
+    "atlas_detail_layer_actions": (
+        [
+            "Select a detail layer to edit it, import an image layer, or change its order. Layer changes do not alter the base atlas.",
+            "Select a layer to show its settings; the list is ordered bottom to top.",
+            "Import, select, reorder, mirror-copy, or remove detail layers without replacing the base atlas.",
+        ],
+        [
+            "Choose a detail layer, then import, move, mirror-copy, or remove it. The base atlas stays unchanged.",
+            "The list shows layers from bottom to top; select one to edit its settings.",
+            "These actions affect detail layers, not the original atlas image.",
+        ],
+        [
+            "Manage detail layers here: import, reorder, mirror-copy, or remove them. The base atlas is left alone.",
+            "Select a layer to edit it; the stack is ordered bottom to top. No layer teleportation.",
+            "These controls wrangle detail layers, not the damn base atlas.",
+        ],
+    ),
+    "atlas_detail_mask_actions": (
+        [
+            "Import a grayscale mask for the selected detail layer, or clear that layer's mask.",
+            "The mask limits where the detail layer is composited; clearing it restores full-layer coverage.",
+            "Mask edits affect the selected detail layer, not the base atlas or other layers.",
+        ],
+        [
+            "Import a mask to limit the selected layer, or clear its mask to show the whole layer.",
+            "Only the selected detail layer's mask changes.",
+            "These actions do not paint onto the base atlas.",
+        ],
+        [
+            "Import or clear the selected detail layer's mask; the base atlas doesn't get touched.",
+            "A mask limits where this layer appears. Clear it to use the full layer.",
+            "Only this layer's mask changes. The atlas itself stays out of the blast radius.",
+        ],
+    ),
+    "atlas_detail_color_match": (
+        [
+            "Match the selected detail layer's color to nearby atlas pixels or choose a sample color.",
+            "Match Nearby samples around the layer; Pick Match Color lets you select the reference color.",
+            "Color matching adjusts the detail layer, not the source atlas.",
+        ],
+        [
+            "Match the selected layer to nearby pixels, or choose the color to match.",
+            "The layer changes; the original atlas pixels do not.",
+            "Use these controls to blend a detail layer's color with its surroundings.",
+        ],
+        [
+            "Match the detail layer to nearby atlas colors or pick the sample yourself.",
+            "Color matching edits the layer, not the original image. The pixels are safe.",
+            "Blend the layer with its surroundings; no sneaky base-atlas edits.",
+        ],
+    ),
+    "atlas_detail_conformation": (
+        [
+            "Conform the selected detail layer to the selected region's material mesh, or clear that mapping.",
+            "Conformation uses the selected region mesh; clearing it restores the layer's ordinary placement.",
+            "This changes detail-layer mapping, not region geometry or the base atlas.",
+        ],
+        [
+            "Fit the selected detail layer to the selected region mesh, or remove that fit.",
+            "Clearing conformation returns the layer to its regular placement.",
+            "This does not move or reshape the region.",
+        ],
+        [
+            "Fit the selected detail layer to the selected region mesh, or undo that fit.",
+            "Clear Conformation restores ordinary layer placement; the region stays put.",
+            "This remaps the layer, not the atlas geometry. No polygon surgery here.",
+        ],
+    ),
+    "atlas_detail_display": (
+        [
+            "Show the original atlas before the detail layers; this changes the preview only.",
+            "Toggle the before-view to compare the untouched atlas with its detail-layer composite.",
+            "The base image and layer data remain unchanged when this preview option is toggled.",
+        ],
+        [
+            "Compare the original atlas with the version that includes detail layers.",
+            "This only changes the preview; saved image data is not edited.",
+            "Toggle the original-image view on or off.",
+        ],
+        [
+            "Show the untouched atlas before detail layers for comparison; this is preview-only.",
+            "Flip between original and layered preview. Nothing gets secretly rewritten.",
+            "The checkbox changes what you see, not the damn source pixels.",
+        ],
+    ),
+    "atlas_detail_snap": (
+        [
+            "Keep dragged detail layers within unlocked region bounds while moving them.",
+            "Snapping affects detail-layer placement only and does not change region geometry.",
+            "Turn this off to place details freely outside unlocked region bounds.",
+        ],
+        [
+            "Snap dragged details to unlocked regions, or turn it off for free placement.",
+            "This does not resize or move the regions themselves.",
+            "The option affects dragged detail layers only.",
+        ],
+        [
+            "Keep dragged details inside unlocked region bounds, or disable this for free placement.",
+            "The region geometry stays put; only detail-layer dragging is constrained.",
+            "This snaps the damn details, not the regions.",
+        ],
+    ),
+    "atlas_detail_visibility": (
+        [
+            "Show or hide the selected detail layer in the preview and output.",
+            "Hiding a layer preserves its image and settings so it can be shown again.",
+            "Visibility applies to the selected layer only.",
+        ],
+        [
+            "Show or hide this detail layer without deleting it.",
+            "Hidden layers keep their image and settings.",
+            "Only the selected layer's visibility changes.",
+        ],
+        [
+            "Hide or show the selected detail layer; hidden does not mean deleted.",
+            "The layer and its settings stay put for when you turn it back on.",
+            "This toggles one layer's visibility. No layer vanishing act.",
+        ],
+    ),
+    "atlas_detail_settings": (
+        [
+            "Adjust the selected detail layer's blend mode, opacity, position, scale, rotation, and edge treatment.",
+            "These controls change the selected detail layer's appearance and placement, not the base atlas.",
+            "Layer-specific settings are retained when selecting another detail layer.",
+        ],
+        [
+            "Change how the selected detail layer blends, looks, and sits on the atlas.",
+            "These settings affect the detail layer, not the original image.",
+            "Select a different layer to edit its own settings.",
+        ],
+        [
+            "Adjust the selected layer's blend, opacity, placement, and edge treatment.",
+            "These values style the detail layer; the original atlas is not rewritten.",
+            "Each layer keeps its own settings. Yes, the controls know which layer you picked.",
+        ],
+    ),
+    "atlas_contour_sampling": (
+        [
+            "Edit material-sampling handles along the region contour without changing its silhouette.",
+            "Select a handle, pin it to preserve its position, or reset contour sampling.",
+            "Sampling changes affect material mapping, not the atlas region boundary.",
+        ],
+        [
+            "Move or pin contour sampling handles to adjust material mapping.",
+            "Reset restores the sampling handles without changing the region outline.",
+            "These controls change texture sampling, not the region's shape.",
+        ],
+        [
+            "Adjust contour sampling handles without mangling the region silhouette.",
+            "Pin a handle to keep it put, or reset the sampling layout.",
+            "This changes material mapping, not the damn region boundary.",
+        ],
+    ),
+    "video_section_toggle": (
+        [
+            "Expand or collapse this Video Builder control section. Collapsing it does not change its settings.",
+            "The arrow points down when expanded and right when collapsed.",
+            "Use the text label and arrow to identify which controls this section contains.",
+        ],
+        [
+            "Show or hide this group of Video Builder controls; its settings stay unchanged.",
+            "The arrow points down when open and right when closed.",
+            "Click the section name again to change its open or closed state.",
+        ],
+        [
+            "Expand or collapse these Video Builder controls; the settings themselves stay put.",
+            "Down arrow means open; right arrow means folded away.",
+            "Collapse the section if you need room. Its settings aren't going anywhere.",
+        ],
+    ),
     "alpha_menu_copy_full_alpha": (
         [
             "Transfer the source image's full 8-bit alpha channel to Alpha Painter as a restoration reference.",

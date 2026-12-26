@@ -1132,6 +1132,7 @@ class GifBuilderDialog(QDialog):
         self._import_status_lbl.hide()
         left_layout.addWidget(self._import_status_lbl)
         self._import_detail_box = QPlainTextEdit()
+        self._import_detail_box.setAccessibleName("GIF import diagnostics")
         self._import_detail_box.setReadOnly(True)
         self._import_detail_box.setPlaceholderText("Detailed import diagnostics will appear here.")
         self._import_detail_box.setMinimumHeight(70)
@@ -1960,6 +1961,7 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._import_status_lbl, "gif_import_status")
         mgr.register(self._import_detail_toggle_btn, "gif_import_details_toggle")
         mgr.register(self._import_copy_btn, "gif_import_details_copy")
+        mgr.register(self._import_detail_box, "gif_import_status")
         for control, context in (
             (self._optimize_check,
              "Optimize GIF palette for smaller files; this can slow export and does not apply to WebP or APNG."),

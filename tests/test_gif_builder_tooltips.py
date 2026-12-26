@@ -42,6 +42,7 @@ CONTROLS = {
     "_btn_export": "gif_export",
     "_frame_diag_lbl": "gif_frame_diagnostics",
     "_import_status_lbl": "gif_import_status",
+    "_import_detail_box": "gif_import_status",
     "_import_detail_toggle_btn": "gif_import_details_toggle",
     "_import_copy_btn": "gif_import_details_copy",
 }
@@ -96,6 +97,8 @@ def test_registered_controls_and_stream_picker_resolve_all_runtime_variants(app)
                     assert len(variants) >= 2
                     assert all(isinstance(tip, str) and tip.strip() for tip in variants)
                     assert widget.accessibleDescription()
+                    if widget is builder._import_detail_box:
+                        assert widget.accessibleName() == "GIF import diagnostics"
                     context = next(
                         (text for name, text in CONTROL_CONTEXTS.items()
                          if getattr(builder, name) is widget),

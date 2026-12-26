@@ -154,6 +154,36 @@ class TestAppPaths(unittest.TestCase):
                     )
         self.assertEqual(APP_NAME, LEGACY_APP_IDENTIFIER)
 
+    def test_user_data_directory_keeps_legacy_root_on_each_desktop_platform(self):
+        from src.core import app_paths
+        from src.version import LEGACY_APP_IDENTIFIER
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            home.mkdir()
+            cases = (
+                ("win32", {"LOCALAPPDATA": str(Path(directory) / "local")},
+                 Path(directory) / "local" / LEGACY_APP_IDENTIFIER),
+                ("darwin", {}, home / "Library" / "Application Support" / LEGACY_APP_IDENTIFIER),
+                ("linux", {"XDG_DATA_HOME": str(Path(directory) / "xdg")},
+                 Path(directory) / "xdg" / LEGACY_APP_IDENTIFIER),
+            )
+            for platform, environment, expected in cases:
+                with self.subTest(platform=platform):
+                    with mock.patch.object(app_paths.sys, "platform", platform):
+                        with mock.patch.object(Path, "home", return_value=home):
+                            with mock.patch.dict(app_paths.os.environ, environment, clear=True):
+                                self.assertEqual(app_paths.user_data_directory(), expected)
+
+    def test_branded_qt_app_data_keeps_the_legacy_application_folder(self):
+        from src.core.app_paths import legacy_application_data_directory
+        from src.version import APP_INTERNAL_NAME, LEGACY_APP_IDENTIFIER
+
+        current = Path("test-data") / "PandaTools" / APP_INTERNAL_NAME
+        legacy = current.parent / LEGACY_APP_IDENTIFIER
+        self.assertEqual(legacy_application_data_directory(current), legacy)
+        self.assertEqual(legacy_application_data_directory(legacy), legacy)
+
     def test_branded_settings_manager_preserves_legacy_preferences(self):
         import json
         from PyQt6.QtCore import QSettings
@@ -164,9 +194,11 @@ class TestAppPaths(unittest.TestCase):
             legacy_path = Path(directory) / f"{LEGACY_APP_IDENTIFIER}.ini"
             legacy = QSettings(str(legacy_path), QSettings.Format.IniFormat)
             saved_theme = {"name": "Legacy Favorite", "accent": "#123456"}
+            saved_history = [{"source": "legacy.png", "format": "PNG"}]
             legacy.setValue("font_size", 17)
             legacy.setValue("unlock_sakura", True)
             legacy.setValue("saved_themes", json.dumps({"Legacy Favorite": saved_theme}))
+            legacy.setValue("converter_history", json.dumps(saved_history))
             legacy.sync()
 
             with mock.patch(
@@ -181,6 +213,7 @@ class TestAppPaths(unittest.TestCase):
                         settings._saved_theme_records(),
                         {"Legacy Favorite": saved_theme},
                     )
+                    self.assertEqual(settings.get_converter_history(), saved_history)
                     settings.set("font_size", 18)
                     settings.sync()
                     reloaded = SettingsManager()
@@ -191,10 +224,67 @@ class TestAppPaths(unittest.TestCase):
                             reloaded._saved_theme_records(),
                             {"Legacy Favorite": saved_theme},
                         )
+                        self.assertEqual(reloaded.get_converter_history(), saved_history)
                     finally:
                         reloaded._qs.sync()
                 finally:
                     settings._qs.sync()
+
+    def test_branded_portable_install_reuses_writable_legacy_preferences(self):
+        from src.core import settings_manager
+        from src.version import APP_INTERNAL_NAME, LEGACY_APP_IDENTIFIER
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy_directory = root / LEGACY_APP_IDENTIFIER
+            install_directory = root / APP_INTERNAL_NAME
+            legacy_directory.mkdir()
+            install_directory.mkdir()
+            legacy_path = legacy_directory / f"{LEGACY_APP_IDENTIFIER}.ini"
+            legacy_path.write_text("[General]\nfont_size=17\n", encoding="utf-8")
+
+            with mock.patch.object(settings_manager.sys, "frozen", True, create=True):
+                with mock.patch.object(
+                    settings_manager.sys, "executable",
+                    str(install_directory / f"{APP_INTERNAL_NAME}.exe"),
+                ):
+                    result = settings_manager._settings_ini_path()
+
+            self.assertEqual(Path(result), legacy_path)
+            self.assertEqual(legacy_path.read_text(encoding="utf-8"), "[General]\nfont_size=17\n")
+            self.assertFalse((install_directory / legacy_path.name).exists())
+
+    def test_read_only_legacy_portable_preferences_are_copied_without_removal(self):
+        from src.core import settings_manager
+        from src.version import APP_INTERNAL_NAME, LEGACY_APP_IDENTIFIER
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy_directory = root / LEGACY_APP_IDENTIFIER
+            install_directory = root / APP_INTERNAL_NAME
+            fallback_directory = root / "user-data"
+            legacy_directory.mkdir()
+            install_directory.mkdir()
+            fallback_directory.mkdir()
+            legacy_path = legacy_directory / f"{LEGACY_APP_IDENTIFIER}.ini"
+            legacy_content = "[General]\nfont_size=17\n"
+            legacy_path.write_text(legacy_content, encoding="utf-8")
+            with mock.patch.object(settings_manager.sys, "frozen", True, create=True):
+                with mock.patch.object(
+                    settings_manager.sys, "executable",
+                    str(install_directory / f"{APP_INTERNAL_NAME}.exe"),
+                ):
+                    with mock.patch(
+                        "src.core.settings_manager.writable_app_directory",
+                        side_effect=[install_directory, fallback_directory],
+                    ):
+                        result = settings_manager._settings_ini_path()
+
+            copied_path = install_directory / f"{LEGACY_APP_IDENTIFIER}.ini"
+            self.assertEqual(Path(result), copied_path)
+            self.assertEqual(copied_path.read_text(encoding="utf-8"), legacy_content)
+            self.assertEqual(legacy_path.read_text(encoding="utf-8"), legacy_content)
+            self.assertFalse(list(install_directory.glob(".alpha_fixer_save_*")))
 
     def test_writable_app_directory_logs_when_falling_back(self):
         from src.core import app_paths

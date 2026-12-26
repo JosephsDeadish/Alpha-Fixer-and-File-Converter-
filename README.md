@@ -284,6 +284,17 @@ Recovered edits require Save Project. Last complete recovery copies remain after
 close and failed writes; errors appear in project status, with retries no sooner than
 30 seconds. Remove old copies manually from that directory when no longer needed.
 
+FORMATOMANCER keeps the former `AlphaFixerConverter` settings filename and per-user
+data directory so saved preferences, history, and recovery files remain available.
+Qt app-specific resources, including Atlas Builder assets and recovery, also keep
+their former application-data folder.
+When a new portable `FORMATOMANCER` folder is installed beside a legacy
+`AlphaFixerConverter` folder, it reuses the old preferences file when writable; if
+that folder is read-only, it makes a no-overwrite copy and leaves the original intact.
+Project files and exported preference backups keep their existing formats and locations.
+Keep the old portable folder until you have confirmed your settings and recovery data
+are available in the new installation.
+
 Honest project limits: 512 entries, 64 MiB JSON, 8 MiB per embedded PNG, dimensions
 up to 8192 per axis, and 8,388,608 total initial decoded pixels (32 MiB RGBA;
 for Video, each still/GIF frame and the initial frame of each video clip count).

@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from ..version import LEGACY_APP_IDENTIFIER
+from ..version import APP_INTERNAL_NAME, LEGACY_APP_IDENTIFIER
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +19,22 @@ def user_data_directory() -> Path:
     else:
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return base / LEGACY_APP_IDENTIFIER
+
+
+def legacy_application_data_directory(current: Path | None = None) -> Path:
+    """Keep Qt app-specific data under the pre-branding application identity."""
+    if current is None:
+        from PyQt6.QtCore import QStandardPaths
+
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )
+        if not location:
+            return user_data_directory()
+        current = Path(location)
+    if current.name.casefold() == APP_INTERNAL_NAME.casefold():
+        return current.parent / LEGACY_APP_IDENTIFIER
+    return current
 
 
 def writable_app_directory(preferred: Path, subdirectory: str = "") -> Path:

@@ -6,7 +6,7 @@ import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint
 from PyQt6.QtGui import QHelpEvent
-from PyQt6.QtWidgets import QApplication, QToolTip
+from PyQt6.QtWidgets import QApplication, QPushButton, QToolTip
 
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 from src.ui.video_tool import VideoToolDialog
@@ -29,6 +29,7 @@ CONTROLS = {
     "_clip_list": "video_timeline",
     "_import_detail_toggle_btn": "video_import_diagnostics",
     "_import_copy_btn": "video_import_diagnostics",
+    "_import_detail_box": "video_import_diagnostics",
     "_import_status_lbl": "video_import_status",
     "_btn_move_clip_up": "timeline_move_earlier",
     "_btn_move_clip_down": "timeline_move_later",
@@ -125,6 +126,7 @@ def test_registered_controls_have_complete_variants_and_resolve_in_each_mode(app
     builder._project.timer.stop()
     widgets = {
         **{getattr(builder, name): key for name, key in CONTROLS.items()},
+        **{button: "video_section_toggle" for button in builder._section_buttons},
         **{getattr(builder._project, name): key for name, key in PROJECT_CONTROLS.items()},
     }
     event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
@@ -137,6 +139,10 @@ def test_registered_controls_have_complete_variants_and_resolve_in_each_mode(app
                     assert len(variants) >= 2
                     assert all(isinstance(tip, str) and tip.strip() for tip in variants)
                     assert widget.accessibleDescription()
+                    if widget in builder._section_buttons:
+                        assert widget.accessibleName()
+                    elif isinstance(widget, QPushButton):
+                        assert widget.text().strip() or widget.accessibleName()
                     context = next(
                         (text for name, text in CONTROL_CONTEXTS.items()
                          if getattr(builder, name) is widget),

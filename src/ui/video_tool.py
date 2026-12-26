@@ -3913,6 +3913,7 @@ class VideoToolDialog(QDialog):
         self._import_status_lbl.hide()
         left_layout.addWidget(self._import_status_lbl)
         self._import_detail_box = QPlainTextEdit()
+        self._import_detail_box.setAccessibleName("Video import diagnostics")
         self._import_detail_box.setReadOnly(True)
         self._import_detail_box.setPlaceholderText("Detailed import diagnostics will appear here.")
         self._import_detail_box.setMinimumHeight(70)
@@ -4569,11 +4570,13 @@ class VideoToolDialog(QDialog):
         right_layout.addWidget(grp_export)
         right_layout.addStretch()
 
+        self._section_buttons = []
         for group, name in ((grp_stream, "Streams"), (grp_adj, "Adjustments"),
                             (grp_filter, "Filter"), (grp_transform, "Transform"),
                             (grp_export, "Export")):
             toggle = QToolButton()
             toggle.setText(name)
+            toggle.setAccessibleName(f"Toggle {name.lower()} controls")
             toggle.setCheckable(True)
             toggle.setChecked(True)
             toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -4583,6 +4586,7 @@ class VideoToolDialog(QDialog):
                 lambda expanded, button=toggle: button.setArrowType(
                     Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow))
             right_layout.insertWidget(right_layout.indexOf(group), toggle)
+            self._section_buttons.append(toggle)
 
         splitter.addWidget(right_inner)
         splitter.setSizes([240, 420, 260])
@@ -5188,6 +5192,7 @@ class VideoToolDialog(QDialog):
         mgr.register(self._import_detail_toggle_btn, "video_import_diagnostics")
         mgr.register(self._import_copy_btn, "video_import_diagnostics")
         mgr.register(self._import_status_lbl, "video_import_status")
+        mgr.register(self._import_detail_box, "video_import_diagnostics")
         mgr.register(self._btn_move_clip_up, "timeline_move_earlier")
         mgr.register(self._btn_move_clip_down, "timeline_move_later")
         mgr.register(self._stream_picker_combo, "video_stream_selection")
@@ -5241,6 +5246,8 @@ class VideoToolDialog(QDialog):
         mgr.register(self._audio_volume_slider, "video_export")
         mgr.register(self._audio_hint_lbl, "video_export")
         mgr.register(self._btn_export, "video_export")
+        for button in self._section_buttons:
+            mgr.register(button, "video_section_toggle")
         for control, context in (
             (self._crop_mode_combo,
              "Choose a centered crop ratio. Cropping is applied after rotation; source media is unchanged."),

@@ -123,6 +123,21 @@ def test_alpha_advanced_controls_resolve_all_modes_and_off_accessibility(app, tm
         app.processEvents()
 
 
+def test_atlas_assets_and_recovery_use_legacy_app_data_location(app, tmp_path):
+    with patch(
+        "src.ui.texture_atlas_builder.legacy_application_data_directory",
+        return_value=tmp_path,
+    ):
+        builder = TextureAtlasBuilder()
+    try:
+        assert builder._asset_library_path == tmp_path / "atlas_assets.json"
+        assert builder._recovery_path == tmp_path / "texture_atlas_recovery.atlas.json"
+    finally:
+        builder.close()
+        builder.deleteLater()
+        app.processEvents()
+
+
 def test_alpha_preview_context_menu_registers_dynamic_actions(app):
     image = QImage(4, 4, QImage.Format.Format_RGBA8888)
     image.fill(0x80402010)
@@ -372,6 +387,15 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_btn_asset_delete",
         ),
         "atlas_detail_mirror_axis": ("_detail_mirror_custom_axis", "_detail_mirror_axis"),
+        "atlas_detail_display": ("_detail_before_after",),
+        "atlas_detail_snap": ("_detail_snap",),
+        "atlas_detail_visibility": ("_detail_visible",),
+        "atlas_detail_settings": ("_detail_blend",),
+        "atlas_contour_sampling": (
+            "_contour_sampling_edit", "_contour_sampling_selection",
+            "_contour_sampling_pin", "_contour_sampling_reset",
+        ),
+        "atlas_detail_layer_actions": ("_detail_list",),
     }
     try:
         builder.register_tooltips(manager)
@@ -385,6 +409,27 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
                         for widget in builder._region_spins.values())
         expected.extend(("atlas_detail_tone", builder._detail_controls[key])
                         for key in ("brightness", "warmth"))
+        expected.extend(
+            ("atlas_detail_layer_actions", widget)
+            for widget in builder._detail_action_buttons
+        )
+        expected.extend(
+            ("atlas_detail_mask_actions", widget)
+            for widget in builder._detail_mask_buttons
+        )
+        expected.extend(
+            ("atlas_detail_color_match", widget)
+            for widget in builder._detail_color_match_buttons
+        )
+        expected.extend(
+            ("atlas_detail_conformation", widget)
+            for widget in builder._detail_conformation_buttons
+        )
+        expected.extend(
+            ("atlas_detail_settings", widget)
+            for key, widget in builder._detail_controls.items()
+            if key not in ("brightness", "warmth")
+        )
         expected.extend(("atlas_material_perspective_point", widget)
                         for point in builder._material_points for widget in point)
         expected.extend(("atlas_material_mesh_point", widget)

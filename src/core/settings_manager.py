@@ -9,13 +9,14 @@ file lands next to main.py; when frozen by PyInstaller it lands next to the
 import json
 import logging
 import os
+import shutil
 import sys
 from pathlib import Path
 from PyQt6.QtCore import QSettings
 
 from .app_paths import writable_app_directory
 from .atomic_output import staged_output_path
-from ..version import LEGACY_APP_IDENTIFIER
+from ..version import APP_INTERNAL_NAME, LEGACY_APP_IDENTIFIER
 
 APP_NAME = LEGACY_APP_IDENTIFIER
 ORG_NAME = "PandaTools"
@@ -210,7 +211,38 @@ def _settings_ini_path() -> str:
             os.path.join(os.path.dirname(__file__), "..", "..")
         )
     directory = writable_app_directory(Path(exe_dir))
-    return str(directory / f"{APP_NAME}.ini")
+    settings_path = directory / f"{APP_NAME}.ini"
+    if settings_path.exists() or not getattr(sys, "frozen", False):
+        return str(settings_path)
+
+    install_directory = Path(exe_dir)
+    legacy_directory = install_directory.parent / LEGACY_APP_IDENTIFIER
+    legacy_path = legacy_directory / f"{LEGACY_APP_IDENTIFIER}.ini"
+    if (
+        install_directory.name.casefold() == APP_INTERNAL_NAME.casefold()
+        and legacy_directory != install_directory
+        and legacy_path.is_file()
+    ):
+        if writable_app_directory(legacy_directory) == legacy_directory:
+            return str(legacy_path)
+        try:
+            with staged_output_path(settings_path, overwrite=False) as staged:
+                shutil.copyfile(legacy_path, staged)
+                with open(staged, "rb+") as stream:
+                    os.fsync(stream.fileno())
+        except FileExistsError:
+            pass
+        except OSError:
+            logger.warning(
+                "Could not copy legacy portable preferences from %s",
+                legacy_path,
+                exc_info=True,
+            )
+            return str(legacy_path)
+        if settings_path.is_file():
+            return str(settings_path)
+        return str(legacy_path)
+    return str(settings_path)
 
 
 class SettingsManager:
