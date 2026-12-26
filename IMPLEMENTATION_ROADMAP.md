@@ -1154,9 +1154,12 @@ remains the home for full atlas editing.
   with the same saved source root and recipe used for batch matching; preview
   does not replace the explicit per-batch match review.
 - [ ] Add resumable persisted Converter batch jobs with safe restart and
-  changed-input detection. The current worker can publish before checkpointing;
-  safe recovery needs a durable per-output journal integrated with atomic
-  publication and explicit reconciliation for overwrite, skip, and keep-both.
+  changed-input detection. POSIX batches now journal publication and reconcile
+  completed outputs and collision policies on restart, verifying inputs and
+  recipe references. GIF frame expansions and non-POSIX platforms still run
+  without resume; unsupported journal locations also fall back explicitly.
+  Non-cooperating writers can still race final replacement. Focused journal and
+  Converter tests passed (101); an earlier broader run passed 276 with 3 skipped.
 - [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
   reverse, ping-pong, and multi-frame timing adjustments. Support animated WebP
   and APNG import/export with timing and transparency validation; encoders that
@@ -1173,10 +1176,15 @@ remains the home for full atlas editing.
   PNG retains full alpha, GIF binary transparency, and MP4 remains opaque.
   Existing image/GIF-to-GIF or video-to-GIF/MP4 conversion, zoomable/
   reorderable timeline, saved export presets, and incremental rendering remain
-  supported. Video Builder does not currently encode animated WebP or APNG.
+  supported. Video Builder also streams animated WebP and APNG through FFmpeg;
+  finalization rejects encoder errors and checks output metadata.
 - [ ] Extend named Video export presets to persist transform settings and
-  validate timeline responsiveness with large-media projects; the existing
-  incremental renderer is retained but this performance work is not complete.
+  validate timeline responsiveness with large-media projects. Presets now save
+  and restore transforms; legacy presets default to no transforms. Focused Video export
+  and preset tests passed (53). A combined Video run completed without a stall
+  but had 452 passed, 12 skipped, and 8 compact/high-font layout failures;
+  it preceded final encoder and project changes. Large-media validation and
+  the layout failures remain open.
 - [x] Transfer Alpha Fixer's adjusted preview directly into Texture Atlas
   Builder as a detached RGBA image, preserving dimensions and source pixels;
   continue to use existing in-memory handoffs in the other inspected paths.
@@ -1255,6 +1263,9 @@ remains the home for full atlas editing.
   (44 tests), as did selected layout/background cases (140 tests).
   Search now also scrolls the first matching group into view without changing
   preferences; focused search acceptance passed (21 tests).
+  The master effects control is now included in category search, and hidden
+  categories are excluded from search results. Settings acceptance, tooltip,
+  and checkbox-state tests passed (62 tests). The wider redesign remains open.
   Background-style/lifecycle regressions passed (39 tests) before the final
   search changes. Earlier, broader tooltip/theme settings (641 tests) and
   settings/trail/live-restoration (51 tests) passed before later edits; they

@@ -32,7 +32,7 @@ VIDEO_CONTROLS = {
     "_audio_mute_check": bool, "_audio_volume_slider": (0, 200),
     "_filter_combo": ("none", "greyscale", "sepia", "invert", "sharpen",
                       "blur", "edge_enhance", "emboss", "vignette"),
-    "_export_fmt_combo": ("gif", "mp4"),
+    "_export_fmt_combo": ("gif", "mp4", "webp", "apng"),
     "_insert_mode_combo": ("end", "before", "after"),
     "_crop_mode_combo": ("none", "square", "4:3", "16:9"),
     "_rotation_combo": ("0", "90", "180", "270"),

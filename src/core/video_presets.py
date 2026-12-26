@@ -7,21 +7,38 @@ logger = logging.getLogger(__name__)
 
 class VideoExportPresets:
     KEY = "video_export_presets"
-    FIELDS = {"format", "fps", "keep_audio", "mute_audio", "volume"}
+    FIELDS = {
+        "format", "fps", "keep_audio", "mute_audio", "volume", "crop_mode",
+        "rotation", "flip_horizontal", "flip_vertical",
+    }
+    LEGACY_FIELDS = {"format", "fps", "keep_audio", "mute_audio", "volume"}
+    DEFAULT_TRANSFORM = {
+        "crop_mode": "none", "rotation": 0,
+        "flip_horizontal": False, "flip_vertical": False,
+    }
 
     def __init__(self, settings):
         self.settings = settings
 
     @classmethod
     def validate(cls, record):
-        if not isinstance(record, dict) or set(record) != cls.FIELDS:
+        if not isinstance(record, dict) or set(record) not in (cls.FIELDS, cls.LEGACY_FIELDS):
             raise ValueError("Invalid export preset fields.")
-        if record["format"] not in ("gif", "mp4"):
+        if record["format"] not in ("gif", "mp4", "webp", "apng"):
             raise ValueError("Unsupported export format.")
+        if set(record) == cls.LEGACY_FIELDS:
+            record = {**record, **cls.DEFAULT_TRANSFORM}
         for key, low, high in (("fps", 1, 60), ("volume", 0, 200)):
             if type(record[key]) is not int or not low <= record[key] <= high:
                 raise ValueError(f"Invalid export preset {key}.")
         for key in ("keep_audio", "mute_audio"):
+            if type(record[key]) is not bool:
+                raise ValueError(f"Invalid export preset {key}.")
+        if record["crop_mode"] not in ("none", "square", "4:3", "16:9"):
+            raise ValueError("Invalid export preset crop_mode.")
+        if type(record["rotation"]) is not int or record["rotation"] not in (0, 90, 180, 270):
+            raise ValueError("Invalid export preset rotation.")
+        for key in ("flip_horizontal", "flip_vertical"):
             if type(record[key]) is not bool:
                 raise ValueError(f"Invalid export preset {key}.")
         return dict(record)

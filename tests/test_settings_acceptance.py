@@ -551,6 +551,51 @@ def test_settings_search_reveals_matching_category(dialog):
     assert widget._settings_search_status.text() == ""
 
 
+def test_settings_search_finds_master_visual_effects_without_changing_preferences(app, dialog):
+    widget, manager = dialog
+    before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
+    widget.show()
+    app.processEvents()
+    widget._settings_search.setText("master disable")
+    for _ in range(4):
+        app.processEvents()
+
+    assert widget._settings_tabs.currentIndex() == 3
+    assert widget._master_effects_check.isVisible()
+    assert widget._settings_search_status.text() == "1 match"
+    widget._settings_search.clear()
+    assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
+
+
+def test_settings_search_skips_explicitly_hidden_categories(app, dialog):
+    from PyQt6.QtWidgets import QGroupBox
+
+    widget, manager = dialog
+    before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
+    hidden = QGroupBox("Unique search token")
+    visible = QGroupBox("Unique search token")
+    widget._settings_tabs.widget(0).widget().layout().addWidget(hidden)
+    widget._settings_tabs.widget(3).widget().layout().addWidget(visible)
+    hidden.hide()
+    widget.show()
+    app.processEvents()
+
+    widget._settings_search.setText("Unique search token")
+    for _ in range(4):
+        app.processEvents()
+    assert widget._settings_tabs.currentIndex() == 3
+    assert visible.isVisible()
+    assert widget._settings_search_status.text() == "1 match"
+
+    visible.hide()
+    widget._settings_search.setText("Unique search token ")
+    assert widget._settings_search_status.text() == "No matches"
+    widget._settings_search.clear()
+    assert hidden.isHidden()
+    assert visible.isHidden()
+    assert {key: manager.get(key) for key in manager.EXPORT_KEYS} == before
+
+
 @pytest.mark.parametrize("pixels", [13, 24])
 def test_settings_search_reveals_first_result_after_scrolling(app, dialog, pixels):
     from PyQt6.QtWidgets import QGroupBox

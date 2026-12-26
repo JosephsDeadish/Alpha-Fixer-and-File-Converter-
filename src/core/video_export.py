@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+from fractions import Fraction
 from threading import Event, Lock
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -92,6 +93,128 @@ class _IncrementalGifWriter:
             self._pending_frame = None
         if not self._file.closed:
             self._file.close()
+
+
+class _AnimatedFFmpegWriter:
+    """Stream alpha-preserving animated WebP/APNG frames to FFmpeg."""
+
+    def __init__(self, path, fmt, fps, size):
+        import imageio_ffmpeg
+
+        if fmt == "webp":
+            codec, pixel_format = "libwebp_anim", "bgra"
+            output_params = [
+                "-loop", "0", "-quality", "90", "-compression_level", "4",
+                "-f", "webp",
+            ]
+        elif fmt == "apng":
+            codec, pixel_format = "apng", "rgba"
+            output_params = ["-plays", "0", "-f", "apng"]
+        else:
+            raise ValueError(f"Unsupported animated export format: {fmt}")
+        executable = imageio_ffmpeg.get_ffmpeg_exe()
+        if not executable:
+            raise RuntimeError("FFmpeg is unavailable for animated image export.")
+        fps_arg = str(Fraction(float(fps)).limit_denominator())
+        self.path = Path(path)
+        self.format = fmt
+        self.fps = float(fps)
+        self.size = tuple(map(int, size))
+        self.frame_count = 0
+        command = [
+            executable, "-y", "-v", "error", "-f", "rawvideo",
+            "-vcodec", "rawvideo", "-s", f"{self.size[0]}x{self.size[1]}",
+            "-pix_fmt", "rgba", "-r", fps_arg, "-i", "-", "-an",
+            "-vcodec", codec, "-pix_fmt", pixel_format,
+            *output_params, str(self.path),
+        ]
+        self._process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, bufsize=0,
+        )
+        try:
+            if self._process.stdin is None:
+                raise RuntimeError("Could not open FFmpeg's animation input.")
+        except BaseException:
+            self._process.kill()
+            self._process.wait()
+            self._process = None
+            raise
+
+    def append_data(self, frame):
+        if self._process is None or self._process.poll() is not None:
+            raise RuntimeError("FFmpeg stopped before all animation frames were written.")
+        expected_bytes = self.size[0] * self.size[1] * 4
+        if frame.nbytes != expected_bytes:
+            raise ValueError("Animated export frame does not match the configured canvas.")
+        try:
+            remaining = memoryview(frame).cast("B")
+            while remaining:
+                written = self._process.stdin.write(remaining)
+                if not written:
+                    raise BrokenPipeError("FFmpeg closed the animation input.")
+                remaining = remaining[written:]
+        except OSError as exc:
+            raise RuntimeError("FFmpeg failed while writing animation frames.") from exc
+        self.frame_count += 1
+
+    def close(self):
+        process = self._process
+        if process is None:
+            return
+        try:
+            if process.stdin is not None:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+            try:
+                returncode = process.wait(timeout=60)
+            except subprocess.TimeoutExpired as exc:
+                process.kill()
+                process.wait()
+                raise TimeoutError("Animated image encoding timed out.") from exc
+            if returncode != 0:
+                raise RuntimeError(
+                    f"FFmpeg {self.format.upper()} encoder exited with status {returncode}."
+                )
+            self._verify_output()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            self._process = None
+
+    def cancel(self):
+        process = self._process
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+
+    def _verify_output(self):
+        if self.frame_count <= 0 or not self.path.is_file() or self.path.stat().st_size <= 0:
+            raise RuntimeError(f"FFmpeg produced an empty {self.format.upper()} animation.")
+        from PIL import Image
+
+        expected_format = "WEBP" if self.format == "webp" else "PNG"
+        try:
+            with Image.open(self.path) as image:
+                if (image.format != expected_format or image.size != self.size
+                        or image.n_frames != self.frame_count
+                        or image.info.get("loop") != 0):
+                    raise ValueError("Encoded animation metadata did not match the requested output.")
+                image.seek(0)
+                image.load()
+                duration = image.info.get("duration")
+                if (not isinstance(duration, (int, float))
+                        or abs(float(duration) - 1000.0 / self.fps) > 1.1):
+                    raise ValueError("Encoded animation frame timing did not match the requested FPS.")
+        except Exception as exc:
+            raise RuntimeError(
+                f"FFmpeg produced an invalid {self.format.upper()} animation."
+            ) from exc
 
 
 def source_frame_index(clip, output_index):
@@ -272,6 +395,7 @@ class VideoExportWorker(QThread):
         self._cancel = Event()
         self._publish_lock = Lock()
         self._published = False
+        self._active_writer = None
 
     def cancel(self):
         if not self._publish_lock.acquire(blocking=False):
@@ -280,6 +404,9 @@ class VideoExportWorker(QThread):
             if self._published:
                 return False
             self._cancel.set()
+            writer = self._active_writer
+            if writer is not None and hasattr(writer, "cancel"):
+                writer.cancel()
             return True
         finally:
             self._publish_lock.release()
@@ -327,6 +454,14 @@ class VideoExportWorker(QThread):
                             render_path, format="FFMPEG", fps=settings.fps,
                             codec="libx264", pixelformat="yuv420p", macro_block_size=1,
                         )
+                    elif settings.format in ("webp", "apng"):
+                        import numpy as np
+
+                        writer = _AnimatedFFmpegWriter(
+                            staged_path, settings.format, settings.fps,
+                            settings.canvas_size,
+                        )
+                        self._active_writer = writer
                     else:
                         gif_writer = _IncrementalGifWriter(staged_path, settings.fps)
                     total = sum(int(c["active_frames"]) for c in self.clips)
@@ -350,8 +485,12 @@ class VideoExportWorker(QThread):
                                 if settings.format == "gif":
                                     gif_writer.append(framed)
                                 else:
-                                    rgb = framed.convert("RGB")
-                                    writer.append_data(np.array(rgb))
+                                    if settings.format == "mp4":
+                                        rgb = framed.convert("RGB")
+                                    else:
+                                        rgb = framed.convert("RGBA")
+                                    output_frame = np.array(rgb)
+                                    writer.append_data(output_frame)
                                 self.checkpoint()
                             finally:
                                 seen = set()
@@ -376,16 +515,25 @@ class VideoExportWorker(QThread):
                     # unwinds, without replacing an existing render failure.
                     if writer is not None:
                         closing_writer, writer = writer, None
-                        if render_complete:
+                        if render_complete and settings.format == "mp4":
                             self.stage = "MP4 finalization"
                             self.progress.emit(
                                 total, "Finalizing MP4… Cancel will discard the encoded result.",
+                            )
+                        elif render_complete:
+                            self.stage = f"{settings.format.upper()} finalization"
+                            self.progress.emit(
+                                total,
+                                f"Finalizing {settings.format.upper()}… Cancel will discard the encoded result.",
                             )
                         try:
                             closing_writer.close()
                         except Exception:
                             if render_complete:
                                 raise
+                        finally:
+                            if self._active_writer is closing_writer:
+                                self._active_writer = None
                 self.checkpoint()
                 if settings.format == "mp4" and settings.audio:
                     self.stage = "audio muxing"

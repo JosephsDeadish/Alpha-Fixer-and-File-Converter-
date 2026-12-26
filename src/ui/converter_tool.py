@@ -28,6 +28,9 @@ from ..core.atomic_output import staged_output_path
 from ..core.conversion_recipes import (
     recipe_target_format, resolve_folder_references, validate_recipe,
 )
+from ..core.converter_batch_jobs import (
+    BatchJobError, BatchJournalUnavailable, ConverterBatchJournal,
+)
 from ..core.file_converter import (
     OUTPUT_FORMAT_LIST, SUPPORTED_OUTPUT_FORMATS, FORMAT_DESCRIPTIONS, DDS_VARIANT_OPTIONS,
     dds_compression_available, get_gif_frame_count, optional_pillow_output_limits,
@@ -208,6 +211,26 @@ def _gif_frame_rect(gif, frame_img) -> tuple[int, int, int, int]:
     return (0, 0, frame_img.width, frame_img.height)
 
 
+class _ConverterJournalCreateThread(QThread):
+    created = pyqtSignal(str)
+    failed = pyqtSignal(object)
+
+    def __init__(self, journal, config: dict, files: list[str], aliases: dict[str, str], parent=None):
+        super().__init__(parent)
+        self._journal = journal
+        self._config = config
+        self._files = files
+        self._aliases = aliases
+
+    def run(self):
+        try:
+            self.created.emit(
+                self._journal.create(self._config, self._files, self._aliases)
+            )
+        except Exception as exc:
+            self.failed.emit(exc)
+
+
 class ConverterTab(QWidget):
     """Tab widget for batch file-format conversion."""
 
@@ -244,6 +267,11 @@ class ConverterTab(QWidget):
     def __init__(self, settings_manager, parent=None):
         super().__init__(parent)
         self._settings = settings_manager
+        self._batch_journal = ConverterBatchJournal()
+        self._batch_create_thread = None
+        self._pending_batch_config = None
+        self._pending_format_unavailable = ""
+        self._closing = False
         self._worker = None
         # Background file-collection thread (avoids UI freeze on large folders)
         self._collect_thread: _FileCollectThread | None = None
@@ -631,8 +659,19 @@ class ConverterTab(QWidget):
         self._btn_stop.setAccessibleDescription(
             "Stop the current conversion batch."
         )
+        self._btn_resume_batch = QPushButton("↻")
+        self._btn_resume_batch.setAccessibleName("Resume saved batch")
+        self._btn_resume_batch.setMinimumWidth(40)
+        self._btn_resume_batch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_resume_batch.setToolTip(
+            "Resume the newest interrupted batch after verifying its inputs and outputs (Ctrl+Shift+R)."
+        )
+        self._btn_resume_batch.setEnabled(
+            os.name == "posix" and bool(self._batch_journal.list_resumable())
+        )
         run_row.addWidget(self._btn_run, 1)
         run_row.addWidget(self._btn_stop)
+        run_row.addWidget(self._btn_resume_batch)
         rv.addLayout(run_row)
 
         self._progress = QProgressBar()
@@ -995,7 +1034,7 @@ class ConverterTab(QWidget):
         main_layout.addWidget(splitter, 1)
         self._responsive_rows = (
             (btn_row, [self._btn_add_files, self._btn_add_folder, self._btn_clear]),
-            (run_row, [self._btn_run, self._btn_stop]),
+            (run_row, [self._btn_run, self._btn_stop, self._btn_resume_batch]),
             (log_btn_row, [self._failure_actions_lbl, self._btn_retry_failed,
                            self._btn_keep_failed, self._btn_skip_failed,
                            self._btn_export_failures]),
@@ -1037,6 +1076,9 @@ class ConverterTab(QWidget):
         self._btn_clear.clicked.connect(self._clear_files)
         self._btn_run.clicked.connect(self._run)
         self._btn_stop.clicked.connect(self._stop)
+        self._btn_resume_batch.clicked.connect(self._resume_saved_batch)
+        self._resume_shortcut = QShortcut(QKeySequence("Ctrl+Shift+R"), self)
+        self._resume_shortcut.activated.connect(self._resume_saved_batch)
         self._btn_retry_failed.clicked.connect(self._retry_failed_batch)
         self._btn_keep_failed.clicked.connect(self._keep_failed_only)
         self._btn_skip_failed.clicked.connect(self._skip_failed_files)
@@ -2590,34 +2632,230 @@ class ConverterTab(QWidget):
                 return
             input_root = source_root
 
-        # Remember for history
-        self._last_run_files = expanded
-        self._last_run_format = actual_target_format
-        self._last_run_source_aliases = dict(logical_sources)
-        self._last_run_options = {
+        config = {
+            "files": list(expanded),
+            "target_format": actual_target_format,
+            "target_ext": actual_target_ext,
             "requested_format": target_format,
-            "actual_batch_format": actual_target_format,
+            "output_dir": out_dir,
+            "input_root": input_root,
             "quality": quality,
             "resize": list(resize) if resize else None,
-            "preserve_metadata": self._keep_metadata_check.isChecked(),
+            "keep_metadata": self._keep_metadata_check.isChecked(),
             "dds_variant": self._dds_variant_combo.currentData() or "auto",
             "dds_array_layer": dds_array_layer,
             "tim_palette_index": tim_palette_index,
             "suffix": suffix,
-            "output_dir": out_dir or "",
-            "recursive": self._recursive_check.isChecked(),
+            "source_aliases": logical_sources,
             "recipe": recipe,
             "collision_policy": collision_policy,
+            "recipes_by_source": recipes_by_source,
+            "recursive": self._recursive_check.isChecked(),
         }
-        # Remember where output files will go for the completion message.
-        self._last_run_out_dir = out_dir or None
+        if self._contains_ephemeral_source(expanded):
+            self._launch_saved_batch(
+                config, None,
+                persistence_notice=(
+                    "⚠ Resume disabled for this batch: selected GIF frames are temporary "
+                    "and cannot be recovered after restart."
+                ),
+            )
+            return
+        if os.name != "posix":
+            self._launch_saved_batch(
+                config, None, format_unavailable=format_unavailable,
+                persistence_notice=(
+                    "⚠ Safe batch resume is unavailable on this platform; "
+                    "running with normal non-resumable conversion."
+                ),
+            )
+            return
+        if not self._batch_snapshot_needs_thread(config, expanded, logical_sources):
+            try:
+                job_id = self._batch_journal.create(config, expanded, logical_sources)
+            except BatchJobError as exc:
+                self._launch_saved_batch(
+                    config, None, format_unavailable=format_unavailable,
+                    persistence_notice=(
+                        f"⚠ This batch could not be safely journaled ({exc}); "
+                        "running normal non-resumable conversion."
+                    ),
+                )
+            except Exception as exc:
+                QMessageBox.warning(
+                    self, "Cannot Save Converter Batch",
+                    f"The batch was not started because its journal could not be durably written:\n{exc}",
+                )
+            else:
+                self._launch_saved_batch(
+                    config, job_id, format_unavailable=format_unavailable
+                )
+            return
+        self._pending_batch_config = config
+        self._pending_format_unavailable = format_unavailable
+        self._btn_run.setEnabled(False)
+        self._btn_resume_batch.setEnabled(False)
+        self._btn_stop.setEnabled(False)
+        self._status_lbl.setText("Preparing resumable batch…")
+        self._spinner_timer.start()
+        self._batch_create_thread = _ConverterJournalCreateThread(
+            self._batch_journal, config, expanded, logical_sources, self
+        )
+        self._batch_create_thread.created.connect(self._on_batch_journal_created)
+        self._batch_create_thread.failed.connect(self._on_batch_journal_create_failed)
+        self._batch_create_thread.start()
 
+    @staticmethod
+    def _batch_snapshot_needs_thread(
+        config: dict, files: list[str], aliases: dict[str, str]
+    ) -> bool:
+        paths = set(files)
+        paths.update(aliases.values())
+        recipes = [config.get("recipe"), *(config.get("recipes_by_source") or {}).values()]
+        for recipe in recipes:
+            if not isinstance(recipe, dict):
+                continue
+            for step in recipe.get("steps", []):
+                if isinstance(step, dict) and step.get("reference_path"):
+                    paths.add(step["reference_path"])
+        if len(paths) > 8:
+            return True
+        total_bytes = 0
+        for path in paths:
+            try:
+                total_bytes += os.path.getsize(path)
+            except OSError:
+                return True
+            if total_bytes > 8 * 1024 * 1024:
+                return True
+        return False
+
+    def _contains_ephemeral_source(self, files: list[str]) -> bool:
+        if self._gif_temp_dir is None:
+            return False
+        temporary_root = Path(self._gif_temp_dir.name).resolve()
+        for path in files:
+            try:
+                if Path(path).resolve().is_relative_to(temporary_root):
+                    return True
+            except OSError:
+                return True
+        return False
+
+    def _on_batch_journal_created(self, job_id: str) -> None:
+        thread = self._batch_create_thread
+        if thread is not None:
+            thread.wait()
+        config = self._pending_batch_config
+        format_unavailable = self._pending_format_unavailable
+        self._pending_batch_config = None
+        self._pending_format_unavailable = ""
+        self._batch_create_thread = None
+        if self._closing:
+            self._pending_batch_config = None
+            self._pending_format_unavailable = ""
+            return
+        if config is None:
+            return
+        self._launch_saved_batch(
+            config, job_id, format_unavailable=format_unavailable
+        )
+
+    def _on_batch_journal_create_failed(self, error: Exception) -> None:
+        thread = self._batch_create_thread
+        if thread is not None:
+            thread.wait()
+        config = self._pending_batch_config
+        format_unavailable = self._pending_format_unavailable
+        self._pending_batch_config = None
+        self._pending_format_unavailable = ""
+        self._batch_create_thread = None
+        if self._closing:
+            self._pending_batch_config = None
+            self._pending_format_unavailable = ""
+            return
+        if config is None:
+            return
+        if isinstance(error, BatchJobError):
+            self._launch_saved_batch(
+                config, None, format_unavailable=format_unavailable,
+                persistence_notice=(
+                    f"⚠ This batch could not be safely journaled ({error}); "
+                    "running normal non-resumable conversion."
+                ),
+            )
+            return
+        self._spinner_timer.stop()
+        self._btn_run.setEnabled(True)
+        self._btn_stop.setEnabled(False)
+        self._btn_resume_batch.setEnabled(
+            os.name == "posix" and bool(self._batch_journal.list_resumable())
+        )
+        self._status_lbl.setText("Batch not started; durable journal write failed.")
+        QMessageBox.warning(
+            self, "Cannot Save Converter Batch",
+            f"The batch was not started because its journal could not be durably written:\n{error}",
+        )
+
+    def _resume_saved_batch(self) -> None:
+        if os.name != "posix":
+            return
+        if self._worker and self._worker.isRunning():
+            return
+        jobs = self._batch_journal.list_resumable()
+        if not jobs:
+            self._btn_resume_batch.setEnabled(False)
+            return
+        record = jobs[0]
+        try:
+            self._launch_saved_batch(record["config"], record["job_id"], resumed=True)
+        except (BatchJobError, KeyError, TypeError, ValueError) as exc:
+            QMessageBox.warning(
+                self, "Cannot Resume Converter Batch",
+                f"The saved batch could not be resumed safely:\n{exc}",
+            )
+            self._btn_resume_batch.setEnabled(
+                os.name == "posix" and bool(self._batch_journal.list_resumable())
+            )
+
+    def _launch_saved_batch(
+        self, config: dict, job_id: str, *, resumed: bool = False,
+        format_unavailable: str = "", persistence_notice: str = "",
+    ) -> None:
+        expanded = list(config["files"])
+        logical_sources = dict(config.get("source_aliases") or {})
+        recipe = config.get("recipe")
+        target_format = config.get("requested_format", config["target_format"])
+        actual_target_format = config["target_format"]
+        self._last_run_files = expanded
+        self._last_run_format = actual_target_format
+        self._last_run_source_aliases = logical_sources
+        self._last_run_options = {
+            "requested_format": target_format,
+            "actual_batch_format": actual_target_format,
+            "quality": config["quality"],
+            "resize": config.get("resize"),
+            "preserve_metadata": config.get("keep_metadata", False),
+            "dds_variant": config.get("dds_variant", "auto"),
+            "dds_array_layer": config.get("dds_array_layer"),
+            "tim_palette_index": config.get("tim_palette_index"),
+            "suffix": config.get("suffix", ""),
+            "output_dir": config.get("output_dir") or "",
+            "recursive": config.get("recursive", False),
+            "recipe": recipe,
+            "collision_policy": config["collision_policy"],
+        }
+        self._last_run_out_dir = config.get("output_dir") or None
         self._log.clear()
         self._last_failed_files = []
         self._batch_error_reasons.clear()
         self._batch_error_files.clear()
         self._batch_failure_details.clear()
         self._reset_failure_actions()
+        if resumed:
+            self._log_msg("↻ Resuming saved Converter batch; inputs and prior outputs will be verified.")
+        if persistence_notice:
+            self._log_msg(persistence_notice)
         if format_unavailable:
             self._log_msg(
                 f"⚠ {target_format} export unavailable — falling back to PNG for this batch."
@@ -2627,36 +2865,33 @@ class ConverterTab(QWidget):
         self._batch_outputs.clear()
         self._btn_run.setEnabled(False)
         self._btn_stop.setEnabled(True)
-        self._status_lbl.setText("Converting…")
+        self._btn_resume_batch.setEnabled(False)
+        self._status_lbl.setText("Resuming…" if resumed else "Converting…")
         self._spinner_idx = 0
         self._spinner_timer.start()
         self._batch_start_time = time.monotonic()
         self._batch_total = len(expanded)
-        # Notify main window so it can play the process-start sound
         self.processing_started.emit()
-
-        # Disconnect the previous worker's signals before replacing it to
-        # prevent the signal connection table from growing across multiple
-        # run → stop → run cycles in a long session.
         self._disconnect_worker_signals()
-
         self._worker = ConverterWorker(
             files=expanded,
-            target_format=actual_target_format,
-            target_ext=actual_target_ext,
-            output_dir=out_dir or None,
-            input_root=input_root,
-            quality=quality,
-            resize=resize,
-            keep_metadata=self._keep_metadata_check.isChecked(),
-            dds_variant=self._dds_variant_combo.currentData() or "auto",
-            dds_array_layer=dds_array_layer,
-            tim_palette_index=tim_palette_index,
-            suffix=suffix,
+            target_format=config["target_format"],
+            target_ext=config["target_ext"],
+            output_dir=config.get("output_dir"),
+            input_root=config.get("input_root"),
+            quality=config["quality"],
+            resize=tuple(config["resize"]) if config.get("resize") else None,
+            keep_metadata=config.get("keep_metadata", False),
+            dds_variant=config.get("dds_variant", "auto"),
+            dds_array_layer=config.get("dds_array_layer"),
+            tim_palette_index=config.get("tim_palette_index"),
+            suffix=config.get("suffix", ""),
             source_aliases=logical_sources,
             recipe=recipe,
-            collision_policy=collision_policy,
-            recipes_by_source=recipes_by_source,
+            collision_policy=config["collision_policy"],
+            recipes_by_source=config.get("recipes_by_source"),
+            batch_journal=self._batch_journal if job_id else None,
+            batch_job_id=job_id,
         )
         self._worker.progress.connect(self._on_progress)
         self._worker.file_done.connect(self._on_file_done)
@@ -3029,6 +3264,9 @@ class ConverterTab(QWidget):
         self._progress.setValue(progress)
         self._btn_run.setEnabled(True)
         self._btn_stop.setEnabled(False)
+        self._btn_resume_batch.setEnabled(
+            os.name == "posix" and bool(self._batch_journal.list_resumable())
+        )
         summary_note = ""
         if errors > 0 and self._batch_error_reasons:
             top_reason, top_count = self._batch_error_reasons.most_common(1)[0]
@@ -3232,10 +3470,18 @@ class ConverterTab(QWidget):
             QMessageBox.warning(self, "Export Failed", f"Could not save failure report:\n{exc}")
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._closing = True
         self._preview_debounce.stop()
         self._stop_preview_loader()
         self._stop_folder_preview_monitor()
         self._stop_collect_thread()
+        if self._batch_create_thread is not None:
+            try:
+                self._batch_create_thread.wait()
+            except RuntimeError:
+                pass
+            self._batch_create_thread = None
+            self._pending_batch_config = None
         self._cleanup_gif_temp_dir()
         if self._worker is not None:
             self._worker.stop()

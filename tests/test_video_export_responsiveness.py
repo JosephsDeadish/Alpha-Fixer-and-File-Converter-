@@ -62,15 +62,107 @@ class Writer:
         Path(self.path).write_bytes(b"encoded MP4")
 
 
+@pytest.mark.parametrize("fmt,suffix", [("webp", ".webp"), ("apng", ".apng")])
+def test_animated_alpha_export_streams_frames_and_cleans_snapshot(dialog, tmp_path, fmt, suffix):
+    first = Image.new("RGBA", (18, 20), (255, 0, 0, 128))
+    second_path = tmp_path / "second.png"
+    Image.new("RGBA", (18, 20), (0, 255, 0, 255)).save(second_path)
+    dialog._clips[0].still_duration_frames = 1
+    dialog._load_image_paths([str(second_path)])
+    dialog._clips[1].still_duration_frames = 1
+    dialog._clips[0]._get_frame._img.close()
+    dialog._clips[0]._get_frame._img = first
+    dialog._export_fmt_combo.setCurrentIndex(dialog._export_fmt_combo.findData(fmt))
+    dialog._crop_mode_combo.setCurrentIndex(dialog._crop_mode_combo.findData("square"))
+    dialog._rotation_combo.setCurrentIndex(dialog._rotation_combo.findData("90"))
+    dialog._flip_horizontal_check.setChecked(True)
+    output = tmp_path / f"animated{suffix}"
+
+    with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(output), "")):
+        dialog._export()
+        worker = dialog._export_worker
+        wait_for_video_export(dialog)
+
+    frame_getter = worker.clips[0]["frame_getter"]
+    assert not frame_getter._frames
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["animated" + suffix, "second.png"]
+    with Image.open(output) as animation:
+        assert animation.n_frames == 2
+        assert animation.info["loop"] == 0
+        assert animation.size == (18, 18)
+        animation.seek(0)
+        animation.load()
+        first_duration = animation.info.get("duration")
+        first_pixel = animation.convert("RGBA").getpixel((0, 0))
+        animation.seek(1)
+        animation.load()
+        second_duration = animation.info.get("duration")
+        second_pixel = animation.convert("RGBA").getpixel((0, 0))
+    assert first_duration == second_duration == 40
+    assert first_pixel[3] == 128
+    assert second_pixel[3] == 255
+    assert first_pixel[:3] != second_pixel[:3]
+    dialog._record_export_history.assert_called_once()
+
+
+@pytest.mark.parametrize("fmt,suffix", [("webp", ".webp"), ("apng", ".apng")])
+@pytest.mark.parametrize("exit_code", [0, 23, "timeout"])
+def test_animated_encoder_failure_or_empty_output_never_publishes(
+    dialog, tmp_path, fmt, suffix, exit_code,
+):
+    import io
+
+    class FailedEncoder:
+        def __init__(self, *_args, **_kwargs):
+            self.stdin = io.BytesIO()
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            if exit_code == "timeout" and self.returncode is None:
+                raise subprocess.TimeoutExpired("fake ffmpeg", timeout)
+            self.returncode = exit_code
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+        def terminate(self):
+            self.returncode = -15
+
+    output = tmp_path / f"existing{suffix}"
+    output.write_bytes(b"original")
+    dialog._export_fmt_combo.setCurrentIndex(dialog._export_fmt_combo.findData(fmt))
+    with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(output), "")), \
+            patch.object(video_export.subprocess, "Popen", FailedEncoder):
+        dialog._export()
+        worker = dialog._export_worker
+        wait_for_video_export(dialog)
+
+    assert worker.outcome == "error"
+    assert output.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [output]
+    dialog._record_export_history.assert_not_called()
+    dialog._test_error.assert_called_once()
+
+
 @pytest.fixture(scope="session")
 def video_app():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.mark.parametrize("stage", ["render", "gif_save", "writer_append", "writer_close", "mux"])
+@pytest.mark.parametrize("stage", [
+    "render", "gif_save", "writer_append", "writer_close", "mux",
+    "webp_append", "apng_append",
+])
 @pytest.mark.parametrize("existing", [False, True])
 def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tmp_path, stage, existing):
-    fmt = "gif" if stage in {"render", "gif_save"} else "mp4"
+    fmt = {
+        "render": "gif", "gif_save": "gif",
+        "webp_append": "webp", "apng_append": "apng",
+    }.get(stage, "mp4")
     dialog._export_fmt_combo.setCurrentIndex(dialog._export_fmt_combo.findData(fmt))
     destination = tmp_path / f"output.{fmt}"
     if existing:
@@ -102,6 +194,7 @@ def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tm
 
     real_filter = vt._apply_filter
     real_append = video_export._IncrementalGifWriter.append
+    real_animated_append = video_export._AnimatedFFmpegWriter.append_data
 
     def render(image, key):
         if stage == "render":
@@ -113,6 +206,11 @@ def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tm
             hold()
         return real_append(writer, image)
 
+    def append_animated(writer, frame):
+        if stage in {"webp_append", "apng_append"}:
+            hold()
+        return real_animated_append(writer, frame)
+
     def mux(*args):
         hold()
         Path(args[1]).write_bytes(b"muxed")
@@ -122,6 +220,7 @@ def test_slow_pipeline_keeps_gui_responsive_and_cancel_discards_stage(dialog, tm
         with patch.object(vt.QFileDialog, "getSaveFileName", return_value=(str(destination), "")), \
                 patch.object(vt, "_apply_filter", render), \
                 patch.object(video_export._IncrementalGifWriter, "append", append_gif), \
+                patch.object(video_export._AnimatedFFmpegWriter, "append_data", append_animated), \
                 patch("imageio.get_writer", side_effect=lambda path, **kw: SlowWriter(path)), \
                 patch.object(dialog, "_should_mux_audio", return_value=stage == "mux"), \
                 patch.object(video_export, "mux_mp4_audio", mux):

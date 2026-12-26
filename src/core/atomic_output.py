@@ -77,9 +77,15 @@ def _publish_noreplace(staged, path):
 
 
 @contextmanager
-def staged_output_path(destination, *, preserve_existing_mode=False, overwrite=True):
+def staged_output_path(
+    destination, *, preserve_existing_mode=False, overwrite=True,
+    durable=False, before_publish=None, after_publish=None,
+):
     """Publish a complete sibling file, optionally refusing an existing destination."""
     path = Path(destination)
+    if durable:
+        _ensure_durable_directory(path.absolute().parent)
+        _fsync_directory(path.absolute().parent)
     directory_fd = None
     if os.name == "posix" and os.unlink in os.supports_dir_fd:
         try:
@@ -105,10 +111,19 @@ def staged_output_path(destination, *, preserve_existing_mode=False, overwrite=T
                     pass
                 else:
                     staged.chmod(mode)
+            if durable:
+                with staged.open("rb") as stream:
+                    os.fsync(stream.fileno())
+            if before_publish is not None:
+                before_publish(str(staged))
             if overwrite:
                 os.replace(staged, path)
             else:
                 _publish_noreplace(staged, path)
+            if durable:
+                _fsync_directory(path.absolute().parent)
+            if after_publish is not None:
+                after_publish(str(path))
         except BaseException:
             # Cleanup may also fail on a disconnected/full filesystem. Preserve
             # the save error (or cancellation), not the secondary cleanup error.
@@ -128,3 +143,30 @@ def staged_output_path(destination, *, preserve_existing_mode=False, overwrite=T
                 os.close(directory_fd)
             except OSError as exc:
                 logger.warning("Failed to close staged save directory: %s", exc)
+
+
+def _fsync_directory(directory):
+    if os.name != "posix":
+        raise OSError(errno.ENOTSUP, "Durable directory synchronization is unavailable")
+    descriptor = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _ensure_durable_directory(directory):
+    missing = []
+    current = Path(directory)
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for child in reversed(missing):
+        try:
+            child.mkdir()
+        except FileExistsError:
+            if not child.is_dir():
+                raise
+        _fsync_directory(child.parent)

@@ -10,14 +10,18 @@ from PyQt6.QtCore import QSettings, QPoint
 from PyQt6.QtTest import QSignalSpy
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from src.core.editor_projects import read_project, write_project
 from src.core.settings_manager import SettingsManager
 from src.core.video_presets import VideoExportPresets
+from src.ui import video_tool as vt
 from src.ui.video_tool import VideoToolDialog, _cached_vignette_mask
 
 
 PREFERENCES = {
     "format": "gif", "fps": 30, "keep_audio": False,
     "mute_audio": True, "volume": 175,
+    "crop_mode": "4:3", "rotation": 90,
+    "flip_horizontal": True, "flip_vertical": False,
 }
 
 
@@ -27,8 +31,8 @@ def app():
 
 
 @pytest.fixture
-def settings():
-    directory = Path("build/video-export-preset-tests")
+def settings(tmp_path):
+    directory = tmp_path / "settings"
     directory.mkdir(parents=True, exist_ok=True)
     manager = SettingsManager.__new__(SettingsManager)
     manager._qs = QSettings(str(directory / "settings.ini"), QSettings.Format.IniFormat)
@@ -60,6 +64,36 @@ def video(app, settings):
     app.processEvents()
 
 
+@pytest.mark.parametrize(
+    "ffmpeg,ffmpeg_python,numpy,expected",
+    [(True, True, True, True), (False, True, True, False),
+     (True, False, True, False), (True, True, False, False)],
+)
+def test_animated_formats_use_their_own_runtime_requirements(
+    app, settings, monkeypatch, ffmpeg, ffmpeg_python, numpy, expected,
+):
+    manager, _ = settings
+    monkeypatch.setattr(vt, "_has_ffmpeg", lambda: ffmpeg)
+    monkeypatch.setattr(vt, "_has_imageio", lambda: False)
+    monkeypatch.setattr(vt, "_has_imageio_ffmpeg", lambda: ffmpeg_python)
+    monkeypatch.setattr(vt, "_has_numpy", lambda: numpy)
+    parent = QWidget()
+    parent._settings = manager
+    dialog = VideoToolDialog(parent)
+    dialog._project.timer.stop()
+    try:
+        assert not dialog._mp4_export_available
+        assert (dialog._export_fmt_combo.findData("webp") >= 0) is expected
+        assert (dialog._export_fmt_combo.findData("apng") >= 0) is expected
+    finally:
+        dialog._project._closing_approved = True
+        dialog._preview_timer.stop()
+        dialog.close()
+        sip.delete(dialog)
+        sip.delete(parent)
+        app.processEvents()
+
+
 def test_named_save_apply_delete_and_relaunch(video, settings):
     manager, directory = settings
     manager.set("custom_presets", '[{"name":"unrelated alpha"}]')
@@ -67,6 +101,9 @@ def test_named_save_apply_delete_and_relaunch(video, settings):
     video._audio_enable_check.setChecked(False)
     video._audio_mute_check.setChecked(True)
     video._audio_volume_slider.setValue(175)
+    video._crop_mode_combo.setCurrentIndex(video._crop_mode_combo.findData("4:3"))
+    video._rotation_combo.setCurrentIndex(video._rotation_combo.findData("90"))
+    video._flip_horizontal_check.setChecked(True)
     video._export_preset_name.setText("GIF review")
     video._btn_save_export_preset.click()
     raw = manager.get(VideoExportPresets.KEY)
@@ -157,6 +194,38 @@ def test_malformed_export_preset_is_skipped_with_warning(video, settings, caplog
     assert available == {"Good": PREFERENCES}
     assert any("Ignoring malformed video export preset" in message for message in caplog.messages)
 
+
+def test_legacy_preset_defaults_transform_fields(settings):
+    manager, _ = settings
+    manager.set(VideoExportPresets.KEY, json.dumps({
+        "version": 1, "presets": {"Legacy": {
+            "format": "gif", "fps": 24, "keep_audio": False,
+            "mute_audio": True, "volume": 100,
+        }},
+    }))
+    record = VideoExportPresets(manager).available()["Legacy"]
+    assert record == {
+        "format": "gif", "fps": 24, "keep_audio": False,
+        "mute_audio": True, "volume": 100, **VideoExportPresets.DEFAULT_TRANSFORM,
+    }
+
+
+@pytest.mark.parametrize("fmt", ["webp", "apng"])
+def test_animated_export_formats_roundtrip_in_video_projects(video, settings, fmt):
+    _, directory = settings
+    index = video._export_fmt_combo.findData(fmt)
+    if index < 0:
+        video._export_fmt_combo.addItem(fmt, userData=fmt)
+        index = video._export_fmt_combo.findData(fmt)
+    video._export_fmt_combo.setCurrentIndex(index)
+    path = directory / f"{fmt}.json"
+    document, embedded_images = video._project._document(path)
+    assert embedded_images == []
+    write_project(path, document)
+    reopened = read_project(path, "video")
+    assert reopened["controls"]["_export_fmt_combo"] == fmt
+
+
 def test_duplicate_names_never_replace_or_delete_other_presets(video, settings):
     manager, _ = settings
     video._export_presets.save("One", PREFERENCES)
@@ -198,6 +267,10 @@ def test_programmatic_apply_blocks_intermediate_control_signals(video):
         QSignalSpy(video._audio_enable_check.toggled),
         QSignalSpy(video._audio_mute_check.toggled),
         QSignalSpy(video._audio_volume_slider.valueChanged),
+        QSignalSpy(video._crop_mode_combo.currentIndexChanged),
+        QSignalSpy(video._rotation_combo.currentIndexChanged),
+        QSignalSpy(video._flip_horizontal_check.toggled),
+        QSignalSpy(video._flip_vertical_check.toggled),
     ]
     video._apply_export_preset()
     assert video._export_preferences() == PREFERENCES
@@ -227,6 +300,10 @@ def test_apply_is_one_undoable_edit_and_manual_undo_preserves_preset(video):
 
     assert len(video._undo_stack) == count + 1
     assert video._undo_stack[-1].label == "Apply export preset"
+    assert video._crop_mode_combo.currentData() == "4:3"
+    assert video._rotation_combo.currentData() == "90"
+    assert video._flip_horizontal_check.isChecked()
+    assert not video._flip_vertical_check.isChecked()
     assert video._history_controls == tuple(video._project.controls().items())
     assert len(changed) == 1
     assert video._project.dirty

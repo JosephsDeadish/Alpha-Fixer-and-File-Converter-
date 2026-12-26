@@ -9,7 +9,7 @@ Provides a lightweight video builder that lets the user:
     – all via smooth drag-sliders with live value readouts
   • Apply visual filters: greyscale, sepia, invert, sharpen, blur, vignette, etc.
   • Preview with play/pause/rewind and a position scrubber
-  • Export to MP4 (via imageio+ffmpeg) or animated GIF (via Pillow)
+  • Export to MP4, animated GIF, WebP, or APNG
   • Keep or mute source audio for MP4 exports and adjust output volume
 
 **Dependency note**: Full video I/O requires imageio, imageio-ffmpeg, and a
@@ -103,7 +103,7 @@ _IMAGE_EXTS = {
     ".pcx", ".avif", ".qoi", ".svg", ".svgz", ".jp2", ".j2k", ".j2c",
     ".jfif", ".jpe", ".xnb", ".tim",
 }
-_KNOWN_MEDIA_SUFFIXES = _VIDEO_EXTS | _IMAGE_EXTS | {".gif", ".mp4"}
+_KNOWN_MEDIA_SUFFIXES = _VIDEO_EXTS | _IMAGE_EXTS | {".gif", ".mp4", ".apng"}
 _HISTORY_LIMIT = 50
 _HISTORY_PIXEL_LIMIT = 8 * 1024 * 1024
 _HISTORY_RESOURCE_LIMIT = 128
@@ -207,6 +207,15 @@ def _has_imageio_ffmpeg() -> bool:
     """Return True when the imageio-ffmpeg plugin is importable."""
     try:
         import imageio_ffmpeg  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+@lru_cache(maxsize=1)
+def _has_numpy() -> bool:
+    try:
+        import numpy  # noqa: F401
         return True
     except Exception:
         return False
@@ -3675,8 +3684,8 @@ class VideoToolDialog(QDialog):
     exports the result. MP4 exports can optionally carry over source audio
     from video clips while still-image/GIF sections render as silence. Video
     clips and MP4 export require imageio, imageio-ffmpeg, and a working
-    ffmpeg executable. Still-image clips can still be assembled into
-    animated GIF exports without those video dependencies.
+    ffmpeg executable. Animated WebP/APNG export needs imageio-ffmpeg, FFmpeg,
+    and NumPy; GIF export also works without those video dependencies.
     """
     status_notice = pyqtSignal(str, int)
     queue_status_changed = pyqtSignal(str)
@@ -3733,6 +3742,7 @@ class VideoToolDialog(QDialog):
         self._ffmpeg_available = _has_ffmpeg()
         self._imageio_available = _has_imageio()
         self._imageio_ffmpeg_available = _has_imageio_ffmpeg()
+        self._numpy_available = _has_numpy()
         self._video_io_diagnostics = _video_io_diagnostics()
         self._import_detail_expanded = False
         self._video_io_available = (
@@ -3741,6 +3751,11 @@ class VideoToolDialog(QDialog):
             and self._imageio_ffmpeg_available
         )
         self._mp4_export_available = self._video_io_available
+        self._animated_export_available = (
+            self._imageio_ffmpeg_available
+            and self._ffmpeg_available
+            and self._numpy_available
+        )
         from src.core.settings_manager import SettingsManager
         from src.core.video_presets import VideoExportPresets
         self._export_presets = VideoExportPresets(self._resolve_settings() or SettingsManager())
@@ -3799,9 +3814,13 @@ class VideoToolDialog(QDialog):
         root.addWidget(self._session_status_lbl)
 
         if not self._video_io_available:
+            fallback_formats = (
+                "animated GIF, WebP and APNG"
+                if self._animated_export_available else "animated GIF"
+            )
             warn = QLabel(
                 "⚠  Video import and MP4 export need imageio, imageio-ffmpeg, and a working ffmpeg executable.  "
-                "You can still add images/GIFs and export an animated GIF.\n"
+                f"You can still add images/GIFs and export {fallback_formats}.\n"
                 f"{self._video_io_diagnostics}"
             )
             warn.setWordWrap(True)
@@ -4445,7 +4464,7 @@ class VideoToolDialog(QDialog):
             button.setAutoDefault(False)
         self._export_preset_combo.setToolTip("Select a saved export preset, then choose Apply.")
         self._btn_apply_export_preset.setToolTip(
-            "Apply format, preview/export FPS and MP4 audio preferences without changing clip edits."
+            "Apply format, FPS, audio, crop and frame transform preferences without changing clip edits."
         )
         self._btn_delete_export_preset.setToolTip("Delete only the selected export preset.")
         self._btn_save_export_preset.setToolTip(
@@ -4455,7 +4474,7 @@ class VideoToolDialog(QDialog):
         preset_save_row.addWidget(self._btn_save_export_preset)
         ex_vl.addLayout(preset_save_row)
         self._export_preset_status = QLabel(
-            "Saves format, FPS and MP4 audio only; canvas stays automatic."
+            "Saves format, FPS, audio and transforms; canvas auto-fits."
         )
         self._export_preset_status.setWordWrap(True)
         self._export_preset_status.setProperty("toolGuidance", True)
@@ -4467,6 +4486,9 @@ class VideoToolDialog(QDialog):
         self._export_fmt_combo.addItem("Animated GIF (.gif)", userData="gif")
         if self._mp4_export_available:
             self._export_fmt_combo.addItem("MP4 Video (.mp4)", userData="mp4")
+        if self._animated_export_available:
+            self._export_fmt_combo.addItem("Animated WebP (.webp)", userData="webp")
+            self._export_fmt_combo.addItem("Animated PNG (.apng)", userData="apng")
         self._export_fmt_combo.currentIndexChanged.connect(self._update_export_summary)
         fmt_row.addWidget(self._export_fmt_combo, 1)
         ex_vl.addLayout(fmt_row)
@@ -4699,6 +4721,10 @@ class VideoToolDialog(QDialog):
             "keep_audio": self._audio_enable_check.isChecked(),
             "mute_audio": self._audio_mute_check.isChecked(),
             "volume": self._audio_volume_slider.value(),
+            "crop_mode": self._crop_mode_combo.currentData(),
+            "rotation": int(self._rotation_combo.currentData() or "0"),
+            "flip_horizontal": self._flip_horizontal_check.isChecked(),
+            "flip_vertical": self._flip_vertical_check.isChecked(),
         }
 
     def _reload_export_presets(self, selected=None):
@@ -4751,7 +4777,11 @@ class VideoToolDialog(QDialog):
             record = self._export_presets.validate(record)
             index = self._export_fmt_combo.findData(record["format"])
             if index < 0:
-                raise ValueError("This preset needs the unavailable MP4 export backend; nothing was changed.")
+                if record["format"] == "mp4":
+                    raise ValueError("This preset needs the unavailable MP4 export backend; nothing was changed.")
+                raise ValueError(
+                    f"This preset needs the unavailable {record['format'].upper()} export backend; nothing was changed."
+                )
         except ValueError as exc:
             self._export_preset_status.setText(str(exc))
             return
@@ -4762,7 +4792,8 @@ class VideoToolDialog(QDialog):
         before = self._capture_video_state()
         controls = (
             self._export_fmt_combo, self._fps_slider, self._audio_enable_check,
-            self._audio_mute_check, self._audio_volume_slider,
+            self._audio_mute_check, self._audio_volume_slider, self._crop_mode_combo,
+            self._rotation_combo, self._flip_horizontal_check, self._flip_vertical_check,
         )
         blockers = [QSignalBlocker(control) for control in controls]
         self._export_fmt_combo.setCurrentIndex(index)
@@ -4770,12 +4801,21 @@ class VideoToolDialog(QDialog):
         self._audio_enable_check.setChecked(record["keep_audio"])
         self._audio_mute_check.setChecked(record["mute_audio"])
         self._audio_volume_slider.setValue(record["volume"])
+        self._crop_mode_combo.setCurrentIndex(self._crop_mode_combo.findData(record["crop_mode"]))
+        self._rotation_combo.setCurrentIndex(
+            self._rotation_combo.findData(str(record["rotation"]))
+        )
+        self._flip_horizontal_check.setChecked(record["flip_horizontal"])
+        self._flip_vertical_check.setChecked(record["flip_vertical"])
         del blockers
         self._audio_volume_lbl.setText(f'{record["volume"]}%')
         self._on_preview_fps_changed(record["fps"])
+        self._on_video_transform_changed()
         self._record_video_edit("Apply export preset", before)
         self._update_history_controls()
-        self._export_preset_status.setText(f"Applied “{name}”. Timeline edits and automatic canvas unchanged.")
+        self._export_preset_status.setText(
+            f"Applied “{name}”. Clip edits and automatic canvas unchanged."
+        )
 
     def _stored_splitter_sizes(self, key, count):
         try:
@@ -6473,7 +6513,7 @@ class VideoToolDialog(QDialog):
         self._audio_volume_lbl.setEnabled(volume_enabled)
 
         if not is_mp4:
-            hint = "GIF export is always silent."
+            hint = "Animated image exports are always silent."
             if audio_plan_hint:
                 hint += " " + audio_plan_hint
         elif not self._mp4_export_available:
@@ -7035,15 +7075,25 @@ class VideoToolDialog(QDialog):
                 self, "Export as GIF", "output.gif",
                 "GIF Files (*.gif);;All Files (*)",
             )
-        else:
+        elif fmt == "mp4":
             out_path, _ = QFileDialog.getSaveFileName(
                 self, "Export as MP4", "output.mp4",
                 "MP4 Files (*.mp4);;All Files (*)",
             )
+        elif fmt == "webp":
+            out_path, _ = QFileDialog.getSaveFileName(
+                self, "Export as Animated WebP", "output.webp",
+                "Animated WebP Files (*.webp);;All Files (*)",
+            )
+        else:
+            out_path, _ = QFileDialog.getSaveFileName(
+                self, "Export as Animated PNG", "output.apng",
+                "Animated PNG Files (*.apng);;All Files (*)",
+            )
         if not out_path:
             return
         chosen_path = out_path
-        target_suffix = ".gif" if fmt == "gif" else ".mp4"
+        target_suffix = {"gif": ".gif", "mp4": ".mp4", "webp": ".webp", "apng": ".apng"}[fmt]
         current_suffix = Path(out_path).suffix.lower()
         if current_suffix != target_suffix:
             known_media_suffixes = _KNOWN_MEDIA_SUFFIXES

@@ -558,13 +558,15 @@ class SettingsDialog(QDialog):
         ev = QVBoxLayout(effects_tab)
         ev.setContentsMargins(6, 6, 6, 6)
         ev.setSpacing(6)
+        master_effects_group = QGroupBox("Master Visual Effects")
+        master_effects_layout = QVBoxLayout(master_effects_group)
         effects_intro = QLabel(
             "Visual effects are optional. Enable only the effects you want. "
             "Use theme keeps the active look; turn it off to choose a custom style. "
             "Turning an effect off keeps its saved preferences."
         )
         effects_intro.setWordWrap(True)
-        ev.addWidget(effects_intro)
+        master_effects_layout.addWidget(effects_intro)
         self._master_effects_check = QCheckBox("Master disable: turn off all visual effects")
         self._master_effects_check.setObjectName("masterEffectsCheck")
         self._master_effects_check.setAccessibleName("Master disable visual effects")
@@ -575,7 +577,8 @@ class SettingsDialog(QDialog):
             "Off/disabled effects are unmistakable: check to stop every decorative visual effect immediately.\n"
             "Uncheck to restore the saved enabled settings below; this control never clears saved choices."
         )
-        ev.addWidget(self._master_effects_check)
+        master_effects_layout.addWidget(self._master_effects_check)
+        ev.addWidget(master_effects_group)
 
         # ---- Preset GroupBox ----
         self._grp_preset_select = QGroupBox("Theme Presets, Backup, and Recovery")
@@ -3324,6 +3327,9 @@ class SettingsDialog(QDialog):
                 if not needle:
                     wrapper.setVisible(True)
                     continue
+                if group.isHidden():
+                    wrapper.setVisible(False)
+                    continue
                 haystack = self._setting_widget_text(group)
                 for child in group.findChildren(QWidget):
                     haystack += " " + self._setting_widget_text(child)
@@ -3332,7 +3338,7 @@ class SettingsDialog(QDialog):
                 if matched:
                     tab_match = True
                     match_count += 1
-                    if first_match < 0 and first_wrapper is None and not group.isHidden():
+                    if first_match < 0 and first_wrapper is None:
                         first_wrapper = wrapper
             if tab_match and first_match < 0:
                 first_match = tab_index
