@@ -559,6 +559,22 @@ def test_narrow_splitter_stacks_right_grid_without_horizontal_overflow(app, conv
                        converter._right_scroll)
     )
 
+
+def test_intermediate_width_uses_vertical_splitter_without_overflow(app, converter):
+    converter.resize(880, 640)
+    converter.show()
+    settle(app)
+    assert converter._splitter.orientation() == Qt.Orientation.Vertical
+    for expanded in (False, True):
+        converter._advanced_toggle.setChecked(expanded)
+        settle(app)
+        for name, scroll in (
+            ("content", converter._content_scroll),
+            ("left", converter._left_scroll),
+            ("right", converter._right_scroll),
+        ):
+            assert scroll.horizontalScrollBar().maximum() == 0, name
+
     dds_index = next(
         index for index in range(converter._fmt_combo.count())
         if converter._fmt_combo.itemData(index) == ("DDS", ".dds")

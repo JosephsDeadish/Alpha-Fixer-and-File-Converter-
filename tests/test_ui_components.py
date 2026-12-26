@@ -309,11 +309,12 @@ class TestConverterTab(unittest.TestCase):
         preview_loader = MagicMock()
         collect_thread = MagicMock()
         collect_thread.isRunning.return_value = True
-        gif_tmp = MagicMock()
+        gif_tmp = Path(tempfile.mkdtemp(prefix="converter-close-frames-"))
         worker = MagicMock()
         self._widget._preview_loader = preview_loader
         self._widget._collect_thread = collect_thread
         self._widget._gif_temp_dir = gif_tmp
+        self._widget._batch_journal.list_resumable = MagicMock(return_value=[])
         self._widget._worker = worker
         self._widget.close()
         self.assertIsNone(self._widget._preview_loader)
@@ -322,7 +323,7 @@ class TestConverterTab(unittest.TestCase):
         preview_loader.stop.assert_called_once()
         collect_thread.stop.assert_called_once()
         collect_thread.wait.assert_called_once_with(200)
-        gif_tmp.cleanup.assert_called_once()
+        self.assertFalse(gif_tmp.exists())
         worker.stop.assert_called_once()
         worker.wait.assert_called_once_with(200)
         self.assertFalse(self._widget._preview_debounce.isActive())

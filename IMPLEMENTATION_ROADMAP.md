@@ -1164,9 +1164,11 @@ remains the home for full atlas editing.
   journal; both extracted frames and their original GIF are fingerprinted, and
   cache files remain while a job is resumable. Linux journal/worker/atomic,
   Converter, and interrupted-GIF recovery tests passed (335 passed, 3 skipped,
-  2,653 subtests). Native Windows execution remains unverified: the Windows
-  workflow now includes these regressions but is approval-gated (`action_required`).
-  Non-cooperating writers can still race a final overwrite after the journal's
+  2,653 subtests). The subsequent native Windows recovery step exposed
+  read-only-descriptor `fsync` failures; the descriptor now opens read/write
+  and the focused atomic/recovery tests pass locally. Native Windows
+  confirmation remains pending approval of the follow-up workflow. Non-
+  cooperating writers can still race a final overwrite after the journal's
   last destination check; changed inputs and ambiguous restart states fail
   closed.
 - [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
@@ -1501,6 +1503,32 @@ remains the home for full atlas editing.
 - [x] Add a software-verifiable live-widget audit across all six tools for
   tooltip/accessibility coverage and named buttons. The focused tooltip suites
   passed (132 tests, 162 subtests).
+- [ ] Add a shared visual asset browser by extending Atlas's existing local
+  searchable thumbnail/favorites catalog across eligible tools. Include
+  metadata, filtering, original/replacement comparison, and reviewed
+  cross-tool handoffs; do not create a second catalog or discard current
+  per-tool asset state.
+- [ ] Improve native and visual file dialogs and import/export workflows:
+  retain source-derived filenames and last-used directories consistently,
+  while preserving each tool's existing import/export options and
+  collision-safety behavior.
+- [ ] Extend resizable workspaces and contextual toolbars consistently across
+  tools, using existing splitters, scalable theme-aware icons, and remembered
+  layout state rather than introducing parallel layout persistence.
+- [ ] Add a visual theme gallery, live customization, density choices, and
+  named customization profiles by extending existing built-in/custom theme
+  editing and live theme application; preserve current themes and saved
+  preferences.
+- [ ] Provide a cross-tool batch overview with consistent progress, recovery
+  controls, and actionable errors, reusing Converter's journal, collision
+  policy, reports, and retry behavior rather than replacing its job model.
+- [ ] Add a searchable command palette and improve shortcut/context-menu
+  discovery by surfacing existing actions and undo histories; retain each
+  tool's current shortcuts, undo/redo semantics, and context actions.
+- **Scope note:** These are roadmap proposals, not implementations in this
+  stability pass. They build on existing Atlas asset browsing, per-tool
+  dialogs, splitters/layout persistence, theme editing, Converter recovery,
+  shortcuts, and undo systems instead of duplicating them.
 - [ ] Complete the remaining cross-tool review of naming, terminology,
   capitalization, icon consistency, shortcuts/shared actions, sizing, spacing,
   selection states, toolbars, dialogs, errors, and empty states.
@@ -1619,6 +1647,20 @@ remains the home for full atlas editing.
   Earlier failed, timed-out, and budget-exhausted attempts remain incomplete.
 - [ ] Build and verify both packaged Windows variants, including
   `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
+- [ ] Resolve packaged acceptance regressions from runs `52010545875` and
+  `52010545857`. The Windows GUI report narrowed horizontal overflow to
+  Converter in the dark compact case, but the failing inner scroll area still
+  needs a diagnostic rerun. Windows stress testing also found an animated
+  history GIF handle surviving temporary-directory cleanup; deferred Qt
+  deletion is now drained in the stress check, and empty-queue dialogs are
+  counted by successful visibility/status API rather than nonempty summary
+  text. The DDS manifest now matches the decoder's unsupported-bitcount error.
+  The macOS bundled FFmpeg/ffprobe checks both failed with dyld missing-symbol
+  errors; subprocess library-path restoration has been added. Focused Linux
+  regressions pass, but neither platform fix is acceptance-complete until
+  fresh packaged runs pass. Follow-up runs `52013711123` and `52013711144`
+  are `action_required` with no jobs; owner approval is required before they
+  can validate the pushed changes.
 - [ ] Update user/developer documentation and this roadmap with actual results;
   list remaining limitations explicitly.
 - [ ] Release only after every required gate above is complete and verified.

@@ -232,16 +232,20 @@ def test_gif_history_teardown_releases_animated_preview(app, tmp_path):
             "status": "ok",
         })
         history = HistoryTab(settings)
-        history.refresh()
-        movie = history._gif_anim_delegate._movies[str(path)]
-        history.close()
-        history.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        app.processEvents()
-        assert sip.isdeleted(movie)
-        path.rename(tmp_path / "released-preview.gif")
-        settings.sync()
-        sip.delete(settings._qs)
+        try:
+            history.refresh()
+            movie = history._gif_anim_delegate._movies[str(path)]
+            history.close()
+            history.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+            assert sip.isdeleted(movie)
+            path.rename(tmp_path / "released-preview.gif")
+        finally:
+            if not sip.isdeleted(history):
+                sip.delete(history)
+            settings.sync()
+            sip.delete(settings._qs)
 
 
 def test_invalid_gif_keeps_static_fallback_without_idle_timer(app, tmp_path):

@@ -41,3 +41,20 @@ def test_source_process_environment_is_unchanged(monkeypatch):
     )
 
     assert runtime_validation.external_process_environment() is None
+
+
+def test_imageio_ffmpeg_internal_launchers_restore_dyld_paths(monkeypatch):
+    from src.ui import video_tool
+    import imageio_ffmpeg._io as ffmpeg_io
+    import imageio_ffmpeg._utils as ffmpeg_utils
+
+    monkeypatch.setattr(
+        video_tool, "external_process_environment",
+        lambda: {"DYLD_LIBRARY_PATH": "/host/lib"},
+    )
+    video_tool._configure_imageio_ffmpeg_subprocesses()
+
+    for module in (ffmpeg_io, ffmpeg_utils):
+        assert module._popen_kwargs()["env"] == {
+            "DYLD_LIBRARY_PATH": "/host/lib"
+        }

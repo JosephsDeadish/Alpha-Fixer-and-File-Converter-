@@ -1237,7 +1237,7 @@ class ConverterTab(QWidget):
 
     def _is_compact_layout(self) -> bool:
         available = self._content_scroll.viewport().width()
-        return available < max(760, self.fontMetrics().height() * 38)
+        return available < max(900, self.fontMetrics().height() * 42)
 
     @staticmethod
     def _responsive_grid_minimum_width(grid, rows) -> int:

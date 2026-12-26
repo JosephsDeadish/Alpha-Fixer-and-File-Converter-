@@ -237,7 +237,36 @@ def _configure_imageio_ffmpeg() -> Optional[str]:
     ffmpeg_exe = _get_ffmpeg_exe()
     if ffmpeg_exe:
         os.environ.setdefault("IMAGEIO_FFMPEG_EXE", ffmpeg_exe)
+    _configure_imageio_ffmpeg_subprocesses()
     return ffmpeg_exe
+
+
+def _configure_imageio_ffmpeg_subprocesses() -> None:
+    """Keep imageio's internal FFmpeg launches clear of PyInstaller's DYLD paths."""
+    if external_process_environment() is None:
+        return
+    try:
+        import imageio_ffmpeg._io as ffmpeg_io
+        import imageio_ffmpeg._utils as ffmpeg_utils
+    except ImportError:
+        return
+
+    for module in (ffmpeg_io, ffmpeg_utils):
+        original = getattr(module, "_popen_kwargs", None)
+        if not callable(original) or getattr(
+            original, "_formatomancer_dyld_environment", False
+        ):
+            continue
+
+        def _popen_kwargs(*args, _original=original, **kwargs):
+            options = _original(*args, **kwargs)
+            environment = external_process_environment()
+            if environment is not None:
+                options["env"] = environment
+            return options
+
+        _popen_kwargs._formatomancer_dyld_environment = True
+        module._popen_kwargs = _popen_kwargs
 
 
 @lru_cache(maxsize=1)
