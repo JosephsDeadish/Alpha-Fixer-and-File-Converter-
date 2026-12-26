@@ -29,6 +29,7 @@ import math
 import os
 import re
 import time
+import uuid
 import weakref
 import zlib
 from pathlib import Path
@@ -2574,6 +2575,11 @@ class SelectiveAlphaTool(QWidget):
         self._result_history: list[Image.Image] = []
         # Flag set during settings restoration to suppress spurious auto-saves.
         self._restoring: bool = False
+        self._zone_count = SELECTIVE_ALPHA_UI_ZONE_COUNT
+        self._zone_ids = [
+            str(uuid.uuid5(uuid.NAMESPACE_URL, f"alpha-painter-zone-{index}"))
+            for index in range(NUM_ZONES)
+        ]
         self._canvas_only = False
         self._canvas_only_state = None
         self._last_workspace_focus_ref = None
@@ -3188,7 +3194,8 @@ class SelectiveAlphaTool(QWidget):
         for i in range(SELECTIVE_ALPHA_UI_ZONE_COUNT):
             r, g, b, _ = ZONE_COLORS[i]
             self._active_zone_combo.addItem(
-                self._make_zone_color_icon(r, g, b), ZONE_NAMES[i]
+                self._make_zone_color_icon(r, g, b), ZONE_NAMES[i],
+                userData=self._zone_ids[i],
             )
         self._active_zone_combo.setToolTip(
             "Choose the zone to edit. The selected zone becomes the active target for every drawing tool."
@@ -3248,6 +3255,7 @@ class SelectiveAlphaTool(QWidget):
         self._zone_group_combos: list[QComboBox] = []
         for zone_index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT):
             name_item = QTableWidgetItem()
+            name_item.setData(Qt.ItemDataRole.UserRole, self._zone_ids[zone_index])
             name_item.setFlags(
                 Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
             )
@@ -3329,6 +3337,16 @@ class SelectiveAlphaTool(QWidget):
         )
         self._size_zone_layer_rows()
         zv.addWidget(self._zone_layers)
+        self._btn_zone_add = QPushButton("Add alpha zone")
+        self._btn_zone_add.setAccessibleName("Add alpha zone")
+        self._btn_zone_add.setAccessibleDescription(
+            "Create a new stable-ID alpha zone without changing the legacy seven zones."
+        )
+        self._btn_zone_add.setToolTip(
+            "Add another editable zone, up to the 40-zone engine limit."
+        )
+        self._btn_zone_add.clicked.connect(self._add_dynamic_zone)
+        zv.addWidget(self._btn_zone_add)
         self._btn_zone_duplicate = QPushButton("Duplicate into next empty layer")
         self._zone_duplicate_full_text = "Duplicate into next empty layer"
         self._btn_zone_duplicate.setMinimumWidth(0)
@@ -4418,6 +4436,11 @@ class SelectiveAlphaTool(QWidget):
         self._main_splitter.addWidget(left_scroll)
         self._main_splitter.setStretchFactor(0, 1)
         self._main_splitter.setStretchFactor(1, 0)
+        self._main_splitter.splitterMoved.connect(lambda *_args: self._save_settings())
+        self._inspector_tabs.currentChanged.connect(lambda _index: self._save_settings())
+        self._reference_alpha_advanced_toggle.toggled.connect(
+            lambda _checked: self._save_settings()
+        )
 
         # ── Floating zoom overlay pinned to the top-right of the canvas ───
         self._zoom_overlay = _FloatingZoomOverlay(
@@ -4853,7 +4876,7 @@ class SelectiveAlphaTool(QWidget):
 
     def _cycle_zone(self, direction: int) -> None:
         """Cycle the active zone editor to the next (+1) or previous (-1) zone."""
-        new_idx = (self._ze_cur_idx + direction) % SELECTIVE_ALPHA_UI_ZONE_COUNT
+        new_idx = (self._ze_cur_idx + direction) % self._zone_count
         self._active_zone_combo.setCurrentIndex(new_idx)
         self._refresh_zone_editor(new_idx)
 
@@ -4863,10 +4886,46 @@ class SelectiveAlphaTool(QWidget):
             return
         self._restoring = True
         try:
+            saved_count = self._settings.get("sa_zone_count", SELECTIVE_ALPHA_UI_ZONE_COUNT)
+            try:
+                saved_count = int(saved_count)
+            except (TypeError, ValueError):
+                saved_count = SELECTIVE_ALPHA_UI_ZONE_COUNT
+            saved_count = max(SELECTIVE_ALPHA_UI_ZONE_COUNT, min(NUM_ZONES, saved_count))
+            saved_ids = self._settings.get("sa_zone_ids", [])
+            if isinstance(saved_ids, str):
+                try:
+                    saved_ids = json.loads(saved_ids)
+                except ValueError:
+                    saved_ids = []
+            if isinstance(saved_ids, (list, tuple)):
+                seen_ids = set()
+                for index, stable_id in enumerate(saved_ids[:saved_count]):
+                    try:
+                        stable_id = str(uuid.UUID(str(stable_id)))
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+                    if stable_id not in seen_ids:
+                        self._zone_ids[index] = stable_id
+                        seen_ids.add(stable_id)
+            while self._zone_count < saved_count:
+                self._add_dynamic_zone(restoring=True)
             # Restore zone alpha values
             alphas = self._settings.get_sa_zone_alphas()
             for idx, alpha in enumerate(alphas):
                 self._canvas.set_zone_alpha_label(idx, alpha)
+            saved_dynamic_alphas = self._settings.get("sa_zone_dynamic_alphas", [])
+            if isinstance(saved_dynamic_alphas, str):
+                try:
+                    saved_dynamic_alphas = json.loads(saved_dynamic_alphas)
+                except ValueError:
+                    saved_dynamic_alphas = []
+            if isinstance(saved_dynamic_alphas, (list, tuple)):
+                for idx, alpha in enumerate(saved_dynamic_alphas[:self._zone_count - SELECTIVE_ALPHA_UI_ZONE_COUNT], SELECTIVE_ALPHA_UI_ZONE_COUNT):
+                    try:
+                        self._canvas.set_zone_alpha_label(idx, int(alpha))
+                    except (TypeError, ValueError):
+                        pass
             # Restore custom zone colours
             saved_colors = self._settings.get_sa_zone_colors()
             if saved_colors is not None:
@@ -4874,15 +4933,15 @@ class SelectiveAlphaTool(QWidget):
                     rgb = (c[0], c[1], c[2])
                     self._canvas.set_zone_color(idx, rgb[0], rgb[1], rgb[2])
             saved_locks = self._settings.get(
-                "sa_zone_locked", [False] * SELECTIVE_ALPHA_UI_ZONE_COUNT
+                "sa_zone_locked", [False] * self._zone_count
             )
             if isinstance(saved_locks, (list, tuple)):
                 for idx, locked in enumerate(
-                        saved_locks[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                        saved_locks[:self._zone_count]):
                     self._canvas.set_zone_locked(idx, bool(locked))
             saved_output = self._settings.get(
                 "sa_zone_output_enabled",
-                json.dumps([True] * SELECTIVE_ALPHA_UI_ZONE_COUNT),
+                json.dumps([True] * self._zone_count),
             )
             if isinstance(saved_output, str):
                 try:
@@ -4891,13 +4950,13 @@ class SelectiveAlphaTool(QWidget):
                     saved_output = []
             if isinstance(saved_output, (list, tuple)):
                 for idx, enabled in enumerate(
-                        saved_output[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                        saved_output[:self._zone_count]):
                     self._canvas.set_zone_output_enabled(idx, bool(enabled))
             saved_priorities = self._settings.get(
                 "sa_zone_priorities",
                 json.dumps([
-                    SELECTIVE_ALPHA_UI_ZONE_COUNT - idx
-                    for idx in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+                    self._zone_count - idx
+                    for idx in range(self._zone_count)
                 ]),
             )
             if isinstance(saved_priorities, str):
@@ -4907,20 +4966,43 @@ class SelectiveAlphaTool(QWidget):
                     saved_priorities = []
             if isinstance(saved_priorities, (list, tuple)):
                 for idx, priority in enumerate(
-                        saved_priorities[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                        saved_priorities[:self._zone_count]):
                     try:
                         self._canvas.set_zone_priority(idx, int(priority))
                     except (TypeError, ValueError):
                         pass
             saved_groups = self._settings.get(
-                "sa_zone_groups", ["Ungrouped"] * SELECTIVE_ALPHA_UI_ZONE_COUNT
+                "sa_zone_groups", ["Ungrouped"] * self._zone_count
             )
             if isinstance(saved_groups, (list, tuple)):
                 allowed_groups = {"Ungrouped", "Group 1", "Group 2", "Group 3"}
                 for idx, group in enumerate(
-                        saved_groups[:SELECTIVE_ALPHA_UI_ZONE_COUNT]):
+                        saved_groups[:self._zone_count]):
                     self._zone_groups[idx] = (
                         group if group in allowed_groups else "Ungrouped"
+                    )
+            workspace = self._settings.get("sa_workspace_layout", {})
+            if isinstance(workspace, str):
+                try:
+                    workspace = json.loads(workspace)
+                except (TypeError, ValueError):
+                    workspace = {}
+            if isinstance(workspace, dict):
+                tab_index = workspace.get("inspector_tab")
+                if isinstance(tab_index, int) and 0 <= tab_index < self._inspector_tabs.count():
+                    self._inspector_tabs.setCurrentIndex(tab_index)
+                self._reference_alpha_advanced_toggle.setChecked(
+                    bool(workspace.get("advanced_reference_alpha", False))
+                )
+                sizes = workspace.get("splitter_sizes")
+                if (
+                    isinstance(sizes, (list, tuple))
+                    and len(sizes) == 2
+                    and all(isinstance(size, int) and size >= 0 for size in sizes)
+                    and any(sizes)
+                ):
+                    QTimer.singleShot(
+                        0, lambda sizes=list(sizes): self._main_splitter.setSizes(sizes)
                     )
             self._refresh_zone_layers()
             self._refresh_zone_editor(self._ze_cur_idx)
@@ -4986,7 +5068,7 @@ class SelectiveAlphaTool(QWidget):
         if self._settings is None or self._restoring:
             return
         self._settings.set_sa_zone_alphas(
-            [self._canvas._zone_alphas[i] for i in range(NUM_ZONES)]
+        [self._canvas._zone_alphas[i] for i in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)]
         )
         # Persist custom zone colours: read from canvas which is the source of truth.
         self._settings.set_sa_zone_colors(
@@ -4994,21 +5076,27 @@ class SelectiveAlphaTool(QWidget):
         )
         self._settings.set(
             "sa_zone_locked",
-            self._canvas._zone_locked[:SELECTIVE_ALPHA_UI_ZONE_COUNT],
+            self._canvas._zone_locked[:self._zone_count],
+        )
+        self._settings.set("sa_zone_count", self._zone_count)
+        self._settings.set("sa_zone_ids", self._zone_ids[:self._zone_count])
+        self._settings.set(
+            "sa_zone_dynamic_alphas",
+            self._canvas._zone_alphas[SELECTIVE_ALPHA_UI_ZONE_COUNT:self._zone_count],
         )
         self._settings.set(
             "sa_zone_output_enabled",
             json.dumps(
-                self._canvas._zone_output_enabled[:SELECTIVE_ALPHA_UI_ZONE_COUNT]
+                self._canvas._zone_output_enabled[:self._zone_count]
             ),
         )
         self._settings.set(
             "sa_zone_priorities",
             json.dumps(
-                self._canvas._zone_priorities[:SELECTIVE_ALPHA_UI_ZONE_COUNT]
+                self._canvas._zone_priorities[:self._zone_count]
             ),
         )
-        self._settings.set("sa_zone_groups", list(self._zone_groups))
+        self._settings.set("sa_zone_groups", list(self._zone_groups[:self._zone_count]))
         self._settings.set("sa_brush_size",  self._brush_spin.value())
         self._settings.set("sa_eraser_size", self._eraser_spin.value())
         self._settings.set(
@@ -5031,6 +5119,16 @@ class SelectiveAlphaTool(QWidget):
         self._settings.set("sa_alpha_label_background", self._alpha_label_background_chk.isChecked())
         self._settings.set("sa_alpha_label_selected_only", self._alpha_label_selected_chk.isChecked())
         self._settings.set("sa_last_tool",   self._canvas._tool)
+        self._settings.set(
+            "sa_workspace_layout",
+            {
+                "inspector_tab": self._inspector_tabs.currentIndex(),
+                "splitter_sizes": self._main_splitter.sizes(),
+                "advanced_reference_alpha": (
+                    self._reference_alpha_advanced_toggle.isChecked()
+                ),
+            },
+        )
 
     def closeEvent(self, event) -> None:  # noqa: N802
         """Save settings and release canvas PIL images on widget close."""
@@ -7174,6 +7272,86 @@ class SelectiveAlphaTool(QWidget):
                 best_d, best = d, name
         return best
 
+    def _add_dynamic_zone(self, *, restoring: bool = False) -> None:
+        """Append one stable-identity zone while leaving the original seven intact."""
+        if self._zone_count >= NUM_ZONES:
+            return
+        index = self._zone_count
+        self._zone_count += 1
+        self._zone_groups.append("Ungrouped")
+        if not restoring:
+            self._zone_ids[index] = str(uuid.uuid4())
+        self._canvas.set_zone_priority(index, self._zone_count)
+        for spin in self._zone_priority_spins:
+            spin.setMaximum(self._zone_count)
+        color = self._canvas.get_zone_color(index)
+        label = ZONE_NAMES[index]
+        self._active_zone_combo.addItem(
+            self._make_zone_color_icon(*color[:3]), label, self._zone_ids[index]
+        )
+        self._zone_layers.insertRow(index)
+        item = QTableWidgetItem()
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        item.setData(Qt.ItemDataRole.UserRole, self._zone_ids[index])
+        self._zone_layers.setItem(index, 0, item)
+        for column, label_text in (
+            (1, "Show mask preview"),
+            (2, "Protect mask from edits"),
+            (4, "Include this zone when applying output"),
+        ):
+            state = QTableWidgetItem()
+            state.setFlags(
+                Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                | Qt.ItemFlag.ItemIsUserCheckable
+            )
+            state.setCheckState(
+                Qt.CheckState.Unchecked if column == 2 else Qt.CheckState.Checked
+            )
+            state.setText("")
+            state.setToolTip(label_text)
+            self._zone_layers.setItem(index, column, state)
+        priority = QSpinBox()
+        priority.setRange(1, self._zone_count)
+        priority.setValue(self._zone_count)
+        priority.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        priority.setAccessibleName(f"Overlap priority for {label} (higher wins)")
+        priority.setToolTip(
+            "Higher values win when enabled zone masks overlap; equal values favor the lower zone number."
+        )
+        priority.valueChanged.connect(
+            lambda value, idx=index: self._on_zone_priority_changed(idx, value)
+        )
+        self._zone_layers.setCellWidget(index, 5, priority)
+        group = QComboBox()
+        for text, value in (("—", "Ungrouped"), ("1", "Group 1"),
+                            ("2", "Group 2"), ("3", "Group 3")):
+            group.addItem(text, value)
+        group.setMinimumWidth(0)
+        group.setMaximumWidth(48)
+        group.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        group.setMinimumContentsLength(1)
+        group.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        group.setAccessibleName(f"Group for {label} layer")
+        group.setAccessibleDescription(
+            "Assigns this layer to an organizational group without changing mask order."
+        )
+        group.setToolTip("Organize related masks together. Grouping does not change draw order.")
+        group.currentTextChanged.connect(
+            lambda _text, idx=index, combo=group:
+            self._on_zone_group_changed(idx, combo.currentData())
+        )
+        self._zone_layers.setCellWidget(index, 3, group)
+        self._zone_layer_items.append(item)
+        self._zone_group_combos.append(group)
+        self._zone_priority_spins.append(priority)
+        self._zone_display_names[index] = label
+        self._btn_zone_add.setEnabled(self._zone_count < NUM_ZONES)
+        self._refresh_zone_layers()
+        self._active_zone_combo.setCurrentIndex(index)
+        self._save_settings()
+
     def _refresh_zone_display_names(self) -> None:
         """Derive zone display names from current canvas colours and update the
         active-zone combo so names always reflect the real colour of each zone.
@@ -7185,7 +7363,8 @@ class SelectiveAlphaTool(QWidget):
             custom = self._zone_custom_names[i] if i < len(self._zone_custom_names) else None
             label = custom if custom else auto_label
             self._zone_display_names[i] = label
-            self._active_zone_combo.setItemText(i, label)
+            if i < self._active_zone_combo.count():
+                self._active_zone_combo.setItemText(i, label)
         self._refresh_zone_layers()
 
     def _refresh_zone_layers(self) -> None:
@@ -7194,8 +7373,9 @@ class SelectiveAlphaTool(QWidget):
             return
         self._zone_layers.blockSignals(True)
         for index, item in enumerate(self._zone_layer_items):
-            if index >= SELECTIVE_ALPHA_UI_ZONE_COUNT:
+            if index >= self._zone_count:
                 break
+            item.setData(Qt.ItemDataRole.UserRole, self._zone_ids[index])
             mask = self._canvas._masks[index]
             if mask is None:
                 mask = np.zeros((1, 1), dtype=np.uint8)
@@ -7243,13 +7423,13 @@ class SelectiveAlphaTool(QWidget):
             and any(
                 not self._canvas._masks[index].any()
                 and not self._canvas.is_zone_locked(index)
-                for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+                for index in range(self._zone_count)
                 if index != active
             )
         )
 
     def _refresh_zone_layer_thumbnail(self, zone_idx: int) -> None:
-        if 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+        if 0 <= zone_idx < self._zone_count:
             mask = self._canvas._masks[zone_idx]
             if mask is None:
                 mask = np.zeros((1, 1), dtype=np.uint8)
@@ -7260,7 +7440,7 @@ class SelectiveAlphaTool(QWidget):
             self._update_zone_duplicate_enabled(self._canvas.get_active_zone())
 
     def _select_zone_from_layer_row(self, row: int) -> None:
-        if 0 <= row < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+        if 0 <= row < self._zone_count:
             if self._active_zone_combo.currentIndex() != row:
                 self._active_zone_combo.setCurrentIndex(row)
             else:
@@ -7268,14 +7448,14 @@ class SelectiveAlphaTool(QWidget):
 
     def _on_zone_layer_item_changed(self, item: QTableWidgetItem) -> None:
         row, column = item.row(), item.column()
-        if not 0 <= row < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+        if not 0 <= row < self._zone_count:
             return
         if column == 1:
             visible = item.checkState() == Qt.CheckState.Checked
             self._canvas.set_zone_visible(row, visible)
             all_visible = all(
                 self._canvas._zone_visible[index]
-                for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+                for index in range(self._zone_count)
             )
             self._history_overlay.set_all_zones_visible(all_visible)
         elif column == 2:
@@ -7293,11 +7473,12 @@ class SelectiveAlphaTool(QWidget):
             self._save_settings()
 
     def _on_zone_priority_changed(self, zone_idx: int, priority: int) -> None:
-        if not 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+        if not 0 <= zone_idx < self._zone_count:
             return
         previous = self._canvas._zone_priorities[zone_idx]
         other = next(
-            (idx for idx, value in enumerate(self._canvas._zone_priorities)
+            (idx for idx, value in enumerate(
+                self._canvas._zone_priorities[:self._zone_count])
              if idx != zone_idx and value == priority),
             None,
         )
@@ -7311,7 +7492,7 @@ class SelectiveAlphaTool(QWidget):
         self._save_settings()
 
     def _on_zone_group_changed(self, zone_idx: int, group: str) -> None:
-        if not 0 <= zone_idx < SELECTIVE_ALPHA_UI_ZONE_COUNT:
+        if not 0 <= zone_idx < self._zone_count:
             return
         if group not in {"Ungrouped", "Group 1", "Group 2", "Group 3"}:
             return
@@ -7323,7 +7504,7 @@ class SelectiveAlphaTool(QWidget):
         if not self._canvas.has_image() or self._canvas.is_zone_locked(source):
             return
         destination = next((
-            index for index in range(SELECTIVE_ALPHA_UI_ZONE_COUNT)
+            index for index in range(self._zone_count)
             if index != source and not self._canvas._masks[index].any()
             and not self._canvas.is_zone_locked(index)
         ), None)

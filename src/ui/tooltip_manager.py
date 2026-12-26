@@ -9779,11 +9779,62 @@ _VULGAR["atlas_clothing_fold_guides"] = [
     "If the fabric fit looks wrong, tweak it or undo the apply.",
 ]
 
+_NO_FILTER_JOKES = {
+    "atlas": (
+        "Your UVs are not a teleportation device; check the preview.",
+        "If the texture throws a fit, undo is faster than negotiating.",
+    ),
+    "sa": (
+        "Pixels are not psychic; give the mask a useful hint.",
+        "If the alpha acts up, undo is the tiny pixel fire extinguisher.",
+    ),
+    "gif": (
+        "Frames have no director, so you are stuck making the calls.",
+        "If the timing looks cursed, the preview is your exorcist.",
+    ),
+    "video": (
+        "Frames are stubborn little commuters; check the preview before dispatch.",
+        "If the timeline misbehaves, undo beats yelling at it.",
+    ),
+    "converter": (
+        "Formats do not read minds; double-check the output choice.",
+        "If the file comes out weird, the preview gets to say 'I told you so.'",
+    ),
+    "settings": (
+        "Preferences are powerful; change one thing before blaming the whole app.",
+        "Your settings are not a mood ring, but they do remember what you picked.",
+    ),
+    "alpha": (
+        "Transparency is invisible; the preview is doing the hard work here.",
+        "The alpha channel is not a secret tunnel. Check the result before exporting.",
+    ),
+    "history": (
+        "The past is editable here; try not to make it dramatic.",
+        "Undo is cheaper than a time machine, and considerably less noisy.",
+    ),
+}
 for _tooltip_key, _variants in _VULGAR.items():
     if len(_variants) >= 5:
         continue
-    for _base_variant in _NORMAL.get(_tooltip_key, ()):
-        _variant = f"No fluff: {_base_variant}"
+    _family = next(
+        (prefix for prefix in _NO_FILTER_JOKES
+         if _tooltip_key.startswith(prefix + "_")),
+        "settings" if _tooltip_key.startswith("setting") else
+        "alpha" if _tooltip_key.startswith(("sa_", "alpha_")) else
+        "history" if "history" in _tooltip_key or "undo" in _tooltip_key else
+        None,
+    )
+    _jokes = _NO_FILTER_JOKES.get(
+        _family,
+        (
+            f"{_tooltip_key.replace('_', ' ').capitalize()} is doing its best; give it a clear job.",
+            f"If {_tooltip_key.replace('_', ' ')} gets weird, preview first and blame pixels later.",
+        ),
+    )
+    _normal_variants = _NORMAL.get(_tooltip_key, ())
+    for _index, _joke in enumerate(_jokes):
+        _base = _normal_variants[_index % len(_normal_variants)] if _normal_variants else ""
+        _variant = f"{_base} {_joke}".strip()
         if _variant not in _variants:
             _variants.append(_variant)
         if len(_variants) >= 5:
