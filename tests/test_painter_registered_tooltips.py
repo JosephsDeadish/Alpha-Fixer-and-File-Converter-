@@ -372,12 +372,18 @@ def test_history_overlay_toggle_uses_matching_existing_mode_tooltip_keys(app):
 
         event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
         with patch.object(QToolTip, "showText") as show:
-            for mode in MODES:
-                active_mode[0] = mode
-                manager._last_shown_key = None
-                manager._cycle["sa_hide_all_zones"] = 0
-                assert manager.eventFilter(button, event)
-                assert show.call_args.args[1] == _MODE_TIPS[mode][0]["sa_hide_all_zones"][0]
+            for visible, key in (
+                (False, "sa_show_all_zones"),
+                (True, "sa_hide_all_zones"),
+            ):
+                overlay.set_all_zones_visible(visible)
+                for mode in MODES:
+                    active_mode[0] = mode
+                    manager._last_shown_key = None
+                    manager._cycle[key] = 0
+                    assert manager._widget_keys[id(button)] == key
+                    assert manager.eventFilter(button, event)
+                    assert show.call_args.args[1] == _MODE_TIPS[mode][0][key][0]
             active_mode[0] = "Off"
             show.reset_mock()
             assert manager.eventFilter(button, event)

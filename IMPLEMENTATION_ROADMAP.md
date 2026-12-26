@@ -1467,7 +1467,8 @@ remains the home for full atlas editing.
   now retain per-control contextual help and accessible descriptions without
   adding tooltip keys. Painter's dynamic all-zone toggle now selects the
   existing Show All or Hide All registry key that matches its current action.
-  Focused runtime tests verify the context in all three modes and Off behavior.
+  The all-tool tooltip selection passed (292 tests, 2,432 subtests), including
+  all three public modes and Off; GIF/Video layout acceptance passed (43).
   The all-tool inventory remains open until the remaining meaningful controls
   are reviewed individually.
 
@@ -1577,6 +1578,10 @@ remains the home for full atlas editing.
   centralized FORMATOMANCER name/version. This does not migrate or prove
   preservation of every historical project, history, backup, or portable-data
   directory; those migration and Windows-package acceptance items remain open.
+  Focused checks passed for manifest-download branding (1), Windows version
+  metadata and single-instance branding (4), and preservation of the legacy
+  user-data path and existing settings (2). Both actual Windows package
+  variants and migration of other legacy data classes remain unverified.
 - **Acceptance:** migration tests prove legacy data remains available and
   unchanged; both packaged Windows executable variants show correct branding
   and retain access to migrated data.
