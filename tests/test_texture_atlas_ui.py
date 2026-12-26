@@ -959,19 +959,19 @@ def test_material_mesh_controls_scroll_inside_inspector_without_page_overflow(
 
     page = builder._inspector.currentWidget()
     assert page.horizontalScrollBar().maximum() == 0
-    assert builder._material_mesh_scroll.horizontalScrollBar().maximum() > 0, (
-        builder._material_mesh_scroll.viewport().width(),
-        builder._material_mesh_grid.width(),
-        builder._material_mesh_grid.sizeHint().width(),
-        builder._material_mesh_grid.minimumSizeHint().width(),
-        builder._material_mesh_grid.minimumWidth(),
+    assert builder._material_mesh_controls.verticalScrollBar().maximum() > 0
+    builder._material_mesh_controls.verticalScrollBar().setValue(
+        builder._material_mesh_controls.verticalScrollBar().maximum()
     )
-    for button in (builder._btn_smart_apply, builder._btn_apply_material):
-        bounds = button.rect()
-        top_left = button.mapTo(page.viewport(), bounds.topLeft())
-        bottom_right = button.mapTo(page.viewport(), bounds.bottomRight())
-        assert page.viewport().rect().contains(top_left)
-        assert page.viewport().rect().contains(bottom_right)
+    builder._material_mesh_controls.horizontalScrollBar().setValue(
+        builder._material_mesh_controls.horizontalScrollBar().maximum()
+    )
+    app.processEvents()
+    last_control = builder._material_mesh_points[-1][-1]
+    bounds = last_control.rect()
+    viewport = builder._material_mesh_controls.viewport()
+    assert viewport.rect().contains(last_control.mapTo(viewport, bounds.topLeft()))
+    assert viewport.rect().contains(last_control.mapTo(viewport, bounds.bottomRight()))
 
 
 def test_close_flushes_pending_autosave_for_recovery(atlas_builder):

@@ -3860,6 +3860,28 @@ class TestConvertFile(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Truncated DDS pixel data"):
                 _load_dds_raw(src)
 
+    def test_load_dds_keeps_specific_pillow_error_when_fallback_fails(self):
+        from src.core.alpha_processor import _load_dds
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "input_dx10_r8g8_entry.dds")
+            _make_dx10_dds(src, 1, 1, 49, bytes([0x12, 0x34]))
+            with mock.patch(
+                "src.core.alpha_processor.Image.open",
+                side_effect=OSError("Unsupported bitcount 24"),
+            ), mock.patch(
+                "src.core.alpha_processor._try_load_dds_via_wand",
+                return_value=None,
+            ), mock.patch(
+                "src.core.alpha_processor._load_dds_raw",
+                side_effect=ValueError("Truncated DDS pixel data"),
+            ):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Truncated DDS pixel data; Pillow DDS decoder: Unsupported bitcount 24",
+                ):
+                    _load_dds(src)
+
     def test_load_dds_entry_decodes_dx10_r8g8_without_optional_backends(self):
         from src.core.alpha_processor import _load_dds
 

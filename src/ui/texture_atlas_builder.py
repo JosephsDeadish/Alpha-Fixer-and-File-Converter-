@@ -3968,20 +3968,12 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_resolution.setRange(2, 16)
         self._material_mesh_resolution.setValue(MATERIAL_PRESET_DEFAULTS["material_mesh_resolution"])
         self._material_mesh_resolution.setAccessibleName("Mesh resolution")
-        self._material_mesh_grid = QWidget()
-        self._material_mesh_grid.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
-        )
-        self._material_mesh_layout = QGridLayout(self._material_mesh_grid)
-        self._material_mesh_layout.setContentsMargins(0, 0, 0, 0)
-        self._material_mesh_scroll = QScrollArea()
-        self._material_mesh_scroll.setWidgetResizable(True)
-        self._material_mesh_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self._material_mesh_scroll.setMinimumWidth(0)
-        self._material_mesh_scroll.setMinimumHeight(120)
-        self._material_mesh_scroll.setMaximumHeight(220)
+        self._material_mesh_controls = QListWidget()
+        self._material_mesh_controls.setAccessibleName("Mesh control points")
+        self._material_mesh_controls.setMinimumWidth(0)
+        self._material_mesh_controls.setMinimumHeight(120)
+        self._material_mesh_controls.setMaximumHeight(220)
         self._build_mesh_controls()
-        self._material_mesh_scroll.setWidget(self._material_mesh_grid)
         self._material_sampling_points = []
         self._material_sampling_pins = []
         self._material_sampling_values = self._default_sampling_mesh_values()
@@ -4099,7 +4091,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mesh resolution", self._material_mesh_resolution)
         form.addRow("Mesh rows", self._material_mesh_rows)
         form.addRow("Mesh columns", self._material_mesh_columns)
-        form.addRow("Mesh control points", self._material_mesh_scroll)
+        form.addRow("Mesh control points", self._material_mesh_controls)
         form.addRow("Sampling mesh handle", self._material_sampling_selection)
         form.addRow("", self._material_sampling_pin)
         form.addRow("Sampling mesh controls", self._material_sampling_scroll)
@@ -5743,16 +5735,16 @@ class TextureAtlasBuilder(QWidget):
     def _build_mesh_controls(self) -> None:
         rows = self._material_mesh_rows.value()
         columns = self._material_mesh_columns.value()
-        while self._material_mesh_layout.count():
-            item = self._material_mesh_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._material_mesh_controls.clear()
         self._material_mesh_points = []
         for grid_y in range(1, rows - 1):
             for grid_x in range(1, columns - 1):
                 default = [grid_x / (columns - 1), grid_y / (rows - 1)]
                 pair = []
+                row_widget = QWidget()
+                row_layout = QHBoxLayout(row_widget)
+                row_layout.setContentsMargins(0, 0, 0, 0)
+                row_layout.addWidget(QLabel(f"Row {grid_y}, column {grid_x}"))
                 for axis, value in enumerate(default):
                     spin = QDoubleSpinBox()
                     spin.setRange(0, 1)
@@ -5765,12 +5757,12 @@ class TextureAtlasBuilder(QWidget):
                     spin.valueChanged.connect(self._schedule_material_preview)
                     spin.valueChanged.connect(self._schedule_autosave)
                     pair.append(spin)
-                    self._material_mesh_layout.addWidget(
-                        spin, grid_y - 1, (grid_x - 1) * 2 + axis
-                    )
+                    row_layout.addWidget(spin)
                 self._material_mesh_points.append(tuple(pair))
-        self._material_mesh_grid.updateGeometry()
-        self._material_mesh_scroll.updateGeometry()
+                item = QListWidgetItem()
+                item.setSizeHint(row_widget.sizeHint())
+                self._material_mesh_controls.addItem(item)
+                self._material_mesh_controls.setItemWidget(item, row_widget)
 
     def _default_sampling_mesh_values(self) -> list[list[float]]:
         rows = self._material_mesh_rows.value()
@@ -6813,7 +6805,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_rows.setEnabled(mesh or sampling_mesh)
         self._material_mesh_columns.setEnabled(mesh or sampling_mesh)
         self._material_mesh_resolution.setEnabled(mesh or sampling_mesh)
-        self._material_mesh_scroll.setVisible(mesh)
+        self._material_mesh_controls.setVisible(mesh)
         for point in self._material_mesh_points:
             for spin in point:
                 spin.setEnabled(mesh and self._material_mesh_custom.isChecked())

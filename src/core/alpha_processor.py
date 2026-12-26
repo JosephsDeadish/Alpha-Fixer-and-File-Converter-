@@ -424,6 +424,7 @@ def _load_dds(path: str, *, array_layer: Optional[int] = None) -> Image.Image:
     elif array_layer not in (None, 0):
         raise ValueError("DDS array layer 0 is the only layer in this file.")
 
+    pillow_detail = ""
     try:
         _tmp = Image.open(path)
         try:
@@ -434,12 +435,22 @@ def _load_dds(path: str, *, array_layer: Optional[int] = None) -> Image.Image:
     except MemoryError:
         raise
     except Exception as exc:
+        pillow_detail = str(exc)
         logger.warning("Pillow failed to load DDS %s: %s", path, exc)
     wand_img = _try_load_dds_via_wand(path)
     if wand_img is not None:
         return wand_img
     # Fallback: minimal DDS reader using raw BGRA or RGBA data
-    return _load_dds_raw(path)
+    try:
+        return _load_dds_raw(path)
+    except MemoryError:
+        raise
+    except Exception as exc:
+        if pillow_detail and pillow_detail.lower() not in str(exc).lower():
+            raise ValueError(
+                f"{exc}; Pillow DDS decoder: {pillow_detail}"
+            ) from exc
+        raise
 
 
 def _load_dds_raw(path: str, *, array_layer: Optional[int] = None) -> Image.Image:
