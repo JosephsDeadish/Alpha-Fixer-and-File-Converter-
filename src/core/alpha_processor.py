@@ -65,6 +65,102 @@ def compose_alpha_channels(
     return (original if mode == "original" else replacement).copy()
 
 
+def apply_channel_operation(
+    image: Image.Image,
+    source_channel: str,
+    target_channel: str,
+    *,
+    operation: str = "copy",
+    reference: Optional[Image.Image] = None,
+) -> Image.Image:
+    """Copy a channel into another channel, or swap two channels."""
+    channels = ("R", "G", "B", "A")
+    if (not isinstance(image, Image.Image) or source_channel not in channels
+            or target_channel not in channels or operation not in ("copy", "swap")):
+        raise ValueError("Invalid channel operation")
+    if operation == "swap" and (reference is not None or source_channel == target_channel):
+        raise ValueError("Channel swaps need two different channels from the image")
+    if reference is not None and not isinstance(reference, Image.Image):
+        raise ValueError("Reference channel source must be an image")
+
+    rgba = image.convert("RGBA")
+    output_channels = list(rgba.split())
+    source_image = reference.convert("RGBA") if reference is not None else rgba
+    try:
+        source = source_image.getchannel(source_channel)
+        if source.size != rgba.size:
+            resized = source.resize(rgba.size, Image.Resampling.BILINEAR)
+            source.close()
+            source = resized
+        target_index = channels.index(target_channel)
+        if operation == "swap":
+            source_index = channels.index(source_channel)
+            output_channels[source_index], output_channels[target_index] = (
+                output_channels[target_index], output_channels[source_index]
+            )
+        else:
+            output_channels[target_index].close()
+            output_channels[target_index] = source
+            source = None
+        result = Image.merge("RGBA", output_channels)
+    finally:
+        if source is not None:
+            source.close()
+        if source_image is not rgba:
+            source_image.close()
+        rgba.close()
+        for channel in output_channels:
+            channel.close()
+    return result
+
+
+def cleanup_transparent_edges(
+    image: Image.Image,
+    *,
+    radius: int = 4,
+    alpha_threshold: int = 0,
+) -> Image.Image:
+    """Extend nearby visible RGB into transparent pixels without changing alpha."""
+    if (not isinstance(image, Image.Image) or type(radius) is not int
+            or not 1 <= radius <= 64 or type(alpha_threshold) is not int
+            or not 0 <= alpha_threshold <= 254):
+        raise ValueError("Invalid transparent-edge cleanup settings")
+
+    rgba = image.convert("RGBA")
+    pixels = np.asarray(rgba, dtype=np.uint8).copy()
+    alpha = pixels[:, :, 3]
+    filled = alpha > alpha_threshold
+    if not np.any(filled):
+        return rgba
+
+    colors = pixels[:, :, :3].astype(np.uint32)
+    height, width = alpha.shape
+    for _ in range(radius):
+        padded_colors = np.pad(colors, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        padded_filled = np.pad(filled, ((1, 1), (1, 1)), mode="constant")
+        totals = np.zeros_like(colors, dtype=np.uint32)
+        counts = np.zeros((height, width), dtype=np.uint8)
+        for dy in range(3):
+            for dx in range(3):
+                if dy == 1 and dx == 1:
+                    continue
+                neighbor_valid = padded_filled[dy:dy + height, dx:dx + width]
+                totals += padded_colors[dy:dy + height, dx:dx + width] * neighbor_valid[:, :, None]
+                counts += neighbor_valid
+        extend = (~filled) & (counts > 0)
+        if not np.any(extend):
+            break
+        colors[extend] = (
+            totals[extend] + counts[extend, None] // 2
+        ) // counts[extend, None]
+        filled[extend] = True
+
+    pixels[:, :, :3] = colors.astype(np.uint8)
+    result = Image.fromarray(pixels, "RGBA")
+    rgba.close()
+    return result
+
+
 def prepare_reference_alpha(
     image: Image.Image,
     size: tuple[int, int],
@@ -1568,6 +1664,59 @@ def apply_rgba_adjust(
     finally:
         if _converted:
             img.close()
+
+
+def apply_alpha_postprocess(img: Image.Image, manual_params: Optional[dict]) -> Image.Image:
+    """Apply optional RGBA deltas, channel edits, and transparent-edge cleanup."""
+    manual = manual_params or {}
+    current = img
+    owned = False
+
+    def replace_with(processed):
+        nonlocal current, owned
+        if owned:
+            current.close()
+        current = processed
+        owned = True
+
+    try:
+        rgb = manual.get("rgb")
+        if rgb and any(rgb.get(channel) for channel in ("r", "g", "b", "a")):
+            replace_with(apply_rgba_adjust(
+                current,
+                red_delta=rgb.get("r", 0),
+                green_delta=rgb.get("g", 0),
+                blue_delta=rgb.get("b", 0),
+                alpha_delta=rgb.get("a", 0),
+            ))
+
+        operation = manual.get("channel_operation")
+        if operation:
+            reference = None
+            try:
+                reference_path = operation.get("reference_path")
+                if reference_path:
+                    reference = load_image(reference_path)
+                replace_with(apply_channel_operation(
+                    current,
+                    operation.get("source", ""),
+                    operation.get("target", ""),
+                    operation=operation.get("operation", "copy"),
+                    reference=reference,
+                ))
+            finally:
+                if reference is not None:
+                    reference.close()
+
+        radius = manual.get("edge_cleanup_radius", 0)
+        if radius:
+            replace_with(cleanup_transparent_edges(current, radius=radius))
+    except Exception:
+        if owned:
+            current.close()
+        raise
+
+    return current if owned else img
 
 
 def collect_files(

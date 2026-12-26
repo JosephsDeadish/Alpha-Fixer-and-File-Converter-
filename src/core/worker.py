@@ -34,7 +34,7 @@ from .alpha_processor import (
     save_image,
     apply_alpha_preset,
     apply_manual_alpha,
-    apply_rgba_adjust,
+    apply_alpha_postprocess,
 )
 from .file_converter import (
     convert_file, build_output_path, output_format_discards_alpha,
@@ -188,18 +188,10 @@ class AlphaWorker(QThread):
                         )
                         img.close()
                         img = _tmp
-                    # Optional per-channel RGBA adjust (works with both preset and manual modes)
-                    rgb = (self._manual or {}).get("rgb")
-                    if rgb and (rgb.get("r") or rgb.get("g") or rgb.get("b") or rgb.get("a")):
-                        _tmp = apply_rgba_adjust(
-                            img,
-                            red_delta=rgb.get("r", 0),
-                            green_delta=rgb.get("g", 0),
-                            blue_delta=rgb.get("b", 0),
-                            alpha_delta=rgb.get("a", 0),
-                        )
+                    _tmp = apply_alpha_postprocess(img, self._manual)
+                    if _tmp is not img:
                         img.close()
-                        img = _tmp
+                    img = _tmp
                     ext = Path(src).suffix.lower()
                     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
                     with staged_output_path(dest, preserve_existing_mode=True,

@@ -5000,7 +5000,7 @@ _DUMBED: dict[str, list[str]] = {
         "Copy one painted zone, then reuse it elsewhere instead of redrawing the whole thing.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the zone clipboard into the active zone. Replace replaces what was here; Add coverage keeps it and adds the copy. The source clipboard stays unchanged.",
+        "Paste the zone clipboard into the active zone. Replace replaces what was here; Add coverage keeps existing paint and adds the copy. The source clipboard stays unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Your selected sizing and optional preview settings apply.",
         "Paste changes the painted area, not the destination's alpha value. Undo can bring the old area back. Phew.",
         "A shared layout can be pasted into another zone without drawing it again.",

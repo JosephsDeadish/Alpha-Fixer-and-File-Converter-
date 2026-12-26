@@ -10,7 +10,10 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from src.core.alpha_processor import apply_alpha_preset, apply_manual_alpha
+from src.core.alpha_processor import (
+    apply_alpha_preset, apply_manual_alpha, apply_channel_operation,
+    cleanup_transparent_edges,
+)
 from src.core.presets import AlphaPreset, PresetManager
 from src.core.settings_manager import SettingsManager
 from src.core.worker import AlphaWorker
@@ -511,3 +514,103 @@ def test_alpha_keeps_unsolicited_readiness_and_next_step_panels_hidden(alpha, ap
     assert widget._session_status_lbl.isHidden()
     assert not widget._session_status_lbl.text()
     assert widget._status_lbl.text() == "Processing…"
+
+
+def test_transparent_edge_cleanup_bleeds_rgb_without_changing_alpha():
+    source = np.zeros((3, 3, 4), dtype=np.uint8)
+    source[1, 1] = (31, 71, 111, 255)
+    source[0, 0] = (230, 10, 20, 0)
+    with Image.fromarray(source, "RGBA") as image:
+        cleaned = cleanup_transparent_edges(image, radius=1)
+        actual = np.array(cleaned)
+    np.testing.assert_array_equal(actual[:, :, 3], source[:, :, 3])
+    np.testing.assert_array_equal(actual[1, 1], source[1, 1])
+    np.testing.assert_array_equal(actual[0, 0, :3], source[1, 1, :3])
+    np.testing.assert_array_equal(source[0, 0], (230, 10, 20, 0))
+
+
+def test_channel_copy_and_swap_preserve_other_channels_and_inputs():
+    source = np.array([[[10, 20, 30, 40]]], dtype=np.uint8)
+    guide = np.array([[[70, 80, 90, 100]]], dtype=np.uint8)
+    with Image.fromarray(source, "RGBA") as image, Image.fromarray(guide, "RGBA") as reference:
+        copied = apply_channel_operation(image, "G", "A", reference=reference)
+        swapped = apply_channel_operation(image, "R", "A", operation="swap")
+    np.testing.assert_array_equal(np.array(copied), [[[10, 20, 30, 80]]])
+    np.testing.assert_array_equal(np.array(swapped), [[[40, 20, 30, 10]]])
+    np.testing.assert_array_equal(source, [[[10, 20, 30, 40]]])
+    np.testing.assert_array_equal(guide, [[[70, 80, 90, 100]]])
+
+
+def test_channel_import_and_edge_cleanup_match_preview_and_batch(alpha, app, tmp_path):
+    source = np.array([[[10, 20, 30, 255], [220, 210, 200, 0]]], dtype=np.uint8)
+    reference = np.array([[[77, 60, 50, 40]]], dtype=np.uint8)
+    source_path = tmp_path / "source.png"
+    reference_path = tmp_path / "reference.png"
+    with Image.fromarray(source, "RGBA") as image:
+        image.save(source_path)
+    with Image.fromarray(reference, "RGBA") as image:
+        image.save(reference_path)
+    manual = {
+        "channel_operation": {
+            "operation": "copy",
+            "source": "R",
+            "target": "G",
+            "reference_path": str(reference_path),
+        },
+        "edge_cleanup_radius": 1,
+    }
+
+    loader = _AlphaPreviewLoader(str(source_path), manual_params=manual)
+    previews, failures = [], []
+    loader.preview_ready.connect(lambda _before, after: previews.append(after))
+    loader.failed.connect(failures.append)
+    loader.run()
+    assert not failures
+    expected = np.array([[[10, 77, 30, 255], [10, 77, 30, 0]]], dtype=np.uint8)
+    np.testing.assert_array_equal(qimage_pixels(previews[0]), expected)
+
+    worker = AlphaWorker(
+        [str(source_path)], manual_params=manual,
+        output_dir=str(tmp_path / "processed"), suffix="_processed",
+    )
+    results = []
+    worker.file_done.connect(lambda _path, ok, _message: results.append(ok))
+    worker.run()
+    assert results == [True]
+    with Image.open(tmp_path / "processed" / "source_processed.png") as exported:
+        np.testing.assert_array_equal(np.array(exported), expected)
+    sip.delete(loader)
+    sip.delete(worker)
+
+
+def test_channel_context_actions_configure_import_swap_and_export(alpha, tmp_path):
+    widget, _ = alpha
+    reference_path = tmp_path / "channel-source.png"
+    with Image.new("RGBA", (2, 1), (12, 34, 56, 78)) as image:
+        image.save(reference_path)
+    with patch("src.ui.alpha_tool.QFileDialog.getOpenFileName",
+               return_value=(str(reference_path), "")), \
+            patch("src.ui.alpha_tool.QInputDialog.getItem",
+                  side_effect=[("Red (R)", True), ("Alpha (A)", True)]):
+        widget._choose_channel_import()
+    assert widget._build_manual_params()["channel_operation"] == {
+        "operation": "copy", "source": "R", "target": "A",
+        "reference_path": str(reference_path),
+    }
+
+    with patch("src.ui.alpha_tool.QInputDialog.getItem",
+               side_effect=[("Green (G)", True), ("Blue (B)", True)]):
+        widget._choose_channel_swap()
+    assert widget._build_manual_params()["channel_operation"] == {
+        "operation": "swap", "source": "G", "target": "B",
+    }
+
+    output_path = tmp_path / "exported-alpha.png"
+    with Image.new("RGBA", (2, 1), (12, 34, 56, 78)) as sample:
+        raw = _pil_to_qimage(sample)
+    with patch("src.ui.alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output_path), "")):
+        widget._export_preview_channel(raw, "A")
+    with Image.open(output_path) as exported:
+        assert exported.mode == "L"
+        np.testing.assert_array_equal(np.array(exported), [[78, 78]])

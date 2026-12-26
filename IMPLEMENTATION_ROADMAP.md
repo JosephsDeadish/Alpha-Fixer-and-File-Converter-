@@ -1086,18 +1086,26 @@ remains the home for full atlas editing.
   default; disabled zones are omitted from Apply, and priority is persisted
   independently. Alpha values appear in layer rows. Focused Painter workflow
   and tooltip regressions passed (82 tests).
-- [ ] Safely support dynamic zones without changing legacy seven-zone behavior
-  and make compact group selectors readable in active themes.
-- [ ] Complete simple/advanced and canvas-only workspaces, remembered panel
-  layouts, and remembered panel layouts. Preserve clipboard/layout
-  interoperability and customizable shortcuts, and apply compatible workspace
-  principles to Atlas Builder.
+- [x] Safely support expandable zones with persisted stable IDs while keeping
+  the original seven-zone layout and ordering intact. Dynamic zones append
+  without renumbering legacy zones; compact selectors retain theme-aware labels.
+- [x] Remember the selected inspector tab, panel splitter sizes, and advanced
+  reference-alpha state when restoring the Alpha Painter workspace.
+- [ ] Complete simple/advanced and canvas-only workspaces, customizable
+  shortcuts, clipboard/layout interoperability, and compatible workspace
+  principles for Atlas Builder.
+- [x] Add opt-in transparent-edge RGB bleed to Alpha Fixer preview and batch
+  processing. It fills fully transparent RGB up to a configurable radius while
+  preserving alpha and all visible-pixel colors.
+- [x] Import a selected channel from a reference image into any RGBA channel,
+  resize the reference channel to fit, swap image channels, and export any
+  original or adjusted channel as grayscale. Preview and batch processing use
+  the same operations; source images remain unchanged.
 - [ ] Extend Alpha Fixer and RGBA Adjuster's existing alpha-zone clipboard
   where necessary for lossless full-channel gradients, adjusted previews and
   higher-resolution replacements. Alpha difference preview and reviewed
-  original/replacement folder transfer are now implemented; transparent-edge
-  cleanup and channel import/export/swapping remain outstanding. Preserve
-  existing batch and Painter handoffs.
+  original/replacement folder transfer are also implemented; preserve existing
+  batch and Painter handoffs.
 - [x] Improve Selective Alpha brushes with adjustable hardness, opacity, flow,
   feathering, gradient painting, symmetry and restoration of original alpha.
   Preserve and improve the existing zone clipboard, slots, selections and

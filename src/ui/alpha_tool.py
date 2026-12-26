@@ -22,13 +22,13 @@ from PyQt6.QtWidgets import (
     QGridLayout, QLineEdit, QSplitter,
     QMessageBox, QTextEdit, QMenu,
     QAbstractSpinBox, QApplication, QBoxLayout, QSizePolicy, QComboBox,
-    QStackedWidget, QToolButton,
+    QStackedWidget, QToolButton, QInputDialog,
 )
 
 from ..core.presets import PresetManager
 from ..core.alpha_processor import (
     collect_files, plan_alpha_folder_transfer, transfer_alpha_folders,
-    SUPPORTED_READ, _has_wand,
+    SUPPORTED_READ, _has_wand, apply_alpha_postprocess,
 )
 from ..core.worker import AlphaWorker
 from .drop_list import DropFileList
@@ -141,7 +141,7 @@ class _AlphaPreviewLoader(QThread):
                 load_image,
                 apply_alpha_preset,
                 apply_manual_alpha,
-                apply_rgba_adjust,
+                apply_alpha_postprocess,
             )
             from .preview_pane import _pil_to_qimage
             from ..core.file_converter import _is_compressed_svg, SVGZ_PREVIEW_PIXEL_LIMIT
@@ -174,19 +174,10 @@ class _AlphaPreviewLoader(QThread):
                 else:
                     processed = orig
 
-                # Apply optional RGBA channel adjustments
-                rgb = self._manual.get("rgb") if self._manual else None
-                if rgb and (rgb.get("r") or rgb.get("g") or rgb.get("b") or rgb.get("a")):
-                    _tmp = apply_rgba_adjust(
-                        processed,
-                        red_delta=rgb.get("r", 0),
-                        green_delta=rgb.get("g", 0),
-                        blue_delta=rgb.get("b", 0),
-                        alpha_delta=rgb.get("a", 0),
-                    )
-                    if processed is not orig:
-                        processed.close()
-                    processed = _tmp
+                postprocessed = apply_alpha_postprocess(processed, self._manual)
+                if processed is not orig and postprocessed is not processed:
+                    processed.close()
+                processed = postprocessed
 
                 after_qi = _pil_to_qimage(processed)
                 after_stats = self._alpha_stats(processed)
@@ -386,6 +377,7 @@ class AlphaFixerTab(QWidget):
         self._batch_outputs: dict[str, str] = {}
         # Compare preview state
         self._preview_path: str | None = None
+        self._channel_operation: dict | None = None
         self._preview_loader: _AlphaPreviewLoader | None = None
         self._preview_request_id = 0
         self._retired_preview_loaders: set[_AlphaPreviewLoader] = set()
@@ -1061,6 +1053,26 @@ class AlphaFixerTab(QWidget):
         )
         gt_layout.addWidget(self._apply_rgb_check, 15, 0, 1, 2)
 
+        self._edge_cleanup_check = QCheckBox("Edge RGB bleed")
+        self._edge_cleanup_check.setToolTip(
+            "Extend nearby visible RGB into fully transparent pixels to reduce dark or "
+            "colored fringes when textures are filtered. Alpha and visible-pixel colors "
+            "are preserved."
+        )
+        gt_layout.addWidget(self._edge_cleanup_check, 16, 0, 1, 2)
+        edge_radius_label = QLabel("Edge bleed radius (pixels):")
+        edge_radius_label.setWordWrap(True)
+        edge_radius_label.setMinimumWidth(0)
+        self._edge_cleanup_radius = QSpinBox()
+        self._edge_cleanup_radius.setRange(1, 16)
+        self._edge_cleanup_radius.setValue(4)
+        self._edge_cleanup_radius.setToolTip(
+            "Maximum distance to extend visible RGB into transparent pixels."
+        )
+        edge_radius_label.setBuddy(self._edge_cleanup_radius)
+        gt_layout.addWidget(edge_radius_label, 17, 0)
+        gt_layout.addWidget(self._edge_cleanup_radius, 17, 1)
+
         for label, control in (
             (lbl_cmin, self._clamp_min_spin), (lbl_cmax, self._clamp_max_spin),
             (lbl_thresh, self._threshold_spin), (lbl_red, self._red_spin),
@@ -1073,6 +1085,7 @@ class AlphaFixerTab(QWidget):
         self._advanced_controls = (
             self._binary_cut_check, lbl_thresh, self._threshold_spin, rgb_sep,
             self._rgba_mode_toggle, self._rgba_controls_stack, self._apply_rgb_check,
+            self._edge_cleanup_check, edge_radius_label, self._edge_cleanup_radius,
         )
         for control in self._advanced_controls:
             control.hide()
@@ -1121,6 +1134,8 @@ class AlphaFixerTab(QWidget):
                          (self._binary_cut_check,), (lbl_thresh, self._threshold_spin),
                          (rgb_sep,), (self._rgba_mode_toggle,),
                          (self._rgba_controls_stack,), (self._apply_rgb_check,),
+                         (self._edge_cleanup_check,),
+                         (edge_radius_label, self._edge_cleanup_radius),
                          (self._finetune_params_lbl,))),
             (rgba_individual_layout, ((lbl_red, self._red_spin),
                                       (lbl_green, self._green_spin),
@@ -1186,6 +1201,8 @@ class AlphaFixerTab(QWidget):
         self._rgba_mode_toggle.toggled.connect(self._on_rgba_mode_changed)
         self._rgba_wheel_button.clicked.connect(self._choose_rgba_wheel_color)
         self._apply_rgb_check.toggled.connect(self._on_finetune_changed)
+        self._edge_cleanup_check.toggled.connect(self._on_finetune_changed)
+        self._edge_cleanup_radius.valueChanged.connect(self._on_finetune_changed)
         # Alpha visualization toggle → re-apply overlay without re-processing
         self._alpha_vis_check.toggled.connect(self._on_alpha_vis_toggled)
         # Atlas detection toggle → re-detect atlas and update overlay (item 11)
@@ -1888,6 +1905,11 @@ class AlphaFixerTab(QWidget):
             "clamp_min": self._clamp_min_spin.value(),
             "clamp_max": self._clamp_max_spin.value(),
             "binary_cut": self._binary_cut_check.isChecked(),
+            "edge_cleanup_radius": (
+                self._edge_cleanup_radius.value()
+                if self._edge_cleanup_check.isChecked() else 0
+            ),
+            "channel_operation": copy.deepcopy(self._channel_operation),
         }
 
 
@@ -2544,7 +2566,105 @@ class AlphaFixerTab(QWidget):
                     return _handler
                 act.triggered.connect(_make_single_zone_handler(alpha_val, bool_mask))
 
+        menu.addSeparator()
+        channels_menu = menu.addMenu("RGBA channels")
+        import_channel = channels_menu.addAction("Import channel from image…")
+        import_channel.setToolTip(
+            "Load one channel from another image and copy it into a selected channel "
+            "of every previewed or processed image. The reference is resized to fit."
+        )
+        import_channel.triggered.connect(self._choose_channel_import)
+        swap_channels = channels_menu.addAction("Swap two image channels…")
+        swap_channels.triggered.connect(self._choose_channel_swap)
+        clear_operation = channels_menu.addAction("Clear active channel operation")
+        clear_operation.setEnabled(self._channel_operation is not None)
+        clear_operation.triggered.connect(self._clear_channel_operation)
+        for label, image_getter in (
+            ("Export original channel", self._compare.before_image),
+            ("Export adjusted channel", self._compare.after_image),
+        ):
+            export_menu = channels_menu.addMenu(label)
+            for channel in ("R", "G", "B", "A"):
+                action = export_menu.addAction(channel)
+                action.triggered.connect(
+                    lambda _checked=False, image_getter=image_getter, channel=channel:
+                    self._export_preview_channel(image_getter(), channel)
+                )
+
         menu.exec(self._compare.mapToGlobal(pos))
+
+    def _choose_channel_import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import channel from image", "",
+            "Images (" + " ".join(f"*{ext}" for ext in sorted(SUPPORTED_READ)) + ")",
+        )
+        if not path:
+            return
+        channels = ["Red (R)", "Green (G)", "Blue (B)", "Alpha (A)"]
+        source, accepted = QInputDialog.getItem(
+            self, "Import channel", "Channel to read from the reference image:",
+            channels, 3, False,
+        )
+        if not accepted:
+            return
+        target, accepted = QInputDialog.getItem(
+            self, "Import channel", "Channel to replace in the queued image:",
+            channels, 3, False,
+        )
+        if not accepted:
+            return
+        self._channel_operation = {
+            "operation": "copy",
+            "source": source[-2],
+            "target": target[-2],
+            "reference_path": path,
+        }
+        self._on_finetune_changed()
+
+    def _choose_channel_swap(self) -> None:
+        channels = ["Red (R)", "Green (G)", "Blue (B)", "Alpha (A)"]
+        source, accepted = QInputDialog.getItem(
+            self, "Swap channels", "First channel:", channels, 0, False,
+        )
+        if not accepted:
+            return
+        target, accepted = QInputDialog.getItem(
+            self, "Swap channels", "Second channel:", channels, 3, False,
+        )
+        if not accepted or source == target:
+            return
+        self._channel_operation = {
+            "operation": "swap",
+            "source": source[-2],
+            "target": target[-2],
+        }
+        self._on_finetune_changed()
+
+    def _clear_channel_operation(self) -> None:
+        self._channel_operation = None
+        self._on_finetune_changed()
+
+    def _export_preview_channel(self, image: QImage | None, channel: str) -> None:
+        if image is None or channel not in ("R", "G", "B", "A"):
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export {channel} channel", f"{channel.lower()}_channel.png",
+            "PNG image (*.png);;TIFF image (*.tif *.tiff);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            import numpy as np
+            from PIL import Image
+            rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+            ptr = rgba.bits()
+            ptr.setsize(rgba.height() * rgba.width() * 4)
+            pixels = np.frombuffer(ptr, dtype=np.uint8).reshape(
+                (rgba.height(), rgba.width(), 4)
+            )
+            Image.fromarray(pixels[:, :, ("R", "G", "B", "A").index(channel)].copy(), "L").save(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Channel export failed", str(exc))
 
     @pyqtSlot(QImage, QImage)
     def _on_compare_ready(self, before_qi: QImage, after_qi: QImage):
