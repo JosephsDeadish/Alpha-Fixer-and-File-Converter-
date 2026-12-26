@@ -1441,7 +1441,7 @@ remains the home for full atlas editing.
   screenshots passed at both target sizes.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
-- [ ] Use a centralized registry with stable identifiers and complete variants
+- [x] Use a centralized registry with stable identifiers and complete variants
   for Normal, Beginner, and No Filter. Preserve existing useful content and
   personality; No Filter remains funny/sarcastic and functionally accurate.
 - [ ] Update existing and newly created widgets immediately when the mode
@@ -1452,6 +1452,16 @@ remains the home for full atlas editing.
 - **Acceptance:** registry completeness and mode-resolution tests cover every
   registered control class, all three modes, runtime mode changes, and dynamic
   widget creation.
+- **Latest tooltip inventory checkpoint:** expanded registrations for
+  previously uncovered status, capability, and secondary-action controls in
+  Alpha Fixer, Converter, Painter, GIF Builder, Video Builder, and History.
+  The registry has 583 keys, with at least two unique variants per public mode
+  and distinct variant lists across modes. The cross-tool tooltip selection
+  passed (291 tests, 2,432 subtests); theme/compact Settings regressions passed
+  (127), and representative Alpha/Atlas and Painter screenshots passed (4).
+  Registered-key coverage does not establish that every meaningful control
+  across every tool has been inventoried; the broader inventory and
+  application-wide consistency checklist items above and below remain open.
 
 ### 6. Application-wide UI consistency
 
