@@ -944,6 +944,36 @@ def test_smart_apply_mesh_keeps_primary_controls_visible_at_screen_sizes(
     assert page.horizontalScrollBar().maximum() == 0
 
 
+@pytest.mark.parametrize("size", [(640, 480), (1280, 720)])
+def test_material_mesh_controls_scroll_inside_inspector_without_page_overflow(
+        app, atlas_builder, size):
+    builder = atlas_builder
+    builder.resize(*size)
+    builder.show()
+    builder._inspector.setCurrentIndex(1)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("mesh")
+    )
+    builder._material_mesh_columns.setValue(16)
+    app.processEvents()
+
+    page = builder._inspector.currentWidget()
+    assert page.horizontalScrollBar().maximum() == 0
+    assert builder._material_mesh_scroll.horizontalScrollBar().maximum() > 0, (
+        builder._material_mesh_scroll.viewport().width(),
+        builder._material_mesh_grid.width(),
+        builder._material_mesh_grid.sizeHint().width(),
+        builder._material_mesh_grid.minimumSizeHint().width(),
+        builder._material_mesh_grid.minimumWidth(),
+    )
+    for button in (builder._btn_smart_apply, builder._btn_apply_material):
+        bounds = button.rect()
+        top_left = button.mapTo(page.viewport(), bounds.topLeft())
+        bottom_right = button.mapTo(page.viewport(), bounds.bottomRight())
+        assert page.viewport().rect().contains(top_left)
+        assert page.viewport().rect().contains(bottom_right)
+
+
 def test_close_flushes_pending_autosave_for_recovery(atlas_builder):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 8, 8)

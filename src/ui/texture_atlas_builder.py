@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QGroupBox, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QGroupBox, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.texture_atlas import (
@@ -1254,6 +1254,10 @@ class TextureAtlasBuilder(QWidget):
     @staticmethod
     def _page(title: str) -> tuple[QWidget, QVBoxLayout]:
         contents = QWidget()
+        contents.setMinimumWidth(0)
+        contents.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         layout = QVBoxLayout(contents)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(7)
@@ -1377,6 +1381,7 @@ class TextureAtlasBuilder(QWidget):
         self._detail_snap.toggled.connect(self._refresh_canvas)
         layout.addWidget(self._detail_snap)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._detail_visible = QCheckBox("Visible")
         self._detail_visible.setAccessibleName("Show selected detail layer")
         self._detail_visible.toggled.connect(self._detail_changed)
@@ -3542,6 +3547,7 @@ class TextureAtlasBuilder(QWidget):
         self._region_list.currentRowChanged.connect(self._select_region)
         layout.addWidget(self._region_list, 1)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._region_name = QLineEdit()
         self._region_name.editingFinished.connect(self._commit_region_fields)
         self._region_group = QLineEdit()
@@ -3828,6 +3834,7 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_workspace_material.setEnabled(False)
         preset_form = QFormLayout()
+        preset_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._material_preset_combo = QComboBox()
         self._material_preset_combo.setAccessibleName("Saved material presets")
         self._material_preset_combo.setToolTip(
@@ -3962,9 +3969,19 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_resolution.setValue(MATERIAL_PRESET_DEFAULTS["material_mesh_resolution"])
         self._material_mesh_resolution.setAccessibleName("Mesh resolution")
         self._material_mesh_grid = QWidget()
+        self._material_mesh_grid.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         self._material_mesh_layout = QGridLayout(self._material_mesh_grid)
         self._material_mesh_layout.setContentsMargins(0, 0, 0, 0)
+        self._material_mesh_scroll = QScrollArea()
+        self._material_mesh_scroll.setWidgetResizable(True)
+        self._material_mesh_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._material_mesh_scroll.setMinimumWidth(0)
+        self._material_mesh_scroll.setMinimumHeight(120)
+        self._material_mesh_scroll.setMaximumHeight(220)
         self._build_mesh_controls()
+        self._material_mesh_scroll.setWidget(self._material_mesh_grid)
         self._material_sampling_points = []
         self._material_sampling_pins = []
         self._material_sampling_values = self._default_sampling_mesh_values()
@@ -4082,7 +4099,7 @@ class TextureAtlasBuilder(QWidget):
         form.addRow("Mesh resolution", self._material_mesh_resolution)
         form.addRow("Mesh rows", self._material_mesh_rows)
         form.addRow("Mesh columns", self._material_mesh_columns)
-        form.addRow("Mesh control points", self._material_mesh_grid)
+        form.addRow("Mesh control points", self._material_mesh_scroll)
         form.addRow("Sampling mesh handle", self._material_sampling_selection)
         form.addRow("", self._material_sampling_pin)
         form.addRow("Sampling mesh controls", self._material_sampling_scroll)
@@ -5752,6 +5769,8 @@ class TextureAtlasBuilder(QWidget):
                         spin, grid_y - 1, (grid_x - 1) * 2 + axis
                     )
                 self._material_mesh_points.append(tuple(pair))
+        self._material_mesh_grid.updateGeometry()
+        self._material_mesh_scroll.updateGeometry()
 
     def _default_sampling_mesh_values(self) -> list[list[float]]:
         rows = self._material_mesh_rows.value()
@@ -6794,7 +6813,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_rows.setEnabled(mesh or sampling_mesh)
         self._material_mesh_columns.setEnabled(mesh or sampling_mesh)
         self._material_mesh_resolution.setEnabled(mesh or sampling_mesh)
-        self._material_mesh_grid.setVisible(mesh)
+        self._material_mesh_scroll.setVisible(mesh)
         for point in self._material_mesh_points:
             for spin in point:
                 spin.setEnabled(mesh and self._material_mesh_custom.isChecked())
