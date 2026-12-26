@@ -1411,14 +1411,13 @@ remains the home for full atlas editing.
   Normal, Beginner, and No Filter wording for Save, zone alpha, erasing, edge
   snapping, and the Line brush-size control; registry completeness and runtime
   resolution passed (9 focused tests). Existing processing behavior is
-  unchanged. Other tool and dynamic-control tooltip coverage remains open.
+  unchanged.
 - [x] Inventory Atlas Builder contextual help across file/project actions,
   detection, selection, region metadata and geometry, extraction/replacement,
   material presets/mapping/mesh controls, seam links, wrapping, tiling, and
   reconstruction. Registered controls and viewports resolve all three modes,
   including Off-mode behavior. The focused Atlas selection passed 62 tests
-  (17 tooltip, 30 Atlas UI, 15 material-mapping UI). Unregistered/dynamic
-  widgets across the application still need review.
+  (17 tooltip, 30 Atlas UI, 15 material-mapping UI).
 - [x] Replace generic fallback copy for 25 registered controls with all three
   variants, reject missing or incomplete registered keys, normalize invalid
   modes, and dismiss stale tooltips on mode change. Tooltip coverage and
@@ -1427,8 +1426,19 @@ remains the home for full atlas editing.
   settings-focused runs passed (44 acceptance and 140 layout/background tests).
   The current-state theme/settings/effects/trail selection passed (630 tests),
   but it was not the exact broad run that reported 633 passes and five settings
-  failures; that exact failing suite still needs rerunning. Complete control
-  inventory and runtime coverage remain open.
+  failures; that exact failing suite still needs rerunning.
+- [x] Route dynamic context-menu actions through the mode-aware registry for
+  Alpha Fixer, Selective Alpha, GIF Builder, preview-copy, and MainWindow help
+  and shortcut menus. Preserve generated Video Builder import diagnostics and
+  seconds-based timing detail alongside each selected mode's registered help.
+  The combined tooltip/menu regressions passed (240 tests); the inventory below
+  remains the source of truth for unreviewed controls.
+- [x] Add opt-in screenshot capture through `UI_ACCEPTANCE_SCREENSHOT_DIR` for
+  compact tool workspaces and GIF/Video Builder desktop layouts. Captures were
+  inspected at 480×400 and 640×480 with Panda Dark/Light and 13px/24px fonts,
+  and at 1280×720 and 1920×1080 with both themes and 11px/18px fonts. Settings,
+  theme, and compact-layout regressions passed (723 tests); Atlas compact
+  screenshots passed at both target sizes.
 - [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
   dynamically created widgets across all six tools.
 - [ ] Use a centralized registry with stable identifiers and complete variants
@@ -1454,6 +1464,10 @@ remains the home for full atlas editing.
   (16 tests), and cross-builder action checks passed (3 tests). Video's
   primary actions and Painter workflow/slot actions already had names.
   Complete application-wide accessibility and consistency review remains open.
+- [x] Make Atlas Builder action rows horizontally scrollable instead of letting
+  long toolbar labels force the entire window wider than the requested size.
+  Screenshot acceptance now asserts the captured Atlas window matches its
+  requested 480×400 and 640×480 dimensions.
 - [ ] Audit all six tools for naming, terminology, capitalization, icons,
   shortcuts/shared actions, sizing, spacing, selection states, toolbars,
   dialogs, errors, and empty states.
@@ -1462,6 +1476,13 @@ remains the home for full atlas editing.
   clear interaction states.
 - **Acceptance:** shared conventions have focused tests and per-tool review;
   no unnecessary workflow redesign or feature removal.
+- **Manual hardware acceptance requiring user testing:** on a physical
+  multi-monitor system with different display scaling factors, move the main
+  window and floating tool/settings dialogs between monitors and check
+  reflow, clipping, focus, and tooltip placement. Verify cursor trails,
+  banners, notifications, and other window-bound effects remain on the correct
+  display and are cleaned up when windows move or close; offscreen screenshots
+  cannot validate monitor-local DPI transitions or physical edge behavior.
 
 ### 7. FORMATOMANCER 3.0 branding and compatibility
 
