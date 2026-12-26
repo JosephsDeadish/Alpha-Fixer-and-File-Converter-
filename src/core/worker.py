@@ -552,7 +552,6 @@ class ConverterWorker(QThread):
                                 self.progress.emit(order_idx, total, src_path)
                             except RuntimeError:
                                 skip_wait_shutdown = True
-                                return
                             last_progress_time = now
                         if ok:
                             success += 1
@@ -562,7 +561,6 @@ class ConverterWorker(QThread):
                                     self.file_done.emit(src_path, True, dest_or_err)
                                 except RuntimeError:
                                     skip_wait_shutdown = True
-                                    return
                         else:
                             errors += 1
                             logger.error("Converter worker error on %s:\n%s", src_path, dest_or_err)
@@ -570,7 +568,6 @@ class ConverterWorker(QThread):
                                 self.file_done.emit(src_path, False, dest_or_err)
                             except RuntimeError:
                                 skip_wait_shutdown = True
-                                return
                     emit_idx += 1
                     if emit_idx % _GC_CLEANUP_INTERVAL == 0 and (large_batch or n_workers <= 2):
                         gc.collect()
@@ -586,6 +583,9 @@ class ConverterWorker(QThread):
 
         try:
             self.output_manifest.emit(outputs)
+        except RuntimeError:
+            pass  # receiver destroyed during shutdown; completion still follows
+        try:
             self.finished.emit(success, errors)
         except RuntimeError:
             pass  # receiver destroyed during shutdown; nothing to do
