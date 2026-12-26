@@ -1,5 +1,6 @@
 """Generated-image Alpha tab geometry and keyboard checks without MainWindow."""
 from pathlib import Path
+import os
 import shutil
 from unittest.mock import patch
 
@@ -115,6 +116,16 @@ def test_compact_geometry_focus_resize_preserves_preview(app, alpha, theme, pixe
         settle(app)
         assert app.focusWidget() is control
         visible(alpha, control)
+    if os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR") and (
+        (size == (480, 400) and theme["name"] == "Panda Dark" and pixels == 13)
+        or (size == (640, 480) and theme["name"] == "Panda Light" and pixels == 24)
+    ):
+        output = Path(os.environ["UI_ACCEPTANCE_SCREENSHOT_DIR"])
+        output.mkdir(parents=True, exist_ok=True)
+        assert alpha.grab().save(
+            str(output / f"alpha-{theme['name'].lower().replace(' ', '-')}-"
+                         f"{size[0]}x{size[1]}-font-{pixels}.png")
+        )
     for label in alpha._content.findChildren(QLabel):
         if label.isVisible() and label.text():
             assert label.width() >= label.minimumSizeHint().width()

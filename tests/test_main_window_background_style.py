@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, QMimeData, QPointF, Qt, QUrl
+from PyQt6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
 from PyQt6.QtGui import QColor, QDropEvent, QFont, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -67,6 +67,49 @@ def test_main_window_uses_alpha_fixer_name_in_visible_tab_help(app, tmp_path):
         assert window._make_toolbar_panda_icon().toolTip() == APP_DISPLAY_NAME
         with patch("os.path.isfile", return_value=False):
             assert window._make_toolbar_panda_icon().toolTip() == APP_DISPLAY_NAME
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
+def test_main_window_help_and_shortcut_menus_use_mode_aware_registry(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+        window = MainWindow(settings)
+    observed = []
+
+    def inspect(menu, *_args):
+        observed.append({
+            action.text().replace("&", ""):
+                window._tooltip_mgr._menu_action_keys[id(menu)][1][id(action)][1]
+            for action in menu.actions()
+            if not action.isSeparator()
+        })
+        return None
+
+    try:
+        with patch("src.ui.main_window.QMenu.exec", inspect):
+            window._show_help_menu()
+            event = Mock()
+            event.globalPos.return_value = QPoint()
+            window.contextMenuEvent(event)
+
+        assert observed[0] == {
+            "📚  Tutorial  (how to use this app)": "main_menu_tutorial",
+            "⌨  Keyboard Shortcuts  (F1)": "main_menu_shortcuts",
+            "ℹ  About": "main_menu_about",
+            "❤  Support on Patreon…": "patreon_btn",
+            "📤  Export Preferences Backup…": "main_menu_export_backup",
+            "📥  Import Preferences Backup…": "main_menu_import_backup",
+        }
+        assert observed[1] == {
+            "🎞  Open GIF Builder": "main_menu_open_gif_builder",
+            "🎬  Open Video Builder": "main_menu_open_video_builder",
+            "⚙  Settings": "settings_btn",
+        }
     finally:
         window.close()
         sip.delete(window)

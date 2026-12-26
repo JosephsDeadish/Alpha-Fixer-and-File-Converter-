@@ -28,6 +28,7 @@ CONTROLS = {
     "_clip_list": "video_timeline",
     "_import_detail_toggle_btn": "video_import_diagnostics",
     "_import_copy_btn": "video_import_diagnostics",
+    "_import_status_lbl": "video_import_status",
     "_btn_move_clip_up": "timeline_move_earlier",
     "_btn_move_clip_down": "timeline_move_later",
     "_stream_picker_combo": "video_stream_selection",
@@ -37,8 +38,8 @@ CONTROLS = {
     "_trim_end_slider": "video_trim",
     "_trim_start_spin": "video_trim",
     "_trim_end_spin": "video_trim",
-    "_trim_start_seconds": "video_trim",
-    "_trim_end_seconds": "video_trim",
+    "_trim_start_seconds": "video_trim_start_seconds",
+    "_trim_end_seconds": "video_trim_end_seconds",
     "_trim_start_timecode": "video_trim",
     "_trim_end_timecode": "video_trim",
     "_clip_info_lbl": "video_trim",
@@ -48,7 +49,7 @@ CONTROLS = {
     "_preview_lbl": "video_preview",
     "_scrubber": "video_preview",
     "_playhead_spin": "video_preview",
-    "_playhead_seconds": "video_preview",
+    "_playhead_seconds": "video_playhead_seconds",
     "_playhead_timecode": "video_preview",
     "_btn_rewind": "video_preview",
     "_btn_play": "video_preview",
@@ -140,3 +141,49 @@ def test_video_tooltips_match_diagnostic_preview_audio_and_preset_behavior(mode)
     assert all(term in presets for term in ("apply", "format", "fps", "save", "delete"))
     export = " ".join(tips["video_export"]).lower()
     assert "preview audio" in export and "mp4" in export and "gif" in export
+
+
+def test_video_dynamic_import_details_are_appended_without_mode_fallback(app):
+    active_mode = ["Normal"]
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode[0] if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    builder = VideoToolDialog(tooltip_mgr=manager)
+    builder._project.timer.stop()
+    builder._set_import_status(
+        "Import needs review",
+        detail="Decoder diagnostic: no supported video stream was selected.",
+        tone="warning",
+    )
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    try:
+        with patch.object(QToolTip, "showText") as show:
+            for mode in MODES:
+                active_mode[0] = mode
+                manager._last_shown_key = None
+                manager._cycle["video_import_status"] = 0
+                assert manager.eventFilter(builder._import_status_lbl, event)
+                text = show.call_args.args[1]
+                assert _MODE_TIPS[mode][0]["video_import_status"][0] in text
+                assert "Decoder diagnostic: no supported video stream was selected." in text
+                assert builder._import_status_lbl.accessibleDescription() == (
+                    "Decoder diagnostic: no supported video stream was selected."
+                )
+    finally:
+        with patch.object(builder._project, "allow_close", return_value=True):
+            builder.close()
+        sip.delete(builder)
+        app.processEvents()
+
+
+def test_video_seconds_tooltips_preserve_frame_rounding_and_timestamp_semantics():
+    tips = _MODE_TIPS["Normal"][0]
+    assert all(
+        any("half-frame" in text and "forward" in text for text in tips[key])
+        for key in ("video_trim_start_seconds", "video_trim_end_seconds",
+                    "video_playhead_seconds")
+    )
+    assert "not the exclusive clip duration" in tips["video_trim_end_seconds"][0]
+    assert "not source-media time" in tips["video_playhead_seconds"][1]

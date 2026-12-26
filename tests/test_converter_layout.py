@@ -1,5 +1,6 @@
 """Generated-image Converter geometry and keyboard regressions without MainWindow."""
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -515,6 +516,16 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
         settle(app)
         assert app.focusWidget() is control
         visible(converter, control)
+    if os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR") and (
+        (size == (480, 400) and theme["name"] == "Panda Dark" and pixels == 13)
+        or (size == (640, 480) and theme["name"] == "Panda Light" and pixels == 24)
+    ):
+        output = Path(os.environ["UI_ACCEPTANCE_SCREENSHOT_DIR"])
+        output.mkdir(parents=True, exist_ok=True)
+        assert converter.grab().save(
+            str(output / f"converter-{theme['name'].lower().replace(' ', '-')}-"
+                         f"{size[0]}x{size[1]}-font-{pixels}.png")
+        )
     converter.resize(2400, 1400)
     settle(app)
     assert converter._splitter.orientation() == Qt.Orientation.Horizontal

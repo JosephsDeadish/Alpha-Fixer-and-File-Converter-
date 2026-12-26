@@ -1,4 +1,5 @@
 """Generated-media compact geometry and keyboard checks without MainWindow."""
+import os
 from pathlib import Path
 import shutil
 from unittest.mock import patch
@@ -131,6 +132,16 @@ def test_compact_geometry_focus_and_resize_preserves_media(app, video, theme, pi
         settle(app)
         assert app.focusWidget() is control
         visible(video, control)
+    if os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR") and (
+        (size == (480, 400) and theme["name"] == "Panda Dark" and pixels == 13)
+        or (size == (640, 480) and theme["name"] == "Panda Light" and pixels == 24)
+    ):
+        output = Path(os.environ["UI_ACCEPTANCE_SCREENSHOT_DIR"])
+        output.mkdir(parents=True, exist_ok=True)
+        assert video.grab().save(
+            str(output / f"video-{theme['name'].lower().replace(' ', '-')}-"
+                         f"{size[0]}x{size[1]}-font-{pixels}.png")
+        )
     pixmap = video._preview_lbl.pixmap()
     assert pixmap.width() <= video._preview_lbl.contentsRect().width()
     assert pixmap.height() <= video._preview_lbl.contentsRect().height()

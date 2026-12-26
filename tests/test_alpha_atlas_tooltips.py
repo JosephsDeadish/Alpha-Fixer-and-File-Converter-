@@ -1,4 +1,5 @@
 import ast
+import os
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -15,6 +16,7 @@ from PyQt6 import sip
 from src.ui.alpha_tool import AlphaFixerTab
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
+from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 
 
@@ -98,7 +100,7 @@ def test_alpha_preview_context_menu_registers_dynamic_actions(app):
         "src.core.selective_alpha_processor.detect_alpha_zones",
         return_value=[(128, np.ones((4, 4), dtype=np.uint8))],
     ), patch("src.ui.alpha_tool.QMenu.exec", inspect_menu):
-        AlphaFixerTab._show_preview_context_menu(host, QPoint())
+        AlphaFixerTab._on_compare_context_menu(host, QPoint())
 
     assert observed == {
         "alpha_menu_copy_full_alpha",
@@ -547,3 +549,35 @@ def test_alpha_atlas_tooltips_include_opaque_rgb_detection(mode):
     tips = "\n".join(_MODE_TIPS[mode][0]["alpha_atlas_detect_check"]).lower()
     assert "opaque" in tips
     assert "rgb" in tips
+
+
+@pytest.mark.parametrize(
+    ("size", "theme", "font_size"),
+    [
+        ((480, 400), DEFAULT_THEME, 13),
+        ((640, 480), LIGHT_THEME, 24),
+    ],
+    ids=["compact-dark-13px", "larger-light-24px"],
+)
+def test_atlas_representative_workspace_screenshot(app, size, theme, font_size):
+    builder = TextureAtlasBuilder()
+    builder.setStyleSheet(build_stylesheet(theme) + f"\nQWidget {{ font-size: {font_size}px; }}")
+    builder.resize(*size)
+    builder.show()
+    for _ in range(20):
+        app.processEvents()
+    try:
+        image = builder.grab()
+        assert not image.isNull()
+        screenshot_dir = os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
+        if screenshot_dir:
+            output = Path(screenshot_dir)
+            output.mkdir(parents=True, exist_ok=True)
+            assert image.save(
+                str(output / f"atlas-{theme['name'].lower().replace(' ', '-')}-"
+                             f"{size[0]}x{size[1]}-font-{font_size}.png")
+            )
+    finally:
+        builder.close()
+        sip.delete(builder)
+        app.processEvents()

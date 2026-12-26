@@ -1,13 +1,16 @@
 import ast
+import os
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint
 from PyQt6.QtGui import QHelpEvent
 from PyQt6.QtWidgets import QApplication, QToolTip
 
 from src.ui.selective_alpha_tool import SelectiveAlphaTool, _ZoneRow
+from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 
 
@@ -252,4 +255,36 @@ def test_new_painter_controls_have_independent_variants_and_off_mode(app):
     finally:
         painter.close()
         painter.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("size", "theme", "font_size"),
+    [
+        ((480, 400), DEFAULT_THEME, 13),
+        ((640, 480), LIGHT_THEME, 24),
+    ],
+    ids=["compact-dark-13px", "larger-light-24px"],
+)
+def test_painter_representative_workspace_screenshot(app, size, theme, font_size):
+    painter = SelectiveAlphaTool()
+    painter.setStyleSheet(build_stylesheet(theme) + f"\nQWidget {{ font-size: {font_size}px; }}")
+    painter.resize(*size)
+    painter.show()
+    for _ in range(20):
+        app.processEvents()
+    try:
+        image = painter.grab()
+        assert not image.isNull()
+        screenshot_dir = os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
+        if screenshot_dir:
+            output = Path(screenshot_dir)
+            output.mkdir(parents=True, exist_ok=True)
+            assert image.save(
+                str(output / f"painter-{theme['name'].lower().replace(' ', '-')}-"
+                             f"{size[0]}x{size[1]}-font-{font_size}.png")
+            )
+    finally:
+        painter.close()
+        sip.delete(painter)
         app.processEvents()

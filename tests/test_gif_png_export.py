@@ -107,7 +107,8 @@ def test_frame_context_menu_registers_both_mode_aware_exports(builder):
 
     def choose(menu, _position):
         registered.update({
-            action.text(): manager._menu_action_keys[id(menu)][1][id(action)][1]
+            action.text().replace("&", ""):
+                manager._menu_action_keys[id(menu)][1][id(action)][1]
             for action in menu.actions()
             if not action.isSeparator()
         })

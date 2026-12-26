@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from src.ui.gif_builder import GifBuilderDialog
 from src.ui.video_tool import VideoToolDialog
+from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
 
 
 @pytest.fixture(scope="module")
@@ -19,7 +20,9 @@ def app():
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
-def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size, monkeypatch):
+@pytest.mark.parametrize("theme", [DEFAULT_THEME, LIGHT_THEME], ids=["panda-dark", "panda-light"])
+@pytest.mark.parametrize("font_size", [11, 18], ids=["default-font", "large-font"])
+def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size, theme, font_size, monkeypatch):
     monkeypatch.setattr("src.ui.gif_builder.fit_dialog_to_screen", lambda _dialog: None)
     monkeypatch.setattr("src.ui.video_tool.fit_dialog_to_screen", lambda _dialog: None)
     source = tmp_path / "display-check.png"
@@ -32,6 +35,9 @@ def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size, monkeypatch):
     dialogs = (("gif", gif_builder), ("video", video_builder))
     try:
         for name, dialog in dialogs:
+            dialog.setStyleSheet(
+                build_stylesheet(theme) + f"\nQWidget {{ font-size: {font_size}px; }}"
+            )
             dialog.resize(*size)
             dialog.show()
             for _ in range(20):
@@ -55,13 +61,19 @@ def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size, monkeypatch):
                     video_builder._btn_export.mapTo(viewport, QPoint())
                 )
 
-            screenshot_dir = os.environ.get("BUILDER_ACCEPTANCE_SCREENSHOT_DIR")
+            screenshot_dir = (
+                os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
+                or os.environ.get("BUILDER_ACCEPTANCE_SCREENSHOT_DIR")
+            )
             if screenshot_dir:
                 scale = os.environ.get("QT_SCALE_FACTOR", "system")
                 output = Path(screenshot_dir)
                 output.mkdir(parents=True, exist_ok=True)
                 assert dialog.grab().save(
-                    str(output / f"{name}-{size[0]}x{size[1]}-scale-{scale}.png")
+                    str(output / (
+                        f"{name}-{size[0]}x{size[1]}-scale-{scale}-"
+                        f"{theme['name'].lower().replace(' ', '-')}-font-{font_size}.png"
+                    ))
                 )
             dialog.hide()
     finally:

@@ -355,6 +355,25 @@ def test_dynamic_menu_rejects_noncycling_variants(app, monkeypatch):
     menu.deleteLater()
 
 
+@pytest.mark.parametrize("mode", ["Normal", "Beginner", "No Filter 🤬"])
+def test_registered_dynamic_tooltip_context_is_preserved_in_every_mode(app, mode):
+    from src.ui.tooltip_manager import _MODE_TIPS
+
+    settings = Mock()
+    settings.get.return_value = mode
+    manager = TooltipManager(settings)
+    widget = QPushButton()
+    manager.register(widget, "add_files")
+    widget.setToolTip("Runtime detail: 4 files are ready.")
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show:
+        assert manager.eventFilter(widget, event)
+    text = show.call_args.args[1]
+    assert "Runtime detail: 4 files are ready." in text
+    assert _MODE_TIPS[mode][0]["add_files"][0] in text
+    widget.deleteLater()
+
+
 def test_every_public_tooltip_key_has_distinct_cycle_variants():
     from src.ui.tooltip_manager import _MODE_TIPS
 

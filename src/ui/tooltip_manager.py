@@ -10632,6 +10632,74 @@ _DYNAMIC_MENU_TIPS = {
             "Launch the video window and keep the current work right where it is.",
         ],
     ),
+    "video_import_status": (
+        [
+            "Current import state; hover for the detailed probe and recovery notes.",
+            "Summarizes the latest import. Detailed diagnostics appear in the expanded panel.",
+            "This status reflects the current import attempt, not a guarantee of export readiness.",
+        ],
+        [
+            "Shows the current import result; hover for more details.",
+            "Open the diagnostics panel to read the full probe information.",
+            "This describes the import attempt, not whether export will succeed.",
+        ],
+        [
+            "Latest import status. Hover for the probe details, not a crystal ball.",
+            "Expand diagnostics for the full import report; this short line is just the summary.",
+            "Import status isn't an export guarantee. Check the actual diagnostics.",
+        ],
+    ),
+    "video_trim_start_seconds": (
+        [
+            "Set the inclusive trim-in timestamp in source seconds; it is converted using the clip's source FPS.",
+            "Seconds are rounded to the nearest source frame; exact half-frame ties round forward.",
+            "This is the trim start, not a duration. The first source frame is index zero.",
+        ],
+        [
+            "Enter the inclusive start time in seconds; the clip's source FPS determines the frame.",
+            "Times round to the nearest frame, with half-frame ties rounding forward.",
+            "This sets where the clip starts, not how long it lasts. Frame indexing starts at zero; half-frame ties go forward.",
+        ],
+        [
+            "Set the inclusive source trim-in time. Source FPS turns seconds into a frame.",
+            "Nearest-frame rounding applies; a half-frame tie goes forward. No frame-time witchcraft.",
+            "This is the start point, not duration. Frame zero exists, promise.",
+        ],
+    ),
+    "video_trim_end_seconds": (
+        [
+            "Set the inclusive trim-out frame timestamp in source seconds, not the exclusive clip duration.",
+            "Seconds are rounded to the nearest source frame; exact half-frame ties round forward.",
+            "This end value names the last included frame; it is not the clip's duration.",
+        ],
+        [
+            "Enter the inclusive end-frame time in source seconds, not the clip duration.",
+            "Times round to the nearest frame, with half-frame ties rounding forward.",
+            "This points to the last included frame, not total clip length; half-frame ties go forward.",
+        ],
+        [
+            "Set the inclusive source trim-out frame. It is not the exclusive duration—mind that boundary.",
+            "Nearest-frame rounding applies; a half-frame tie goes forward.",
+            "This marks the last included frame, not the clip's total running time.",
+        ],
+    ),
+    "video_playhead_seconds": (
+        [
+            "Set the rendered timeline timestamp in seconds at output FPS, after trims, speed changes, and splits.",
+            "This seeks the rendered output timeline, not source-media time.",
+            "Seconds convert to an output frame; half-frame ties round forward.",
+        ],
+        [
+            "Enter a time on the rendered timeline; output FPS converts it to a frame.",
+            "The rendered position includes trims, speed changes, and splits.",
+            "This is output time, not the source clip's timestamp; half-frame ties go forward.",
+        ],
+        [
+            "Seek rendered output time, after trims, speed changes, and splits. Source time is different.",
+            "Output FPS maps seconds to a frame; half-frame ties go forward.",
+            "This is the final timeline position, not source-media time. Don't mix the two up.",
+        ],
+    ),
 }
 for _tip_key, _modes in _DYNAMIC_MENU_TIPS.items():
     _NORMAL[_tip_key], _DUMBED[_tip_key], _VULGAR[_tip_key] = _modes
@@ -11132,6 +11200,12 @@ class TooltipManager(QObject):
                 tip_text = f"{tip_text}\n\n{flavor}"
             else:
                 tip_text = f"{tip_text}\n\n🎨 Active theme: {self._active_theme_name}"
+        try:
+            dynamic_context = obj.toolTip().strip()
+        except (AttributeError, RuntimeError):
+            dynamic_context = ""
+        if dynamic_context and dynamic_context not in tip_text:
+            tip_text = f"{tip_text}\n\n{dynamic_context}"
         try:
             from PyQt6.QtWidgets import QToolTip
             QToolTip.showText(event.globalPos(), tip_text, obj)
