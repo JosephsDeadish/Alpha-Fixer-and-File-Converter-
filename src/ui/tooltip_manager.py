@@ -2874,7 +2874,7 @@ _NORMAL: dict[str, list[str]] = {
     ],
     "gif_media_add": [
         "Add image files or video files to the GIF Builder.",
-        "Animated GIF and WebP sources contribute frames; videos are decoded into frames when supported.",
+        "Animated GIF, WebP, and APNG (.png or .apng) sources contribute frames; videos are decoded when supported.",
         "You can mix PNGs, GIFs, MP4s, WEBMs, and other supported media in one build.",
         "Drag files straight onto the frame grid if that is faster than the picker.",
         "Loaded video frames inherit a sensible delay from the source video fps.",
@@ -2894,12 +2894,12 @@ _NORMAL: dict[str, list[str]] = {
         "The preview updates so you can judge animation timing before export.",
     ],
     "gif_export_settings": [
-        "These settings control looping and optional resize before GIF export.",
-        "Loop count 0 means the GIF repeats forever.",
+        "These settings control looping and optional resize before animation export.",
+        "Repeat count 0 loops forever; N repeats N additional times after the first play. A single play without repeats is not available.",
         "Width and height are maximum bounds; 0 leaves that dimension unbounded. Frames keep aspect ratio and are not enlarged.",
         "Resize happens during export, not to your original source files.",
         "Use these together to balance playback size and file size.",
-        "Optimize palette can reduce file size at the cost of a slower export.",
+        "Optimize palette can reduce GIF file size at the cost of a slower export; it does not affect WebP or APNG.",
     ],
     "gif_stream_selection": [
         "Choose which detected video stream to expand into GIF frames.",
@@ -5252,7 +5252,7 @@ _DUMBED: dict[str, list[str]] = {
     "gif_media_add": [
         "Add images or videos to the GIF Builder. Yes, videos too now.",
         "Drop in a video and it gets cracked open into frames for your looping nonsense.",
-        "You can mix GIFs, PNGs, MP4s, and other supported media in one pile.",
+        "You can mix GIFs, APNGs (.png or .apng), MP4s, and other supported media in one pile.",
         "Drag files straight onto the frame grid if using the button feels beneath you.",
         "Video frames get a starting delay based on fps so the timing isn't complete garbage by default.",
     ],
@@ -5272,11 +5272,11 @@ _DUMBED: dict[str, list[str]] = {
     ],
     "gif_export_settings": [
         "These sliders decide looping and resize behavior for export.",
-        "0 loops forever because some mistakes deserve eternity.",
-        "Resize here changes the exported GIF, not your original source files.",
+        "0 loops forever; N repeats N additional times after the first play. A single play without repeats isn't available.",
+        "Resize here changes the exported animation, not your original source files.",
         "Width and height are maximum bounds; 0 means unbounded. Frames keep their shape and aren't enlarged.",
         "This section is basically your anti-regret panel before export.",
-        "Optimize palette may shrink the GIF but takes longer. There's the trade-off.",
+        "Optimize palette may shrink the GIF but takes longer; it does not affect WebP or APNG.",
     ],
     "gif_stream_selection": [
         "Pick which detected video stream gets turned into GIF frames.",
@@ -7785,7 +7785,7 @@ _VULGAR: dict[str, list[str]] = {
     "gif_media_add": [
         "Add images or videos to the GIF Builder. Yes, videos too. Finally.",
         "Drop in an MP4 and this thing rips it into frames for your looping abomination.",
-        "Mix PNGs, GIFs, WEBMs, whatever — if the format is supported, pile it in.",
+        "Mix APNGs (.png or .apng), GIFs, WEBMs, whatever — if the format is supported, pile it in.",
         "Drag files onto the frame grid if the button feels too ceremonial for you.",
         "Video imports start with frame timing based on fps so the result isn't instantly cursed.",
         "Long videos mean a shitload of frames, so maybe show a tiny bit of restraint before importing a whole movie.",
@@ -7815,13 +7815,13 @@ _VULGAR: dict[str, list[str]] = {
         "Bad delay settings can make perfectly fine frames look broken, so don't blame the images first.",
     ],
     "gif_export_settings": [
-        "These settings control looping and resize before export, aka the shit that decides how huge and annoying the final GIF is.",
-        "Loop count 0 = forever. Eternal recurrence for whatever nonsense you've assembled.",
-        "Resize here changes only the exported GIF, not your originals. The source files are innocent.",
+        "These settings control looping and resize before export, aka the shit that decides how huge and annoying the final animation is.",
+        "0 loops forever; N repeats N additional times after the first play. A single play without repeats isn't available.",
+        "Resize here changes only the exported animation, not your originals. The source files are innocent.",
         "Width and height are maximum bounds; 0 means unbounded. Frames keep their shape and aren't enlarged, damn it.",
         "This section is where you prevent a dumb export before it happens.",
         "If the file size comes out monstrous, this panel is where you should have made better choices.",
-        "Optimize palette can shrink the file, but the export takes longer. Pick your trade-off.",
+        "Optimize palette can shrink a GIF, but the export takes longer; it does not affect WebP or APNG.",
     ],
     "gif_preview": [
         "Preview the GIF here before you commit this animated disaster to disk.",
@@ -10001,6 +10001,43 @@ _SETTINGS_TAB_TIP_VARIANTS = {
 for _tip_key, _variants in _SETTINGS_TAB_TIP_VARIANTS.items():
     for _tips, _extra in zip((_NORMAL, _DUMBED, _VULGAR), _variants):
         _tips[_tip_key] = [_tips[_tip_key][0], *_extra]
+
+_RECIPE_AND_FRAME_TIPS = {
+    "conv_recipe_name": ("Name the saved recipe.", "Choose a unique, descriptive preset name."),
+    "conv_recipe_steps": ("Select a recipe step to edit it.", "Steps run in the displayed order."),
+    "conv_recipe_operation": ("Choose an operation to add.", "Select a step type before adding it."),
+    "conv_recipe_add": ("Add the chosen operation.", "New steps go before the final format conversion."),
+    "conv_recipe_remove_step": ("Remove the selected step.", "Removing a step changes the recipe, not source files."),
+    "conv_recipe_move_up": ("Move the selected step earlier.", "Order changes the result of the recipe."),
+    "conv_recipe_move_down": ("Move the selected step later.", "Format conversion must remain last."),
+    "conv_recipe_accept": ("Save the validated recipe.", "Invalid settings must be corrected before saving."),
+    "conv_recipe_cancel": ("Discard changes to this recipe.", "Cancel leaves the saved preset unchanged."),
+    "conv_recipe_width": ("Set the resized width in pixels.", "The width and height determine the new image size."),
+    "conv_recipe_height": ("Set the resized height in pixels.", "The height and width determine the new image size."),
+    "conv_recipe_resize_resampling": ("Choose the resize interpolation.", "Nearest keeps sharp pixel boundaries; other methods blend."),
+    "conv_recipe_placement": ("Choose how reference alpha fits the image.", "Fit, fill, stretch, and native placement handle different dimensions."),
+    "conv_recipe_alpha_resampling": ("Choose how reference alpha is resampled.", "Nearest preserves discrete alpha levels; smooth interpolates."),
+    "conv_recipe_channel_source": ("Choose the source RGBA channel.", "This channel supplies the copied or swapped values."),
+    "conv_recipe_channel_target": ("Choose the destination RGBA channel.", "This channel receives the copied or swapped values."),
+    "conv_recipe_channel_action": ("Choose whether to copy or swap channels.", "A swap exchanges two different channels."),
+    "conv_recipe_cleanup_radius": ("Set how far transparent-edge RGB can spread.", "The radius is measured in pixels."),
+    "conv_recipe_cleanup_threshold": ("Set the transparency threshold for cleanup.", "Pixels at or below this alpha are treated as transparent."),
+    "conv_recipe_format": ("Choose the final output format.", "A conversion step overrides the format dropdown."),
+    "conv_recipe_reference_kind": ("Choose one reference image or a matching folder.", "Folder references require review before a batch."),
+    "conv_recipe_reference_path": ("Enter the reference image or folder path.", "The selected source supplies alpha for this step."),
+    "conv_recipe_reference_browse": ("Browse for the alpha reference.", "Choose an image or folder matching the selected reference type."),
+    "gif_duplicate_frames": ("Duplicate selected frames in timeline order.", "Each copy keeps its frame timing and transparency."),
+    "gif_reverse_frames": ("Reverse the frame timeline.", "Reverse is a single undoable frame edit."),
+    "gif_ping_pong_frames": ("Append reversed interior frames for back-and-forth playback.", "Ping-pong retains frame timing and avoids duplicated endpoints."),
+    "gif_onion_skin": ("Overlay the previous frame while preview playback is paused.", "The first frame overlays the last to help inspect the loop seam."),
+    "gif_output_format": ("Choose GIF, animated WebP, or APNG output.", "WebP and APNG retain supported frame timing and transparency; APNG exports use .png."),
+    "gif_sprite_slice": ("Slice the current frame into a row-major sprite grid.", "The original remains; sliced frames are appended and can be undone."),
+    "gif_sprite_export": ("Export equal-sized timeline frames as a PNG sprite sheet.", "Unused grid cells are transparent; sprite sheets do not store timing."),
+}
+for _tip_key, (_first, _second) in _RECIPE_AND_FRAME_TIPS.items():
+    _NORMAL[_tip_key] = [_first, _second]
+    _DUMBED[_tip_key] = [f"Tip: {_first}", f"Remember: {_second}"]
+    _VULGAR[_tip_key] = [f"Here's the deal: {_first}", f"Keep in mind: {_second}"]
 
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),

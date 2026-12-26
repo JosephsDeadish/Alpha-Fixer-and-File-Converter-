@@ -15,7 +15,7 @@ from .alpha_tool import _FileCollectThread
 from PyQt6.QtGui import QImage, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QComboBox, QSpinBox, QCheckBox, QFileDialog, QInputDialog,
+    QComboBox, QSpinBox, QCheckBox, QFileDialog, QDialog,
     QProgressBar, QGroupBox, QGridLayout, QScrollArea,
     QLineEdit, QSplitter, QMessageBox, QTextEdit,
     QAbstractSpinBox, QSlider, QApplication, QBoxLayout, QSizePolicy,
@@ -23,7 +23,9 @@ from PyQt6.QtWidgets import (
 
 from ..core.alpha_processor import collect_files, SUPPORTED_READ
 from ..core.atomic_output import staged_output_path
-from ..core.conversion_recipes import recipe_target_format, validate_recipe
+from ..core.conversion_recipes import (
+    recipe_target_format, resolve_folder_references, validate_recipe,
+)
 from ..core.file_converter import (
     OUTPUT_FORMAT_LIST, SUPPORTED_OUTPUT_FORMATS, FORMAT_DESCRIPTIONS, DDS_VARIANT_OPTIONS,
     dds_compression_available, get_gif_frame_count, optional_pillow_output_limits,
@@ -34,6 +36,7 @@ from .drop_list import DropFileList
 from .gif_frame_picker import GifFramePickerDialog
 from .gif_builder import GifBuilderDialog
 from .preview_pane import BeforeAfterWidget, _ConverterPreviewLoader
+from .converter_recipe_dialog import ConverterRecipeDialog
 from .video_tool import _VIDEO_EXTS
 
 
@@ -83,6 +86,13 @@ def _converter_next_step_text(has_files: bool, preview_path: str, preview_loadin
     if preview_path:
         return "Next step: review the live preview, adjust output settings, then convert or export any grouped failure details."
     return "Next step: select a queued file to preview the current output format, then convert when ready."
+
+
+def _has_folder_references(recipe: dict | None) -> bool:
+    return bool(recipe and any(
+        step["operation"] == "alpha_transfer" and "reference_folder" in step
+        for step in recipe["steps"]
+    ))
 
 
 def _gif_frame_rect(gif, frame_img) -> tuple[int, int, int, int]:
@@ -1701,6 +1711,9 @@ class ConverterTab(QWidget):
         if not path or not os.path.isfile(path):
             self._clear_preview_state()
             return
+        if _has_folder_references(self._active_recipe()):
+            self._show_folder_reference_preview_unavailable()
+            return
         if Path(path).suffix.lower() == ".tim" and self._tim_palette_check.isChecked():
             self._clear_preview_state()
             self._output_info_lbl.setText(
@@ -1983,8 +1996,17 @@ class ConverterTab(QWidget):
                     operation += f" to {step['format']}"
                 steps.append(operation)
             self._recipe_summary.setText("Order: " + " → ".join(steps))
-        if hasattr(self, "_preview_debounce"):
+        if hasattr(self, "_preview_debounce") and _has_folder_references(recipe):
+            self._show_folder_reference_preview_unavailable()
+        elif hasattr(self, "_preview_debounce"):
             self._preview_debounce.start()
+
+    def _show_folder_reference_preview_unavailable(self) -> None:
+        self._clear_preview_state()
+        self._output_info_lbl.setText(
+            "<b>Preview unavailable</b><br>Folder alpha references are matched "
+            "and reviewed when conversion starts."
+        )
 
     def _edit_recipe(self) -> None:
         current = self._active_recipe()
@@ -1992,26 +2014,12 @@ class ConverterTab(QWidget):
             "name": "New recipe",
             "steps": [{"operation": "edge_cleanup", "radius": 4}],
         }
-        instructions = (
-            "Edit a named JSON recipe. Ordered operations: resize, alpha_transfer, "
-            "channel, edge_cleanup, convert (convert must be last). "
-            "Alpha transfer requires reference_path; channel uses source/target and "
-            "channel_operation (copy or swap)."
-        )
-        text, accepted = QInputDialog.getMultiLineText(
-            self, "Edit Conversion Recipe", instructions,
-            json.dumps(draft, indent=2, ensure_ascii=False),
-        )
-        if not accepted:
-            return
-        if len(text.encode("utf-8")) > 256 * 1024:
-            QMessageBox.warning(
-                self, "Invalid Recipe", "Recipe JSON is limited to 256 KiB."
-            )
+        dialog = ConverterRecipeDialog(draft, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            recipe = validate_recipe(json.loads(text))
-        except (TypeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
+            recipe = validate_recipe(dialog.recipe())
+        except (TypeError, ValueError, RecursionError) as exc:
             QMessageBox.warning(self, "Invalid Recipe", str(exc))
             return
 
@@ -2242,6 +2250,46 @@ class ConverterTab(QWidget):
             except ValueError:
                 pass
 
+        recipes_by_source = None
+        if _has_folder_references(recipe):
+            source_root = QFileDialog.getExistingDirectory(
+                self, "Select Source Folder for Alpha Reference Matching"
+            )
+            if not source_root:
+                return
+            try:
+                resolved = resolve_folder_references(recipe, source_root, logical_files)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Cannot Match Alpha References", str(exc))
+                return
+            recipes_by_source = {
+                path: resolved[logical_sources.get(path, path)] for path in expanded
+            }
+            lines = []
+            for source, resolved_recipe in resolved.items():
+                references = [
+                    step["reference_path"] for original, step in zip(
+                        recipe["steps"], resolved_recipe["steps"]
+                    )
+                    if original["operation"] == "alpha_transfer"
+                    and "reference_folder" in original
+                ]
+                lines.append(f"{os.path.relpath(source, source_root)}  ←  " + ", ".join(references))
+            review = QMessageBox(self)
+            review.setWindowTitle("Review Alpha Reference Matches")
+            review.setIcon(QMessageBox.Icon.Question)
+            review.setText(f"Use these alpha references for {len(lines)} source file(s)?")
+            review.setInformativeText(
+                "Check the detailed matches before converting. Output folders preserve "
+                "paths relative to the selected source folder."
+            )
+            review.setDetailedText("\n".join(lines))
+            review.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            review.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            if review.exec() != QMessageBox.StandardButton.Yes:
+                return
+            input_root = source_root
+
         # Remember for history
         self._last_run_files = expanded
         self._last_run_format = actual_target_format
@@ -2308,6 +2356,7 @@ class ConverterTab(QWidget):
             source_aliases=logical_sources,
             recipe=recipe,
             collision_policy=collision_policy,
+            recipes_by_source=recipes_by_source,
         )
         self._worker.progress.connect(self._on_progress)
         self._worker.file_done.connect(self._on_file_done)

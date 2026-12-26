@@ -1,8 +1,8 @@
-"""Widget-free GIF encoding with cooperative, transactional cancellation."""
+"""Widget-free animation encoding with cooperative, transactional cancellation."""
 from dataclasses import dataclass
 from threading import Event, Lock
 
-from PIL import Image
+from PIL import Image, ImageChops
 from PyQt6.QtCore import QThread, pyqtSignal
 
 
@@ -14,6 +14,7 @@ class GifExportSettings:
     delay: int
     loop: int
     optimize: bool
+    output_format: str = "GIF"
 
 
 class _ExportCanceled(Exception):
@@ -114,15 +115,26 @@ class GifExportWorker(QThread):
         durations = []
         settings = self.settings
         try:
+            output_format = settings.output_format.upper()
+            if output_format not in {"GIF", "WEBP", "APNG"}:
+                raise ValueError(f"Unsupported animation format: {settings.output_format}")
+            if output_format != "GIF":
+                if len(self.frames) < 2:
+                    raise ValueError(f"{output_format} animation requires at least two frames")
+                # GIF's loop field counts repeats; the other formats count plays.
+                max_loop = 65534 if output_format == "WEBP" else 4294967294
+                if not 0 <= settings.loop <= max_loop:
+                    raise ValueError(f"{output_format} loop count is out of range")
             has_transparency = False
-            for source, _ in self.frames:
-                self._checkpoint()
-                if _has_gif_transparency(source):
-                    has_transparency = True
-                    break
+            if output_format == "GIF":
+                for source, _ in self.frames:
+                    self._checkpoint()
+                    if _has_gif_transparency(source):
+                        has_transparency = True
+                        break
             for index, (source, delay) in enumerate(self.frames):
                 self._checkpoint()
-                self.progress.emit(index, f"Building GIF… frame {index + 1} / {len(self.frames)}")
+                self.progress.emit(index, f"Building {output_format}… frame {index + 1} / {len(self.frames)}")
                 frame = source.copy()
                 try:
                     if settings.max_width > 0 or settings.max_height > 0:
@@ -131,18 +143,23 @@ class GifExportWorker(QThread):
                             Image.Resampling.LANCZOS,
                         )
                     self._checkpoint()
-                    prepared.append(
-                        _quantize_gif_frame(
-                            frame,
-                            reserve_transparency=has_transparency,
+                    if output_format == "GIF":
+                        prepared.append(
+                            _quantize_gif_frame(
+                                frame,
+                                reserve_transparency=has_transparency,
+                            )
                         )
-                    )
+                    else:
+                        if prepared and frame.size != prepared[0].size:
+                            raise ValueError(f"{output_format} frames must have matching dimensions after resizing")
+                        prepared.append(frame.convert("RGBA"))
                 finally:
                     frame.close()
                 durations.append(delay)
                 self._checkpoint()
             self._checkpoint()
-            self.progress.emit(len(self.frames), "Saving GIF… Cancel will discard the result after encoding finishes.")
+            self.progress.emit(len(self.frames), f"Saving {output_format}… Cancel will discard the result after encoding finishes.")
             from src.ui._ui_utils import staged_output_path
             # Hold the publish lock only across context exit (os.replace).
             # Raising inside the context removes the stage without publishing.
@@ -157,13 +174,26 @@ class GifExportWorker(QThread):
                             "background": _GIF_TRANSPARENCY_INDEX,
                             "disposal": [2] * len(prepared),
                         }
-                    prepared[0].save(
-                        staged_path, format="GIF", save_all=True,
-                        append_images=prepared[1:],
-                        duration=durations if len(prepared) > 1 else durations[0],
-                        loop=settings.loop, optimize=settings.optimize,
-                        **transparency_options,
-                    )
+                    if output_format == "GIF":
+                        prepared[0].save(
+                            staged_path, format="GIF", save_all=True,
+                            append_images=prepared[1:],
+                            duration=durations if len(prepared) > 1 else durations[0],
+                            loop=settings.loop, optimize=settings.optimize,
+                            **transparency_options,
+                        )
+                    else:
+                        loop = settings.loop + 1 if settings.loop else 0
+                        options = {"lossless": True} if output_format == "WEBP" else {
+                            "disposal": 0, "blend": 0,
+                        }
+                        prepared[0].save(
+                            staged_path, format="WEBP" if output_format == "WEBP" else "PNG",
+                            save_all=True, append_images=prepared[1:],
+                            duration=durations, loop=loop, **options,
+                        )
+                        self._checkpoint()
+                        self._validate_animation(staged_path, output_format, prepared, durations, loop)
                     self._publish_lock.acquire()
                     locked = True
                     self._checkpoint()
@@ -183,3 +213,36 @@ class GifExportWorker(QThread):
             for frame, _ in self.frames:
                 frame.close()
             self.frames = ()
+
+    def _validate_animation(self, path, output_format, frames, durations, loop):
+        # Encoders may silently merge frames, alter timing, or composite alpha.
+        with Image.open(path) as result:
+            if getattr(result, "n_frames", 1) != len(durations):
+                raise ValueError(f"{output_format} encoder cannot preserve all animation frames")
+            if result.info.get("loop") != loop:
+                raise ValueError(f"{output_format} encoder cannot preserve the loop count")
+            for index, duration in enumerate(durations):
+                self._checkpoint()
+                result.seek(index)
+                result.load()
+                actual = result.info.get("duration")
+                if actual is None or abs(actual - duration) > 0.001:
+                    raise ValueError(f"{output_format} encoder cannot preserve frame delays")
+                with result.convert("RGBA") as decoded:
+                    with (
+                        decoded.getchannel("A") as actual_alpha,
+                        frames[index].getchannel("A") as expected_alpha,
+                    ):
+                        with ImageChops.difference(actual_alpha, expected_alpha) as difference:
+                            if difference.getbbox():
+                                raise ValueError(f"{output_format} encoder cannot preserve frame alpha")
+                        with expected_alpha.point(lambda value: 255 if value else 0) as visible:
+                            for channel in ("R", "G", "B"):
+                                with (
+                                    decoded.getchannel(channel) as actual_channel,
+                                    frames[index].getchannel(channel) as expected_channel,
+                                ):
+                                    with ImageChops.difference(actual_channel, expected_channel) as difference:
+                                        with ImageChops.multiply(difference, visible) as visible_difference:
+                                            if visible_difference.getbbox():
+                                                raise ValueError(f"{output_format} encoder cannot preserve frame colors")

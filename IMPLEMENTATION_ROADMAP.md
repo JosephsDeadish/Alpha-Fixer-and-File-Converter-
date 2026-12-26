@@ -1122,8 +1122,7 @@ remains the home for full atlas editing.
   distinctly from target zone alpha and overlay opacity, and partially covered
   pixels blend from source alpha toward the exact zone target on Apply. Preserve
   v1 saved-slot binary masks through migration; current slots store v2 coverage.
-  Undo/redo and clipboard/layout paths retain soft coverage. Dynamic stable-ID
-  zones remain outstanding.
+  Undo/redo and clipboard/layout paths retain soft coverage.
 - [x] Add linear and radial coverage gradients with live endpoint/radius
   adjustment, coverage-strength previews, exact source-to-target alpha blending,
   and single-step undo/redo. Add Off/Horizontal/Vertical/Both symmetry for
@@ -1134,28 +1133,35 @@ remains the home for full atlas editing.
   variants in Normal, Beginner, and No Filter modes. Validation:
   `python -m pytest -q tests/test_painter*.py` (387 passed) and
   `python -m pytest -q tests/test_settings_acceptance.py
-  tests/test_theme_settings_regressions.py` (645 passed). Dynamic stable-ID
-  zones, post-commit gradient handle editing, broader Atlas work, CodeQL, and
+  tests/test_theme_settings_regressions.py` (645 passed). Post-commit gradient
+  handle editing, broader Atlas work, CodeQL, and
   whole-application release validation remain incomplete.
 - [x] Add ordered Converter recipes for resize, alpha transfer, channel
   copy/swap, transparent-edge cleanup, and final-format selection. Named
-  presets are remembered and support JSON editing/import/export plus the
-  existing Before/After preview. Recipe work uses ConverterWorker, Alpha
-  Fixer's channel/edge/alpha processors, atomic staged publication, folder-
-  preserving output routing, and existing metadata/format-specific options.
+  presets are remembered and support visual editing, import/export, and the
+  existing Before/After preview where references are resolvable. Recipe work
+  uses ConverterWorker, Alpha Fixer's channel/edge/alpha processors, atomic
+  staged publication, folder-preserving output routing, and existing
+  metadata/format-specific options.
   Pixel recipes on TIFF-to-TIFF are explicitly rejected to retain every page.
 - [x] Add explicit overwrite/skip/keep-both collision choices and avoid
   rewriting byte-identical output. The Converter also already provides
   detailed failure reports and failed-file retry; Alpha Fixer's reviewed
   original/replacement folder transfer preserves the replacement tree.
-- [ ] Add reviewed per-file original/replacement pairing to Converter recipe
-  alpha transfer and resumable persisted batch jobs. Recipe alpha transfer
-  currently uses one fixed reference image for each queued source; update the
-  queue checkpoint and resume behavior before marking batch continuation done.
-- [ ] Extend GIF Builder's existing frame import, ordering, timing and preview
-  with sprite-sheet import/export, onion skin, reverse/duplicate/ping-pong,
-  multi-frame adjustments and loop continuity preview. Complete animated WebP
-  and APNG support where missing while retaining frame timing and transparency.
+- [x] Add reviewed per-file original/replacement pairing to Converter recipe
+  alpha transfer, rejecting missing or ambiguous matches and preserving the
+  source folder structure. Folder-reference recipe preview remains unavailable.
+- [ ] Add resumable persisted Converter batch jobs with safe restart and
+  changed-input detection.
+- [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
+  reverse, ping-pong, and multi-frame timing adjustments. Support animated WebP
+  and APNG import/export with timing and transparency validation; encoders that
+  alter frames or timing are rejected rather than silently changing the result.
+- [x] Add GIF Builder sprite-sheet slicing and PNG export, preserving alpha and
+  using the existing frame history and background export flow. Sprite sheets
+  do not retain frame timing.
+- [ ] Add a single-play animation setting; positive loop values currently
+  count repeats after the initial play.
 - [ ] Improve Video Builder's existing timeline, editing and export presets for
   frame/image-sequence extraction, crop/rotate/flip, animation conversion and
   transparency-capable output where supported.

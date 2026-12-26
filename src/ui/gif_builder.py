@@ -33,6 +33,9 @@ from typing import Callable, Optional
 
 from src.core.gif_export import GifExportSettings, GifExportWorker
 from src.core.editor_projects import MAX_TOTAL_PIXELS
+from src.core.sprite_sheets import (
+    compose_sprite_sheet, slice_sprite_sheet, validate_sprite_sheet_grid,
+)
 from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
 
 from PyQt6.QtCore import (
@@ -48,7 +51,7 @@ from PyQt6.QtWidgets import (
     QCheckBox, QGroupBox, QGridLayout, QMessageBox,
     QProgressDialog, QSplitter, QWidget, QApplication,
     QFrame, QPlainTextEdit, QSpinBox, QAbstractSpinBox, QSizePolicy, QLayout, QBoxLayout,
-    QLineEdit, QTextEdit, QComboBox, QDialogButtonBox, QMenu,
+    QLineEdit, QTextEdit, QComboBox, QDialogButtonBox, QMenu, QInputDialog,
 )
 from .video_tool import (
     _VideoDecodeCancelled,
@@ -73,7 +76,7 @@ from .video_tool import (
 
 # Supported image inputs, including vector files decoded by the shared loader.
 _IMAGE_EXTS = {
-    ".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp", ".bmp", ".tiff", ".tif",
+    ".png", ".apng", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp", ".bmp", ".tiff", ".tif",
     ".gif", ".ico", ".ppm", ".pcx", ".tga", ".avif", ".svgz",
 }
 _SUPPORTED_EXTS = _IMAGE_EXTS | _VIDEO_EXTS
@@ -239,7 +242,8 @@ def _load_pillow_rgba(
                 raise _PillowDecodeCancelled
             return frames
         with closing(Image.open(path)) as img:
-            for page_index in range(getattr(img, "n_frames", 1)):
+            first_page = 1 if img.format == "PNG" and img.info.get("default_image") else 0
+            for page_index in range(first_page, getattr(img, "n_frames", 1)):
                 if page_index and img.format == "TIFF":
                     # TIFF pages are independent; Pillow can retain the preceding
                     # palette and info keys when the next page does not define them.
@@ -310,7 +314,7 @@ def _gif_builder_capability_details() -> str:
         lines.extend([
             "",
             "Current behavior:",
-            "• Images, all frames in animated GIFs, and all frames in animated WebP files are available.",
+            "• Images and frames in animated GIF, WebP, and APNG files (.png or .apng) are available.",
             "• Video imports expand decoded visual frames into GIF frames automatically; audio is ignored on import/export.",
             "• Odd-container probing/recovery is best-effort when ffmpeg can expose a playable stream or salvageable still frame.",
         ])
@@ -463,6 +467,65 @@ class _PngExportWorker(QThread):
             self.frames = ()
 
 
+@dataclass(frozen=True)
+class _SpriteExportSettings:
+    output: str
+    columns: int
+    rows: int
+    sequence: bool = False
+
+
+class _SpriteExportWorker(_PngExportWorker):
+    def run(self):
+        originals = self.frames
+        self.frames = ()
+        try:
+            if self._cancel.is_set():
+                self.outcome = "cancelled"
+                return
+            sheet = compose_sprite_sheet(
+                [image for image, _ in originals], self.settings.columns,
+                self.settings.rows, max_pixels=MAX_TOTAL_PIXELS,
+            )
+            self.frames = ((sheet, 0),)
+            super().run()
+        except Exception as exc:
+            self.outcome = "error"
+            self.error = str(exc)
+        finally:
+            for image, _ in originals:
+                image.close()
+
+
+class _SpriteSliceWorker(QThread):
+    def __init__(self, source, columns, rows, count, parent=None):
+        super().__init__(parent)
+        self.source = source
+        self.columns, self.rows, self.count = columns, rows, count
+        self.frames = ()
+        self.error = ""
+        self._cancel = threading.Event()
+
+    def cancel(self):
+        self._cancel.set()
+
+    def run(self):
+        try:
+            if not self._cancel.is_set():
+                self.frames = slice_sprite_sheet(
+                    self.source, self.columns, self.rows, self.count,
+                    max_pixels=MAX_TOTAL_PIXELS,
+                )
+            if self._cancel.is_set():
+                for image in self.frames:
+                    image.close()
+                self.frames = ()
+        except Exception as exc:
+            self.error = str(exc)
+        finally:
+            self.source.close()
+
+
 def _frame_source_kind(path: str, source_frames: int = 1) -> str:
     ext = Path(path).suffix.lower()
     if ext in _VIDEO_EXTS:
@@ -471,6 +534,8 @@ def _frame_source_kind(path: str, source_frames: int = 1) -> str:
         return "animated gif"
     if ext == ".webp" and source_frames > 1:
         return "animated WebP"
+    if ext == ".apng" and source_frames > 1:
+        return "animated APNG"
     return "image"
 
 
@@ -898,6 +963,7 @@ class GifBuilderDialog(QDialog):
         self._history_restoring = False
         self._delay_gesture = None
         self._importing = False
+        self._sprite_worker = None
         self._close_after_import = False
         self._export_worker: Optional[GifExportWorker] = None
         self._export_selecting = False
@@ -981,7 +1047,7 @@ class GifBuilderDialog(QDialog):
         self._btn_add.setAccessibleName("Add media to GIF timeline")
         self._btn_add.setToolTip(
             "Add one or more images or video files to the GIF timeline.\n"
-            "Supports PNG, JPEG, WEBP (including all animation frames), BMP, TIFF, GIF (all frames), "
+            "Supports PNG, APNG, JPEG, WEBP (including animation frames), BMP, TIFF, GIF (all frames), "
             "MP4, WEBM, AVI, MOV, and more.\n"
             "You can also drag supported media files directly onto the grid below."
         )
@@ -1001,9 +1067,45 @@ class GifBuilderDialog(QDialog):
         self._btn_clear.clicked.connect(self._clear_all)
         tb.addWidget(self._btn_clear, 1)
         left_layout.addLayout(tb)
+        edit_row = QHBoxLayout()
+        self._btn_duplicate = QPushButton("Duplicate")
+        self._btn_duplicate.setToolTip(
+            "Duplicate selected frames immediately after each original, preserving timing and transparency."
+        )
+        self._btn_duplicate.clicked.connect(self._duplicate_selected)
+        edit_row.addWidget(self._btn_duplicate)
+        self._btn_reverse = QPushButton("Reverse")
+        self._btn_reverse.setToolTip("Reverse the entire timeline.")
+        self._btn_reverse.clicked.connect(self._reverse_frames)
+        edit_row.addWidget(self._btn_reverse)
+        self._btn_ping_pong = QPushButton("Ping-pong")
+        self._btn_ping_pong.setToolTip(
+            "Append reversed copies of the interior frames for a seamless back-and-forth sequence."
+        )
+        self._btn_ping_pong.clicked.connect(self._ping_pong_frames)
+        edit_row.addWidget(self._btn_ping_pong)
+        left_layout.addLayout(edit_row)
+        sprite_row = QHBoxLayout()
+        self._btn_sprite_slice = QPushButton("Slice Sprite Sheet…")
+        self._btn_sprite_slice.setAccessibleName("Slice current frame as sprite sheet")
+        self._btn_sprite_slice.setToolTip(
+            "Slice the current frame into a row-major grid and append independent frames. "
+            "The original remains in the timeline."
+        )
+        self._btn_sprite_slice.clicked.connect(self._slice_sprite_frame)
+        sprite_row.addWidget(self._btn_sprite_slice)
+        self._btn_sprite_export = QPushButton("Export Sprite Sheet…")
+        self._btn_sprite_export.setAccessibleName("Export timeline as sprite sheet")
+        self._btn_sprite_export.setToolTip(
+            "Export the timeline as a row-major PNG sheet. Frames must have equal dimensions; "
+            "unused cells are transparent. Timing is not stored in a sprite sheet."
+        )
+        self._btn_sprite_export.clicked.connect(self._export_sprite_sheet)
+        sprite_row.addWidget(self._btn_sprite_export)
+        left_layout.addLayout(sprite_row)
         history_row = QHBoxLayout()
         history_scope = (
-            "Frame edits only: add, remove, clear, reorder, and per-frame delay. "
+            "Frame edits only: add, remove, clear, reorder, duplicate, reverse, ping-pong, and per-frame delay. "
             "Global export settings are not included. Keeps up to 50 edits and "
             "32 million history-only pixels; older edits may be released."
         )
@@ -1076,6 +1178,7 @@ class GifBuilderDialog(QDialog):
         self._frame_list.files_dropped.connect(self._add_paths)
         self._frame_list.order_changed.connect(self._sync_frames_from_list)
         self._frame_list.currentRowChanged.connect(self._on_selection_changed)
+        self._frame_list.itemSelectionChanged.connect(self._finish_delay_gesture)
         self._frame_list.frame_context_requested.connect(self._show_frame_context_menu)
         self._frame_order_hint = QLabel(
             "Drag frames to reorder, or select one and use ↑ / ↓."
@@ -1092,7 +1195,7 @@ class GifBuilderDialog(QDialog):
         pf_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         pf_top = QHBoxLayout()
         self._pf_check = QCheckBox("Override frame delay")
-        self._pf_check.setToolTip("Override delay for selected frame")
+        self._pf_check.setToolTip("Override delay for all selected frames. The controls show the current frame's delay.")
         self._pf_check.toggled.connect(self._on_pf_check)
         pf_top.addWidget(self._pf_check)
         self._pf_val_lbl = QLabel("100 ms")
@@ -1103,7 +1206,7 @@ class GifBuilderDialog(QDialog):
         self._pf_slider = _make_hslider(10, 3000, 100)
         self._pf_slider.setAccessibleName("Selected frame delay (milliseconds)")
         self._pf_slider.setEnabled(False)
-        self._pf_slider.setToolTip("Per-frame delay in milliseconds.  Drag left = faster.")
+        self._pf_slider.setToolTip("Set the delay of all selected frames in milliseconds. Drag left = faster.")
         self._pf_slider.valueChanged.connect(self._on_pf_slider_changed)
         pf_layout.addWidget(self._pf_slider)
         left_layout.addWidget(pf_box)
@@ -1143,14 +1246,17 @@ class GifBuilderDialog(QDialog):
         gl.addLayout(delay_row, 0, 1)
 
         # Loop count
-        loop_label = QLabel("Loop count:")
+        loop_label = QLabel("Repeats:")
         gl.addWidget(loop_label, 1, 0)
         loop_row = QHBoxLayout()
         self._loop_slider = _make_hslider(0, 20, 0)
         loop_label.setBuddy(self._loop_slider)
-        self._loop_slider.setAccessibleName("GIF loop count")
-        self._loop_slider.setAccessibleDescription("0 loops forever; 1 plays once.")
-        self._loop_slider.setToolTip("0 = loop forever.  1 = play once.  N = repeat N times.")
+        self._loop_slider.setAccessibleName("Animation repeat count")
+        self._loop_slider.setAccessibleDescription(
+            "0 repeats forever; N repeats N additional times after the first play. "
+            "A single play without repeats is not available."
+        )
+        self._loop_slider.setToolTip(self._loop_slider.accessibleDescription())
         self._loop_val_lbl = QLabel("∞")
         self._loop_val_lbl.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
         self._loop_val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -1209,6 +1315,22 @@ class GifBuilderDialog(QDialog):
         self._optimize_check.setChecked(True)
         gl.addWidget(self._optimize_check, 4, 0, 1, 2)
 
+        format_label = QLabel("Output format:")
+        self._format_combo = QComboBox()
+        self._format_combo.setAccessibleName("Animation output format")
+        self._format_combo.addItems(["GIF", "WebP", "APNG"])
+        self._format_combo.setToolTip(
+            "GIF uses binary transparency. WebP and APNG preserve full alpha and require "
+            "at least two frames of matching dimensions after resizing. WebP encoding "
+            "requires a Pillow build with animated WebP support. APNG export uses .png."
+        )
+        self._format_combo.setAccessibleDescription(
+            "Choose GIF, WebP, or APNG animation. APNG export uses the .png extension."
+        )
+        format_label.setBuddy(self._format_combo)
+        gl.addWidget(format_label, 5, 0)
+        gl.addWidget(self._format_combo, 5, 1)
+
         right_layout.addWidget(grp_settings)
 
         # Live preview
@@ -1223,6 +1345,14 @@ class GifBuilderDialog(QDialog):
         self._preview_lbl.setFrameShape(QFrame.Shape.StyledPanel)
         self._preview_lbl.setText("(no frames yet)")
         pv_layout.addWidget(self._preview_lbl, 1)
+
+        self._onion_check = QCheckBox("Onion skin")
+        self._onion_check.setToolTip(
+            "Overlay the previous frame at 30% opacity while paused. "
+            "The first frame uses the last frame to help inspect the loop seam."
+        )
+        self._onion_check.toggled.connect(lambda _checked: self._update_preview_frame())
+        pv_layout.addWidget(self._onion_check)
 
         # Scrubber
         self._scrubber = _make_hslider(0, 0, 0)
@@ -1263,11 +1393,14 @@ class GifBuilderDialog(QDialog):
 
         # Export row
         export_row = QHBoxLayout()
-        self._btn_export = QPushButton("💾  Export GIF…")
-        self._btn_export.setAccessibleName("Export GIF timeline")
+        self._btn_export = QPushButton("💾  Export Animation…")
+        self._btn_export.setAccessibleName("Export animation timeline")
         self._btn_export.setToolTip(
-            "Export the current frame timeline as a GIF. GIF supports binary transparency; "
-            "pixels with alpha below 128 become transparent. Shortcut: Ctrl+S"
+            "Export the current frame timeline in the selected format. GIF supports binary "
+            "transparency; WebP and APNG preserve full alpha. Shortcut: Ctrl+S"
+        )
+        self._format_combo.currentTextChanged.connect(
+            lambda value: self._optimize_check.setEnabled(value == "GIF")
         )
         self._btn_export.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
         self._btn_export.clicked.connect(self._export)
@@ -1279,6 +1412,8 @@ class GifBuilderDialog(QDialog):
         splitter.setSizes([520, 340])
         self._responsive_rows = (
             (tb, (self._btn_add, self._btn_remove, self._btn_clear)),
+            (edit_row, (self._btn_duplicate, self._btn_reverse, self._btn_ping_pong)),
+            (sprite_row, (self._btn_sprite_slice, self._btn_sprite_export)),
             (import_detail_actions, (self._import_detail_toggle_btn, self._import_copy_btn)),
             (pf_top, (self._pf_check, self._pf_val_lbl)),
             (pv_ctrl, (self._btn_rewind, self._btn_play, self._preview_frame_lbl)),
@@ -1298,7 +1433,7 @@ class GifBuilderDialog(QDialog):
     def _reflow_controls(self) -> None:
         available = self._content_scroll.viewport().width()
         for control in self._export_content.findChildren(QWidget):
-            if isinstance(control, (QPushButton, QCheckBox)):
+            if isinstance(control, (QPushButton, QCheckBox, QComboBox)):
                 control.setMinimumHeight(control.minimumSizeHint().height())
         for layout, controls in self._responsive_rows:
             required = sum(control.minimumSizeHint().width() for control in controls)
@@ -1366,7 +1501,7 @@ class GifBuilderDialog(QDialog):
             return
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add Media", "",
-            "Media (*.png *.jpg *.jpeg *.jfif *.jpe *.webp *.bmp *.tiff *.tif *.gif "
+            "Media (*.png *.apng *.jpg *.jpeg *.jfif *.jpe *.webp *.bmp *.tiff *.tif *.gif "
             "*.ico *.ppm *.pcx *.tga *.avif *.svgz *.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm "
             "*.m4v *.mpg *.mpeg *.3gp *.3g2 *.ts *.m2ts *.mts *.vob *.ogv *.ogg "
             "*.rm *.rmvb *.divx *.asf *.f4v *.mxf *.dv *.pmf *.pss *.str *.xa *.iso *.umd *.bin);;All Files (*)",
@@ -1599,7 +1734,7 @@ class GifBuilderDialog(QDialog):
             loaded_details.append(source_note)
             for frame_idx, pil_frame in enumerate(pil_frames):
                 source_delay_ms = frame_delay_ms
-                if ext in {".gif", ".webp"} and not treat_as_video:
+                if ext in {".gif", ".webp", ".png", ".apng"} and not treat_as_video:
                     duration = pil_frame.info.get("duration", 0)
                     if duration > 0:
                         source_delay_ms = max(10, int(duration))
@@ -1714,6 +1849,7 @@ class GifBuilderDialog(QDialog):
         loop: int,
         optimize: bool,
         resize: tuple[int, int],
+        output_format: str = "GIF",
     ) -> None:
         settings = self._resolve_settings()
         if settings is None:
@@ -1754,14 +1890,16 @@ class GifBuilderDialog(QDialog):
         notes = [
             f"delay={delay_summary}",
             f"loop={'∞' if loop == 0 else loop}",
-            f"optimize={'on' if optimize else 'off'}",
+            f"format={output_format}",
         ]
+        if output_format == "GIF":
+            notes.append(f"optimize={'on' if optimize else 'off'}")
         if resize[0] > 0 or resize[1] > 0:
             notes.append(f"resize{resize_summary}")
         if source_summary:
             notes.append(f"sources={source_summary}")
         if alpha_frames:
-            notes.append(f"{alpha_frames}/{len(self._frames)} frame(s) carried alpha before quantizing")
+            notes.append(f"{alpha_frames}/{len(self._frames)} frame(s) carried alpha before export")
         entry = {
             "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
             "output": out_path,
@@ -1776,7 +1914,7 @@ class GifBuilderDialog(QDialog):
             "delay": delay_summary,
             "fps": f"{approx_fps:.2f}".rstrip("0").rstrip("."),
             "loop": "∞" if loop == 0 else str(loop),
-            "optimize": "on" if optimize else "off",
+            "optimize": ("on" if optimize else "off") if output_format == "GIF" else "n/a",
             "resize": resize_summary,
             "notes": "; ".join(notes),
         }
@@ -1791,6 +1929,13 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._btn_add, "gif_media_add")
         mgr.register(self._btn_remove, "gif_frame_list")
         mgr.register(self._btn_clear, "gif_frame_list")
+        mgr.register(self._btn_duplicate, "gif_duplicate_frames")
+        mgr.register(self._btn_reverse, "gif_reverse_frames")
+        mgr.register(self._btn_ping_pong, "gif_ping_pong_frames")
+        mgr.register(self._onion_check, "gif_onion_skin")
+        mgr.register(self._format_combo, "gif_output_format")
+        mgr.register(self._btn_sprite_slice, "gif_sprite_slice")
+        mgr.register(self._btn_sprite_export, "gif_sprite_export")
         mgr.register(self._frame_list, "gif_frame_list")
         mgr.register(self._btn_move_frame_up, "timeline_move_earlier")
         mgr.register(self._btn_move_frame_down, "timeline_move_later")
@@ -2007,6 +2152,242 @@ class GifBuilderDialog(QDialog):
         self._frame_list.model().moveRows(
             QModelIndex(), row, 1, QModelIndex(), destination
         )
+
+    def _slice_sprite_frame(self) -> None:
+        if self._editing_busy():
+            return
+        entry = self._frame_list.entry_for_item(self._frame_list.currentItem())
+        if entry not in self._frames:
+            QMessageBox.information(self, "Sprite Sheet", "Add and select a sheet frame first.")
+            return
+        self._export_selecting = True
+        try:
+            columns, ok = QInputDialog.getInt(self, "Slice Sprite Sheet", "Columns:", 1, 1, 256)
+            if not ok:
+                return
+            rows, ok = QInputDialog.getInt(self, "Slice Sprite Sheet", "Rows:", 1, 1, 256)
+            if not ok:
+                return
+            capacity = columns * rows
+            if capacity > 256:
+                QMessageBox.warning(self, "Sprite Sheet", "The slice grid is limited to 256 cells.")
+                return
+            count, ok = QInputDialog.getInt(
+                self, "Slice Sprite Sheet", "Frames to import (row-major):",
+                capacity, 1, capacity,
+            )
+            if not ok:
+                return
+            try:
+                grid = validate_sprite_sheet_grid(
+                    columns, rows, count, sheet_width=entry._pil.width,
+                    sheet_height=entry._pil.height, max_pixels=MAX_TOTAL_PIXELS,
+                )
+                pixels = grid.sprite_width * grid.sprite_height * count
+                if self._retained_frame_pixel_count() + pixels > MAX_TOTAL_PIXELS:
+                    raise ValueError("Sliced frames would exceed the project pixel limit.")
+                snapshot = entry._pil.copy()
+            except Exception as exc:
+                QMessageBox.warning(self, "Sprite Sheet", str(exc))
+                return
+        finally:
+            self._export_selecting = False
+        self._finish_delay_gesture()
+        self._sprite_before = self._capture_frame_state()
+        self._sprite_source = entry
+        self._importing = True
+        self._update_history_controls()
+        self._sprite_content_enabled = self._export_content.isEnabled()
+        self._export_content.setEnabled(False)
+        worker = self._sprite_worker = _SpriteSliceWorker(snapshot, columns, rows, count, self)
+        progress = self._sprite_progress = QProgressDialog(
+            "Slicing sprite sheet…", "Cancel", 0, 0, self
+        )
+        progress.setWindowModality(Qt.WindowModality.NonModal)
+        progress.setAutoClose(False)
+        progress.canceled.connect(worker.cancel)
+        worker.finished.connect(self._sprite_slice_finished)
+        progress.show()
+        worker.start()
+
+    def _sprite_slice_finished(self) -> None:
+        worker = self._sprite_worker
+        images = worker.frames
+        worker.frames = ()
+        entry = self._sprite_source
+        progress = self._sprite_progress
+        cancelled = progress.wasCanceled() or worker._cancel.is_set()
+        progress.close()
+        progress.deleteLater()
+        self._sprite_worker = None
+        self._export_content.setEnabled(self._sprite_content_enabled)
+        self._importing = False
+        try:
+            if cancelled or self._close_after_import:
+                for image in images:
+                    image.close()
+            elif worker.error:
+                QMessageBox.warning(self, "Sprite Sheet", worker.error)
+            else:
+                entries = []
+                items = []
+                try:
+                    for index, image in enumerate(images):
+                        frame = _FrameEntry(entry.source_path, index, image, entry.delay_ms,
+                                            entry.source_delay_ms, "sprite sheet")
+                        frame.source_delay_ms = entry.source_delay_ms
+                        entries.append(frame)
+                        item = QListWidgetItem(f"{Path(entry.source_path).stem}\n[slice {index + 1}]")
+                        item.setToolTip(f"{entry.source_path}\nSprite slice {index + 1} / {len(images)}")
+                        item.setIcon(QIcon(frame.thumbnail(_THUMB_W, _THUMB_H)))
+                        self._frame_list.set_entry(item, frame)
+                        items.append(item)
+                except Exception:
+                    for image in images:
+                        image.close()
+                    raise
+                self._frame_list.blockSignals(True)
+                try:
+                    self._frames.extend(entries)
+                    for item in items:
+                        self._frame_list.addItem(item)
+                except Exception:
+                    self._frame_list.blockSignals(False)
+                    self._restore_frame_state(self._sprite_before)
+                    for image in images:
+                        image.close()
+                    raise
+                finally:
+                    self._frame_list.blockSignals(False)
+                self._update_count()
+                self._update_scrubber()
+                self._update_preview_frame()
+                self._record_frame_edit("Slice sprite sheet", self._sprite_before)
+        except Exception as exc:
+            QMessageBox.warning(self, "Sprite Sheet", str(exc))
+        finally:
+            self._update_history_controls()
+            worker.deleteLater()
+            if self._close_after_import:
+                self._close_after_import = False
+                QTimer.singleShot(0, self.close)
+
+    def _export_sprite_sheet(self) -> None:
+        if self._editing_busy():
+            return
+        if not self._frames:
+            QMessageBox.information(self, "Sprite Sheet", "Add frames to export first.")
+            return
+        self._finish_delay_gesture()
+        self._export_selecting = True
+        try:
+            count = len(self._frames)
+            if count > 4096:
+                QMessageBox.warning(self, "Sprite Sheet", "A sheet can contain at most 4096 cells.")
+                return
+            columns, ok = QInputDialog.getInt(
+                self, "Export Sprite Sheet", "Columns:", min(count, 8), 1, count
+            )
+            if not ok:
+                return
+            rows = (count + columns - 1) // columns
+            try:
+                size = self._frames[0]._pil.size
+                if any(frame._pil.size != size for frame in self._frames):
+                    raise ValueError("All frames must have identical dimensions.")
+                validate_sprite_sheet_grid(columns, rows, count, sprite_width=size[0],
+                                           sprite_height=size[1], max_pixels=MAX_TOTAL_PIXELS)
+                if columns * rows * size[0] * size[1] > MAX_TOTAL_PIXELS:
+                    raise ValueError("The sheet exceeds the project pixel limit.")
+            except Exception as exc:
+                QMessageBox.warning(self, "Sprite Sheet", str(exc))
+                return
+            chosen, _ = QFileDialog.getSaveFileName(
+                self, "Export Sprite Sheet (new file only)", "sprites.png",
+                "PNG Files (*.png)", options=QFileDialog.Option.DontConfirmOverwrite,
+            )
+            if not chosen:
+                return
+            destination = chosen if chosen.lower().endswith(".png") else chosen + ".png"
+            if os.path.lexists(destination):
+                QMessageBox.warning(self, "Destination Exists", "Choose a new PNG filename; no files were changed.")
+                return
+        finally:
+            self._export_selecting = False
+        worker = _SpriteExportWorker(_SpriteExportSettings(destination, columns, rows), self)
+        self._start_export_worker(worker, tuple((frame._pil, 0) for frame in self._frames),
+                                  "Copying sprite frames…")
+
+    def _selected_frame_entries(self) -> list[_FrameEntry]:
+        selected = {
+            self._frame_list.entry_for_item(item)
+            for item in self._frame_list.selectedItems()
+        }
+        return [entry for entry in self._frames if entry in selected]
+
+    def _duplicate_selected(self) -> None:
+        selected = self._selected_frame_entries()
+        if selected:
+            self._copy_frames(selected, ping_pong=False)
+
+    def _ping_pong_frames(self) -> None:
+        if len(self._frames) >= 3:
+            self._copy_frames(list(reversed(self._frames[1:-1])), ping_pong=True)
+
+    def _copy_frames(self, sources: list[_FrameEntry], *, ping_pong: bool) -> None:
+        if self._editing_busy():
+            return
+        self._finish_delay_gesture()
+        pixels = sum(entry._pil.width * entry._pil.height for entry in sources)
+        if self._retained_frame_pixel_count() + pixels > MAX_TOTAL_PIXELS:
+            QMessageBox.warning(self, "Frame limit", "Duplicating these frames would exceed the project pixel limit.")
+            return
+        before = self._capture_frame_state()
+        copies = []
+        try:
+            for entry in sources:
+                copy = _FrameEntry(
+                    entry.source_path, entry.frame_index, entry._pil.copy(),
+                    entry.delay_ms, entry.source_delay_ms, entry.source_kind,
+                )
+                copy.source_delay_ms = entry.source_delay_ms
+                copies.append(copy)
+        except Exception as exc:
+            for entry in copies:
+                entry.close()
+            QMessageBox.warning(self, "Duplicate frames", f"Could not duplicate frames: {exc}")
+            return
+        labels = dict(zip(before.frames, before.labels))
+        copied_labels = [labels[entry] for entry in sources]
+        if ping_pong:
+            frames = before.frames + tuple(copies)
+            frame_labels = before.labels + tuple(copied_labels)
+            selected = before.selected
+            current = before.current
+        else:
+            copy_by_source = dict(zip(sources, copies))
+            frames = tuple(item for entry in before.frames
+                           for item in ((entry, copy_by_source[entry])
+                                        if entry in copy_by_source else (entry,)))
+            labels.update(zip(copies, copied_labels))
+            frame_labels = tuple(labels[entry] for entry in frames)
+            selected = tuple(copies)
+            current = copy_by_source.get(before.current, copies[0])
+        state = _FrameState(frames, tuple(entry.delay_ms for entry in frames),
+                            frame_labels, selected, current, before.preview)
+        self._restore_frame_state(state)
+        self._record_frame_edit("Ping-pong frames" if ping_pong else "Duplicate frames", before)
+
+    def _reverse_frames(self) -> None:
+        if self._editing_busy() or len(self._frames) < 2:
+            return
+        self._finish_delay_gesture()
+        before = self._capture_frame_state()
+        state = _FrameState(tuple(reversed(before.frames)), tuple(reversed(before.delays)),
+                            tuple(reversed(before.labels)), before.selected,
+                            before.current, before.preview)
+        self._restore_frame_state(state)
+        self._record_frame_edit("Reverse frames", before)
 
     def _remove_selected(self) -> None:
         if self._editing_busy():
@@ -2324,8 +2705,8 @@ class GifBuilderDialog(QDialog):
         before = self._capture_frame_state()
         row = self._frame_list.currentRow()
         self._pf_slider.setEnabled(checked and 0 <= row < len(self._frames))
-        if 0 <= row < len(self._frames):
-            self._frames[row].delay_ms = self._pf_slider.value() if checked else None
+        for entry in self._selected_frame_entries():
+            entry.delay_ms = self._pf_slider.value() if checked else None
         if not checked:
             self._sync_inherited_delay_control()
         self._sync_preview_delay()
@@ -2338,9 +2719,9 @@ class GifBuilderDialog(QDialog):
             return
         before = self._capture_frame_state()
         self._pf_val_lbl.setText(f"{value} ms")
-        row = self._frame_list.currentRow()
-        if 0 <= row < len(self._frames) and self._pf_check.isChecked():
-            self._frames[row].delay_ms = value
+        if self._pf_check.isChecked():
+            for entry in self._selected_frame_entries():
+                entry.delay_ms = value
         self._sync_preview_delay()
         self._update_frame_diagnostics()
         if self._delay_gesture is None:
@@ -2394,6 +2775,7 @@ class GifBuilderDialog(QDialog):
         else:
             self._preview_timer.stop()
             self._btn_play.setText("▶  Play")
+        self._update_preview_frame()
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     def _current_preview_delay(self) -> int:
@@ -2446,6 +2828,17 @@ class GifBuilderDialog(QDialog):
             max(60, self._preview_lbl.width() - 8),
             max(60, self._preview_lbl.height() - 8),
         )
+        if self._onion_check.isChecked() and total > 1 and not self._preview_timer.isActive():
+            previous = self._frames[(self._preview_idx - 1) % total].thumbnail(
+                max(60, self._preview_lbl.width() - 8),
+                max(60, self._preview_lbl.height() - 8),
+            )
+            pix = pix.copy()
+            painter = QPainter(pix)
+            painter.setOpacity(0.3)
+            painter.drawPixmap((pix.width() - previous.width()) // 2,
+                               (pix.height() - previous.height()) // 2, previous)
+            painter.end()
         self._preview_lbl.setPixmap(pix)
         self._preview_frame_lbl.setText(f"{self._preview_idx + 1} / {total}")
         self._update_frame_diagnostics()
@@ -2558,17 +2951,20 @@ class GifBuilderDialog(QDialog):
             QMessageBox.information(self, "No Frames", "Add at least one image first.")
             return
 
+        output_format = self._format_combo.currentText().upper()
+        extension = {"GIF": ".gif", "WEBP": ".webp", "APNG": ".png"}[output_format]
+        display_format = {"GIF": "GIF", "WEBP": "WebP", "APNG": "APNG"}[output_format]
         self._export_selecting = True
         try:
             out_path, _ = QFileDialog.getSaveFileName(
-                self, "Save Animated GIF", "animation.gif",
-                "GIF Files (*.gif);;All Files (*)",
+                self, f"Save Animated {display_format}", f"animation{extension}",
+                f"{display_format} Files (*{extension});;All Files (*)",
             )
             if not out_path:
                 return
             chosen_path = out_path
-            if not out_path.lower().endswith(".gif"):
-                out_path += ".gif"
+            if not out_path.lower().endswith(extension):
+                out_path += extension
             from ._ui_utils import confirm_normalized_save_path
             if not confirm_normalized_save_path(self, chosen_path, out_path):
                 return
@@ -2580,13 +2976,14 @@ class GifBuilderDialog(QDialog):
             out_path, self._width_slider.value(), self._height_slider.value(),
             self._delay_slider.value(), self._loop_slider.value(),
             self._optimize_check.isChecked(),
+            output_format=output_format,
         )
         worker = GifExportWorker(settings, self)
         self._start_export_worker(
             worker, tuple(
                 (entry._pil, entry.delay_ms if entry.delay_ms is not None else settings.delay)
                 for entry in self._frames
-            ), "Copying GIF frames…",
+            ), f"Copying {display_format} frames…",
         )
 
     def _start_export_worker(self, worker, sources, label) -> None:
@@ -2694,16 +3091,18 @@ class GifBuilderDialog(QDialog):
         self._update_history_controls()
         worker.deleteLater()
         if isinstance(worker, _PngExportWorker):
+            output_label = "Sprite sheet" if isinstance(worker, _SpriteExportWorker) else "PNG"
             if outcome == "success":
-                self.status_notice.emit(f"PNG frames saved: {settings.output}", 8000)
+                self.status_notice.emit(f"{output_label} saved: {settings.output}", 8000)
                 if not self._close_after_export:
-                    QMessageBox.information(self, "PNG Saved", f"PNG output saved to:\n{settings.output}")
+                    QMessageBox.information(self, f"{output_label} Saved", f"{output_label} output saved to:\n{settings.output}")
             elif outcome == "error" and not self._close_after_export:
-                QMessageBox.critical(self, "PNG Export Error", f"Could not export PNG frames:\n{error}")
+                QMessageBox.critical(self, f"{output_label} Export Error", f"Could not export {output_label}:\n{error}")
         elif outcome == "success":
             self._record_export_history(
                 settings.output, delay_ms=settings.delay, loop=settings.loop,
                 optimize=settings.optimize, resize=(settings.max_width, settings.max_height),
+                output_format=settings.output_format,
             )
             self.exported.emit(settings.output)
             self.status_notice.emit(
@@ -2712,11 +3111,12 @@ class GifBuilderDialog(QDialog):
             )
             if not self._close_after_export:
                 QMessageBox.information(
-                    self, "GIF Saved", f"Animated GIF saved to:\n{settings.output}\n\n"
+                    self, f"{settings.output_format} Saved", f"Animated {settings.output_format} saved to:\n{settings.output}\n\n"
                     f"{len(self._frames)} frame(s), loop={settings.loop if settings.loop > 0 else '∞'}",
                 )
         elif outcome == "error" and not self._close_after_export:
-            QMessageBox.critical(self, "GIF Export Error", f"Could not export GIF:\n{error}")
+            QMessageBox.critical(self, f"{settings.output_format} Export Error",
+                                 f"Could not export {settings.output_format}:\n{error}")
         self.export_finished.emit()
         if self._close_after_export:
             self._close_after_export = False
@@ -2747,6 +3147,8 @@ class GifBuilderDialog(QDialog):
     def closeEvent(self, event) -> None:
         if self._importing:
             self._close_after_import = True
+            if self._sprite_worker is not None:
+                self._sprite_worker.cancel()
             event.ignore()
             return
         if self._export_worker is not None:
@@ -2766,6 +3168,8 @@ class GifBuilderDialog(QDialog):
         # Escape/reject/accept can bypass closeEvent on QDialog.
         if self._importing:
             self._close_after_import = True
+            if self._sprite_worker is not None:
+                self._sprite_worker.cancel()
             return
         if self._export_worker is not None:
             self._close_after_export = True

@@ -11,7 +11,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.core.settings_manager import SettingsManager
 from src.core.worker import ConverterWorker
@@ -97,7 +97,7 @@ def test_primary_queue_actions_have_explicit_accessible_names(converter):
     assert converter._collision_policy_combo.accessibleName() == "Output collision policy"
 
 
-def test_recipe_json_editor_saves_remembers_and_previews(converter, monkeypatch):
+def test_recipe_editor_saves_remembers_and_previews(converter, monkeypatch):
     recipe = {
         "name": "Review export",
         "steps": [
@@ -106,10 +106,17 @@ def test_recipe_json_editor_saves_remembers_and_previews(converter, monkeypatch)
             {"operation": "convert", "format": "PNG"},
         ],
     }
-    monkeypatch.setattr(
-        "src.ui.converter_tool.QInputDialog.getMultiLineText",
-        lambda *_args: (json.dumps(recipe), True),
-    )
+    class AcceptedDialog:
+        def __init__(self, _recipe, _parent):
+            pass
+
+        def exec(self):
+            return 1
+
+        def recipe(self):
+            return recipe
+
+    monkeypatch.setattr("src.ui.converter_tool.ConverterRecipeDialog", AcceptedDialog)
 
     converter._edit_recipe()
     converter._preview_debounce.stop()
@@ -121,6 +128,57 @@ def test_recipe_json_editor_saves_remembers_and_previews(converter, monkeypatch)
     assert json.loads(converter._settings.get("converter_named_recipes")) == [recipe]
     assert "Channel → Edge Cleanup → Convert to PNG" in converter._recipe_summary.text()
     assert ImmediatePreview.last_created._recipe == recipe
+
+
+def test_folder_recipe_clears_and_disables_unreviewed_preview(converter, tmp_path):
+    recipe = {"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(tmp_path),
+        "placement": "fit", "resampling": "nearest",
+    }]}
+    converter._recipe_presets = [recipe]
+    converter._populate_recipe_combo("Folder")
+    assert converter._preview_loader is None
+    assert converter._current_preview_path == ""
+    assert "reviewed" in converter._output_info_lbl.text()
+    converter._refresh_preview(converter._file_list.item(0).text())
+    assert converter._preview_loader is None
+    assert "Preview unavailable" in converter._output_info_lbl.text()
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_folder_recipe_requires_review_before_starting(converter, monkeypatch, tmp_path, confirm):
+    source_root = tmp_path / "sources"
+    reference_root = tmp_path / "references"
+    (source_root / "nested").mkdir(parents=True)
+    (reference_root / "nested").mkdir(parents=True)
+    source = source_root / "nested" / "sample.png"
+    reference = reference_root / "nested" / "sample.png"
+    with Image.new("RGBA", (1, 1), (10, 20, 30, 40)) as image:
+        image.save(source)
+        image.save(reference)
+    converter._file_list._clear_all()
+    converter._file_list.addItem(str(source))
+    converter._recipe_presets = [{"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(reference_root),
+    }]}]
+    converter._populate_recipe_combo("Folder")
+    converter._out_dir_edit.setText(str(tmp_path / "output"))
+    monkeypatch.setattr("src.ui.converter_tool.QFileDialog.getExistingDirectory",
+                        lambda *_args: str(source_root))
+    monkeypatch.setattr("src.ui.converter_tool.QMessageBox.exec",
+                        lambda _self: QMessageBox.StandardButton.Yes if confirm
+                        else QMessageBox.StandardButton.Cancel)
+    started = []
+    monkeypatch.setattr(ConverterWorker, "start", lambda worker: started.append(worker))
+
+    converter._run()
+
+    assert bool(started) is confirm
+    if confirm:
+        worker = started[0]
+        assert worker._input_root == str(source_root)
+        assert worker._recipes_by_source[str(source)]["steps"][0]["reference_path"] == str(reference)
+    assert not (tmp_path / "output").exists()
 
 
 def test_recipe_import_and_export_round_trip(converter, monkeypatch, tmp_path):

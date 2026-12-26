@@ -67,7 +67,9 @@ def test_primary_timeline_actions_have_explicit_accessible_names(builder):
         builder._btn_add: "Add media to GIF timeline",
         builder._btn_remove: "Remove selected frame",
         builder._btn_clear: "Clear GIF frame timeline",
-        builder._btn_export: "Export GIF timeline",
+        builder._btn_sprite_slice: "Slice current frame as sprite sheet",
+        builder._btn_sprite_export: "Export timeline as sprite sheet",
+        builder._btn_export: "Export animation timeline",
     }
 
     for control, expected_name in controls.items():
@@ -77,11 +79,14 @@ def test_primary_timeline_actions_have_explicit_accessible_names(builder):
 def controls(builder):
     return [
         builder._btn_add, builder._btn_remove, builder._btn_clear,
+        builder._btn_duplicate, builder._btn_reverse, builder._btn_ping_pong,
+        builder._btn_sprite_slice, builder._btn_sprite_export,
         builder._btn_undo,
         builder._import_detail_toggle_btn, builder._import_copy_btn,
         builder._frame_list, builder._pf_check, builder._pf_slider,
         builder._delay_slider, builder._loop_slider, builder._width_slider,
-        builder._height_slider, builder._optimize_check, builder._scrubber,
+        builder._height_slider, builder._optimize_check, builder._format_combo,
+        builder._onion_check, builder._scrubber,
         builder._btn_rewind, builder._btn_play, builder._btn_export,
     ]
 

@@ -335,10 +335,26 @@ class ConverterWorker(QThread):
         tim_palette_index: Optional[int] = None,
         recipe: Optional[dict] = None,
         collision_policy: str = "overwrite",
+        recipes_by_source: Optional[dict[str, dict]] = None,
     ):
         super().__init__(parent)
         self._files = list(files)
         self._recipe = validate_recipe(recipe) if recipe else None
+        self._recipes_by_source = {
+            src: validate_recipe(value) for src, value in (recipes_by_source or {}).items()
+        }
+        if self._recipes_by_source and set(self._recipes_by_source) != set(self._files):
+            raise ValueError("A resolved recipe is required for every conversion source.")
+        if self._recipe and any(
+            step["operation"] == "alpha_transfer" and "reference_folder" in step
+            for step in self._recipe["steps"]
+        ) and not self._recipes_by_source:
+            raise ValueError("Folder alpha references must be reviewed before conversion.")
+        if any(
+            step["operation"] == "alpha_transfer" and "reference_folder" in step
+            for value in self._recipes_by_source.values() for step in value["steps"]
+        ):
+            raise ValueError("Folder alpha references must be resolved before conversion.")
         self._target_format = target_format
         self._target_ext = target_ext
         self._output_dir = output_dir
@@ -386,7 +402,8 @@ class ConverterWorker(QThread):
     def _resolve_effective_target(self, src: str) -> tuple[str, str, str]:
         if not output_format_discards_alpha(self._target_format):
             return self._target_format, self._target_ext, ""
-        if self._recipe and recipe_may_add_alpha(self._recipe):
+        recipe = self._recipes_by_source.get(src, self._recipe)
+        if recipe and recipe_may_add_alpha(recipe):
             fmt, ext = _CONVERTER_ALPHA_FALLBACK_FORMAT
             note = f"{self._target_format} cannot preserve recipe transparency — auto-saved as {fmt}."
             return fmt, ext, note
@@ -434,6 +451,18 @@ class ConverterWorker(QThread):
             os.path.normcase(os.path.realpath(src))
             for src in self._source_aliases.values()
         }
+        reference_sources = {
+            os.path.normcase(os.path.realpath(os.path.expanduser(step["reference_path"])))
+            for recipe in ([self._recipe] if self._recipe else []) + list(self._recipes_by_source.values())
+            for step in recipe["steps"]
+            if step["operation"] == "alpha_transfer" and "reference_path" in step
+        }
+        reference_roots = [
+            Path(step["reference_folder"]).expanduser().resolve()
+            for recipe in ([self._recipe] if self._recipe else [])
+            for step in recipe["steps"]
+            if step["operation"] == "alpha_transfer" and "reference_folder" in step
+        ]
         large_batch = total >= _LARGE_BATCH_THRESHOLD
         last_progress_time = 0.0
 
@@ -469,6 +498,8 @@ class ConverterWorker(QThread):
                 logical_key = os.path.normcase(os.path.realpath(logical_src))
                 compressed_svg = _is_compressed_svg(src)
                 with destination_lock:
+                    if any(Path(os.path.realpath(dest)).is_relative_to(root) for root in reference_roots):
+                        raise ValueError(f"Destination is inside an alpha reference folder: {dest}")
                     if self._collision_policy == "keep_both":
                         base = Path(dest)
                         serial = 2
@@ -479,6 +510,7 @@ class ConverterWorker(QThread):
                                 os.path.exists(dest)
                                 or dest_key in physical_sources
                                 or dest_key in logical_sources
+                                or dest_key in reference_sources
                                 or dest_name in destinations
                                 or dest_key in destinations
                             ):
@@ -491,6 +523,8 @@ class ConverterWorker(QThread):
                     dest_name = os.path.normcase(os.path.abspath(dest))
                     if (compressed_svg and dest_key in (src_key, logical_key)):
                         raise ValueError(f"SVGZ source cannot be overwritten: {dest}")
+                    if dest_key in reference_sources:
+                        raise ValueError(f"Destination is an alpha reference: {dest}")
                     if (self._collision_policy != "keep_both"
                             and dest_key in physical_sources and dest_key != src_key):
                         raise ValueError(f"Destination collision: {dest}")
@@ -522,7 +556,7 @@ class ConverterWorker(QThread):
                             dds_variant=self._dds_variant,
                             dds_array_layer=self._dds_array_layer,
                             tim_palette_index=self._tim_palette_index,
-                            recipe=self._recipe,
+                            recipe=self._recipes_by_source.get(src, self._recipe),
                             **extra,
                         )
                         if actual_target_format == "TIFF" and self._abort:

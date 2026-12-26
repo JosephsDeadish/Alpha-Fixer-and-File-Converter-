@@ -17,6 +17,13 @@ CONTROLS = {
     "_btn_add": "gif_media_add",
     "_btn_remove": "gif_frame_list",
     "_btn_clear": "gif_frame_list",
+    "_btn_duplicate": "gif_duplicate_frames",
+    "_btn_reverse": "gif_reverse_frames",
+    "_btn_ping_pong": "gif_ping_pong_frames",
+    "_onion_check": "gif_onion_skin",
+    "_format_combo": "gif_output_format",
+    "_btn_sprite_slice": "gif_sprite_slice",
+    "_btn_sprite_export": "gif_sprite_export",
     "_frame_list": "gif_frame_list",
     "_btn_move_frame_up": "timeline_move_earlier",
     "_btn_move_frame_down": "timeline_move_later",
@@ -107,6 +114,8 @@ def test_gif_help_describes_current_timing_stream_and_export_behavior(mode):
     assert "reload" not in stream
     export_settings = " ".join(tips["gif_export_settings"]).lower()
     assert all(term in export_settings for term in ("0", "maximum", "unbounded", "enlarged", "optimize"))
+    assert "additional times after the first play" in export_settings
+    assert "webp" in export_settings and "apng" in export_settings
     export = " ".join(tips["gif_export"]).lower()
     assert "default" in export and "ctrl+s" in export
     assert "128" in export and "transparent" in export

@@ -8,6 +8,7 @@ from src.core.conversion_recipes import (
     apply_recipe,
     recipe_may_add_alpha,
     recipe_target_format,
+    resolve_folder_references,
     validate_recipe,
 )
 from src.core.file_converter import convert_file
@@ -158,6 +159,36 @@ def test_recipe_alpha_transfer_uses_alpha_safe_batch_fallback():
     )
 
 
+def test_alpha_channel_swap_uses_alpha_safe_batch_fallback():
+    recipe = {"name": "Swap", "steps": [
+        {"operation": "channel", "source": "A", "target": "R", "channel_operation": "swap"},
+    ]}
+    worker = ConverterWorker([], "JPEG", ".jpg", recipe=recipe)
+    assert recipe_may_add_alpha(recipe)
+    assert worker._resolve_effective_target("unused.png")[0] == "PNG"
+    per_source_worker = ConverterWorker(
+        ["unused.png"], "JPEG", ".jpg", recipes_by_source={"unused.png": recipe},
+    )
+    assert per_source_worker._resolve_effective_target("unused.png")[0] == "PNG"
+
+
+@pytest.mark.parametrize("mode,pixels,expected", [
+    ("L", [0, 170], [0, 170]),
+    ("RGB", [(0, 0, 0), (255, 255, 255)], [0, 255]),
+    ("RGBA", [(0, 0, 0, 42), (255, 255, 255, 80)], [42, 80]),
+])
+def test_reference_uses_luminance_when_image_has_no_alpha(tmp_path, mode, pixels, expected):
+    reference = tmp_path / "reference.png"
+    with Image.new(mode, (2, 1)) as image:
+        image.putdata(pixels)
+        image.save(reference)
+    recipe = {"name": "Alpha", "steps": [
+        {"operation": "alpha_transfer", "reference_path": str(reference)},
+    ]}
+    with Image.new("RGB", (2, 1)) as source, apply_recipe(source, recipe) as output:
+        assert [output.getpixel((x, 0))[3] for x in range(2)] == expected
+
+
 @pytest.mark.parametrize("policy", ["skip", "keep_both"])
 def test_converter_worker_collision_policies_preserve_existing_output(tmp_path, policy):
     source_path = tmp_path / "source.png"
@@ -220,3 +251,79 @@ def test_recipe_alpha_transfer_rejects_missing_reference(tmp_path):
     with Image.new("RGB", (1, 1), (1, 2, 3)) as source:
         with pytest.raises((FileNotFoundError, OSError)):
             apply_recipe(source, recipe)
+
+
+def _folder_recipe(folder):
+    return {"name": "Folder alpha", "steps": [
+        {"operation": "alpha_transfer", "reference_folder": str(folder)},
+    ]}
+
+
+def test_folder_references_are_resolved_per_file_and_preserve_directories(tmp_path):
+    sources, references, output = (tmp_path / name for name in ("sources", "references", "out"))
+    for folder in (sources, references):
+        (folder / "nested").mkdir(parents=True)
+    paths = []
+    for relative, alpha in (("a.png", 30), ("nested/b.png", 140)):
+        source = sources / relative
+        paths.append(str(source))
+        with Image.new("RGB", (1, 1), (12, 34, 56)) as image:
+            image.save(source)
+        with Image.new("RGBA", (1, 1), (0, 0, 0, alpha)) as image:
+            image.save(references / relative)
+    recipe = _folder_recipe(references)
+    resolved = resolve_folder_references(recipe, str(sources), paths)
+    worker = ConverterWorker(
+        paths, "PNG", ".png", output_dir=str(output), input_root=str(sources),
+        recipe=recipe, recipes_by_source=resolved,
+    )
+    worker.run()
+    for relative, alpha in (("a.png", 30), ("nested/b.png", 140)):
+        with Image.open(output / relative) as image:
+            assert image.getpixel((0, 0)) == (12, 34, 56, alpha)
+
+
+def test_folder_references_reject_ambiguous_missing_and_outside_sources(tmp_path):
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    sources.mkdir()
+    (references / "one").mkdir(parents=True)
+    (references / "two").mkdir()
+    source = sources / "a.png"
+    with Image.new("RGBA", (1, 1)) as image:
+        image.save(source)
+        image.save(references / "one" / "a.png")
+        image.save(references / "two" / "a.png")
+    recipe = _folder_recipe(references)
+    with pytest.raises(ValueError, match="Ambiguous"):
+        resolve_folder_references(recipe, str(sources), [str(source)])
+    with pytest.raises(ValueError, match="No alpha reference"):
+        resolve_folder_references(recipe, str(sources), [str(sources / "missing.png")])
+    with pytest.raises(ValueError, match="inside"):
+        resolve_folder_references(recipe, str(sources), [str(tmp_path / "outside.png")])
+    with pytest.raises(ValueError, match="reviewed"):
+        ConverterWorker([str(source)], "PNG", ".png", recipe=recipe)
+
+
+@pytest.mark.parametrize("policy", ["overwrite", "skip", "keep_both"])
+def test_folder_reference_tree_never_becomes_output(tmp_path, policy):
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    sources.mkdir()
+    references.mkdir()
+    source = sources / "a.png"
+    reference = references / "a.png"
+    with Image.new("RGBA", (1, 1), (12, 34, 56, 78)) as image:
+        image.save(source)
+        image.save(reference)
+    before = reference.read_bytes()
+    recipe = _folder_recipe(references)
+    errors = []
+    worker = ConverterWorker(
+        [str(source)], "PNG", ".png", output_dir=str(references), recipe=recipe,
+        recipes_by_source=resolve_folder_references(recipe, str(sources), [str(source)]),
+        collision_policy=policy,
+    )
+    worker.file_done.connect(lambda _source, ok, detail: errors.append((ok, detail)))
+    worker.run()
+    assert reference.read_bytes() == before
+    assert len(list(references.iterdir())) == 1
+    assert errors and not errors[0][0] and "reference folder" in errors[0][1]
