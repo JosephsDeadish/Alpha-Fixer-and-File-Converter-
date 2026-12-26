@@ -10,6 +10,8 @@ import sys
 import tempfile
 
 logger = logging.getLogger(__name__)
+_MOVEFILE_REPLACE_EXISTING = 0x00000001
+_MOVEFILE_WRITE_THROUGH = 0x00000008
 
 
 def _rename_noreplace(source, destination):
@@ -76,6 +78,25 @@ def _publish_noreplace(staged, path):
         staged.unlink()
 
 
+def _durable_replace(source, destination, *, replace=True):
+    """Atomically publish a flushed file with platform write-through semantics."""
+    if sys.platform == "win32":
+        move_file = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+        move_file.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)
+        move_file.restype = ctypes.c_int
+        flags = _MOVEFILE_WRITE_THROUGH
+        if replace:
+            flags |= _MOVEFILE_REPLACE_EXISTING
+        if not move_file(os.fspath(source), os.fspath(destination), flags):
+            error = ctypes.get_last_error()
+            raise OSError(error, os.strerror(error), str(source), None, str(destination))
+        return
+    if replace:
+        os.replace(source, destination)
+    else:
+        _publish_noreplace(source, Path(destination))
+
+
 @contextmanager
 def staged_output_path(
     destination, *, preserve_existing_mode=False, overwrite=True,
@@ -117,7 +138,12 @@ def staged_output_path(
             if before_publish is not None:
                 before_publish(str(staged))
             if overwrite:
-                os.replace(staged, path)
+                if durable:
+                    _durable_replace(staged, path)
+                else:
+                    os.replace(staged, path)
+            elif durable and sys.platform == "win32":
+                _durable_replace(staged, path, replace=False)
             else:
                 _publish_noreplace(staged, path)
             if durable:
@@ -146,6 +172,10 @@ def staged_output_path(
 
 
 def _fsync_directory(directory):
+    if sys.platform == "win32":
+        # Windows directory handles do not expose a portable fsync equivalent.
+        # Durable replacements use MOVEFILE_WRITE_THROUGH after flushing data.
+        return
     if os.name != "posix":
         raise OSError(errno.ENOTSUP, "Durable directory synchronization is unavailable")
     descriptor = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))

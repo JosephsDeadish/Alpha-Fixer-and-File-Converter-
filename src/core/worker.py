@@ -476,11 +476,13 @@ class ConverterWorker(QThread):
 
     def _run_batch(self):
         total = len(self._files)
+        frame_sources = {}
         if self._batch_journal is not None:
             record = self._batch_journal.get(self._batch_job_id)
             recorded_files = [os.path.abspath(item["source"]) for item in record["entries"]]
             if recorded_files != [os.path.abspath(path) for path in self._files]:
                 raise BatchJobError("Persisted Converter job does not match the worker input list.")
+            frame_sources = record.get("config", {}).get("frame_sources") or {}
             self._batch_journal.mark_running(self._batch_job_id)
         success = 0
         errors = 0
@@ -529,7 +531,12 @@ class ConverterWorker(QThread):
                 if self._batch_journal is not None:
                     journal_entry = self._batch_journal.entry(self._batch_job_id, idx)
                     recipe_for_source = self._recipes_by_source.get(src, self._recipe)
-                    journal_input_paths = [src, logical_src]
+                    journal_input_paths = [src]
+                    if logical_src != src and os.path.isfile(logical_src):
+                        journal_input_paths.append(logical_src)
+                    original_frame_source = frame_sources.get(src)
+                    if original_frame_source:
+                        journal_input_paths.append(original_frame_source)
                     if recipe_for_source:
                         journal_input_paths.extend(
                             step["reference_path"]

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -194,6 +195,27 @@ def test_unsupported_platform_fails_closed(tmp_path, monkeypatch):
     assert "another output filesystem" in str(exc.value)
     assert not destination.exists()
     _assert_clean(tmp_path)
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_windows_durable_replace_requests_write_through(monkeypatch, tmp_path, replace):
+    source = tmp_path / "source.tmp"
+    destination = tmp_path / "destination.png"
+    source.write_bytes(b"complete output")
+    move_file = Mock(return_value=1)
+    kernel = Mock(MoveFileExW=move_file)
+    monkeypatch.setattr(atomic_output.sys, "platform", "win32")
+    monkeypatch.setattr(
+        atomic_output.ctypes, "WinDLL", Mock(return_value=kernel), raising=False,
+    )
+
+    atomic_output._durable_replace(source, destination, replace=replace)
+
+    move_file.assert_called_once_with(
+        str(source), str(destination),
+        atomic_output._MOVEFILE_WRITE_THROUGH
+        | (atomic_output._MOVEFILE_REPLACE_EXISTING if replace else 0),
+    )
 
 
 @pytest.mark.parametrize("failure", [errno.EEXIST, errno.EACCES, errno.EIO])

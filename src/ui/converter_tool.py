@@ -310,7 +310,8 @@ class ConverterTab(QWidget):
         # Temp directory used to hold extracted GIF frames between the picker
         # dialog and the conversion worker.  Created on demand; cleaned up when
         # a new batch starts (old temp files no longer needed).
-        self._gif_temp_dir: tempfile.TemporaryDirectory | None = None
+        self._gif_temp_dir: Path | None = None
+        self._gif_frame_sources: dict[str, str] = {}
         # Flag: True when the 'before' side of the compare widget is showing an
         # animated GIF via QMovie.  When set, _on_preview_ready skips
         # set_before() so the animation isn't replaced by a static first-frame.
@@ -667,7 +668,7 @@ class ConverterTab(QWidget):
             "Resume the newest interrupted batch after verifying its inputs and outputs (Ctrl+Shift+R)."
         )
         self._btn_resume_batch.setEnabled(
-            os.name == "posix" and bool(self._batch_journal.list_resumable())
+            bool(self._batch_journal.list_resumable())
         )
         run_row.addWidget(self._btn_run, 1)
         run_row.addWidget(self._btn_stop)
@@ -2655,24 +2656,7 @@ class ConverterTab(QWidget):
             "recipes_by_source": recipes_by_source,
             "recursive": self._recursive_check.isChecked(),
         }
-        if self._contains_ephemeral_source(expanded):
-            self._launch_saved_batch(
-                config, None,
-                persistence_notice=(
-                    "⚠ Resume disabled for this batch: selected GIF frames are temporary "
-                    "and cannot be recovered after restart."
-                ),
-            )
-            return
-        if os.name != "posix":
-            self._launch_saved_batch(
-                config, None, format_unavailable=format_unavailable,
-                persistence_notice=(
-                    "⚠ Safe batch resume is unavailable on this platform; "
-                    "running with normal non-resumable conversion."
-                ),
-            )
-            return
+        config["frame_sources"] = dict(self._gif_frame_sources)
         if not self._batch_snapshot_needs_thread(config, expanded, logical_sources):
             try:
                 job_id = self._batch_journal.create(config, expanded, logical_sources)
@@ -2714,6 +2698,7 @@ class ConverterTab(QWidget):
     ) -> bool:
         paths = set(files)
         paths.update(aliases.values())
+        paths.update((config.get("frame_sources") or {}).values())
         recipes = [config.get("recipe"), *(config.get("recipes_by_source") or {}).values()]
         for recipe in recipes:
             if not isinstance(recipe, dict):
@@ -2730,18 +2715,6 @@ class ConverterTab(QWidget):
             except OSError:
                 return True
             if total_bytes > 8 * 1024 * 1024:
-                return True
-        return False
-
-    def _contains_ephemeral_source(self, files: list[str]) -> bool:
-        if self._gif_temp_dir is None:
-            return False
-        temporary_root = Path(self._gif_temp_dir.name).resolve()
-        for path in files:
-            try:
-                if Path(path).resolve().is_relative_to(temporary_root):
-                    return True
-            except OSError:
                 return True
         return False
 
@@ -2792,7 +2765,7 @@ class ConverterTab(QWidget):
         self._btn_run.setEnabled(True)
         self._btn_stop.setEnabled(False)
         self._btn_resume_batch.setEnabled(
-            os.name == "posix" and bool(self._batch_journal.list_resumable())
+            bool(self._batch_journal.list_resumable())
         )
         self._status_lbl.setText("Batch not started; durable journal write failed.")
         QMessageBox.warning(
@@ -2801,8 +2774,6 @@ class ConverterTab(QWidget):
         )
 
     def _resume_saved_batch(self) -> None:
-        if os.name != "posix":
-            return
         if self._worker and self._worker.isRunning():
             return
         jobs = self._batch_journal.list_resumable()
@@ -2818,7 +2789,7 @@ class ConverterTab(QWidget):
                 f"The saved batch could not be resumed safely:\n{exc}",
             )
             self._btn_resume_batch.setEnabled(
-                os.name == "posix" and bool(self._batch_journal.list_resumable())
+                bool(self._batch_journal.list_resumable())
             )
 
     def _launch_saved_batch(
@@ -3009,25 +2980,26 @@ class ConverterTab(QWidget):
         Returns a tuple ``(expanded, logical_sources)``:
         - *expanded* is the new file list on success, or ``None`` if the user
           cancelled the dialog for any GIF.
-        - *logical_sources* maps temporary extracted frame paths back to the
+        - *logical_sources* maps extracted frame paths back to the
           original per-frame logical source path so output routing still treats
           them as if they came from the source GIF's directory tree.
         """
         from PIL import Image
 
+        self._gif_frame_sources = {}
         # Collect GIFs that actually have multiple frames
         animated_gifs = [f for f in files if get_gif_frame_count(f) > 1]
         if not animated_gifs:
             return files, {}  # nothing to expand
 
-        # Clean up any temp dir from the previous run before creating a new one
-        if self._gif_temp_dir is not None:
-            try:
-                self._gif_temp_dir.cleanup()
-            except Exception:
-                pass
-        self._gif_temp_dir = tempfile.TemporaryDirectory(prefix="alpha_fixer_gif_")
-        tmp_root = Path(self._gif_temp_dir.name)
+        # A selected frame must outlive the UI process so an interrupted batch
+        # can be resumed. Keep it beside the durable journal, not in OS temp.
+        self._cleanup_gif_temp_dir()
+        frame_root = self._batch_journal.root / "selected_frames"
+        frame_root.mkdir(parents=True, exist_ok=True)
+        self._gif_temp_dir = Path(tempfile.mkdtemp(prefix="frames_", dir=frame_root))
+        tmp_root = self._gif_temp_dir
+        self._gif_frame_sources = {}
 
         result: list[str] = []
         logical_sources: dict[str, str] = {}
@@ -3096,6 +3068,7 @@ class ConverterTab(QWidget):
                             composite.save(frame_path, format="PNG")
                             result.append(frame_path)
                             logical_sources[frame_path] = logical_path
+                            self._gif_frame_sources[frame_path] = str(Path(src).resolve())
 
                         disposal = getattr(gif, "disposal_method", gif.info.get('disposal', 0))
                         canvas.close()
@@ -3180,9 +3153,25 @@ class ConverterTab(QWidget):
         temp_dir = self._gif_temp_dir
         if temp_dir is None:
             return
+        try:
+            root = temp_dir.resolve()
+            for record in self._batch_journal.list_resumable():
+                if any(
+                    Path(entry["source"]).resolve().is_relative_to(root)
+                    for entry in record.get("entries", [])
+                ):
+                    self._gif_temp_dir = None
+                    return
+        except OSError:
+            # A journal/path that cannot be inspected is not grounds to delete
+            # potentially recoverable user data.
+            self._gif_temp_dir = None
+            return
         self._gif_temp_dir = None
         try:
-            temp_dir.cleanup()
+            import shutil
+
+            shutil.rmtree(temp_dir)
         except Exception:
             pass
 
@@ -3268,7 +3257,7 @@ class ConverterTab(QWidget):
         self._btn_run.setEnabled(True)
         self._btn_stop.setEnabled(False)
         self._btn_resume_batch.setEnabled(
-            os.name == "posix" and bool(self._batch_journal.list_resumable())
+            bool(self._batch_journal.list_resumable())
         )
         summary_note = ""
         if errors > 0 and self._batch_error_reasons:
@@ -3277,6 +3266,7 @@ class ConverterTab(QWidget):
         self._status_lbl.setText(f"{status}{summary_note}")
         self._log_msg(f"─── {status} ───")
         self._last_failed_files = self._failed_source_paths()
+        self._cleanup_gif_temp_dir()
         if errors > 0 and self._batch_error_reasons:
             parts = [
                 f"{count}× {reason}"

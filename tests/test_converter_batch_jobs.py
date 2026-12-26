@@ -67,6 +67,27 @@ def test_input_snapshots_include_aliases_and_recipe_alpha_references(tmp_path):
         journal.verify_input_paths(job_id, [str(reference)])
 
 
+def test_persisted_gif_frame_tracks_frame_cache_and_original_gif(tmp_path):
+    source = tmp_path / "animated.gif"
+    frame = tmp_path / "jobs" / "selected_frames" / "frame.png"
+    logical_frame = tmp_path / "frame_0001.png"
+    _write(source, b"original gif")
+    _write(frame, b"composited selected frame")
+    journal = ConverterBatchJournal(tmp_path / "jobs")
+    job_id = _job(
+        journal, frame,
+        source_aliases={str(frame): str(logical_frame)},
+        frame_sources={str(frame): str(source)},
+    )
+
+    record = journal.get(job_id)
+    assert set(record["fingerprints"]) == {str(frame), str(source)}
+    journal.verify_input_paths(job_id, [str(frame), str(source)])
+    _write(source, b"edited gif")
+    with pytest.raises(BatchJobError, match="changed"):
+        journal.verify_input_paths(job_id, [str(frame), str(source)])
+
+
 def test_missing_temporary_source_cannot_be_resumed(tmp_path):
     temporary_frame = tmp_path / "frame.png"
     _write(temporary_frame, b"extracted frame")

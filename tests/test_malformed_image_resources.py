@@ -228,13 +228,14 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
     queue = [str(path), str(other)]
     original_queue = list(queue)
     directories = []
-    real_temporary_directory = tempfile.TemporaryDirectory
+    real_mkdtemp = tempfile.mkdtemp
     active_outcome = outcome
 
     def temporary_directory(**kwargs):
-        directory = real_temporary_directory(dir=folder, **kwargs)
-        directories.append(Path(directory.name))
-        return directory
+        kwargs["dir"] = folder
+        directory = Path(real_mkdtemp(**kwargs))
+        directories.append(directory)
+        return str(directory)
 
     class Picker:
         DialogCode = QDialog.DialogCode
@@ -250,7 +251,16 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
         def selected_indices(self):
             return [0, 1, 2]
 
-    harness = SimpleNamespace(_gif_temp_dir=None)
+    journal_root = folder / "converter-jobs"
+    journal_root.mkdir()
+    harness = SimpleNamespace(
+        _gif_temp_dir=None,
+        _gif_frame_sources={},
+        _batch_journal=SimpleNamespace(
+            root=journal_root,
+            list_resumable=lambda: [],
+        ),
+    )
     harness._cleanup_gif_temp_dir = lambda: ConverterTab._cleanup_gif_temp_dir(harness)
     real_save = Image.Image.save
 
@@ -262,7 +272,7 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
 
     try:
         with patch("src.ui.converter_tool.GifFramePickerDialog", Picker), \
-                patch("src.ui.converter_tool.tempfile.TemporaryDirectory", temporary_directory), \
+                patch("src.ui.converter_tool.tempfile.mkdtemp", temporary_directory), \
                 patch("src.ui.converter_tool.QMessageBox.warning"), \
                 patch.object(Image.Image, "save", save):
             for _ in range(3):
@@ -278,11 +288,16 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
                 assert len(expanded) == len(logical_sources) == 6
                 assert harness._gif_temp_dir is not None
                 assert directories[-1].is_dir()
+                assert all(
+                    Path(frame_path).is_relative_to(journal_root / "selected_frames")
+                    for frame_path in expanded
+                )
                 assert_released(owned_images)
                 for index, frame_path in enumerate(expanded):
                     source = Path(queue[index // 3])
                     assert logical_sources[frame_path] == str(
                         source.parent / f"{source.stem}_frame{index % 3 + 1:04d}.png")
+                    assert harness._gif_frame_sources[frame_path] == str(source.resolve())
                     image = Image.open(frame_path)
                     try:
                         assert image.getpixel((0, 0)) == (index % 3 * 70, 20, 100, 255)
@@ -295,6 +310,23 @@ def test_converter_gif_expansion_abandonment_releases_all_staging(
                 path.write_bytes(truncated if outcome == "truncated" else valid)
     finally:
         harness._cleanup_gif_temp_dir()
+
+
+def test_gif_frame_cleanup_preserves_cache_referenced_by_resumable_job(tmp_path):
+    cache = tmp_path / "jobs" / "selected_frames" / "frames_abcd"
+    cache.mkdir(parents=True)
+    frame = cache / "frame.png"
+    frame.write_bytes(b"selected frame")
+    record = {"entries": [{"source": str(frame)}]}
+    harness = SimpleNamespace(
+        _gif_temp_dir=cache,
+        _batch_journal=SimpleNamespace(list_resumable=lambda: [record]),
+    )
+
+    ConverterTab._cleanup_gif_temp_dir(harness)
+
+    assert harness._gif_temp_dir is None
+    assert frame.read_bytes() == b"selected frame"
 
 
 @pytest.mark.parametrize("loader_type", [_ConvertedThumbLoader, _ConverterPreviewLoader])

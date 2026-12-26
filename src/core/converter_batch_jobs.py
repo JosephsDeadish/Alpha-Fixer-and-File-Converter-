@@ -14,6 +14,7 @@ import threading
 from typing import Iterator
 
 from .app_paths import user_data_directory
+from .atomic_output import _durable_replace, _fsync_directory as _sync_output_directory
 
 
 class BatchJobError(RuntimeError):
@@ -51,14 +52,9 @@ def _digest_destination(path: str | os.PathLike | None) -> str | None:
 
 
 def _fsync_directory(path: Path) -> None:
-    if os.name != "posix":
+    if os.name != "posix" and os.name != "nt":
         raise OSError(errno.ENOTSUP, "Durable directory synchronization is unavailable")
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(path, flags)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    _sync_output_directory(path)
 
 
 def _mkdir_durable(path: Path) -> None:
@@ -93,7 +89,7 @@ def _atomic_json(path: Path, value: dict) -> None:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        _durable_replace(temporary, path)
         _fsync_directory(path.parent)
     except BaseException:
         try:
@@ -124,9 +120,10 @@ class ConverterBatchJournal:
     """Durable job records and conservative publication recovery.
 
     A single process-wide lock serializes persisted Converter jobs. A journal's
-    publication intent is fsynced before the atomic output rename; the output
-    digest is then fsynced into the journal. Recovery accepts only the intended
-    bytes or the exact pre-publication destination state.
+    publication intent is flushed before the atomic output rename; the output
+    digest is then flushed into the journal. Windows uses write-through
+    MoveFileEx for atomic journal/output replacements. Recovery accepts only
+    the intended bytes or the exact pre-publication destination state.
     """
 
     VERSION = 2
@@ -202,7 +199,13 @@ class ConverterBatchJournal:
             raise BatchJobError(f"Batch options are not persistable: {exc}") from exc
         aliases = dict(source_aliases or {})
         inputs = set(_stable_path(path) for path in files)
-        inputs.update(_stable_path(path) for path in aliases.values())
+        inputs.update(
+            _stable_path(path) for path in aliases.values() if os.path.isfile(path)
+        )
+        inputs.update(
+            _stable_path(path)
+            for path in (config.get("frame_sources") or {}).values()
+        )
         inputs.update(_recipe_reference_paths(config))
         fingerprints = {path: _digest_file(path) for path in sorted(inputs)}
         entries = [
