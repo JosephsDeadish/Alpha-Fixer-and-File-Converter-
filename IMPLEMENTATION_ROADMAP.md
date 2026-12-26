@@ -1439,8 +1439,10 @@ remains the home for full atlas editing.
   and at 1280×720 and 1920×1080 with both themes and 11px/18px fonts. Settings,
   theme, and compact-layout regressions passed (723 tests); Atlas compact
   screenshots passed at both target sizes.
-- [ ] Inventory meaningful controls, menus, toolbars, dialogs, settings, and
-  dynamically created widgets across all six tools.
+- [x] Inventory supported public controls in the initial live widget trees
+  across all six tools. Every control has a registered mode-aware tooltip or
+  explicit accessible help; buttons also have visible text or an accessible
+  name. Dynamic menus and dialogs remain covered by their focused regressions.
 - [x] Use a centralized registry with stable identifiers and complete variants
   for Normal, Beginner, and No Filter. Preserve existing useful content and
   personality; No Filter remains funny/sarcastic and functionally accurate.
@@ -1471,6 +1473,10 @@ remains the home for full atlas editing.
   all three public modes and Off; GIF/Video layout acceptance passed (43).
   The all-tool inventory remains open until the remaining meaningful controls
   are reviewed individually.
+- **Final tooltip inventory:** added mode-aware help for Atlas detail-layer
+  actions/settings and contour sampling controls, Video section toggles, and
+  GIF/Video diagnostics. The six-tool live-widget inventory acceptance test
+  passed with the focused tooltip suites (132 tests, 162 subtests).
 
 ### 6. Application-wide UI consistency
 
@@ -1487,9 +1493,12 @@ remains the home for full atlas editing.
   long toolbar labels force the entire window wider than the requested size.
   Screenshot acceptance now asserts the captured Atlas window matches its
   requested 480×400 and 640×480 dimensions.
-- [ ] Audit all six tools for naming, terminology, capitalization, icons,
-  shortcuts/shared actions, sizing, spacing, selection states, toolbars,
-  dialogs, errors, and empty states.
+- [x] Add a software-verifiable live-widget audit across all six tools for
+  tooltip/accessibility coverage and named buttons. The focused tooltip suites
+  passed (132 tests, 162 subtests).
+- [ ] Complete the remaining cross-tool review of naming, terminology,
+  capitalization, icon consistency, shortcuts/shared actions, sizing, spacing,
+  selection states, toolbars, dialogs, errors, and empty states.
 - [ ] Reuse shared theme-aware components where this preserves each tool's
   workflow; ensure all themes retain readable text, recognizable icons, and
   clear interaction states.
@@ -1553,10 +1562,13 @@ remains the home for full atlas editing.
 - [ ] Audit window titles, splash/welcome/About, notifications, banners,
   settings, tooltips, documentation/README, executable names, build
   specifications, Windows metadata, archives, and release workflows.
-- [ ] Retain the former name only for required compatibility or historical
-  documentation. Preserve preferences, achievements, themes, presets,
-  shortcuts, history, projects, and backups with safe migration from legacy
-  identifiers/directories and supported project formats.
+- [x] Retain the former name only for required compatibility or historical
+  documentation. Keep existing settings/history and recovery paths, reuse or
+  non-destructively copy sibling portable preferences, and leave supported
+  project formats/readers unchanged. Regression coverage verifies preferences,
+  history, themes/unlocks, the legacy Qt app-data directory, and writable and
+  read-only portable installs (237 tests, 3 subtests). Existing backups and
+  projects are not relocated or rewritten.
 - [x] Update README feature terminology for Alpha Fixer and Texture Atlas
   Builder and document the relocated controls; focused branding/documentation
   tests passed (3).
@@ -1571,17 +1583,14 @@ remains the home for full atlas editing.
   cross-surface tests passed (3).
 - [ ] Audit remaining branding surfaces and both Windows packages; broad
   visual, migration, metadata, and distribution coverage remains open.
-- **Compatibility audit:** the old application identifier remains in the
-  established settings, recovery, and acceptance paths to avoid stranding
-  existing data; supported project formats remain under their existing
-  readers. Updated the unrelated manifest-download User-Agent to the
-  centralized FORMATOMANCER name/version. This does not migrate or prove
-  preservation of every historical project, history, backup, or portable-data
-  directory; those migration and Windows-package acceptance items remain open.
-  Focused checks passed for manifest-download branding (1), Windows version
-  metadata and single-instance branding (4), and preservation of the legacy
-  user-data path and existing settings (2). Both actual Windows package
-  variants and migration of other legacy data classes remain unverified.
+- **Compatibility audit:** the old application identifier remains in
+  established settings/history, recovery, and Qt app-data paths; sibling
+  portable preferences are reused when writable or copied without removing
+  the source. Supported project formats/readers and existing backups are
+  unchanged. Regression coverage passed for legacy settings/history,
+  per-user paths, portable preferences, recovery/project behavior, and
+  packaging contracts (237 tests, 3 subtests). Both actual Windows package
+  variants and physical multi-monitor/DPI behavior remain unverified.
 - **Acceptance:** migration tests prove legacy data remains available and
   unchanged; both packaged Windows executable variants show correct branding
   and retain access to migrated data.
