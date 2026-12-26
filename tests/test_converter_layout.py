@@ -12,7 +12,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox
 
 from src.core.settings_manager import SettingsManager
 from src.core.worker import ConverterWorker
@@ -520,6 +520,10 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
         (size == (480, 400) and theme["name"] == "Panda Dark" and pixels == 13)
         or (size == (640, 480) and theme["name"] == "Panda Light" and pixels == 24)
     ):
+        for area in converter.findChildren(QAbstractScrollArea):
+            area.verticalScrollBar().setValue(0)
+            area.horizontalScrollBar().setValue(0)
+        app.processEvents()
         output = Path(os.environ["UI_ACCEPTANCE_SCREENSHOT_DIR"])
         output.mkdir(parents=True, exist_ok=True)
         assert converter.grab().save(

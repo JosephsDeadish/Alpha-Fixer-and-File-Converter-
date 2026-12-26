@@ -11,7 +11,9 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox, QWidget
+from PyQt6.QtWidgets import (
+    QAbstractScrollArea, QApplication, QLabel, QMessageBox, QWidget,
+)
 
 from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
@@ -120,6 +122,10 @@ def test_compact_geometry_focus_resize_preserves_preview(app, alpha, theme, pixe
         (size == (480, 400) and theme["name"] == "Panda Dark" and pixels == 13)
         or (size == (640, 480) and theme["name"] == "Panda Light" and pixels == 24)
     ):
+        for area in alpha.findChildren(QAbstractScrollArea):
+            area.verticalScrollBar().setValue(0)
+            area.horizontalScrollBar().setValue(0)
+        app.processEvents()
         output = Path(os.environ["UI_ACCEPTANCE_SCREENSHOT_DIR"])
         output.mkdir(parents=True, exist_ok=True)
         assert alpha.grab().save(

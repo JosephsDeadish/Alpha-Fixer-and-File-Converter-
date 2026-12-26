@@ -1157,7 +1157,9 @@ class TextureAtlasBuilder(QWidget):
             ),
         )
         for group in toolbar_groups:
-            toolbar = QHBoxLayout()
+            toolbar_content = QWidget()
+            toolbar = QHBoxLayout(toolbar_content)
+            toolbar.setContentsMargins(0, 0, 0, 0)
             toolbar.setSpacing(5)
             for key, text, slot in group:
                 button = QPushButton(text)
@@ -1166,7 +1168,17 @@ class TextureAtlasBuilder(QWidget):
                 toolbar.addWidget(button)
                 setattr(self, "_btn_" + key, button)
             toolbar.addStretch(1)
-            root.addLayout(toolbar)
+            toolbar_scroll = QScrollArea()
+            toolbar_scroll.setWidgetResizable(True)
+            toolbar_scroll.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            )
+            toolbar_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+            toolbar_scroll.setMinimumWidth(0)
+            toolbar_scroll.setWidget(toolbar_content)
+            root.addWidget(toolbar_scroll)
         self._btn_recover.setVisible(False)
         self._btn_save_workspace_member.setEnabled(False)
 

@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox
 from unittest.mock import patch
 
 from src.ui.gif_builder import GifBuilderDialog
@@ -61,6 +61,10 @@ def test_builder_workspaces_at_desktop_sizes(app, tmp_path, size, theme, font_si
                     video_builder._btn_export.mapTo(viewport, QPoint())
                 )
 
+            for area in dialog.findChildren(QAbstractScrollArea):
+                area.verticalScrollBar().setValue(0)
+                area.horizontalScrollBar().setValue(0)
+            app.processEvents()
             screenshot_dir = (
                 os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
                 or os.environ.get("BUILDER_ACCEPTANCE_SCREENSHOT_DIR")

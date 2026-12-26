@@ -9,7 +9,7 @@ from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QAbstractScrollArea, QApplication
 
 from src.ui.video_tool import VideoToolDialog
 from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
@@ -136,6 +136,10 @@ def test_compact_geometry_focus_and_resize_preserves_media(app, video, theme, pi
         (size == (480, 400) and theme["name"] == "Panda Dark" and pixels == 13)
         or (size == (640, 480) and theme["name"] == "Panda Light" and pixels == 24)
     ):
+        for area in video.findChildren(QAbstractScrollArea):
+            area.verticalScrollBar().setValue(0)
+            area.horizontalScrollBar().setValue(0)
+        app.processEvents()
         output = Path(os.environ["UI_ACCEPTANCE_SCREENSHOT_DIR"])
         output.mkdir(parents=True, exist_ok=True)
         assert video.grab().save(

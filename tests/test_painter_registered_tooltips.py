@@ -78,6 +78,7 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_refine_threshold",
     "sa_tool_labels",
     "sa_tool_settings",
+    "sa_zone_add",
     "sa_zone_alpha_spin",
     "sa_zone_clear",
     "sa_zone_copy_mask",
