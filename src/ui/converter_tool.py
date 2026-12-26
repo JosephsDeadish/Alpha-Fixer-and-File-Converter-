@@ -316,6 +316,29 @@ class ConverterTab(QWidget):
             self._suffix_edit.setText(saved_suffix)
         go_layout.addWidget(self._suffix_edit, 1, 1, 1, 2)
 
+        self._lbl_collision = QLabel("If output exists:")
+        self._lbl_collision.setMinimumHeight(24)
+        go_layout.addWidget(self._lbl_collision, 2, 0)
+        self._collision_policy_combo = QComboBox()
+        self._collision_policy_combo.addItem("Overwrite", userData="overwrite")
+        self._collision_policy_combo.addItem("Skip existing", userData="skip")
+        self._collision_policy_combo.addItem("Keep both", userData="keep_both")
+        self._collision_policy_combo.setAccessibleName("Output collision policy")
+        self._collision_policy_combo.setToolTip(
+            "Choose whether an existing destination is replaced, skipped, or preserved "
+            "by writing a numbered copy. Identical output bytes are not rewritten."
+        )
+        self._collision_policy_combo.setAccessibleDescription(
+            self._collision_policy_combo.toolTip()
+        )
+        self._lbl_collision.setBuddy(self._collision_policy_combo)
+        saved_collision_policy = self._settings.get(
+            "converter_collision_policy", "overwrite"
+        )
+        collision_index = self._collision_policy_combo.findData(saved_collision_policy)
+        self._collision_policy_combo.setCurrentIndex(max(0, collision_index))
+        go_layout.addWidget(self._collision_policy_combo, 2, 1, 1, 2)
+
         # ---- File list area (inside the scrollable controls panel) ----
         list_area = QWidget()
         la_layout = QVBoxLayout(list_area)
@@ -842,7 +865,8 @@ class ConverterTab(QWidget):
         )
         self._responsive_grids = (
             (go_layout, [(lbl_out, self._out_dir_edit, self._btn_out_dir),
-                         (lbl_suffix, self._suffix_edit)]),
+                         (lbl_suffix, self._suffix_edit),
+                         (self._lbl_collision, self._collision_policy_combo)]),
             (gf_layout, [(lbl_fmt, self._fmt_combo)]),
             (ge_layout, [(lbl_quality, self._quality_spin),
                          (self._lbl_dds_variant, self._dds_variant_combo),
@@ -932,6 +956,12 @@ class ConverterTab(QWidget):
         )
         self._suffix_edit.textChanged.connect(
             lambda t: self._settings.set("output_suffix", t)
+        )
+        self._collision_policy_combo.currentIndexChanged.connect(
+            lambda _index: self._settings.set(
+                "converter_collision_policy",
+                self._collision_policy_combo.currentData() or "overwrite",
+            )
         )
         # GIF speed slider
         self._gif_speed_slider.valueChanged.connect(self._on_gif_speed_changed)
@@ -1199,6 +1229,7 @@ class ConverterTab(QWidget):
         mgr.register(self._height_spin, "height_spin")
         mgr.register(self._out_dir_edit, "out_dir")
         mgr.register(self._btn_out_dir, "out_dir_browse")
+        mgr.register(self._collision_policy_combo, "conv_collision_policy")
         mgr.register(self._recursive_check, "recursive_check")
         mgr.register(self._file_list, "file_list")
         mgr.register(self._suffix_edit, "suffix_edit")
@@ -1234,6 +1265,7 @@ class ConverterTab(QWidget):
         mgr.register(self._grp_recipe, "conv_recipe_group")
         mgr.register(self._lbl_files, "conv_files_lbl")
         mgr.register(self._lbl_out, "conv_out_dir_lbl")
+        mgr.register(self._lbl_collision, "conv_collision_policy")
         mgr.register(self._lbl_suffix, "conv_suffix_lbl")
         mgr.register(self._lbl_fmt, "conv_format_lbl")
         mgr.register(self._lbl_quality, "conv_quality_lbl")
@@ -2164,6 +2196,7 @@ class ConverterTab(QWidget):
         suffix = self._suffix_edit.text().strip()
         quality = self._quality_spin.value()
         dds_variant = self._dds_variant_combo.currentData() or "auto"
+        collision_policy = self._collision_policy_combo.currentData() or "overwrite"
         dds_array_layer = (
             self._dds_array_layer_spin.value()
             if self._dds_array_layer_check.isChecked()
@@ -2226,6 +2259,7 @@ class ConverterTab(QWidget):
             "output_dir": out_dir or "",
             "recursive": self._recursive_check.isChecked(),
             "recipe": recipe,
+            "collision_policy": collision_policy,
         }
         # Remember where output files will go for the completion message.
         self._last_run_out_dir = out_dir or None
@@ -2273,6 +2307,7 @@ class ConverterTab(QWidget):
             suffix=suffix,
             source_aliases=logical_sources,
             recipe=recipe,
+            collision_policy=collision_policy,
         )
         self._worker.progress.connect(self._on_progress)
         self._worker.file_done.connect(self._on_file_done)

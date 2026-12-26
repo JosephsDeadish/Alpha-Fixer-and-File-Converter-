@@ -1137,10 +1137,21 @@ remains the home for full atlas editing.
   tests/test_theme_settings_regressions.py` (645 passed). Dynamic stable-ID
   zones, post-commit gradient handle editing, broader Atlas work, CodeQL, and
   whole-application release validation remain incomplete.
-- [ ] Add reusable multi-step Converter recipes for resizing, alpha transfer,
-  edge cleanup and conversion. Extend existing metadata handling, collision
-  policies, unchanged-file detection, failure reports/retry and resumable
-  processing where incomplete; document format-specific limitations.
+- [x] Add ordered Converter recipes for resize, alpha transfer, channel
+  copy/swap, transparent-edge cleanup, and final-format selection. Named
+  presets are remembered and support JSON editing/import/export plus the
+  existing Before/After preview. Recipe work uses ConverterWorker, Alpha
+  Fixer's channel/edge/alpha processors, atomic staged publication, folder-
+  preserving output routing, and existing metadata/format-specific options.
+  Pixel recipes on TIFF-to-TIFF are explicitly rejected to retain every page.
+- [x] Add explicit overwrite/skip/keep-both collision choices and avoid
+  rewriting byte-identical output. The Converter also already provides
+  detailed failure reports and failed-file retry; Alpha Fixer's reviewed
+  original/replacement folder transfer preserves the replacement tree.
+- [ ] Add reviewed per-file original/replacement pairing to Converter recipe
+  alpha transfer and resumable persisted batch jobs. Recipe alpha transfer
+  currently uses one fixed reference image for each queued source; update the
+  queue checkpoint and resume behavior before marking batch continuation done.
 - [ ] Extend GIF Builder's existing frame import, ordering, timing and preview
   with sprite-sheet import/export, onion skin, reverse/duplicate/ping-pong,
   multi-frame adjustments and loop continuity preview. Complete animated WebP

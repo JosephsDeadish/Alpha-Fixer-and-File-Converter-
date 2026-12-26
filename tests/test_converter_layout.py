@@ -94,6 +94,7 @@ def test_primary_queue_actions_have_explicit_accessible_names(converter):
 
     for control, expected_name in controls.items():
         assert control.accessibleName() == expected_name
+    assert converter._collision_policy_combo.accessibleName() == "Output collision policy"
 
 
 def test_recipe_json_editor_saves_remembers_and_previews(converter, monkeypatch):
@@ -156,7 +157,7 @@ def controls(widget):
     return [
         widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
-        widget._suffix_edit, widget._compare, widget._btn_run,
+        widget._suffix_edit, widget._collision_policy_combo, widget._compare, widget._btn_run,
         widget._fmt_combo, widget._advanced_toggle,
         widget._dds_array_layer_check, widget._keep_metadata_check,
         widget._tim_palette_check, widget._resize_check,

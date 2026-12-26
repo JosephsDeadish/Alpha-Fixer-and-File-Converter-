@@ -189,7 +189,10 @@ def test_failed_save_preserves_existing_destination_and_removes_stage(queue_root
         image.save(source)
     original = source.read_bytes()
     worker = (AlphaWorker([str(source)], overwrite=True) if kind == "alpha" else
-              ConverterWorker([str(source)], "PNG", ".png"))
+              ConverterWorker(
+                  [str(source)], "PNG", ".png",
+                  resize=(1, 1) if failure == "replace" else None,
+              ))
     finished, manifests = [], []
     worker.finished.connect(lambda *args: finished.append(args))
     worker.output_manifest.connect(manifests.append)

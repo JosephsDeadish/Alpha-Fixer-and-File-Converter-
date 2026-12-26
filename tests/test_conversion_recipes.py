@@ -158,6 +158,57 @@ def test_recipe_alpha_transfer_uses_alpha_safe_batch_fallback():
     )
 
 
+@pytest.mark.parametrize("policy", ["skip", "keep_both"])
+def test_converter_worker_collision_policies_preserve_existing_output(tmp_path, policy):
+    source_path = tmp_path / "source.png"
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    output_path = output_dir / "source.png"
+    with Image.new("RGB", (2, 1), (200, 100, 50)) as source:
+        source.save(source_path)
+    with Image.new("RGB", (2, 1), (1, 2, 3)) as prior:
+        prior.save(output_path)
+    previous_bytes = output_path.read_bytes()
+    worker = ConverterWorker(
+        files=[str(source_path)],
+        target_format="PNG",
+        target_ext=".png",
+        output_dir=str(output_dir),
+        collision_policy=policy,
+    )
+
+    worker.run()
+
+    assert output_path.read_bytes() == previous_bytes
+    if policy == "keep_both":
+        with Image.open(output_dir / "source (2).png") as copy:
+            assert copy.getpixel((0, 0)) == (200, 100, 50)
+
+
+def test_converter_worker_does_not_rewrite_identical_destination(tmp_path):
+    source_path = tmp_path / "source.png"
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    output_path = output_dir / "source.png"
+    with Image.new("RGB", (2, 1), (40, 80, 120)) as source:
+        source.save(source_path)
+    convert_file(str(source_path), str(output_path), "PNG")
+    before_inode = output_path.stat().st_ino
+    details = []
+    worker = ConverterWorker(
+        files=[str(source_path)],
+        target_format="PNG",
+        target_ext=".png",
+        output_dir=str(output_dir),
+    )
+    worker.file_done.connect(lambda _path, _ok, detail: details.append(detail))
+
+    worker.run()
+
+    assert output_path.stat().st_ino == before_inode
+    assert any("Unchanged" in detail for detail in details)
+
+
 def test_recipe_alpha_transfer_rejects_missing_reference(tmp_path):
     recipe = {
         "name": "Missing",
