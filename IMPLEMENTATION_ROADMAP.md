@@ -1799,3 +1799,16 @@ relevant code and validation scope are unchanged.
   `51493960854` are `action_required` with zero jobs. Unregistered/dynamic
   application controls, full regression, CodeQL, Windows/package, and
   release-gate validation remain incomplete.
+- Commits `c9dc178`, `023d5df`, and `836f31b`: enabled write-through Windows
+  journal/output replacement and process-lifetime locking, persisted selected
+  GIF frames with source-GIF fingerprints, and added Windows Converter
+  recovery regressions to the build workflow. Converter validation passed
+  (335 passed, 3 skipped, 2,653 subtests); the combined Video selection passed
+  (498 passed, 12 skipped, 7 subtests), including 3,000-frame seeking. The
+  Linux MainWindow resource plateau, GIF shutdown, and GIF style-change
+  checks passed (8). Secret scanning found no secrets. CodeQL reported zero
+  alerts after `023d5df`; the post-`836f31b` scan timed out and instructed not
+  to retry. Windows build run `52010175515` is `action_required` with zero
+  jobs and needs repository approval; Windows execution and packaged builds
+  remain unverified. Whole-suite native abort/hang and external-writer
+  overwrite races remain open.
