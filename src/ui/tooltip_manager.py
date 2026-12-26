@@ -2614,6 +2614,13 @@ _NORMAL: dict[str, list[str]] = {
         "Copy a zone first to enable Paste. Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard is unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Paste uses the selected sizing and optional preview settings.",
         "Pasting changes the destination zone's painted area, not its alpha value. Undo restores the previous painted area.",
+        "The copied layout is pasted into the active zone using the selected sizing mode.",
+        "Replace swaps the destination paint; Add coverage combines it with the copied layout.",
+        "The source zone stays untouched when you paste its copied layout elsewhere.",
+        "Paste previews the copied layout before changing the destination zone.",
+        "Undo reverses a paste without changing the source zone or its clipboard data.",
+        "Choose Replace or Add coverage to decide how the copied layout fits the destination.",
+        "A copied layout can be reused across zones without redrawing its mask.",
     ],
     "sa_undo": [
         "Undo the last drawing or erase action on the canvas.",
@@ -4996,6 +5003,7 @@ _DUMBED: dict[str, list[str]] = {
         "Paste the zone clipboard into the active zone. Replace replaces what was here; Add coverage keeps it and adds the copy. The source clipboard stays unchanged.",
         "Copy a zone or import a shared zone to the clipboard first. Your selected sizing and optional preview settings apply.",
         "Paste changes the painted area, not the destination's alpha value. Undo can bring the old area back. Phew.",
+        "A shared layout can be pasted into another zone without drawing it again.",
     ],
     "sa_undo": [
         "Undo! Takes back the last drawing action.",
@@ -7495,6 +7503,7 @@ _VULGAR: dict[str, list[str]] = {
         "Sizing choices control how the copied mask fits. Check them before you slap it onto the destination.",
         "The zone clipboard holds one copied or imported zone at a time, not an entire bloody layout.",
         "Pasting is a drawing edit, so Undo can reverse the change without changing the zone's alpha setting.",
+        "Same copied mask, different alpha: change the destination's paint, not its alpha value.",
     ],
     "sa_undo": [
         "Undo the last drawing action. Ctrl+Z also works, you Ctrl+Z addict.",
