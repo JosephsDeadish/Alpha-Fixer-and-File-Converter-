@@ -1,0 +1,364 @@
+from collections import deque
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from src.core.seed_color_region import (
+    MAX_SEED_IMAGE_PIXELS,
+    MAX_SEED_REGION_RUNS,
+    detect_seed_color_region,
+    rank_seed_color_candidates,
+)
+from src.core.texture_atlas import extract_region
+
+
+def selected(region, size):
+    mask = np.zeros((size[1], size[0]), dtype=bool)
+    if region is not None:
+        for y, left, right in region["mask_runs"]:
+            mask[region["y"] + y, region["x"] + left:region["x"] + right] = True
+    return mask
+
+
+def test_irregular_transparent_region_preserves_alpha_holes_and_placement():
+    pixels = np.zeros((10, 12, 4), dtype=np.uint8)
+    pixels[2:8, 3:10] = (40, 120, 60, 200)
+    pixels[4:6, 5:7, 3] = 0
+    pixels[2:4, 8:10, 3] = 0
+    pixels[7, 3:6, 3] = [1, 50, 128]
+    pixels[1, 2] = (40, 120, 60, 255)  # diagonal only
+    pixels[4, 5, :3] = (40, 120, 60)  # hidden color in hole
+    image = Image.fromarray(pixels)
+
+    region = detect_seed_color_region(image, (3, 2))
+    assert {key: region[key] for key in ("x", "y", "width", "height")} == {
+        "x": 3, "y": 2, "width": 7, "height": 6,
+    }
+    expected = pixels[:, :, 3] != 0
+    expected[1, 2] = False
+    assert np.array_equal(selected(region, image.size), expected)
+    extracted = extract_region(image, region)
+    try:
+        expected_alpha = pixels[2:8, 3:10, 3]
+        assert np.array_equal(np.asarray(extracted)[:, :, 3], expected_alpha)
+    finally:
+        extracted.close()
+        image.close()
+
+
+def test_eight_connected_selection_includes_diagonals_only_when_requested():
+    pixels = np.asarray([
+        [(80, 100, 120, 255), (10, 20, 30, 255)],
+        [(40, 50, 60, 255), (81, 100, 120, 255)],
+    ], dtype=np.uint8)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        four = detect_seed_color_region(image, (0, 0), color_tolerance=1)
+        eight = detect_seed_color_region(
+            image, (0, 0), color_tolerance=1, connectivity=8,
+        )
+        assert selected(four, image.size).sum() == 1
+        assert selected(eight, image.size).sum() == 2
+
+        gradient_limited = detect_seed_color_region(
+            image, (0, 0), color_tolerance=255, gradient_tolerance=0,
+            connectivity=8,
+        )
+        assert selected(gradient_limited, image.size).sum() == 1
+        gradient_open = detect_seed_color_region(
+            image, (0, 0), color_tolerance=255, gradient_tolerance=255,
+            connectivity=8,
+        )
+        assert selected(gradient_open, image.size).sum() == 4
+    finally:
+        image.close()
+
+
+def test_material_candidates_rank_distinct_sensitivity_previews():
+    pixels = np.full((12, 16, 4), (24, 26, 28, 255), dtype=np.uint8)
+    pixels[2:10, 2:14, :3] = (110, 85, 55)
+    pixels[2:10, 2:8, :3] = (112, 86, 56)
+    pixels[2:10, 8:14, :3] = (120, 92, 60)
+    image = Image.fromarray(pixels, "RGBA")
+    try:
+        candidates = rank_seed_color_candidates(
+            image, (3, 4), color_tolerance=12, alpha_tolerance=0,
+            gradient_tolerance=18, texture_tolerance=18, connectivity=4,
+        )
+        assert candidates
+        assert [item["confidence"] for item in candidates] == sorted(
+            (item["confidence"] for item in candidates), reverse=True
+        )
+        assert all(0 <= item["confidence"] <= 100 for item in candidates)
+        assert all(item["pixels"] > 0 for item in candidates)
+        assert len({
+            tuple(tuple(run) for run in item["region"]["mask_runs"])
+            for item in candidates
+        }) == len(candidates)
+        assert {item["label"] for item in candidates} <= {
+            "Conservative", "Balanced", "Exploratory",
+        }
+    finally:
+        image.close()
+
+
+def test_opaque_wood_seed_relative_color_and_alpha_tolerances():
+    pixels = np.full((5, 9, 4), (30, 30, 30, 255), dtype=np.uint8)
+    pixels[1:4, 1:8] = (100, 65, 30, 255)
+    pixels[1:4, 2] = (105, 63, 30, 255)
+    pixels[1:4, 3] = (110, 63, 30, 255)
+    pixels[1:4, 4] = (111, 63, 30, 255)
+    image = Image.fromarray(pixels).convert("RGB")
+    try:
+        region = detect_seed_color_region(image, (1, 2), color_tolerance=10,
+                                          alpha_tolerance=0)
+        assert (region["x"], region["y"], region["width"], region["height"]) == (
+            1, 1, 3, 3,
+        )
+        assert selected(region, image.size).sum() == 9
+        # The region cannot drift through 111 into later seed-colored wood.
+        assert not selected(region, image.size)[2, 5]
+    finally:
+        image.close()
+
+
+def test_local_gradient_grows_texture_but_stops_at_edges_and_seed_bound():
+    pixels = np.zeros((3, 8, 4), dtype=np.uint8)
+    pixels[1, :, 3] = 255
+    pixels[1, :, :3] = np.array(
+        [(10, 20, 30), (20, 30, 40), (30, 40, 50), (40, 50, 60),
+         (60, 70, 80), (70, 80, 90), (80, 90, 100), (90, 100, 110)],
+        dtype=np.uint8,
+    )
+    image = Image.fromarray(pixels)
+    try:
+        # Local steps join the gradual texture; the 20-level edge stops growth.
+        region = detect_seed_color_region(
+            image, (0, 1), color_tolerance=80, gradient_tolerance=10,
+        )
+        assert np.array_equal(selected(region, image.size)[1], [1, 1, 1, 1, 0, 0, 0, 0])
+
+        # Even without an edge, color drift cannot exceed the seed-relative bound.
+        bounded = detect_seed_color_region(
+            image, (0, 1), color_tolerance=20, gradient_tolerance=10,
+        )
+        assert np.array_equal(selected(bounded, image.size)[1], [1, 1, 1, 0, 0, 0, 0, 0])
+        assert detect_seed_color_region(
+            image, (0, 1), color_tolerance=80, gradient_tolerance=9,
+        )["mask_runs"] == [[0, 0, 1]]
+    finally:
+        image.close()
+
+
+def test_local_gradient_keeps_alpha_holes_and_excludes_transparent_seed():
+    pixels = np.zeros((1, 5, 4), dtype=np.uint8)
+    pixels[0, :, :3] = [(10, 10, 10), (15, 15, 15), (20, 20, 20),
+                         (25, 25, 25), (30, 30, 30)]
+    pixels[0, :, 3] = [100, 80, 0, 80, 100]
+    image = Image.fromarray(pixels)
+    try:
+        region = detect_seed_color_region(
+            image, (0, 0), color_tolerance=20, alpha_tolerance=255,
+            gradient_tolerance=5,
+        )
+        assert np.array_equal(selected(region, image.size), [[1, 1, 0, 0, 0]])
+        assert detect_seed_color_region(
+            image, (2, 0), color_tolerance=20, gradient_tolerance=5,
+        ) is None
+    finally:
+        image.close()
+
+
+def test_local_pattern_matching_separates_repeating_texture_from_flat_material():
+    pixels = np.full((15, 30, 4), (150, 150, 150, 255), dtype=np.uint8)
+    checker = np.indices((15, 16)).sum(axis=0) % 2
+    pixels[:, :16, :3] = np.where(
+        checker[:, :, None] == 0, (120, 120, 120), (180, 180, 180),
+    )
+    image = Image.fromarray(pixels)
+    try:
+        region = detect_seed_color_region(
+            image, (5, 7), color_tolerance=8, texture_tolerance=2,
+        )
+        mask = selected(region, image.size)
+        assert mask[7, 7]
+        assert not mask[:, 20:].any()
+        assert mask.sum() > 100
+        assert mask.sum() < 15 * 16
+        assert region["x"] == 0
+        assert region["x"] + region["width"] < 30
+    finally:
+        image.close()
+
+
+def test_foliage_soft_edges_and_alpha_tolerance():
+    pixels = np.zeros((7, 8, 4), dtype=np.uint8)
+    pixels[1:6, 1:7] = (30, 130, 45, 200)
+    pixels[1, 2:6, 3] = [20, 70, 130, 200]
+    pixels[3, 4] = (90, 130, 45, 200)
+    image = Image.fromarray(pixels)
+    try:
+        broad = detect_seed_color_region(image, (2, 2), color_tolerance=5)
+        mask = selected(broad, image.size)
+        assert mask[1, 2] and mask[1, 3] and not mask[3, 4]
+        narrow = detect_seed_color_region(image, (2, 2), color_tolerance=5,
+                                           alpha_tolerance=70)
+        assert not selected(narrow, image.size)[1, 2]
+        assert selected(narrow, image.size)[1, 4]
+        assert detect_seed_color_region(image, (0, 0)) is None
+    finally:
+        image.close()
+
+
+def test_palette_transparency_and_inclusive_seed_alpha_tolerance():
+    image = Image.new("P", (5, 1))
+    image.putpalette([30, 130, 45, 30, 130, 45, 30, 130, 45] + [0] * 759)
+    image.putdata([0, 1, 2, 1, 0])
+    image.info["transparency"] = bytes([0, 100, 150])
+    try:
+        region = detect_seed_color_region(image, (1, 0), alpha_tolerance=50)
+        assert region == {
+            "x": 1, "y": 0, "width": 3, "height": 1,
+            "mask_runs": [[0, 0, 3]],
+        }
+        extracted = extract_region(image, region)
+        try:
+            assert np.asarray(extracted)[0, :, 3].tolist() == [100, 150, 100]
+        finally:
+            extracted.close()
+        narrow = detect_seed_color_region(image, (1, 0), alpha_tolerance=49)
+        assert narrow["mask_runs"] == [[0, 0, 1]]
+    finally:
+        image.close()
+
+
+def test_matches_reference_flood_fill_for_random_images():
+    rng = np.random.default_rng(42)
+    for _ in range(50):
+        pixels = rng.integers(0, 4, (9, 11, 4), dtype=np.uint8) * 40
+        x, y = int(rng.integers(11)), int(rng.integers(9))
+        tolerance, alpha_tolerance = 40, 80
+        image = Image.fromarray(pixels)
+        try:
+            region = detect_seed_color_region(
+                image, (x, y), color_tolerance=tolerance,
+                alpha_tolerance=alpha_tolerance,
+            )
+            expected = np.zeros((9, 11), dtype=bool)
+            if pixels[y, x, 3]:
+                reference = pixels[y, x].astype(int)
+                queue = deque([(y, x)])
+                while queue:
+                    row, col = queue.popleft()
+                    if not (0 <= row < 9 and 0 <= col < 11) or expected[row, col]:
+                        continue
+                    pixel = pixels[row, col].astype(int)
+                    diff = abs(pixel - reference)
+                    if not pixel[3] or max(diff[:3]) > tolerance or diff[3] > alpha_tolerance:
+                        continue
+                    expected[row, col] = True
+                    queue.extend(((row - 1, col), (row + 1, col),
+                                  (row, col - 1), (row, col + 1)))
+            assert np.array_equal(selected(region, image.size), expected)
+            if region:
+                ys, xs = np.where(expected)
+                assert (region["x"], region["y"], region["width"], region["height"]) == (
+                    xs.min(), ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1,
+                )
+        finally:
+            image.close()
+
+
+def test_local_gradient_matches_bounded_reference_flood_fill():
+    rng = np.random.default_rng(7)
+    for _ in range(40):
+        pixels = rng.integers(0, 6, (7, 9, 4), dtype=np.uint8) * 40
+        x, y = int(rng.integers(9)), int(rng.integers(7))
+        color_tolerance, alpha_tolerance, gradient_tolerance = 80, 120, 40
+        image = Image.fromarray(pixels)
+        try:
+            region = detect_seed_color_region(
+                image, (x, y), color_tolerance=color_tolerance,
+                alpha_tolerance=alpha_tolerance,
+                gradient_tolerance=gradient_tolerance,
+            )
+            expected = np.zeros((7, 9), dtype=bool)
+            reference = pixels[y, x].astype(int)
+            queue = deque([(y, x)])
+            while queue:
+                row, col = queue.popleft()
+                if not (0 <= row < 7 and 0 <= col < 9) or expected[row, col]:
+                    continue
+                pixel = pixels[row, col].astype(int)
+                diff = np.abs(pixel - reference)
+                if (not pixel[3] or np.any(diff[:3] > color_tolerance)
+                        or diff[3] > alpha_tolerance):
+                    continue
+                expected[row, col] = True
+                for next_row, next_col in (
+                    (row - 1, col), (row + 1, col),
+                    (row, col - 1), (row, col + 1),
+                ):
+                    if 0 <= next_row < 7 and 0 <= next_col < 9:
+                        neighbor = pixels[next_row, next_col].astype(int)
+                        if np.all(np.abs(pixel[:3] - neighbor[:3])
+                                  <= gradient_tolerance):
+                            queue.append((next_row, next_col))
+            assert np.array_equal(selected(region, image.size), expected)
+        finally:
+            image.close()
+
+
+@pytest.mark.parametrize("seed", [None, [0, 0], (True, 0), (0.0, 0), (-1, 0), (2, 0), (0, 2), (0,)])
+def test_invalid_seeds(seed):
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="seed"):
+        detect_seed_color_region(image, seed)
+
+
+@pytest.mark.parametrize("settings", [
+    {"color_tolerance": -1}, {"color_tolerance": 256}, {"color_tolerance": True},
+    {"alpha_tolerance": -1}, {"alpha_tolerance": 256}, {"alpha_tolerance": 1.0},
+])
+def test_invalid_tolerances(settings):
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="tolerances"):
+        detect_seed_color_region(image, (0, 0), **settings)
+
+
+@pytest.mark.parametrize("value", [-1, 256, True, 1.0])
+def test_invalid_gradient_tolerance(value):
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="gradient tolerance"):
+        detect_seed_color_region(image, (0, 0), gradient_tolerance=value)
+
+
+@pytest.mark.parametrize("value", [-1, 256, True, 1.0])
+def test_invalid_texture_tolerance(value):
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(ValueError, match="texture tolerance"):
+        detect_seed_color_region(image, (0, 0), texture_tolerance=value)
+
+
+def test_pixel_and_fragmentation_limits_are_explicit():
+    with pytest.raises(ValueError, match="Pillow"):
+        detect_seed_color_region(None, (0, 0))
+    with Image.new("1", (MAX_SEED_IMAGE_PIXELS + 1, 1)) as image:
+        with pytest.raises(ValueError, match="pixel limit"):
+            detect_seed_color_region(image, (0, 0))
+    # One connected comb has more runs than the cap despite its small area.
+    height = 2 * (MAX_SEED_REGION_RUNS // 129 + 2) + 1
+    pixels = np.zeros((height, 257, 4), dtype=np.uint8)
+    pixels[::2, :, :] = 255
+    pixels[1::2, ::2, :] = 255
+    with Image.fromarray(pixels) as image:
+        with pytest.raises(ValueError, match="run limit"):
+            detect_seed_color_region(image, (0, 0))
+
+
+def test_full_size_uniform_region_stays_within_limits():
+    with Image.new("RGBA", (1024, 1024), (8, 9, 10, 127)) as image:
+        region = detect_seed_color_region(image, (1023, 1023))
+    assert (region["x"], region["y"], region["width"], region["height"]) == (
+        0, 0, 1024, 1024,
+    )
+    assert len(region["mask_runs"]) == 1024
+    assert region["mask_runs"][0] == [0, 0, 1024]
+    assert region["mask_runs"][-1] == [1023, 0, 1024]

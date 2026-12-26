@@ -1,0 +1,3249 @@
+"""Local 2D texture-atlas operations with non-destructive region coordinates."""
+from __future__ import annotations
+
+import base64
+from bisect import bisect_right
+from contextlib import closing
+import copy
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageOps
+
+from .alpha_processor import compose_alpha_channels, detect_atlas_cells
+from .atomic_output import staged_output_path
+from .contour_triangulation import (
+    MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,
+    insert_interior_vertices, triangulate_contours, triangulate_mask,
+)
+from .seed_color_region import detect_seed_color_region
+
+MAX_ATLAS_PIXELS = 16_000_000
+MAX_REGIONS = 4096
+MAX_PROJECT_BYTES = 96 * 1024 * 1024
+MAX_ISLAND_PIXELS = 262_144
+MAX_ISLAND_RUNS = 8192
+MAX_MATERIAL_PIXELS = 4_000_000
+MAX_RADIAL_PREVIEW_WORK = 64_000_000
+MATERIAL_MAP_CHUNK_PIXELS = 65_536
+MESH_MAX_TRIANGLES = 8192
+MESH_MAX_BOUNDING_AREA_FRAMES = 16.0
+# Rasterization tests every pixel against each triangle; bound that work
+# independently of the size of each triangle's bounding box.
+MESH_MAX_PIXEL_TESTS = 72_000_000
+
+
+def _validate_atlas(image: Image.Image) -> None:
+    if image.width < 1 or image.height < 1 or image.width * image.height > MAX_ATLAS_PIXELS:
+        raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+
+
+def _region_box(region: dict, size: tuple[int, int]) -> tuple[int, int, int, int]:
+    if type(region) is not dict:
+        raise ValueError("Invalid atlas region")
+    x, y, width, height = (region.get(key) for key in ("x", "y", "width", "height"))
+    if any(type(value) is not int for value in (x, y, width, height)):
+        raise ValueError("Region coordinates must be integers")
+    if width < 1 or height < 1 or x < 0 or y < 0 or x + width > size[0] or y + height > size[1]:
+        raise ValueError("Region lies outside the atlas")
+    return x, y, x + width, y + height
+
+
+def _validate_mask_runs(runs: list, size: tuple[int, int]) -> None:
+    width, height = size
+    if type(runs) is not list or len(runs) > MAX_ISLAND_RUNS:
+        raise ValueError("Invalid or oversized region mask")
+    previous_y = previous_right = -1
+    for run in runs:
+        if (type(run) is not list or len(run) != 3
+                or any(type(value) is not int for value in run)):
+            raise ValueError("Region mask runs must contain integer row spans")
+        y, left, right = run
+        if (not 0 <= y < height or not 0 <= left < right <= width
+                or y < previous_y
+                or (y == previous_y and left <= previous_right)):
+            raise ValueError("Region mask runs must be sorted, disjoint, and in bounds")
+        previous_y, previous_right = y, right
+
+
+def _validate_contours(contours: list, size: tuple[int, int]) -> None:
+    width, height = size
+    if type(contours) is not list or not contours or len(contours) > MAX_ISLAND_RUNS:
+        raise ValueError("Invalid or oversized region contours")
+    total_points = 0
+    for contour in contours:
+        if type(contour) is not list or len(contour) < 3:
+            raise ValueError("Region contours must contain at least three points")
+        total_points += len(contour)
+        if total_points > 16_384:
+            raise ValueError("Region contours exceed the configured point limit")
+        if any(
+            type(point) is not list or len(point) != 2
+            or any(type(value) is not int for value in point)
+            or not 0 <= point[0] <= width or not 0 <= point[1] <= height
+            for point in contour
+        ):
+            raise ValueError("Region contour points must be integer pixel-edge coordinates")
+
+
+def _validate_region_shape(region: dict) -> None:
+    shape_fields = ("points", "mask_runs", "contours")
+    if sum(field in region for field in shape_fields) > 1:
+        raise ValueError("A region cannot have multiple shape representations")
+    if "mask_runs" in region:
+        _validate_mask_runs(
+            region["mask_runs"], (region["width"], region["height"])
+        )
+    if "contours" in region:
+        _validate_contours(
+            region["contours"], (region["width"], region["height"])
+        )
+
+
+def detect_regions(
+    image: Image.Image,
+    *,
+    min_size: int = 4,
+    alpha_threshold: int = 8,
+    seam_tolerance: float = 0.985,
+    opaque_gutters: bool = True,
+    opaque_color_tolerance: int = 0,
+    opaque_background_seeded: bool = False,
+    opaque_background_tolerance: int = 48,
+    opaque_gradient_tolerance: int = 16,
+) -> list[dict]:
+    """Detect grid cells first, then bounded alpha or opaque-background islands.
+
+    Opaque-background detection requires a uniform border within the configured
+    per-channel color tolerance; background-colored pixels inside objects cannot
+    be distinguished from holes.
+    """
+    _validate_atlas(image)
+    if (type(min_size) is not int or min_size < 1
+            or type(alpha_threshold) is not int or not 0 <= alpha_threshold <= 255
+            or not math.isfinite(seam_tolerance) or not 0 <= seam_tolerance <= 1
+            or type(opaque_color_tolerance) is not int
+            or not 0 <= opaque_color_tolerance <= 255
+            or type(opaque_background_seeded) is not bool
+            or type(opaque_background_tolerance) is not int
+            or not 0 <= opaque_background_tolerance <= 255
+            or type(opaque_gradient_tolerance) is not int
+            or not 0 <= opaque_gradient_tolerance <= 255):
+        raise ValueError("Invalid atlas detection settings")
+    rgba = image.convert("RGBA")
+    try:
+        pixels = np.asarray(rgba)
+        boxes = detect_atlas_cells(
+            pixels[:, :, 3].copy(),
+            min_size=min_size,
+            alpha_threshold=alpha_threshold,
+            seam_tolerance=seam_tolerance,
+            rgb=pixels[:, :, :3] if opaque_gutters else None,
+        )
+        opaque_regions = []
+        if (not boxes and opaque_gutters and alpha_threshold < 255
+                and np.all(pixels[0, :, 3] == 255)
+                and np.all(pixels[-1, :, 3] == 255)
+                and np.all(pixels[:, 0, 3] == 255)
+                and np.all(pixels[:, -1, 3] == 255)
+                and image.width * image.height <= MAX_ISLAND_PIXELS):
+            opaque_regions = _detect_opaque_background_islands(
+                pixels, min_size, alpha_threshold, opaque_color_tolerance,
+            )
+            if not opaque_regions and opaque_background_seeded:
+                opaque_regions = _detect_border_seeded_opaque_regions(
+                    pixels, min_size, alpha_threshold,
+                    opaque_background_tolerance, opaque_gradient_tolerance,
+                )
+    finally:
+        rgba.close()
+    if boxes:
+        return [
+            {"name": f"Region {index + 1}", "x": x, "y": y, "width": width, "height": height}
+            for index, (x, y, width, height) in enumerate(boxes[:MAX_REGIONS])
+        ]
+
+    regions = opaque_regions or detect_islands(
+        image, min_size=min_size, alpha_threshold=alpha_threshold
+    )
+    for index, region in enumerate(regions):
+        region["name"] = f"Region {index + 1}"
+    return regions
+
+
+def _detect_border_seeded_opaque_regions(
+    pixels: np.ndarray,
+    min_size: int,
+    alpha_threshold: int,
+    background_tolerance: int,
+    gradient_tolerance: int,
+) -> list[dict]:
+    """Segment foreground only when a bounded color field reaches every border.
+
+    All border pixels must be opaque and remain within the configured RGB range
+    of the robust border median. A bounded four-connected flood then grows the
+    background from the border across local color steps. Unreached opaque pixels
+    become candidate foreground, preserving holes not connected to the border.
+    """
+    height, width = pixels.shape[:2]
+    border = np.concatenate((
+        pixels[0, :, :3], pixels[-1, :, :3],
+        pixels[1:-1, 0, :3], pixels[1:-1, -1, :3],
+    )).astype(np.int16)
+    if (not len(border) or np.any(pixels[0, :, 3] != 255)
+            or np.any(pixels[-1, :, 3] != 255)
+            or np.any(pixels[:, 0, 3] != 255)
+            or np.any(pixels[:, -1, 3] != 255)):
+        return []
+    reference = np.median(border, axis=0).astype(np.int16)
+    if np.any(np.max(np.abs(border - reference), axis=1) > background_tolerance):
+        return []
+
+    rgb = pixels[:, :, :3].astype(np.int16)
+    eligible = (
+        (pixels[:, :, 3] > alpha_threshold)
+        & (np.max(np.abs(rgb - reference), axis=2) <= background_tolerance)
+    )
+    background = np.zeros((height, width), dtype=bool)
+    queue = np.empty(width * height, dtype=np.int32)
+    tail = 0
+
+    def seed(row: int, column: int) -> None:
+        nonlocal tail
+        if eligible[row, column] and not background[row, column]:
+            background[row, column] = True
+            queue[tail] = row * width + column
+            tail += 1
+
+    for column in range(width):
+        seed(0, column)
+        seed(height - 1, column)
+    for row in range(1, height - 1):
+        seed(row, 0)
+        seed(row, width - 1)
+
+    head = 0
+    while head < tail:
+        position = int(queue[head])
+        head += 1
+        row, column = divmod(position, width)
+        current = rgb[row, column]
+        for next_row, next_column in (
+            (row - 1, column), (row + 1, column),
+            (row, column - 1), (row, column + 1),
+        ):
+            if (not 0 <= next_row < height or not 0 <= next_column < width
+                    or background[next_row, next_column]
+                    or not eligible[next_row, next_column]):
+                continue
+            if np.max(np.abs(rgb[next_row, next_column] - current)) > gradient_tolerance:
+                continue
+            background[next_row, next_column] = True
+            queue[tail] = next_row * width + next_column
+            tail += 1
+
+    foreground = (pixels[:, :, 3] > alpha_threshold) & ~background
+    if not np.any(foreground):
+        return []
+    foreground_alpha = Image.fromarray(foreground.astype(np.uint8) * 255, "L")
+    foreground_image = Image.new("RGBA", (width, height))
+    try:
+        foreground_image.putalpha(foreground_alpha)
+        return detect_islands(
+            foreground_image, min_size=min_size, alpha_threshold=0,
+        )
+    finally:
+        foreground_image.close()
+        foreground_alpha.close()
+
+
+def _detect_opaque_background_islands(
+    pixels: np.ndarray,
+    min_size: int,
+    alpha_threshold: int,
+    color_tolerance: int = 0,
+) -> list[dict]:
+    """Find components against a flat, optionally noisy opaque image border."""
+    border = np.concatenate((
+        pixels[0], pixels[-1], pixels[1:-1, 0], pixels[1:-1, -1],
+    ))
+    if not np.all(border[:, 3] == 255):
+        return []
+    border_rgb = border[:, :3].astype(np.int16)
+    background = np.median(border_rgb, axis=0).astype(np.int16)
+    if np.any(np.max(np.abs(border_rgb - background), axis=1) > color_tolerance):
+        return []
+    rgb = pixels[:, :, :3].astype(np.int16)
+    color_distance = np.max(np.abs(rgb - background), axis=2)
+    foreground = (
+        (pixels[:, :, 3] > alpha_threshold)
+        & ((color_distance > color_tolerance) | (pixels[:, :, 3] != 255))
+    )
+    count = int(np.count_nonzero(foreground))
+    if not count:
+        return []
+    run_count = (np.count_nonzero(foreground[:, 0])
+                 + np.count_nonzero(foreground[:, 1:] & ~foreground[:, :-1]))
+    if run_count > MAX_ISLAND_RUNS:
+        return []
+
+    alpha = Image.fromarray(foreground.astype(np.uint8) * 255, "L")
+    mask_image = Image.new("RGBA", alpha.size)
+    try:
+        mask_image.putalpha(alpha)
+        regions = detect_islands(mask_image, min_size=min_size, alpha_threshold=0)
+    finally:
+        mask_image.close()
+        alpha.close()
+
+    return regions
+
+
+def detect_islands(
+    image: Image.Image,
+    *,
+    min_size: int = 4,
+    alpha_threshold: int = 8,
+) -> list[dict]:
+    """Return bounded 4-connected alpha-component boxes, not polygon masks.
+
+    Uniformly foreground or background images have no distinguishable islands.
+    Large or highly fragmented inputs are rejected rather than blocking the UI.
+    """
+    _validate_atlas(image)
+    if (type(min_size) is not int or min_size < 1
+            or type(alpha_threshold) is not int
+            or not 0 <= alpha_threshold <= 255):
+        raise ValueError("Invalid atlas island detection settings")
+
+    if (alpha_threshold == 255
+            or (image.mode in ("1", "L", "RGB", "CMYK", "YCbCr")
+                and "transparency" not in image.info)):
+        return []
+    if "A" in image.getbands():
+        alpha_image = image.getchannel("A")
+    else:
+        rgba = image.convert("RGBA")
+        try:
+            alpha_image = rgba.getchannel("A")
+        finally:
+            rgba.close()
+    try:
+        low, high = alpha_image.getextrema()
+        if low > alpha_threshold or high <= alpha_threshold:
+            return []
+        if image.width * image.height > MAX_ISLAND_PIXELS:
+            raise ValueError(
+                f"Alpha island detection is limited to {MAX_ISLAND_PIXELS:,} pixels; "
+                "use manual selection for this atlas"
+            )
+        foreground = np.asarray(alpha_image) > alpha_threshold
+    finally:
+        alpha_image.close()
+    # Identify horizontal runs in NumPy; union overlapping runs in adjacent rows.
+    padded = np.pad(foreground, ((0, 0), (1, 1)))
+    changes = np.diff(padded.astype(np.int8), axis=1)
+    starts = np.flatnonzero(changes == 1)
+    ends = np.flatnonzero(changes == -1)
+    if len(starts) > MAX_ISLAND_RUNS:
+        raise ValueError(
+            f"Alpha island detection exceeds the {MAX_ISLAND_RUNS:,}-run complexity limit; "
+            "use manual selection for this atlas"
+        )
+    stride = image.width + 1
+    parents = list(range(len(starts)))
+
+    def root(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    previous_start = previous_end = 0
+    current = 0
+    previous_y = -2
+    while current < len(starts):
+        y = int(starts[current] // stride)
+        end = current
+        while end < len(starts) and starts[end] // stride == y:
+            end += 1
+        if y == previous_y + 1:
+            candidate = previous_start
+            for index in range(current, end):
+                left = int(starts[index] % stride)
+                right = int(ends[index] % stride)
+                while candidate < previous_end and ends[candidate] % stride <= left:
+                    candidate += 1
+                other = candidate
+                while other < previous_end and starts[other] % stride < right:
+                    first_root, other_root = root(index), root(other)
+                    if first_root != other_root:
+                        parents[first_root] = other_root
+                    other += 1
+        previous_start, previous_end = current, end
+        previous_y, current = y, end
+
+    bounds = {}
+    for index, (start, end) in enumerate(zip(starts, ends)):
+        y = int(start // stride)
+        left, right = int(start % stride), int(end % stride)
+        component = root(index)
+        if component not in bounds:
+            bounds[component] = [left, y, right, y + 1, [[y, left, right]]]
+        else:
+            box = bounds[component]
+            box[0] = min(box[0], left)
+            box[2] = max(box[2], right)
+            box[3] = y + 1
+            box[4].append([y, left, right])
+
+    islands = []
+    for left, top, right, bottom, runs in bounds.values():
+        box_width, box_height = right - left, bottom - top
+        if box_width >= min_size and box_height >= min_size:
+            islands.append({
+                "x": left, "y": top, "width": box_width, "height": box_height,
+                "mask_runs": [
+                    [run_y - top, run_left - left, run_right - left]
+                    for run_y, run_left, run_right in runs
+                ],
+            })
+    islands.sort(key=lambda region: (region["y"], region["x"]))
+    for index, island in enumerate(islands):
+        island["name"] = f"Island {index + 1}"
+    return islands[:MAX_REGIONS]
+
+
+def extract_region(image: Image.Image, region: dict) -> Image.Image:
+    _validate_atlas(image)
+    cropped = image.crop(_region_box(region, image.size)).convert("RGBA")
+    try:
+        mask = _region_shape_mask(cropped.size, region)
+    except Exception:
+        cropped.close()
+        raise
+    if mask is None:
+        return cropped
+    alpha = cropped.getchannel("A")
+    try:
+        clipped = ImageChops.multiply(alpha, mask)
+        channels = cropped.split()
+        try:
+            result = Image.merge("RGBA", (*channels[:3], clipped))
+        finally:
+            for channel in channels:
+                channel.close()
+            clipped.close()
+        return result
+    finally:
+        cropped.close()
+        alpha.close()
+        mask.close()
+
+
+def extract_regions(image: Image.Image, regions: list[dict]) -> list[tuple[str, Image.Image]]:
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized region list")
+    result = []
+    seen = set()
+    for index, region in enumerate(regions):
+        name = region.get("name", f"Region {index + 1}") if type(region) is dict else ""
+        if type(name) is not str:
+            raise ValueError("Invalid region name")
+        filename = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._") or f"region_{index + 1}"
+        base = filename
+        suffix = 2
+        while filename.casefold() in seen:
+            filename = f"{base}_{suffix}"
+            suffix += 1
+        seen.add(filename.casefold())
+        result.append((filename, extract_region(image, region)))
+    return result
+
+
+def reconstruct_atlas(
+    original: Image.Image,
+    regions: list[dict],
+    replacements: dict[int | str, Image.Image] | None = None,
+    *,
+    upscale: int = 1,
+) -> Image.Image:
+    """Rebuild at original UV positions; never changes the atlas layout."""
+    _validate_atlas(original)
+    if type(upscale) is not int or not 1 <= upscale <= 8:
+        raise ValueError("Upscale factor must be between 1 and 8")
+    if original.width * original.height * upscale * upscale > MAX_ATLAS_PIXELS:
+        raise ValueError("Upscaled atlas exceeds the pixel working limit")
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized region list")
+    replacements = replacements or {}
+    output = original.convert("RGBA")
+    try:
+        for index, region in enumerate(regions):
+            box = _region_box(region, original.size)
+            replacement = replacements.get(index)
+            name = region.get("name") if type(region) is dict else None
+            if replacement is None and type(name) is str:
+                replacement = replacements.get(name)
+            if replacement is None:
+                continue
+            if not isinstance(replacement, Image.Image):
+                raise ValueError("Region replacements must be images")
+            resized = replacement.convert("RGBA")
+            try:
+                if resized.size != (box[2] - box[0], box[3] - box[1]):
+                    raise ValueError("Replacement dimensions must match the original region")
+                shape = _region_shape_mask(
+                    (box[2] - box[0], box[3] - box[1]), region
+                )
+                if shape is not None:
+                    try:
+                        output.paste(resized, box[:2], shape)
+                    finally:
+                        shape.close()
+                else:
+                    output.paste(resized, box[:2])
+            finally:
+                resized.close()
+        if upscale > 1:
+            scaled = output.resize(
+                (output.width * upscale, output.height * upscale),
+                Image.Resampling.NEAREST,
+            )
+            output.close()
+            return scaled
+        return output
+    except Exception:
+        output.close()
+        raise
+
+
+def replace_region(
+    original: Image.Image,
+    region: dict,
+    replacement: Image.Image,
+    *,
+    alpha_mode: str = "original",
+    reference_alpha: Image.Image | None = None,
+) -> Image.Image:
+    """Fit a replacement to one region, preserving source alpha by default."""
+    _validate_atlas(original)
+    fitted = _fit_replacement(
+        original, region, replacement, alpha_mode=alpha_mode,
+        reference_alpha=reference_alpha,
+    )
+    try:
+        return reconstruct_atlas(original, [region], {0: fitted})
+    finally:
+        fitted.close()
+
+
+def _fit_replacement(
+    original: Image.Image,
+    region: dict,
+    replacement: Image.Image,
+    *,
+    alpha_mode: str = "original",
+    reference_alpha: Image.Image | None = None,
+) -> Image.Image:
+    if alpha_mode not in ("original", "replacement", "combined", "reference"):
+        raise ValueError("Invalid replacement alpha mode")
+    if alpha_mode == "reference" and (
+        not isinstance(reference_alpha, Image.Image)
+        or reference_alpha.mode != "L" or reference_alpha.size != original.size
+    ):
+        raise ValueError("Reference alpha must match the atlas dimensions")
+    if not isinstance(replacement, Image.Image):
+        raise ValueError("Region replacements must be images")
+    _validate_atlas(replacement)
+    box = _region_box(region, original.size)
+    size = (box[2] - box[0], box[3] - box[1])
+    replacement_rgba = replacement.convert("RGBA")
+    try:
+        fitted = ImageOps.fit(
+            replacement_rgba, size, method=Image.Resampling.LANCZOS,
+        )
+    finally:
+        replacement_rgba.close()
+    try:
+        source = original.crop(box).convert("RGBA")
+        try:
+            replacement_alpha = fitted.getchannel("A")
+            source_alpha = source.getchannel("A")
+            reference = reference_alpha.crop(box) if alpha_mode == "reference" else None
+            try:
+                alpha = compose_alpha_channels(
+                    source_alpha, replacement_alpha, mode=alpha_mode,
+                    reference=reference,
+                )
+                channels = fitted.split()
+                try:
+                    return Image.merge("RGBA", (*channels[:3], alpha))
+                finally:
+                    for channel in channels:
+                        channel.close()
+                    alpha.close()
+            finally:
+                if reference is not None:
+                    reference.close()
+                replacement_alpha.close()
+                source_alpha.close()
+        finally:
+            source.close()
+    finally:
+        fitted.close()
+
+
+def replace_regions(
+    original: Image.Image,
+    regions: list[dict],
+    replacements: dict[int | str, Image.Image],
+    *,
+    alpha_mode: str = "original",
+    reference_alpha: Image.Image | None = None,
+) -> Image.Image:
+    """Reconstruct multiple region replacements in one atlas pass."""
+    _validate_atlas(original)
+    if type(regions) is not list or len(regions) > MAX_REGIONS or type(replacements) is not dict:
+        raise ValueError("Invalid or oversized replacement request")
+    if alpha_mode not in ("original", "replacement", "combined", "reference"):
+        raise ValueError("Invalid replacement alpha mode")
+    if alpha_mode == "reference" and (
+        not isinstance(reference_alpha, Image.Image)
+        or reference_alpha.mode != "L" or reference_alpha.size != original.size
+    ):
+        raise ValueError("Reference alpha must match the atlas dimensions")
+    prepared = {}
+    total_pixels = 0
+    try:
+        for index, region in enumerate(regions):
+            replacement = replacements.get(index)
+            name = region.get("name") if type(region) is dict else None
+            if replacement is None and type(name) is str:
+                replacement = replacements.get(name)
+            if replacement is not None:
+                _validate_atlas(replacement)
+                total_pixels += replacement.width * replacement.height
+                if total_pixels > MAX_ATLAS_PIXELS:
+                    raise ValueError("Combined replacements exceed the pixel working limit")
+                prepared[index] = _fit_replacement(
+                    original, region, replacement, alpha_mode=alpha_mode,
+                    reference_alpha=reference_alpha,
+                )
+        return reconstruct_atlas(original, regions, prepared)
+    finally:
+        for replacement in prepared.values():
+            replacement.close()
+
+
+def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.Image:
+    """Create a region-local binary mask from polygon points."""
+    width, height = size
+    if (type(width) is not int or type(height) is not int or width < 1 or height < 1
+            or width * height > MAX_ATLAS_PIXELS or type(points) is not list
+            or len(points) < 3 or len(points) > 16_384):
+        raise ValueError("Invalid polygon mask dimensions or points")
+    if any(type(point) not in (tuple, list) or len(point) != 2
+           or any(type(value) is not int for value in point) for point in points):
+        raise ValueError("Polygon points must be integer coordinate pairs")
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).polygon(points, fill=255)
+    return mask
+
+
+def _region_shape_mask(
+    size: tuple[int, int], region: dict,
+) -> Image.Image | None:
+    """Create the exact local shape mask for a polygon, contour, or run-length region."""
+    _validate_region_shape(region)
+    points = region.get("points")
+    if points is not None:
+        return polygon_mask(size, points)
+    contours = region.get("contours")
+    if contours is not None:
+        _validate_contours(contours, size)
+        pixels = np.zeros((size[1], size[0]), dtype=np.uint8)
+        centers = np.arange(size[0], dtype=np.float64) + 0.5
+        starts: dict[int, list[tuple[int, int, int, int]]] = {}
+        ends: dict[int, list[tuple[int, int, int, int]]] = {}
+        for contour in contours:
+            for first, second in zip(contour, contour[1:] + contour[:1]):
+                x1, y1 = first
+                x2, y2 = second
+                if y1 == y2:
+                    continue
+                top, bottom = min(y1, y2), max(y1, y2)
+                starts.setdefault(top, []).append((x1, y1, x2, y2))
+                ends.setdefault(bottom, []).append((x1, y1, x2, y2))
+        active = []
+        for y in range(size[1]):
+            if y in ends:
+                ending = set(ends[y])
+                active = [edge for edge in active if edge not in ending]
+            active.extend(starts.get(y, ()))
+            scan_y = y + 0.5
+            crossings = []
+            for x1, y1, x2, y2 in active:
+                crossings.append(
+                    x1 + (scan_y - y1) * (x2 - x1) / (y2 - y1)
+                )
+            crossings.sort()
+            for left, right in zip(crossings[::2], crossings[1::2]):
+                start = int(np.searchsorted(centers, left, side="right"))
+                end = int(np.searchsorted(centers, right, side="left"))
+                pixels[y, start:end] = 255
+        return Image.fromarray(pixels, "L")
+    runs = region.get("mask_runs")
+    if runs is None:
+        return None
+    _validate_mask_runs(runs, size)
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    for y, left, right in runs:
+        draw.rectangle((left, y, right - 1, y), fill=255)
+    return mask
+
+
+def split_region_by_seed(
+    image: Image.Image,
+    region: dict,
+    seed: tuple[int, int],
+    *,
+    color_tolerance: int = 0,
+    alpha_tolerance: int = 255,
+    gradient_tolerance: int | None = None,
+    texture_tolerance: int | None = None,
+) -> tuple[dict, dict]:
+    """Split an editable region into a seed-connected child and its remainder."""
+    _validate_atlas(image)
+    box = _region_box(region, image.size)
+    x0, y0, x1, y1 = box
+    if (type(seed) is not tuple or len(seed) != 2
+            or any(type(value) is not int for value in seed)
+            or not (x0 <= seed[0] < x1 and y0 <= seed[1] < y1)):
+        raise ValueError("Seed must lie inside the selected region")
+    shape = _region_shape_mask((x1 - x0, y1 - y0), region)
+    cropped = image.crop(box).convert("RGBA")
+    try:
+        if shape is None:
+            parent_mask = Image.new("L", cropped.size, 255)
+        else:
+            parent_mask = shape.copy()
+        try:
+            pixels = np.asarray(cropped).copy()
+            parent = np.asarray(parent_mask) > 0
+            pixels[:, :, 3][~parent] = 0
+            bounded = Image.fromarray(pixels, "RGBA")
+            try:
+                selected = detect_seed_color_region(
+                    bounded, (seed[0] - x0, seed[1] - y0),
+                    color_tolerance=color_tolerance,
+                    alpha_tolerance=alpha_tolerance,
+                    gradient_tolerance=gradient_tolerance,
+                    texture_tolerance=texture_tolerance,
+                )
+            finally:
+                bounded.close()
+        finally:
+            parent_mask.close()
+    finally:
+        cropped.close()
+        if shape is not None:
+            shape.close()
+    if selected is None:
+        raise ValueError("The selected seed is transparent or outside the region shape")
+    child_mask = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    sx, sy = selected["x"], selected["y"]
+    for row, left, right in selected["mask_runs"]:
+        child_mask[sy + row, sx + left:sx + right] = True
+    remainder = parent & ~child_mask
+    if not remainder.any():
+        raise ValueError("Seed selection consumes the entire region; nothing to split")
+    child = {
+        key: copy.deepcopy(region[key])
+        for key in ("name", "group") if key in region
+    }
+    child.update(
+        x=x0 + sx, y=y0 + sy,
+        width=selected["width"], height=selected["height"],
+        locked=False,
+        mask_runs=selected["mask_runs"],
+    )
+    remainder_image = Image.fromarray(remainder.astype(np.uint8) * 255, "L")
+    try:
+        remainder_runs = mask_runs_from_image(remainder_image)
+    finally:
+        remainder_image.close()
+    parent_result = {
+        key: copy.deepcopy(value)
+        for key, value in region.items()
+        if key not in ("points", "mask_runs", "contours")
+    }
+    parent_result["mask_runs"] = remainder_runs
+    _region_box(parent_result, image.size)
+    _region_box(child, image.size)
+    _validate_region_shape(parent_result)
+    _validate_region_shape(child)
+    return parent_result, child
+
+
+def suggest_material_direction(region: dict) -> float | None:
+    """Suggest dominant image-space axis for a region, or None if ambiguous.
+
+    This is orientation assistance only; it does not infer a 3D surface or UV
+    topology. Shape analysis is bounded to a 4-megapixel source mask and a
+    128-by-128 moment sample.
+    """
+    if type(region) is not dict:
+        raise ValueError("Region must be an object")
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or width * height > MAX_MATERIAL_PIXELS):
+        raise ValueError("Region dimensions exceed the orientation-analysis limit")
+    _validate_region_shape(region)
+    shape = _region_shape_mask((width, height), region)
+    if shape is None:
+        variance_x = (width * width - 1) / 12
+        variance_y = (height * height - 1) / 12
+        if max(variance_x, variance_y) < max(1.0, min(variance_x, variance_y)) * 1.15:
+            return None
+        return 0.0 if variance_x > variance_y else -90.0
+    try:
+        shape.thumbnail((128, 128), Image.Resampling.NEAREST)
+        ys, xs = np.nonzero(np.asarray(shape, dtype=np.uint8))
+        if len(xs) < 2:
+            return None
+        coordinates = np.column_stack((
+            (xs + 0.5) * width / shape.width,
+            (ys + 0.5) * height / shape.height,
+        ))
+        covariance = np.cov(coordinates, rowvar=False, bias=True)
+        eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+        minor, major = max(0.0, float(eigenvalues[0])), max(0.0, float(eigenvalues[1]))
+        if major <= max(1.0, minor) * 1.15:
+            return None
+        axis_x, axis_y = eigenvectors[:, 1]
+        angle = math.degrees(math.atan2(float(axis_y), float(axis_x)))
+        return round((angle + 90) % 180 - 90, 2)
+    except np.linalg.LinAlgError:
+        return None
+    finally:
+        shape.close()
+
+
+def suggest_material_flow_handles(
+    region: dict, count: int = 3,
+) -> list[tuple[float, float]]:
+    """Suggest editable interior mesh handles along a region's dominant flow.
+
+    Suggestions follow the sampled mask's transverse median rather than
+    changing the region silhouette. Shape analysis is bounded to a 128-by-128
+    sample of regions up to four megapixels; ambiguous shapes return no points.
+    """
+    if type(region) is not dict:
+        raise ValueError("Region must be an object")
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or width * height > MAX_MATERIAL_PIXELS):
+        raise ValueError("Region dimensions exceed the flow-analysis limit")
+    if type(count) is not int or not 1 <= count <= 16:
+        raise ValueError("Flow handle count must be between 1 and 16")
+    _validate_region_shape(region)
+    shape = _region_shape_mask((width, height), region)
+    if shape is None:
+        variance_x = (width * width - 1) / 12
+        variance_y = (height * height - 1) / 12
+        if max(variance_x, variance_y) < max(1.0, min(variance_x, variance_y)) * 1.15:
+            return []
+        if variance_x > variance_y:
+            return [
+                (round((index + 1) * (width - 1) / (count + 1), 3),
+                 round((height - 1) / 2, 3))
+                for index in range(count)
+            ]
+        return [
+            (round((width - 1) / 2, 3),
+             round((index + 1) * (height - 1) / (count + 1), 3))
+            for index in range(count)
+        ]
+    try:
+        shape.thumbnail((128, 128), Image.Resampling.NEAREST)
+        ys, xs = np.nonzero(np.asarray(shape, dtype=np.uint8))
+        if len(xs) < 2:
+            return []
+        coordinates = np.column_stack((
+            (xs + 0.5) * width / shape.width,
+            (ys + 0.5) * height / shape.height,
+        ))
+        covariance = np.cov(coordinates, rowvar=False, bias=True)
+        eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+        minor, major = max(0.0, float(eigenvalues[0])), max(0.0, float(eigenvalues[1]))
+        if major <= max(1.0, minor) * 1.15:
+            return []
+        axis = eigenvectors[:, 1]
+        primary_axis = 0 if abs(axis[0]) >= abs(axis[1]) else 1
+        if axis[primary_axis] < 0:
+            axis = -axis
+        if abs(axis[1 - primary_axis]) < 0.2:
+            line_pixels = ys if primary_axis == 1 else xs
+            cross_pixels = xs if primary_axis == 1 else ys
+            centers = []
+            for line in np.unique(line_pixels):
+                selected = cross_pixels[line_pixels == line]
+                centers.append((
+                    float(np.median(selected)),
+                    float(line),
+                ))
+            centers = np.asarray(centers, dtype=np.float64)
+            if len(centers) >= count + 1:
+                line_extent = centers[:, 1]
+                cross_extent = centers[:, 0]
+                line_scale = height / shape.height if primary_axis == 1 else width / shape.width
+                cross_scale = width / shape.width if primary_axis == 1 else height / shape.height
+                targets = np.linspace(
+                    line_extent.min(), line_extent.max(), count + 2,
+                )[1:-1]
+                points = []
+                for target in targets:
+                    index = int(np.argmin(np.abs(line_extent - target)))
+                    cross = (cross_extent[index] + 0.5) * cross_scale
+                    line = (line_extent[index] + 0.5) * line_scale
+                    point = (cross, line) if primary_axis == 1 else (line, cross)
+                    point = tuple(round(float(value), 3) for value in point)
+                    if all(math.dist(point, previous) >= 1.5 for previous in points):
+                        points.append(point)
+                if len(points) >= 3:
+                    return points
+        cross_axis = np.array((-axis[1], axis[0]))
+        along = coordinates @ axis
+        across = coordinates @ cross_axis
+        lower, upper = float(along.min()), float(along.max())
+        span = upper - lower
+        if span < count + 1:
+            return []
+        points = []
+        for index in range(count):
+            target = lower + (index + 1) * span / (count + 1)
+            half_width = span / (2 * (count + 1))
+            candidates = np.flatnonzero(np.abs(along - target) <= half_width)
+            if not len(candidates):
+                candidates = np.array([int(np.argmin(np.abs(along - target)))])
+            across_target = float(np.median(across[candidates]))
+            nearest = candidates[np.lexsort((
+                across[candidates], coordinates[candidates, 0],
+                np.abs(across[candidates] - across_target),
+                np.abs(along[candidates] - target),
+            ))[0]]
+            point = tuple(round(float(value), 3) for value in coordinates[nearest])
+            if all(math.dist(point, previous) >= 1.5 for previous in points):
+                points.append(point)
+        return points
+    except np.linalg.LinAlgError:
+        return []
+    finally:
+        shape.close()
+
+
+def suggest_curved_material_flow(region: dict) -> list[tuple[float, float, float, float]]:
+    """Suggest editable centerline handles and transverse sampling offsets.
+
+    The bounded dominant-axis mask analysis is a 2D heuristic. It does not infer
+    topology, and ambiguous or nearly straight centerlines return no suggestion.
+    """
+    points = suggest_material_flow_handles(region, count=5)
+    if len(points) < 3:
+        return []
+    start, end = points[0], points[-1]
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length_squared = dx * dx + dy * dy
+    if length_squared < 4:
+        return []
+    suggestions = []
+    largest_offset = 0.0
+    for x, y in points:
+        t = ((x - start[0]) * dx + (y - start[1]) * dy) / length_squared
+        offset_x = start[0] + t * dx - x
+        offset_y = start[1] + t * dy - y
+        largest_offset = max(largest_offset, math.hypot(offset_x, offset_y))
+        suggestions.append((x, y, offset_x, offset_y))
+    return suggestions if largest_offset >= 0.75 else []
+
+
+def mask_runs_to_contours(
+    runs: list, size: tuple[int, int],
+) -> list[list[list[int]]]:
+    """Trace pixel-edge rings from row spans, retaining concavities and holes."""
+    width, height = size
+    _validate_mask_runs(runs, size)
+    rows: dict[int, list[tuple[int, int]]] = {}
+    for y, left, right in runs:
+        rows.setdefault(y, []).append((left, right))
+    row_ends = {
+        y: [right for _left, right in spans] for y, spans in rows.items()
+    }
+
+    def uncovered(left, right, cover, cover_ends):
+        cursor = left
+        index = bisect_right(cover_ends, left)
+        for cover_index in range(index, len(cover)):
+            cover_left, cover_right = cover[cover_index]
+            if cover_left >= right:
+                break
+            if cover_left > cursor:
+                yield cursor, min(cover_left, right)
+            cursor = max(cursor, cover_right)
+            if cursor >= right:
+                break
+        if cursor < right:
+            yield cursor, right
+
+    edges = set()
+    for y, left, right in runs:
+        above = rows.get(y - 1, ())
+        below = rows.get(y + 1, ())
+        edges.update(
+            ((segment_left, y), (segment_right, y))
+            for segment_left, segment_right in uncovered(
+                left, right, above, row_ends.get(y - 1, ())
+            )
+        )
+        edges.update(
+            ((segment_right, y + 1), (segment_left, y + 1))
+            for segment_left, segment_right in uncovered(
+                left, right, below, row_ends.get(y + 1, ())
+            )
+        )
+        edges.add(((left, y + 1), (left, y)))
+        edges.add(((right, y), (right, y + 1)))
+
+    outgoing: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for start, end in edges:
+        outgoing.setdefault(start, []).append(end)
+
+    def direction(start, end):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        return {
+            (1, 0): 0, (0, 1): 1, (-1, 0): 2, (0, -1): 3,
+        }[(int(np.sign(dx)), int(np.sign(dy)))]
+
+    rings = []
+    while edges:
+        first_edge = next(iter(edges))
+        start, current = first_edge
+        ring = [start]
+        edge = first_edge
+        while edge in edges:
+            edges.remove(edge)
+            previous, current = edge
+            if current == start:
+                break
+            ring.append(current)
+            candidates = [candidate for candidate in outgoing.get(current, ())
+                          if (current, candidate) in edges]
+            if not candidates:
+                raise ValueError("Could not trace region mask boundary")
+            incoming = direction(previous, current)
+            # Keep foreground on the right at diagonal boundary junctions.
+            turn_rank = {1: 0, 0: 1, 3: 2, 2: 3}
+            next_point = min(
+                candidates,
+                key=lambda candidate: turn_rank[
+                    (direction(current, candidate) - incoming) % 4
+                ],
+            )
+            edge = (current, next_point)
+
+        if len(ring) < 3:
+            continue
+        simplified = []
+        for index, point in enumerate(ring):
+            previous = ring[index - 1]
+            following = ring[(index + 1) % len(ring)]
+            if ((point[0] - previous[0]) * (following[1] - point[1])
+                    != (point[1] - previous[1]) * (following[0] - point[0])):
+                simplified.append([point[0], point[1]])
+        if len(simplified) >= 3:
+            rings.append(simplified)
+    if sum(map(len, rings)) > 16_384:
+        raise ValueError("Region contours exceed the configured point limit")
+    return rings
+
+
+def mask_runs_from_image(mask: Image.Image) -> list[list[int]]:
+    """Encode a binary image as bounded, sorted row spans."""
+    if (not isinstance(mask, Image.Image) or mask.width < 1 or mask.height < 1
+            or mask.width * mask.height > MAX_ATLAS_PIXELS):
+        raise ValueError("Invalid region mask image")
+    grayscale = mask.convert("L")
+    try:
+        pixels = np.asarray(grayscale) > 0
+    finally:
+        grayscale.close()
+    padded = np.pad(pixels, ((0, 0), (1, 1)))
+    changes = np.diff(padded.astype(np.int8), axis=1)
+    starts = np.flatnonzero(changes == 1)
+    ends = np.flatnonzero(changes == -1)
+    if len(starts) > MAX_ISLAND_RUNS:
+        raise ValueError("Region mask exceeds the configured run limit")
+    stride = mask.width + 1
+    return [
+        [int(start // stride), int(start % stride), int(end % stride)]
+        for start, end in zip(starts, ends)
+    ]
+
+
+def resize_region_mask_runs(region: dict, size: tuple[int, int]) -> list[list[int]]:
+    """Resize a run-length region shape with nearest-neighbor sampling."""
+    width, height = size
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or width * height > MAX_ATLAS_PIXELS
+            or "mask_runs" not in region):
+        raise ValueError("Invalid region mask resize")
+    mask = _region_shape_mask((region["width"], region["height"]), region)
+    if mask is None:
+        raise ValueError("Region does not have a run-length mask")
+    try:
+        resized = mask.resize(size, Image.Resampling.NEAREST)
+        try:
+            return mask_runs_from_image(resized)
+        finally:
+            resized.close()
+    finally:
+        mask.close()
+
+
+def resize_region_contours(region: dict, size: tuple[int, int]) -> list[list[list[int]]]:
+    """Scale pixel-edge contour coordinates to a new local region size."""
+    width, height = size
+    old_width, old_height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int or width < 1 or height < 1
+            or width * height > MAX_ATLAS_PIXELS
+            or type(old_width) is not int or type(old_height) is not int
+            or old_width < 1 or old_height < 1 or "contours" not in region):
+        raise ValueError("Invalid region contour resize")
+    _validate_contours(region["contours"], (old_width, old_height))
+    return [
+        [
+            [
+                round(x * width / old_width),
+                round(y * height / old_height),
+            ]
+            for x, y in contour
+        ]
+        for contour in region["contours"]
+    ]
+
+
+def resize_atlas(
+    image: Image.Image,
+    regions: list[dict],
+    size: tuple[int, int],
+    *,
+    resampling: str = "smooth",
+) -> tuple[Image.Image, list[dict]]:
+    """Resize an atlas and its region geometry without interpolating alpha."""
+    _validate_atlas(image)
+    width, height = size
+    if (type(width) is not int or type(height) is not int
+            or width < 1 or height < 1
+            or type(regions) is not list or len(regions) > MAX_REGIONS
+            or resampling not in ("nearest", "smooth")):
+        raise ValueError("Invalid atlas resize request")
+    if width * height > MAX_ATLAS_PIXELS:
+        raise ValueError(f"Resized atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+    sx, sy = width / image.width, height / image.height
+    method = Image.Resampling.NEAREST if resampling == "nearest" else Image.Resampling.LANCZOS
+    rgba = image.convert("RGBA")
+    resized = None
+    try:
+        rgb = rgba.convert("RGB")
+        alpha = rgba.getchannel("A")
+        try:
+            resized_rgb = rgb.resize((width, height), method)
+            resized_alpha = alpha.resize((width, height), Image.Resampling.NEAREST)
+            try:
+                channels = resized_rgb.split()
+                try:
+                    resized = Image.merge("RGBA", (*channels, resized_alpha))
+                finally:
+                    for channel in channels:
+                        channel.close()
+            finally:
+                resized_rgb.close()
+                resized_alpha.close()
+        finally:
+            rgb.close()
+            alpha.close()
+    finally:
+        rgba.close()
+
+    try:
+        mapped_regions = []
+        for source in regions:
+            _region_box(source, image.size)
+            region = copy.deepcopy(source)
+            old_x, old_y = source["x"], source["y"]
+            old_width, old_height = source["width"], source["height"]
+            left = min(width - 1, max(0, round(old_x * sx)))
+            top = min(height - 1, max(0, round(old_y * sy)))
+            right = round((old_x + old_width) * sx)
+            bottom = round((old_y + old_height) * sy)
+            right = min(width, max(left + 1, right))
+            bottom = min(height, max(top + 1, bottom))
+            new_width, new_height = right - left, bottom - top
+            region.update(x=left, y=top, width=new_width, height=new_height)
+            if "points" in source:
+                region["points"] = [
+                    [
+                        min(new_width - 1, round(
+                            point[0] * max(0, new_width - 1) / max(1, old_width - 1)
+                        )),
+                        min(new_height - 1, round(
+                            point[1] * max(0, new_height - 1) / max(1, old_height - 1)
+                        )),
+                    ]
+                    for point in source["points"]
+                ]
+                distinct = set(map(tuple, region["points"]))
+                area = sum(
+                    first[0] * second[1] - second[0] * first[1]
+                    for first, second in zip(
+                        region["points"], region["points"][1:] + region["points"][:1]
+                    )
+                )
+                if len(distinct) < 3 or area == 0:
+                    raise ValueError("Atlas resize collapsed a polygon region")
+            if "mask_runs" in source:
+                region["mask_runs"] = resize_region_mask_runs(
+                    source, (new_width, new_height)
+                )
+                if source["mask_runs"] and not region["mask_runs"]:
+                    raise ValueError("Atlas resize collapsed a region mask")
+                before_rings = mask_runs_to_contours(
+                    source["mask_runs"], (old_width, old_height)
+                )
+                after_rings = mask_runs_to_contours(
+                    region["mask_runs"], (new_width, new_height)
+                )
+                if len(before_rings) != len(after_rings):
+                    raise ValueError(
+                        "Atlas resize would collapse a disconnected component or mask hole"
+                    )
+            if "contours" in source:
+                region["contours"] = resize_region_contours(
+                    source, (new_width, new_height)
+                )
+                for contour in region["contours"]:
+                    distinct = set(map(tuple, contour))
+                    area = sum(
+                        first[0] * second[1] - second[0] * first[1]
+                        for first, second in zip(contour, contour[1:] + contour[:1])
+                    )
+                    if len(distinct) < 3 or area == 0:
+                        raise ValueError("Atlas resize collapsed a region contour")
+            _validate_region_shape(region)
+            mapped_regions.append(region)
+        return resized, mapped_regions
+    except Exception:
+        if resized is not None:
+            resized.close()
+        raise
+
+
+def _material_perspective_transform(
+    points: tuple[tuple[float, float], ...],
+) -> np.ndarray:
+    """Return a destination-to-unit-square homography for a four-corner quad."""
+    targets = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+    rows = []
+    values = []
+    for (x, y), (u, v) in zip(points, targets):
+        rows.extend(((x, y, 1, 0, 0, 0, -u * x, -u * y),
+                     (0, 0, 0, x, y, 1, -v * x, -v * y)))
+        values.extend((u, v))
+    try:
+        return np.append(np.linalg.solve(np.asarray(rows), np.asarray(values)), 1.0)
+    except np.linalg.LinAlgError as error:
+        raise ValueError("Perspective points must form a non-degenerate quadrilateral") from error
+
+
+def validate_material_mesh(points, mesh_rows=None, mesh_columns=None, **resolution) -> tuple:
+    """Validate and triangulate an arbitrary normalized fixed-boundary grid.
+
+    Legacy callers pass four interior points for the 4x4 vertex grid.  New
+    callers may pass a rows-by-columns nested grid, or use ``mesh_rows`` /
+    ``mesh_columns`` with flat row-major interior or full-grid points.
+    ``resolution`` and ``grid_size`` are accepted aliases for project adapters.
+    """
+    if "resolution" in resolution:
+        resolution_value = resolution["resolution"]
+        if type(resolution_value) is int:
+            if mesh_rows is None:
+                mesh_rows = resolution_value
+            if mesh_columns is None:
+                mesh_columns = resolution_value
+        elif type(resolution_value) in (tuple, list) and len(resolution_value) == 2:
+            if mesh_rows is None:
+                mesh_rows = resolution_value[0]
+            if mesh_columns is None:
+                mesh_columns = resolution_value[1]
+    if "grid_size" in resolution:
+        grid_size = resolution["grid_size"]
+        if type(grid_size) in (tuple, list) and len(grid_size) == 2:
+            if mesh_rows is None:
+                mesh_rows = grid_size[0]
+            if mesh_columns is None:
+                mesh_columns = grid_size[1]
+
+    if (type(points) not in (tuple, list) or len(points) > 4096
+            or any(type(row) in (tuple, list) and len(row) > 64 for row in points)):
+        raise ValueError("Invalid or oversized mesh points")
+    nested = (
+        type(points) in (tuple, list)
+        and bool(points)
+        and all(type(row) in (tuple, list) for row in points)
+        and all(
+            type(point) in (tuple, list)
+            and len(point) == 2
+            for row in points
+            for point in row
+        )
+    )
+    if nested:
+        rows = len(points)
+        if rows < 2 or rows > 64 or any(len(row) != len(points[0]) for row in points):
+            raise ValueError("Mesh grid rows must contain the same number of points")
+        columns = len(points[0])
+        if columns < 2 or columns > 64:
+            raise ValueError("Mesh grid requires at least 2 rows and 2 columns")
+        flat = ()
+        if mesh_rows is not None or mesh_columns is not None:
+            if (type(mesh_rows) is not int or type(mesh_columns) is not int
+                    or (rows, columns) != (mesh_rows, mesh_columns)):
+                raise ValueError("Mesh grid resolution does not match the mesh points")
+        grid = tuple(tuple(row) for row in points)
+    else:
+        if mesh_rows is None and mesh_columns is None:
+            if type(points) not in (tuple, list) or len(points) != 4:
+                raise ValueError("Mesh requires legacy four-point or explicit-grid points")
+            rows = columns = 4
+        else:
+            if (type(mesh_rows) is not int or type(mesh_columns) is not int
+                    or mesh_rows < 2 or mesh_columns < 2
+                    or mesh_rows > 64 or mesh_columns > 64):
+                raise ValueError("Mesh resolution must contain 2 to 64 rows and columns")
+            rows, columns = mesh_rows, mesh_columns
+        flat = tuple(points) if type(points) in (tuple, list) else ()
+
+    if nested:
+        candidates = [point for row in grid for point in row]
+    elif len(flat) == (rows - 2) * (columns - 2):
+        candidates = list(flat)
+        grid = [[(x / (columns - 1), y / (rows - 1))
+                 for x in range(columns)] for y in range(rows)]
+        index = 0
+        for y in range(1, rows - 1):
+            for x in range(1, columns - 1):
+                grid[y][x] = flat[index]
+                index += 1
+    elif len(flat) == rows * columns:
+        candidates = list(flat)
+        grid = [[flat[y * columns + x] for x in range(columns)] for y in range(rows)]
+    elif rows == columns == 4 and len(flat) == 4:
+        candidates = list(flat)
+        grid = [[(x / 3, y / 3) for x in range(4)] for y in range(4)]
+        for (x, y), point in zip(((1, 1), (2, 1), (1, 2), (2, 2)), flat):
+            grid[y][x] = point
+    else:
+        raise ValueError("Mesh points do not match the configured grid resolution")
+
+    if any(type(point) not in (tuple, list) or len(point) != 2
+           or any(type(v) not in (int, float) or isinstance(v, bool)
+                  or not 0 <= v <= 1 or not math.isfinite(v)
+                  for v in point)
+           for point in candidates):
+        raise ValueError("Mesh requires finite normalized points")
+    grid = [[(float(point[0]), float(point[1])) for point in row] for row in grid]
+
+    if nested or len(flat) == rows * columns:
+        for y in range(rows):
+            for x in range(columns):
+                if x == 0 and grid[y][x][0] != 0:
+                    raise ValueError("Mesh grid left boundary must remain fixed")
+                if x == columns - 1 and grid[y][x][0] != 1:
+                    raise ValueError("Mesh grid right boundary must remain fixed")
+                if y == 0 and grid[y][x][1] != 0:
+                    raise ValueError("Mesh grid top boundary must remain fixed")
+                if y == rows - 1 and grid[y][x][1] != 1:
+                    raise ValueError("Mesh grid bottom boundary must remain fixed")
+
+    triangles = []
+    bounded_area = 0.0
+    for y in range(rows - 1):
+        for x in range(columns - 1):
+            for vertices in (((x, y), (x + 1, y), (x + 1, y + 1)),
+                             ((x, y), (x + 1, y + 1), (x, y + 1))):
+                dst = tuple(grid[vy][vx] for vx, vy in vertices)
+                a, b, c = dst
+                determinant = ((b[0] - a[0]) * (c[1] - a[1])
+                               - (b[1] - a[1]) * (c[0] - a[0]))
+                determinant_scale = 1000 * (columns - 1) * (rows - 1)
+                if not math.isfinite(determinant) or determinant <= 1 / determinant_scale:
+                    raise ValueError("Mesh triangles must not fold or become singular")
+                src = tuple((vx / (columns - 1), vy / (rows - 1)) for vx, vy in vertices)
+                triangles.append((dst, src, determinant))
+                bounded_area += (
+                    (max(p[0] for p in dst) - min(p[0] for p in dst))
+                    * (max(p[1] for p in dst) - min(p[1] for p in dst))
+                )
+    if len(triangles) > MESH_MAX_TRIANGLES:
+        raise ValueError("Mesh resolution exceeds the configured triangle budget")
+    if bounded_area > MESH_MAX_BOUNDING_AREA_FRAMES:
+        raise ValueError("Mesh geometry exceeds the configured raster work budget")
+    return tuple(triangles)
+
+
+def validate_material_sampling_mesh(points, mesh_rows: int, mesh_columns: int) -> tuple:
+    """Triangulate a bounded regular sampling grid without moving atlas geometry.
+
+    The returned triangles map fixed region coordinates to material coordinates.
+    Perimeter handles may slide along the material-domain boundary, but corners
+    and edge order stay fixed so the sampling map cannot fold at the boundary.
+    """
+    if (type(mesh_rows) is not int or type(mesh_columns) is not int
+            or not 2 <= mesh_rows <= 64 or not 2 <= mesh_columns <= 64
+            or (mesh_rows - 1) * (mesh_columns - 1) * 2 > MESH_MAX_TRIANGLES):
+        raise ValueError("Sampling mesh resolution exceeds the triangle budget")
+
+    def finite_normalized(value) -> bool:
+        if type(value) not in (int, float) or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(value) and 0 <= value <= 1
+        except OverflowError:
+            return False
+
+    nested = (
+        type(points) in (tuple, list) and len(points) == mesh_rows
+        and all(type(row) in (tuple, list) and len(row) == mesh_columns for row in points)
+    )
+    if nested:
+        grid = [list(row) for row in points]
+    elif (type(points) in (tuple, list)
+          and len(points) == mesh_rows * mesh_columns):
+        grid = [
+            list(points[row * mesh_columns:(row + 1) * mesh_columns])
+            for row in range(mesh_rows)
+        ]
+    else:
+        raise ValueError("Sampling mesh points do not match the configured grid")
+    if any(
+        type(point) not in (tuple, list) or len(point) != 2
+        or any(not finite_normalized(value) for value in point)
+        for row in grid for point in row
+    ):
+        raise ValueError("Sampling mesh requires finite normalized points")
+    grid = [[(float(point[0]), float(point[1])) for point in row] for row in grid]
+
+    corners = {
+        (0, 0): (0.0, 0.0),
+        (0, mesh_columns - 1): (1.0, 0.0),
+        (mesh_rows - 1, 0): (0.0, 1.0),
+        (mesh_rows - 1, mesh_columns - 1): (1.0, 1.0),
+    }
+    if any(grid[row][column] != point
+           for (row, column), point in corners.items()):
+        raise ValueError("Sampling mesh corners must remain pinned")
+    edge_epsilon = 1e-10
+    if (any(abs(point[1]) > edge_epsilon for point in grid[0])
+            or any(abs(point[1] - 1) > edge_epsilon for point in grid[-1])
+            or any(abs(row[0][0]) > edge_epsilon for row in grid)
+            or any(abs(row[-1][0] - 1) > edge_epsilon for row in grid)
+            or any(grid[0][x][0] >= grid[0][x + 1][0]
+                   or grid[-1][x][0] >= grid[-1][x + 1][0]
+                   for x in range(mesh_columns - 1))
+            or any(grid[y][0][1] >= grid[y + 1][0][1]
+                   or grid[y][-1][1] >= grid[y + 1][-1][1]
+                   for y in range(mesh_rows - 1))):
+        raise ValueError("Sampling mesh boundary handles must stay ordered on their edges")
+
+    triangles = []
+    determinant_floor = 1 / (1000 * (mesh_rows - 1) * (mesh_columns - 1))
+    for y in range(mesh_rows - 1):
+        for x in range(mesh_columns - 1):
+            for vertices in (((x, y), (x + 1, y), (x + 1, y + 1)),
+                             ((x, y), (x + 1, y + 1), (x, y + 1))):
+                source = tuple(grid[vy][vx] for vx, vy in vertices)
+                a, b, c = source
+                source_determinant = (
+                    (b[0] - a[0]) * (c[1] - a[1])
+                    - (b[1] - a[1]) * (c[0] - a[0])
+                )
+                if not math.isfinite(source_determinant) or source_determinant <= determinant_floor:
+                    raise ValueError("Sampling mesh triangles must not fold or collapse")
+                destination = tuple(
+                    (vx / (mesh_columns - 1), vy / (mesh_rows - 1))
+                    for vx, vy in vertices
+                )
+                determinant = 1 / ((mesh_rows - 1) * (mesh_columns - 1))
+                triangles.append((destination, source, determinant))
+    return tuple(triangles)
+
+
+def build_fold_guided_sampling_mesh(
+    points, mesh_rows: int, mesh_columns: int, guides, *, region=None,
+) -> list[list[float]]:
+    """Bend an editable material sampling grid around bounded fold-guide lines.
+
+    Guide endpoints and the sampling grid use normalized region coordinates.
+    Grid boundaries remain pinned; invalid/folded candidates are progressively
+    attenuated until the existing mesh validator accepts them.
+    """
+    validate_material_sampling_mesh(points, mesh_rows, mesh_columns)
+    if type(guides) not in (tuple, list) or len(guides) > 32:
+        raise ValueError("Fold guides must be a list with at most 32 entries")
+    normalized = []
+    for guide in guides:
+        if type(guide) is not dict or set(guide) != {"start", "end", "strength"}:
+            raise ValueError("Invalid fold guide")
+        start, end, strength = guide["start"], guide["end"], guide["strength"]
+        if (type(start) not in (tuple, list) or len(start) != 2
+                or type(end) not in (tuple, list) or len(end) != 2
+                or any(type(value) not in (int, float) or isinstance(value, bool)
+                       or not math.isfinite(value) or not 0 <= value <= 1
+                       for value in (*start, *end))
+                or type(strength) not in (int, float) or isinstance(strength, bool)
+                or not math.isfinite(strength) or not -100 <= strength <= 100):
+            raise ValueError("Fold guide coordinates and strength are out of range")
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        if math.hypot(dx, dy) < 0.02:
+            raise ValueError("Fold guide endpoints must be distinct")
+        length = math.hypot(dx, dy)
+        normalized.append((
+            (float(start[0]), float(start[1])),
+            (dx / length, dy / length), length, float(strength) / 100,
+        ))
+    base = [[float(point[0]), float(point[1])] for point in points]
+    if not normalized or mesh_rows < 3 or mesh_columns < 3:
+        return base
+
+    for attenuation in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.0):
+        candidate = [point[:] for point in base]
+        for row in range(1, mesh_rows - 1):
+            for column in range(1, mesh_columns - 1):
+                index = row * mesh_columns + column
+                x, y = column / (mesh_columns - 1), row / (mesh_rows - 1)
+                shift_x = shift_y = 0.0
+                for ((start_x, start_y), (tangent_x, tangent_y),
+                     length, strength) in normalized:
+                    relative_x, relative_y = x - start_x, y - start_y
+                    along = max(0.0, min(
+                        length, relative_x * tangent_x + relative_y * tangent_y,
+                    ))
+                    closest_x = start_x + along * tangent_x
+                    closest_y = start_y + along * tangent_y
+                    distance_x, distance_y = x - closest_x, y - closest_y
+                    signed_distance = (
+                        tangent_x * distance_y - tangent_y * distance_x
+                    )
+                    falloff = math.exp(-((signed_distance / 0.24) ** 2))
+                    displacement = 0.65 * strength * attenuation * signed_distance * falloff
+                    shift_x += tangent_x * displacement
+                    shift_y += tangent_y * displacement
+                candidate[index][0] = max(
+                    0.001, min(0.999, base[index][0] + shift_x)
+                )
+                candidate[index][1] = max(
+                    0.001, min(0.999, base[index][1] + shift_y)
+                )
+        try:
+            validate_material_sampling_mesh(candidate, mesh_rows, mesh_columns)
+            if region is not None:
+                build_silhouette_mapping_triangles(
+                    region, candidate, mesh_rows, mesh_columns,
+                )
+            return candidate
+        except ValueError:
+            continue
+    return base
+
+
+def triangulate_region_contours(region: dict) -> list:
+    """Return a bounded even-odd triangulation for a region's editable silhouette."""
+    if type(region) is not dict:
+        raise ValueError("Invalid atlas region")
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 2 or height < 2
+            or width * height > MAX_MATERIAL_PIXELS):
+        raise ValueError("Silhouette mesh requires a bounded region at least 2 by 2")
+    _validate_region_shape(region)
+    if "contours" in region:
+        contours = region["contours"]
+    elif "mask_runs" in region:
+        contours = mask_runs_to_contours(
+            region["mask_runs"], (width, height),
+        )
+        try:
+            return triangulate_contours(contours)
+        except ValueError as contour_error:
+            shape = _region_shape_mask((width, height), region)
+            try:
+                raster = np.asarray(shape, dtype=np.uint8) > 0
+                try:
+                    return triangulate_mask(raster)
+                except ValueError as raster_error:
+                    raise ValueError(
+                        f"Raster-derived silhouette is too detailed for bounded "
+                        f"triangulation ({raster_error})"
+                    ) from contour_error
+            finally:
+                shape.close()
+    elif "points" in region:
+        points = region["points"]
+        polygon = polygon_mask((width, height), points)
+        polygon.close()
+        if any(
+            not 0 <= point[0] <= width or not 0 <= point[1] <= height
+            for point in points
+        ):
+            raise ValueError("Polygon points lie outside the region bounds")
+        contours = [points]
+    else:
+        contours = [[
+            [0, 0], [width - 1, 0],
+            [width - 1, height - 1], [0, height - 1],
+        ]]
+    return triangulate_contours(contours)
+
+
+def _split_silhouette_boundary_vertices(triangles, points):
+    """Split only contour-boundary edges at regular material-grid handles."""
+    mesh = list(triangles)
+    operations = 0
+    for point in sorted(set(points)):
+        if any(point == vertex for triangle in mesh for vertex in triangle):
+            continue
+        edge_counts: dict[tuple, list[tuple[int, int]]] = {}
+        for triangle_index, triangle in enumerate(mesh):
+            for edge_index in range(3):
+                edge = (
+                    triangle[edge_index],
+                    triangle[(edge_index + 1) % 3],
+                )
+                key = tuple(sorted(edge))
+                edge_counts.setdefault(key, []).append((triangle_index, edge_index))
+
+        candidates = []
+        for edge, incidences in edge_counts.items():
+            operations += 1
+            if operations > MAX_CONTOUR_OPERATIONS:
+                raise ValueError("Silhouette boundary refinement exceeds the operation budget")
+            first, second = edge
+            dx, dy = second[0] - first[0], second[1] - first[1]
+            cross = dx * (point[1] - first[1]) - dy * (point[0] - first[0])
+            tolerance = 1e-9 * max(1.0, abs(dx), abs(dy)) ** 2
+            on_segment = (
+                abs(cross) <= tolerance
+                and min(first[0], second[0]) - 1e-9 <= point[0] <= max(first[0], second[0]) + 1e-9
+                and min(first[1], second[1]) - 1e-9 <= point[1] <= max(first[1], second[1]) + 1e-9
+            )
+            if on_segment and len(incidences) == 1:
+                candidates.append((edge, incidences[0]))
+        if len(candidates) != 1:
+            continue
+        (first, second), (triangle_index, edge_index) = candidates[0]
+        triangle = mesh[triangle_index]
+        third = triangle[(edge_index + 2) % 3]
+        split = [(first, point, third), (point, second, third)]
+        if any(
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0]) <= 0
+            for a, b, c in split
+        ):
+            split = [(a, c, b) for a, b, c in split]
+        mesh[triangle_index:triangle_index + 1] = split
+        if len(mesh) > MAX_CONTOUR_TRIANGLES:
+            raise ValueError("Silhouette boundary refinement exceeds the triangle budget")
+    return mesh
+
+
+def silhouette_contour_vertices(region: dict) -> list[tuple[int, int]]:
+    """Return unique explicit silhouette vertices, including hole boundaries."""
+    width, height = region["width"], region["height"]
+    _validate_region_shape(region)
+    contours = (
+        region.get("contours")
+        or ([region["points"]] if "points" in region else None)
+        or (mask_runs_to_contours(region["mask_runs"], (width, height))
+            if "mask_runs" in region else [[
+                [0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1],
+            ]])
+    )
+    return list(dict.fromkeys(tuple(point) for contour in contours for point in contour))
+
+
+def build_silhouette_mapping_triangles(
+    region: dict,
+    mesh_sample_points,
+    mesh_rows: int,
+    mesh_columns: int,
+    contour_sample_points=None,
+    interior_sample_points=None,
+) -> tuple:
+    """Build a contour-constrained output mesh sampled through the editable grid.
+
+    The region silhouette stays fixed. Interior sampling-grid handles are
+    inserted into the contour triangulation and their validated UV coordinates
+    drive deterministic piecewise-linear material sampling. Optional contour
+    handles are (local x, local y, normalized u, normalized v) quadruples.
+    A handle must identify an explicit contour vertex; at most 256 may be set.
+    Interior handles use the same coordinates, but their positions are free
+    strictly inside the triangulated silhouette and may not duplicate vertices.
+    Their optional fifth value is a local-pixel radius for smooth UV falloff.
+    Overlapping falloffs combine with bounded, deterministic displacement weights.
+    Existing pixel-cell-edge degeneracies are permitted but cannot worsen.
+    """
+    width, height = region.get("width"), region.get("height")
+    if (type(width) is not int or type(height) is not int
+            or width < 2 or height < 2):
+        raise ValueError("Silhouette mesh requires a region at least 2 by 2")
+    validate_material_sampling_mesh(mesh_sample_points, mesh_rows, mesh_columns)
+    if type(mesh_sample_points) in (tuple, list) and len(mesh_sample_points) == mesh_rows:
+        samples = [list(row) for row in mesh_sample_points]
+        if not all(len(row) == mesh_columns for row in samples):
+            samples = [
+                list(mesh_sample_points[y * mesh_columns:(y + 1) * mesh_columns])
+                for y in range(mesh_rows)
+            ]
+    else:
+        samples = [
+            list(mesh_sample_points[y * mesh_columns:(y + 1) * mesh_columns])
+            for y in range(mesh_rows)
+        ]
+    # Validation above guarantees finite normalized coordinate pairs.
+    samples = [[(float(point[0]), float(point[1])) for point in row] for row in samples]
+
+    def sample_uv(x: float, y: float) -> tuple[float, float]:
+        gx = min(max(x / (width - 1), 0.0), 1.0) * (mesh_columns - 1)
+        gy = min(max(y / (height - 1), 0.0), 1.0) * (mesh_rows - 1)
+        column = min(int(gx), mesh_columns - 2)
+        row = min(int(gy), mesh_rows - 2)
+        fx, fy = gx - column, gy - row
+        top_left = samples[row][column]
+        top_right = samples[row][column + 1]
+        bottom_left = samples[row + 1][column]
+        bottom_right = samples[row + 1][column + 1]
+        if fy <= fx:
+            weights = (1 - fx, fx - fy, fy)
+            vertices = (top_left, top_right, bottom_right)
+        else:
+            weights = (1 - fy, fx, fy - fx)
+            vertices = (top_left, bottom_right, bottom_left)
+        return tuple(
+            sum(weight * vertex[axis] for weight, vertex in zip(weights, vertices))
+            for axis in (0, 1)
+        )
+
+    raw_triangles = triangulate_region_contours(region)
+    grid_points = [
+        (
+            x * (width - 1) / (mesh_columns - 1),
+            y * (height - 1) / (mesh_rows - 1),
+        )
+        for y in range(mesh_rows)
+        for x in range(mesh_columns)
+    ]
+    if contour_sample_points is None:
+        contour_sample_points = []
+    if type(contour_sample_points) not in (list, tuple) or len(contour_sample_points) > 256:
+        raise ValueError("Invalid or oversized contour sampling handles")
+    allowed = set(silhouette_contour_vertices(region)) if contour_sample_points else set()
+    overrides = {}
+    for entry in contour_sample_points:
+        if (type(entry) not in (list, tuple) or len(entry) != 4
+                or any(type(v) is not int for v in entry[:2])
+                or any(type(v) not in (int, float) or not 0 <= v <= 1
+                       or not math.isfinite(v) for v in entry[2:])):
+            raise ValueError("Contour sampling handles require finite normalized UV coordinates")
+        point = tuple(entry[:2])
+        if point not in allowed or point in overrides:
+            raise ValueError("Contour sampling handle must identify a unique contour vertex")
+        overrides[point] = tuple(float(v) for v in entry[2:])
+    if interior_sample_points is None:
+        interior_sample_points = []
+    if type(interior_sample_points) not in (list, tuple) or len(interior_sample_points) > 256:
+        raise ValueError("Invalid or oversized interior sampling handles")
+    interior_overrides = {}
+    interior_influences = {}
+    for entry in interior_sample_points:
+        if (type(entry) not in (list, tuple) or len(entry) not in (4, 5)
+                or any(type(v) not in (int, float) or isinstance(v, bool)
+                       for v in entry)
+                or not 0 < entry[0] < width - 1
+                or not 0 < entry[1] < height - 1
+                or not 0 <= entry[2] <= 1 or not 0 <= entry[3] <= 1
+                or (len(entry) == 5 and not 0 <= entry[4] <= max(width, height))
+                or any(not math.isfinite(v) for v in entry)):
+            raise ValueError("Interior sampling handles require finite in-region positions and normalized UV coordinates")
+        point = (float(entry[0]), float(entry[1]))
+        if point in interior_overrides:
+            raise ValueError("Interior sampling handle positions must be unique")
+        interior_overrides[point] = (float(entry[2]), float(entry[3]))
+        interior_influences[point] = float(entry[4]) if len(entry) == 5 else 0.0
+    overrides = {point: uv for point, uv in overrides.items()
+                 if uv != sample_uv(*point)}
+    mesh = _split_silhouette_boundary_vertices(
+        raw_triangles, grid_points + list(overrides)
+    )
+    present = {point for triangle in mesh for point in triangle}
+    interior_points = [
+        point
+        for y in range(1, mesh_rows - 1)
+        for x in range(1, mesh_columns - 1)
+        for point in (grid_points[y * mesh_columns + x],)
+        if point not in present
+    ]
+    shape_mask = _region_shape_mask((width, height), region)
+    try:
+        if shape_mask is not None:
+            interior_points = [
+                point for point in interior_points
+                if shape_mask.getpixel((
+                    min(width - 1, max(0, round(point[0]))),
+                    min(height - 1, max(0, round(point[1]))),
+                )) > 0
+            ]
+    finally:
+        if shape_mask is not None:
+            shape_mask.close()
+
+    insertion_count = len(interior_points) + len(interior_overrides)
+    estimated_work = insertion_count * (
+        len(mesh) + insertion_count
+    )
+    if estimated_work > MAX_CONTOUR_OPERATIONS:
+        raise ValueError(
+            "Silhouette mesh refinement exceeds the operation budget; "
+            "reduce mesh density or simplify the contour"
+        )
+    for point in sorted(set(interior_points)):
+        try:
+            mesh = insert_interior_vertices(
+                mesh, [point],
+                max_vertices=MAX_CONTOUR_VERTICES,
+                max_triangles=MAX_CONTOUR_TRIANGLES,
+                max_operations=MAX_CONTOUR_OPERATIONS,
+            )
+        except ValueError as error:
+            if str(error).startswith((
+                "Interior point lies outside",
+                "Interior point must lie on a shared interior mesh edge",
+            )):
+                continue
+            raise
+
+    if interior_overrides:
+        ordered_handles = sorted(interior_overrides.items())
+        mesh = insert_interior_vertices(
+            mesh, [point for point, _uv in ordered_handles],
+            max_vertices=MAX_CONTOUR_VERTICES,
+            max_triangles=MAX_CONTOUR_TRIANGLES,
+            max_operations=MAX_CONTOUR_OPERATIONS,
+        )
+        influence_deltas = {}
+        for point, uv in ordered_handles:
+            radius = interior_influences[point]
+            if radius <= 0:
+                continue
+            baseline_uv = sample_uv(*point)
+            delta = (uv[0] - baseline_uv[0], uv[1] - baseline_uv[1])
+            for y in range(1, mesh_rows - 1):
+                for x in range(1, mesh_columns - 1):
+                    vertex = grid_points[y * mesh_columns + x]
+                    distance = math.hypot(vertex[0] - point[0], vertex[1] - point[1])
+                    if distance >= radius:
+                        continue
+                    t = distance / radius
+                    weight = 1 - 3 * t * t + 2 * t * t * t
+                    accumulated, total = influence_deltas.get(vertex, ((0.0, 0.0), 0.0))
+                    influence_deltas[vertex] = (
+                        (accumulated[0] + delta[0] * weight,
+                         accumulated[1] + delta[1] * weight),
+                        total + weight,
+                    )
+        for vertex, (accumulated, total) in influence_deltas.items():
+            base = overrides.get(vertex, sample_uv(*vertex))
+            divisor = max(1.0, total)
+            overrides[vertex] = (
+                base[0] + accumulated[0] / divisor,
+                base[1] + accumulated[1] / divisor,
+            )
+        overrides.update(interior_overrides)
+
+    present = {point for triangle in mesh for point in triangle}
+    if not overrides.keys() <= present:
+        raise ValueError("Contour sampling vertex is unavailable in this triangulation")
+    mapped = []
+    for triangle in mesh:
+        target = tuple(
+            (point[0] / (width - 1), point[1] / (height - 1))
+            for point in triangle
+        )
+        source = tuple(
+            overrides.get(point, sample_uv(point[0], point[1]))
+            for point in triangle
+        )
+        a, b, c = target
+        determinant = (
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0])
+        )
+        if not math.isfinite(determinant) or determinant <= 0:
+            raise ValueError("Silhouette mesh contains a folded or degenerate triangle")
+        baseline = tuple(sample_uv(point[0], point[1]) for point in triangle)
+        a0, b0, c0 = baseline
+        baseline_determinant = (
+            (b0[0] - a0[0]) * (c0[1] - a0[1])
+            - (b0[1] - a0[1]) * (c0[0] - a0[0])
+        )
+        a, b, c = source
+        source_determinant = (
+            (b[0] - a[0]) * (c[1] - a[1])
+            - (b[1] - a[1]) * (c[0] - a[0])
+        )
+        tolerance = 1e-10 * determinant
+        clipped = tuple((min(x, 1.0), min(y, 1.0)) for x, y in target)
+        p, q, r = clipped
+        clipped_determinant = (
+            (q[0] - p[0]) * (r[1] - p[1])
+            - (q[1] - p[1]) * (r[0] - p[0])
+        )
+        clipped_degeneracy = (abs(clipped_determinant) <= tolerance
+                              and abs(baseline_determinant) <= tolerance)
+        if (not math.isfinite(source_determinant)
+                or source_determinant < -tolerance
+                or (source_determinant <= tolerance and not clipped_degeneracy)):
+            raise ValueError("Contour sampling would fold or collapse the mesh")
+        mapped.append((target, source, determinant))
+    if width * height * len(mapped) > MESH_MAX_PIXEL_TESTS:
+        raise ValueError(
+            "Silhouette mesh exceeds the raster work budget; "
+            "reduce region size, mesh density, or contour detail"
+        )
+    return tuple(mapped)
+
+
+def _material_map(
+    size: tuple[int, int],
+    tile: Image.Image,
+    *,
+    mapping: str,
+    angle: float,
+    offset: tuple[int, int],
+    repeat: bool,
+    mirror: tuple[bool, bool],
+    variation: float,
+    perspective_points: tuple[tuple[float, float], ...] | None,
+    mesh_triangles: tuple | None,
+    bend: tuple[float, float],
+    coordinate_origin: tuple[int, int] = (0, 0),
+    coordinate_size: tuple[int, int] | None = None,
+    tile_pixels: np.ndarray | None = None,
+    repeat_x: int = 1,
+    repeat_y: int = 1,
+    radial_center: tuple[float, float] = (0.5, 0.5),
+    radial_radius: float = 1.0,
+    radial_aspect: float = 1.0,
+) -> Image.Image:
+    """Sample a bounded-size texture map in chunks of target coordinates."""
+    width, height = size
+    if tile_pixels is None:
+        tile_pixels = np.asarray(tile, dtype=np.uint8)
+    mapped = np.empty((height, width, 3), dtype=np.uint8)
+    homography = (
+        _material_perspective_transform(perspective_points)
+        if perspective_points is not None else None
+    )
+    radians = math.radians(angle)
+    cosine, sine = math.cos(radians), math.sin(radians)
+    coordinate_width, coordinate_height = coordinate_size or size
+    center_x, center_y = (coordinate_width - 1) / 2, (coordinate_height - 1) / 2
+    radial_scale = max(1.0, min(coordinate_width, coordinate_height) / 2) * radial_radius
+    quad_width = quad_height = None
+    if perspective_points is not None:
+        quad_width = max(1.0, max(point[0] for point in perspective_points)
+                         - min(point[0] for point in perspective_points))
+        quad_height = max(1.0, max(point[1] for point in perspective_points)
+                          - min(point[1] for point in perspective_points))
+
+    for start in range(0, width * height, MATERIAL_MAP_CHUNK_PIXELS):
+        indices = np.arange(
+            start, min(start + MATERIAL_MAP_CHUNK_PIXELS, width * height),
+            dtype=np.int64,
+        )
+        y = indices // width
+        x = indices - y * width
+        dx, dy = x - center_x, y - center_y
+
+        if mapping == "radial":
+            radial_x = (
+                x + coordinate_origin[0] - radial_center[0] * (coordinate_width - 1)
+            ) / radial_aspect
+            radial_y = (
+                y + coordinate_origin[1] - radial_center[1] * (coordinate_height - 1)
+            )
+            radius = np.hypot(radial_x, radial_y)
+            angle_at_pixel = np.arctan2(radial_y, radial_x) - radians
+            if repeat:
+                sample_x = (
+                    np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi) * tile.width
+                    - 0.5
+                )
+                sample_y = radius / radial_scale * tile.height
+            else:
+                sample_x = (angle_at_pixel % (2 * math.pi)) * tile.width / (2 * math.pi)
+                sample_y = radius / radial_scale * (tile.height - 1)
+        elif mapping == "perspective":
+            assert homography is not None and perspective_points is not None
+            denominator = homography[6] * x + homography[7] * y + 1
+            safe_denominator = np.where(
+                np.abs(denominator) < 1e-12, 1.0, denominator
+            )
+            u = (homography[0] * x + homography[1] * y + homography[2]) / safe_denominator
+            v = (homography[3] * x + homography[4] * y + homography[5]) / safe_denominator
+            if repeat:
+                sample_x, sample_y = u * quad_width, v * quad_height
+            else:
+                sample_x, sample_y = u * (tile.width - 1), v * (tile.height - 1)
+        else:
+            mapped_x, mapped_y = x, y
+            if mesh_triangles is not None:
+                px, py = x / (width - 1), y / (height - 1)
+                mapped_x = np.zeros_like(px)
+                mapped_y = np.zeros_like(py)
+                for (a, b, c), (sa, sb, sc), determinant in mesh_triangles:
+                    bbox_min_x = max(0, math.floor(min(a[0], b[0], c[0]) * (width - 1)))
+                    bbox_max_x = min(width - 1, math.ceil(max(a[0], b[0], c[0]) * (width - 1)))
+                    bbox_min_y = max(0, math.floor(min(a[1], b[1], c[1]) * (height - 1)))
+                    bbox_max_y = min(height - 1, math.ceil(max(a[1], b[1], c[1]) * (height - 1)))
+                    local = (
+                        (x >= bbox_min_x) & (x <= bbox_max_x)
+                        & (y >= bbox_min_y) & (y <= bbox_max_y)
+                    )
+                    if not np.any(local):
+                        continue
+                    lx = px[local]
+                    ly = py[local]
+                    wb = ((lx - a[0]) * (c[1] - a[1])
+                          - (ly - a[1]) * (c[0] - a[0])) / determinant
+                    wc = ((b[0] - a[0]) * (ly - a[1])
+                          - (b[1] - a[1]) * (lx - a[0])) / determinant
+                    inside = (wb >= -1e-10) & (wc >= -1e-10) & (wb + wc <= 1 + 1e-10)
+                    local_indices = np.flatnonzero(local)
+                    matched = local_indices[inside]
+                    mapped_x[matched] = (
+                        sa[0] + wb[inside] * (sb[0] - sa[0])
+                        + wc[inside] * (sc[0] - sa[0])
+                    ) * (width - 1)
+                    mapped_y[matched] = (
+                        sa[1] + wb[inside] * (sb[1] - sa[1])
+                        + wc[inside] * (sc[1] - sa[1])
+                    ) * (height - 1)
+            atlas_dx = mapped_x + coordinate_origin[0] - center_x
+            atlas_dy = mapped_y + coordinate_origin[1] - center_y
+            normalized_x = atlas_dx / (center_x or 1.0)
+            normalized_y = atlas_dy / (center_y or 1.0)
+            atlas_dx = atlas_dx + bend[0] * coordinate_width * normalized_y ** 2
+            atlas_dy = atlas_dy + bend[1] * coordinate_height * normalized_x ** 2
+            sample_x = atlas_dx * cosine - atlas_dy * sine + center_x
+            sample_y = atlas_dx * sine + atlas_dy * cosine + center_y
+
+        if repeat:
+            sample_x = sample_x * repeat_x
+            sample_y = sample_y * repeat_y
+        sample_x = np.clip(
+            sample_x - (offset[0] % tile.width),
+            -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
+        )
+        sample_y = np.clip(
+            sample_y - (offset[1] % tile.height),
+            -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
+        )
+        cell_variation = None
+        if repeat:
+            x0_unwrapped = np.floor(sample_x).astype(np.int64)
+            y0_unwrapped = np.floor(sample_y).astype(np.int64)
+            x_fraction = sample_x - x0_unwrapped
+            y_fraction = sample_y - y0_unwrapped
+            if variation:
+                cell_hash = np.mod(
+                    np.mod(np.floor_divide(x0_unwrapped, tile.width), 2_147_483_647)
+                    * 73_856_093
+                    + np.mod(np.floor_divide(y0_unwrapped, tile.height), 2_147_483_647)
+                    * 19_349_663,
+                    2_147_483_647,
+                )
+                cell_variation = (
+                    1 + variation * (cell_hash / 2_147_483_647 * 0.5 - 0.25)
+                )
+
+            def wrap_indices(indices: np.ndarray, extent: int, mirrored: bool) -> np.ndarray:
+                cells = np.floor_divide(indices, extent)
+                within = np.mod(indices, extent)
+                if mirrored:
+                    within = np.where(np.mod(cells, 2) == 0, within, extent - 1 - within)
+                return within
+
+            x0 = wrap_indices(x0_unwrapped, tile.width, mirror[0])
+            x1 = wrap_indices(x0_unwrapped + 1, tile.width, mirror[0])
+            y0 = wrap_indices(y0_unwrapped, tile.height, mirror[1])
+            y1 = wrap_indices(y0_unwrapped + 1, tile.height, mirror[1])
+        else:
+            sample_x = np.clip(sample_x, 0, tile.width - 1)
+            sample_y = np.clip(sample_y, 0, tile.height - 1)
+            x0 = np.floor(sample_x).astype(np.int64)
+            y0 = np.floor(sample_y).astype(np.int64)
+            x1 = np.minimum(x0 + 1, tile.width - 1)
+            y1 = np.minimum(y0 + 1, tile.height - 1)
+            x_fraction = sample_x - x0
+            y_fraction = sample_y - y0
+
+        top = (tile_pixels[y0, x0, :3] * (1 - x_fraction[:, None])
+               + tile_pixels[y0, x1, :3] * x_fraction[:, None])
+        bottom = (tile_pixels[y1, x0, :3] * (1 - x_fraction[:, None])
+                  + tile_pixels[y1, x1, :3] * x_fraction[:, None])
+        sampled = top * (1 - y_fraction[:, None]) + bottom * y_fraction[:, None]
+        if cell_variation is not None:
+            sampled *= cell_variation[:, None]
+        mapped.reshape((-1, 3))[start:start + len(indices)] = np.clip(
+            np.rint(sampled), 0, 255
+        ).astype(np.uint8)
+    return Image.fromarray(mapped, "RGB")
+
+
+def apply_material(
+    original: Image.Image,
+    region: dict,
+    material: Image.Image,
+    *,
+    mask: Image.Image | None = None,
+    opacity: float = 1.0,
+    scale: float = 1.0,
+    rotation: float = 0.0,
+    offset: tuple[int, int] = (0, 0),
+    repeat: bool = True,
+    repeat_x: int = 1,
+    repeat_y: int = 1,
+    preserve_shading: bool = True,
+    variation: float = 0.0,
+    mapping: str = "planar",
+    direction: float = 0.0,
+    mirror: bool | tuple[bool, bool] = False,
+    perspective_points: tuple[tuple[float, float], ...] | None = None,
+    mesh_points: tuple[tuple[float, float], ...] | None = None,
+    mesh_sample_points: tuple[tuple[float, float], ...] | None = None,
+    contour_sample_points=None,
+    interior_sample_points=None,
+    mesh_rows: int | None = None,
+    mesh_columns: int | None = None,
+    mesh_resolution: int | None = None,
+    coordinate_space: str = "region",
+    bend: tuple[float, float] = (0.0, 0.0),
+    radial_center: tuple[float, float] = (0.5, 0.5),
+    radial_radius: float = 1.0,
+    radial_aspect: float = 1.0,
+    radial_seam_width: int = 4,
+    _tile_cache: dict | None = None,
+) -> Image.Image:
+    """Apply a repeating or fitted 2D material within an atlas region.
+
+    ``mapping`` supports planar coordinates, radial polar coordinates, or a
+    four-corner perspective quad, or a fixed-boundary mesh. Mesh points may be
+    normalized interior vertices in row-major order or a complete grid. Legacy
+    four-point inputs imply a 4x4 grid; None is exact planar identity. The mesh
+    linearly warps texture coordinates, not
+    the region silhouette. ``direction`` and ``rotation`` are degrees
+    and combine as the mapped pattern orientation.     ``scale`` sizes repeated tiles; ``variation`` deterministically varies
+    repeated tile-cell brightness by up to 25% when set to 1 (it must be zero
+    when ``repeat=False``). With ``repeat=False``, planar mapping fits one material to the
+    region, while radial and perspective modes map one material over their
+    mapped extent.     ``repeat_x`` and ``repeat_y`` independently multiply horizontal and vertical
+    pattern frequency when repeating is enabled; both default to 1.
+    ``mirror`` alternates mirrored tiles horizontally and/or vertically.
+    Perspective points are region-local corners ordered top-left,
+    top-right, bottom-right, bottom-left. Polygon masks may describe any
+    organic silhouette. For planar mapping, ``bend`` gives horizontal and
+    vertical quadratic sampling displacement as fractions of the coordinate
+    width and height, in [-1, 1]. Each displacement grows from zero at the
+    center to the given fraction at the opposite-axis edges, before rotation.
+    Atlas coordinates use the full atlas dimensions and origin. This bends
+    texture coordinates, not the region silhouette; it is not a mesh warp.
+
+    The result retains source alpha and, by default, modulates material color
+    with source luminance. The returned image is the region crop, not a full
+    atlas. Sampling uses bounded chunks and rejects regions larger than
+    ``MAX_MATERIAL_PIXELS`` or meshes exceeding ``MESH_MAX_PIXEL_TESTS``.
+    Atlas coordinates are available for planar mapping;
+    a non-repeating material is fitted to the atlas instead of the region.
+    ``contour_sample_points`` optionally overrides material coordinates at
+    silhouette vertices without changing the region geometry or source alpha.
+    ``interior_sample_points`` places local interior silhouette sampling
+    handles with normalized material coordinates.
+    """
+    _validate_atlas(original)
+    _validate_atlas(material)
+    box = _region_box(region, original.size)
+    width, height = box[2] - box[0], box[3] - box[1]
+    if width * height > MAX_MATERIAL_PIXELS:
+        raise ValueError("Material region exceeds the pixel working limit")
+    transform_numbers = (opacity, scale, rotation, direction, variation)
+    if (any(not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(value) for value in transform_numbers)
+            or not 0 <= opacity <= 1
+            or not 0.05 <= scale <= 16
+            or not 0 <= variation <= 1
+            or type(offset) not in (tuple, list) or len(offset) != 2
+            or any(type(value) is not int for value in offset)
+            or type(repeat_x) is not int or not 1 <= repeat_x <= 32
+            or type(repeat_y) is not int or not 1 <= repeat_y <= 32
+            or mapping not in ("planar", "radial", "perspective", "mesh", "silhouette_mesh")
+            or coordinate_space not in ("region", "atlas")
+            or (coordinate_space == "atlas" and mapping not in ("planar", "radial"))
+            or type(bend) not in (tuple, list) or len(bend) != 2
+            or any(type(value) not in (int, float) or not math.isfinite(value)
+                   or not -1 <= value <= 1 for value in bend)
+            or type(radial_center) not in (tuple, list) or len(radial_center) != 2
+            or any(type(value) not in (int, float) or isinstance(value, bool)
+                   or not math.isfinite(value) or not 0 <= value <= 1
+                   for value in radial_center)
+            or type(radial_radius) not in (int, float) or isinstance(radial_radius, bool)
+            or not math.isfinite(radial_radius) or not 0.05 <= radial_radius <= 4
+            or type(radial_aspect) not in (int, float) or isinstance(radial_aspect, bool)
+            or not math.isfinite(radial_aspect) or not 0.1 <= radial_aspect <= 10
+            or type(radial_seam_width) is not int or not 0 <= radial_seam_width <= 64
+            or (mapping != "planar" and any(bend))
+            or type(repeat) is not bool or type(preserve_shading) is not bool
+            or (variation > 0 and not repeat)):
+        raise ValueError("Invalid material transform")
+    if type(mirror) is bool:
+        mirror_axes = (mirror, mirror)
+    elif (type(mirror) in (tuple, list) and len(mirror) == 2
+          and all(type(value) is bool for value in mirror)):
+        mirror_axes = tuple(mirror)
+    else:
+        raise ValueError("mirror must be a bool or a horizontal/vertical bool pair")
+    if mask is not None and (not isinstance(mask, Image.Image) or mask.size != (width, height)):
+        raise ValueError("Material mask must match the region dimensions")
+    perspective_quad = None
+    if mapping == "perspective":
+        if (type(perspective_points) not in (tuple, list) or len(perspective_points) != 4
+                or any(type(point) not in (tuple, list) or len(point) != 2
+                       or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                              or not math.isfinite(value) for value in point)
+                       for point in perspective_points)):
+            raise ValueError("Perspective mapping requires four finite region-local points")
+        perspective_quad = tuple((float(point[0]), float(point[1]))
+                                 for point in perspective_points)
+    elif perspective_points is not None:
+        raise ValueError("perspective_points are only valid for perspective mapping")
+
+    mesh_triangles = None
+    if mapping != "silhouette_mesh" and contour_sample_points is not None:
+        raise ValueError("contour_sample_points are only valid for silhouette mesh mapping")
+    if mapping != "silhouette_mesh" and interior_sample_points is not None:
+        raise ValueError("interior_sample_points are only valid for silhouette mesh mapping")
+    if mapping == "mesh":
+        if mesh_sample_points is not None:
+            raise ValueError("mesh_sample_points are only valid for silhouette mesh mapping")
+        if width < 2 or height < 2:
+            raise ValueError("Mesh mapping requires a region at least 2 by 2")
+        if mesh_points is not None:
+            mesh_triangles = validate_material_mesh(
+                mesh_points,
+                mesh_rows=mesh_rows,
+                mesh_columns=mesh_columns,
+                resolution=mesh_resolution,
+            )
+            identity = ((1/3, 1/3), (2/3, 1/3), (1/3, 2/3), (2/3, 2/3))
+            if tuple(tuple(p) for p in mesh_points) in (
+                    identity, tuple(tuple(round(v, 4) for v in p) for p in identity)):
+                mesh_triangles = None
+            if (mesh_triangles is not None
+                    and width * height * len(mesh_triangles) > MESH_MAX_PIXEL_TESTS):
+                raise ValueError("Mesh exceeds the raster work budget; reduce region size or grid resolution")
+    elif mapping == "silhouette_mesh":
+        if mesh_points is not None:
+            raise ValueError("mesh_points are only valid for fixed-boundary mesh mapping")
+        if width < 2 or height < 2 or mesh_rows is None or mesh_columns is None:
+            raise ValueError("Silhouette mesh mapping requires a region and explicit grid resolution")
+        if mesh_sample_points is None:
+            mesh_sample_points = [
+                (x / (mesh_columns - 1), y / (mesh_rows - 1))
+                for y in range(mesh_rows) for x in range(mesh_columns)
+            ]
+        mesh_triangles = build_silhouette_mapping_triangles(
+            region, mesh_sample_points, mesh_rows, mesh_columns,
+            contour_sample_points, interior_sample_points,
+        )
+    elif mesh_points is not None:
+        raise ValueError("mesh_points are only valid for mesh mapping")
+    elif mesh_sample_points is not None:
+        raise ValueError("mesh_sample_points are only valid for silhouette mesh mapping")
+
+    if perspective_quad is not None:
+        _material_perspective_transform(perspective_quad)
+
+    generated_mask = _region_shape_mask((width, height), region)
+    combined_mask = None
+    if generated_mask is not None:
+        if mask is None:
+            mask = generated_mask
+        else:
+            provided_mask = mask.convert("L")
+            try:
+                combined_mask = ImageChops.multiply(provided_mask, generated_mask)
+            finally:
+                provided_mask.close()
+            mask = combined_mask
+    perspective_mask = None
+    if perspective_quad is not None:
+        perspective_mask = Image.new("L", (width, height), 0)
+        ImageDraw.Draw(perspective_mask).polygon(
+            [(round(x), round(y)) for x, y in perspective_quad], fill=255
+        )
+        if mask is None:
+            mask = perspective_mask
+        else:
+            region_mask = mask.convert("L")
+            try:
+                next_mask = ImageChops.multiply(region_mask, perspective_mask)
+            finally:
+                region_mask.close()
+            if combined_mask is not None:
+                combined_mask.close()
+            combined_mask = next_mask
+            mask = combined_mask
+
+    source = original.crop(box).convert("RGBA")
+    tile = None
+    cached = False
+    try:
+        if _tile_cache is not None and "tile" in _tile_cache:
+            tile = _tile_cache["tile"]
+            cached = True
+        else:
+            material_rgba = material.convert("RGBA")
+            try:
+                if repeat:
+                    tile_width = max(1, round(material_rgba.width * scale))
+                    tile_height = max(1, round(material_rgba.height * scale))
+                    if tile_width * tile_height > MAX_ATLAS_PIXELS:
+                        raise ValueError("Scaled material tile exceeds the pixel working limit")
+                    tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
+                elif mapping in ("planar", "mesh"):
+                    tile = ImageOps.fit(
+                        material_rgba, original.size if coordinate_space == "atlas" else (width, height),
+                        method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
+                    )
+                else:
+                    tile = material_rgba.copy()
+            finally:
+                material_rgba.close()
+            if tile.width * tile.height > MAX_ATLAS_PIXELS:
+                raise ValueError("Scaled material tile exceeds the pixel working limit")
+            if mapping == "radial" and radial_seam_width:
+                seamless = correct_wrapping(
+                    tile, horizontal=True, blend_width=radial_seam_width,
+                )
+                tile.close()
+                tile = seamless
+            if _tile_cache is not None:
+                _tile_cache["tile"] = tile
+                cached = True
+                _tile_cache["pixels"] = np.asarray(tile, dtype=np.uint8)
+        fitted = _material_map(
+            (width, height), tile, mapping=mapping, angle=rotation + direction,
+            offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
+            repeat_x=repeat_x, repeat_y=repeat_y,
+            perspective_points=perspective_quad,
+            mesh_triangles=mesh_triangles,
+            bend=tuple(bend),
+            coordinate_origin=box[:2] if coordinate_space == "atlas" else (0, 0),
+            coordinate_size=original.size if coordinate_space == "atlas" else None,
+            tile_pixels=_tile_cache["pixels"] if _tile_cache is not None else None,
+            radial_center=tuple(radial_center),
+            radial_radius=radial_radius,
+            radial_aspect=radial_aspect,
+        )
+        original_rgb = source.convert("RGB")
+        material_rgb = fitted
+        try:
+            if preserve_shading:
+                luminance = ImageOps.grayscale(original_rgb)
+                shade = Image.merge("RGB", (luminance, luminance, luminance))
+                shaded = ImageChops.multiply(material_rgb, shade)
+                shade.close()
+                material_rgb.close()
+                material_rgb = shaded
+            blend_mask = Image.new("L", (width, height), round(opacity * 255))
+            if mask is not None:
+                region_mask = mask.convert("L")
+                try:
+                    blend_combined = ImageChops.multiply(blend_mask, region_mask)
+                finally:
+                    blend_mask.close()
+                    region_mask.close()
+                blend_mask = blend_combined
+            blended = Image.composite(material_rgb, original_rgb, blend_mask)
+            alpha = source.getchannel("A")
+            try:
+                result = Image.merge("RGBA", (*blended.split(), alpha))
+            finally:
+                alpha.close()
+                blended.close()
+                blend_mask.close()
+            return result
+        finally:
+            original_rgb.close()
+            material_rgb.close()
+    finally:
+        source.close()
+        if tile is not None and not cached:
+            tile.close()
+        if generated_mask is not None:
+            generated_mask.close()
+        if combined_mask is not None:
+            combined_mask.close()
+        if perspective_mask is not None:
+            perspective_mask.close()
+
+
+def apply_material_regions(
+    original: Image.Image,
+    regions: list[dict],
+    material: Image.Image,
+    **options,
+) -> Image.Image:
+    """Apply one material mapping to unlocked regions in one atlas.
+
+    Locked shapes take precedence over overlapping unlocked shapes. Overlapping
+    unlocked shapes are sampled from the original, so they are blended once.
+    Planar and radial mapping share atlas coordinates across regions. Perspective,
+    fixed mesh, and silhouette mesh mappings are evaluated independently in each
+    selected region's local coordinates. Perspective points may be supplied as
+    normalized region coordinates with ``perspective_normalized=True``; omitted
+    points use each region's full rectangular extent.
+    """
+    _validate_atlas(original)
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized region list")
+    mapping = options.get("mapping", "planar")
+    if ("coordinate_space" in options or "_tile_cache" in options
+            or mapping not in (
+                "planar", "radial", "perspective", "mesh", "silhouette_mesh",
+            )):
+        raise ValueError("Invalid multi-region material mapping")
+    perspective_normalized = options.get("perspective_normalized", False)
+    if (type(perspective_normalized) is not bool
+            or (perspective_normalized and mapping != "perspective")):
+        raise ValueError("Invalid normalized perspective option")
+    perspective_points_by_region = options.get(
+        "perspective_points_by_region", {},
+    )
+    mirror_by_region = options.get("mirror_by_region", {})
+    if type(mirror_by_region) is not dict:
+        raise ValueError("Invalid per-region mirror settings")
+    for index, mirror_value in mirror_by_region.items():
+        if (type(index) is not int or not 0 <= index < len(regions)
+                or type(mirror_value) is not bool):
+            raise ValueError("Invalid per-region mirror settings")
+    if type(perspective_points_by_region) is not dict:
+        raise ValueError("Invalid per-region perspective landmarks")
+    for index, points in perspective_points_by_region.items():
+        if (type(index) is not int or not 0 <= index < len(regions)
+                or mapping != "perspective" or not perspective_normalized
+                or type(points) not in (tuple, list) or len(points) != 4
+                or any(
+                    type(point) not in (tuple, list) or len(point) != 2
+                    or any(type(value) not in (int, float)
+                           or not math.isfinite(value) or not 0 <= value <= 1
+                           for value in point)
+                    for point in points
+                )):
+            raise ValueError("Invalid per-region perspective landmarks")
+    material_options = dict(options)
+    material_options.pop("perspective_normalized", None)
+    material_options.pop("perspective_points_by_region", None)
+    material_options.pop("mirror_by_region", None)
+    boxes = [_region_box(region, original.size) for region in regions]
+    unlocked = [(index, region, box)
+                for index, (region, box) in enumerate(zip(regions, boxes))
+                if not region.get("locked", False)]
+    if not unlocked:
+        raise ValueError("No unlocked regions")
+    if sum((box[2] - box[0]) * (box[3] - box[1])
+           for box in boxes) > MAX_ATLAS_PIXELS:
+        raise ValueError("Material regions exceed the total pixel working limit")
+
+    protected = Image.new("L", original.size, 0)
+    output = None
+    tile_cache = {}
+    mirrored_material = None
+    mirrored_tile_cache = {}
+    try:
+        for region, box in zip(regions, boxes):
+            if not region.get("locked", False):
+                continue
+            shape = _region_shape_mask(
+                (region["width"], region["height"]), region
+            )
+            if shape is not None:
+                try:
+                    protected.paste(255, box[:2], shape)
+                finally:
+                    shape.close()
+            else:
+                ImageDraw.Draw(protected).rectangle(
+                    (box[0], box[1], box[2] - 1, box[3] - 1), fill=255
+                )
+        output = original.convert("RGBA")
+        for index, region, box in unlocked:
+            with closing(original.crop(box).convert("RGBA")) as crop, closing(crop.getchannel("A")) as alpha:
+                shape = alpha.point(lambda value: 255 if value else 0)
+            try:
+                region_mask = _region_shape_mask(shape.size, region)
+                if region_mask is not None:
+                    try:
+                        combined = ImageChops.multiply(shape, region_mask)
+                    finally:
+                        region_mask.close()
+                    shape.close()
+                    shape = combined
+                with closing(protected.crop(box)) as locked, closing(ImageChops.invert(locked)) as allowed:
+                    combined = ImageChops.multiply(shape, allowed)
+                shape.close()
+                shape = combined
+                region_options = material_options
+                region_material = material
+                region_tile_cache = tile_cache
+                if mirror_by_region.get(index, False):
+                    if mirrored_material is None:
+                        mirrored_material = ImageOps.mirror(material)
+                    region_material = mirrored_material
+                    region_tile_cache = mirrored_tile_cache
+                coordinate_space = (
+                    "atlas" if mapping in ("planar", "radial") else "region"
+                )
+                if mapping == "perspective":
+                    region_options = dict(region_options)
+                    points = perspective_points_by_region.get(
+                        index, material_options.get("perspective_points"),
+                    )
+                    if points is None:
+                        region_options["perspective_points"] = (
+                            (0, 0), (region["width"] - 1, 0),
+                            (region["width"] - 1, region["height"] - 1),
+                            (0, region["height"] - 1),
+                        )
+                    elif perspective_normalized:
+                        region_options["perspective_points"] = tuple(
+                            (float(point[0]) * max(0, region["width"] - 1),
+                             float(point[1]) * max(0, region["height"] - 1))
+                            for point in points
+                        )
+                with closing(apply_material(
+                    original, region, region_material, mask=shape,
+                    coordinate_space=coordinate_space,
+                    _tile_cache=region_tile_cache, **region_options,
+                )) as replacement:
+                    output.paste(replacement, box[:2], shape)
+            finally:
+                shape.close()
+        return output
+    except Exception:
+        if output is not None:
+            output.close()
+        raise
+    finally:
+        protected.close()
+        for cache in (tile_cache, mirrored_tile_cache):
+            if "tile" in cache:
+                cache["tile"].close()
+            cache.clear()
+        if mirrored_material is not None:
+            mirrored_material.close()
+
+
+def correct_wrapping(
+    image: Image.Image,
+    *,
+    horizontal: bool = False,
+    vertical: bool = False,
+    blend_width: int = 8,
+    strength: float = 1.0,
+    protected: Image.Image | None = None,
+) -> Image.Image:
+    """Blend opposite edge bands in place-independent, alpha-preserving form."""
+    _validate_atlas(image)
+    if (type(horizontal) is not bool or type(vertical) is not bool
+            or type(blend_width) is not int or blend_width < 1
+            or not math.isfinite(strength) or not 0 <= strength <= 1
+            or (protected is not None and protected.size != image.size)):
+        raise ValueError("Invalid wrapping correction settings")
+    rgba = image.convert("RGBA")
+    pixels = np.array(rgba, dtype=np.uint8, copy=True)
+    rgba.close()
+    if protected is not None:
+        protected_l = protected.convert("L")
+        protection = np.asarray(protected_l) > 0
+        protected_l.close()
+    else:
+        protection = None
+    height, width = pixels.shape[:2]
+    original = pixels
+    output = original.copy()
+    horizontal_band = min(blend_width, width // 2) if horizontal else 0
+    vertical_band = min(blend_width, height // 2) if vertical else 0
+
+    def blend_pair(first: np.ndarray, second: np.ndarray, weight: float) -> tuple:
+        average = (first.astype(np.float32) + second.astype(np.float32)) * 0.5
+        return (
+            np.rint(first * (1 - weight) + average * weight).astype(np.uint8),
+            np.rint(second * (1 - weight) + average * weight).astype(np.uint8),
+        )
+
+    if horizontal_band:
+        first_row = vertical_band if vertical_band else 0
+        last_row = height - vertical_band if vertical_band else height
+        for depth in range(horizontal_band):
+            left, right = depth, width - 1 - depth
+            weight = strength * (1.0 - depth / horizontal_band)
+            first = original[first_row:last_row, left, :3]
+            second = original[first_row:last_row, right, :3]
+            first_blended, second_blended = blend_pair(first, second, weight)
+            if protection is not None:
+                first_blended = np.where(
+                    protection[first_row:last_row, left, None],
+                    first, first_blended,
+                )
+                second_blended = np.where(
+                    protection[first_row:last_row, right, None],
+                    second, second_blended,
+                )
+            output[first_row:last_row, left, :3] = first_blended
+            output[first_row:last_row, right, :3] = second_blended
+
+    if vertical_band:
+        first_column = horizontal_band if horizontal_band else 0
+        last_column = width - horizontal_band if horizontal_band else width
+        for depth in range(vertical_band):
+            top, bottom = depth, height - 1 - depth
+            weight = strength * (1.0 - depth / vertical_band)
+            first = original[top, first_column:last_column, :3]
+            second = original[bottom, first_column:last_column, :3]
+            first_blended, second_blended = blend_pair(first, second, weight)
+            if protection is not None:
+                first_blended = np.where(
+                    protection[top, first_column:last_column, None],
+                    first, first_blended,
+                )
+                second_blended = np.where(
+                    protection[bottom, first_column:last_column, None],
+                    second, second_blended,
+                )
+            output[top, first_column:last_column, :3] = first_blended
+            output[bottom, first_column:last_column, :3] = second_blended
+
+    if horizontal_band and vertical_band:
+        corners = (
+            original[:vertical_band, :horizontal_band, :3],
+            original[:vertical_band, width - horizontal_band:, :3][:, ::-1],
+            original[height - vertical_band:, :horizontal_band, :3][::-1],
+            original[height - vertical_band:, width - horizontal_band:, :3][::-1, ::-1],
+        )
+        horizontal_weights = strength * (
+            1 - np.arange(horizontal_band, dtype=np.float32) / horizontal_band
+        )
+        vertical_weights = strength * (
+            1 - np.arange(vertical_band, dtype=np.float32) / vertical_band
+        )
+        output_blocks = (
+            output[:vertical_band, :horizontal_band, :3],
+            output[:vertical_band, width - horizontal_band:, :3][:, ::-1],
+            output[height - vertical_band:, :horizontal_band, :3][::-1],
+            output[height - vertical_band:, width - horizontal_band:, :3][::-1, ::-1],
+        )
+        protection_blocks = None
+        if protection is not None:
+            protection_blocks = (
+                protection[:vertical_band, :horizontal_band],
+                protection[:vertical_band, width - horizontal_band:][:, ::-1],
+                protection[height - vertical_band:, :horizontal_band][::-1],
+                protection[height - vertical_band:, width - horizontal_band:][::-1, ::-1],
+            )
+        rows_per_chunk = max(
+            1, MATERIAL_MAP_CHUNK_PIXELS // max(4 * horizontal_band, 1)
+        )
+        for row_start in range(0, vertical_band, rows_per_chunk):
+            row_end = min(row_start + rows_per_chunk, vertical_band)
+            row_slice = slice(row_start, row_end)
+            average = np.zeros(
+                (row_end - row_start, horizontal_band, 3), dtype=np.float32
+            )
+            for corner in corners:
+                average += corner[row_slice].astype(np.float32)
+            average *= 0.25
+            weights = np.maximum(
+                vertical_weights[row_slice, None], horizontal_weights[None, :]
+            )[:, :, None]
+            for index, (source_block, output_block) in enumerate(
+                zip(corners, output_blocks)
+            ):
+                source = source_block[row_slice]
+                target = output_block[row_slice]
+                blended = np.rint(
+                    source * (1 - weights) + average * weights
+                ).astype(np.uint8)
+                if protection_blocks is not None:
+                    blended = np.where(
+                        protection_blocks[index][row_slice, :, None],
+                        source, blended,
+                    )
+                target[:] = blended
+    return Image.fromarray(output, "RGBA")
+
+
+def correct_linked_edges(
+    image: Image.Image,
+    first_region: dict,
+    first_edge: str,
+    second_region: dict,
+    second_edge: str,
+    *,
+    blend_width: int = 1,
+    strength: float = 1.0,
+    reverse_alignment: bool = False,
+) -> Image.Image:
+    """Blend a manually paired edge strip without changing alpha or other pixels."""
+    _validate_atlas(image)
+    edges = {"left", "right", "top", "bottom"}
+    if (type(first_edge) is not str or first_edge not in edges
+            or type(second_edge) is not str or second_edge not in edges
+            or type(blend_width) is not int or not 1 <= blend_width <= 1024
+            or not math.isfinite(strength) or not 0 <= strength <= 1
+            or type(reverse_alignment) is not bool):
+        raise ValueError("Invalid linked-edge correction settings")
+
+    first_box = _region_box(first_region, image.size)
+    second_box = _region_box(second_region, image.size)
+
+    def edge_shape(edge: str, box: tuple[int, int, int, int]) -> tuple[int, int]:
+        width, height = box[2] - box[0], box[3] - box[1]
+        return (height, width) if edge in {"left", "right"} else (width, height)
+
+    first_length, first_depth = edge_shape(first_edge, first_box)
+    second_length, second_depth = edge_shape(second_edge, second_box)
+    width = min(blend_width, first_depth, second_depth)
+    if first_box == second_box:
+        same_axis = (
+            first_edge in {"left", "right"}
+            and second_edge in {"left", "right"}
+        ) or (
+            first_edge in {"top", "bottom"}
+            and second_edge in {"top", "bottom"}
+        )
+        if not same_axis or first_edge == second_edge:
+            raise ValueError("A self-connected region must link opposite edges")
+        region_extent = (
+            first_box[2] - first_box[0]
+            if first_edge in {"left", "right"}
+            else first_box[3] - first_box[1]
+        )
+        width = min(width, region_extent // 2)
+
+    rgba = image.convert("RGBA")
+    try:
+        original = np.asarray(rgba, dtype=np.uint8).copy()
+    finally:
+        rgba.close()
+    output = original.copy()
+
+    def shape_mask(region: dict, box: tuple[int, int, int, int]) -> np.ndarray | None:
+        mask = _region_shape_mask(
+            (box[2] - box[0], box[3] - box[1]), region
+        )
+        if mask is None:
+            return None
+        try:
+            return np.asarray(mask) > 0
+        finally:
+            mask.close()
+
+    first_mask = shape_mask(first_region, first_box)
+    second_mask = shape_mask(second_region, second_box)
+
+    def position(
+        edge: str, box: tuple[int, int, int, int], along: int, depth: int,
+    ) -> tuple[int, int]:
+        x0, y0, x1, y1 = box
+        if edge == "left":
+            return x0 + depth, y0 + along
+        if edge == "right":
+            return x1 - 1 - depth, y0 + along
+        if edge == "top":
+            return x0 + along, y0 + depth
+        return x0 + along, y1 - 1 - depth
+
+    for along_first in range(first_length):
+        if first_length == 1 or second_length == 1:
+            along_second = 0
+        else:
+            fraction = along_first / (first_length - 1)
+            if reverse_alignment:
+                fraction = 1 - fraction
+            along_second = round(fraction * (second_length - 1))
+        for depth in range(width):
+            first_xy = position(first_edge, first_box, along_first, depth)
+            second_xy = position(second_edge, second_box, along_second, depth)
+            first_local = (first_xy[0] - first_box[0], first_xy[1] - first_box[1])
+            second_local = (second_xy[0] - second_box[0], second_xy[1] - second_box[1])
+            if (first_xy == second_xy
+                    or (first_mask is not None and not first_mask[first_local[1], first_local[0]])
+                    or (second_mask is not None and not second_mask[second_local[1], second_local[0]])):
+                continue
+            first_color = original[first_xy[1], first_xy[0], :3].astype(np.float32)
+            second_color = original[second_xy[1], second_xy[0], :3].astype(np.float32)
+            average = (first_color + second_color) * 0.5
+            weight = strength * (blend_width - depth) / blend_width
+            output[first_xy[1], first_xy[0], :3] = np.rint(
+                first_color * (1 - weight) + average * weight
+            ).astype(np.uint8)
+            output[second_xy[1], second_xy[0], :3] = np.rint(
+                second_color * (1 - weight) + average * weight
+            ).astype(np.uint8)
+    return Image.fromarray(output, "RGBA")
+
+
+def correct_linked_edges_many(
+    image: Image.Image,
+    links: list[tuple[dict, str, dict, str, bool]],
+    *,
+    blend_width: int = 1,
+    strength: float = 1.0,
+    protected: Image.Image | None = None,
+) -> Image.Image:
+    """Blend several linked edges simultaneously, averaging shared corner edits."""
+    _validate_atlas(image)
+    if (type(links) is not list or not links or len(links) > 1024
+            or type(blend_width) is not int or not 1 <= blend_width <= 1024
+            or not math.isfinite(strength) or not 0 <= strength <= 1
+            or (protected is not None and protected.size != image.size)):
+        raise ValueError("Invalid multi-edge correction settings")
+
+    rgba = image.convert("RGBA")
+    try:
+        original = np.asarray(rgba, dtype=np.uint8).copy()
+    finally:
+        rgba.close()
+    protection = None
+    if protected is not None:
+        protected_l = protected.convert("L")
+        try:
+            protection = np.asarray(protected_l) > 0
+        finally:
+            protected_l.close()
+
+    edge_names = {"left", "right", "top", "bottom"}
+    height, width = original.shape[:2]
+    endpoint_indices = []
+    endpoint_targets = []
+    endpoint_weights = []
+    sample_count = 0
+
+    def edge_shape(edge: str, box: tuple[int, int, int, int]) -> tuple[int, int]:
+        box_width, box_height = box[2] - box[0], box[3] - box[1]
+        return (box_height, box_width) if edge in {"left", "right"} else (box_width, box_height)
+
+    def positions(
+        edge: str, box: tuple[int, int, int, int],
+        along: np.ndarray, depth: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        x0, y0, x1, y1 = box
+        if edge == "left":
+            return x0 + depth, y0 + along
+        if edge == "right":
+            return x1 - 1 - depth, y0 + along
+        if edge == "top":
+            return x0 + along, y0 + depth
+        return x0 + along, y1 - 1 - depth
+
+    def shape_mask(region: dict, box: tuple[int, int, int, int]) -> np.ndarray | None:
+        mask = _region_shape_mask((box[2] - box[0], box[3] - box[1]), region)
+        if mask is None:
+            return None
+        try:
+            return np.asarray(mask) > 0
+        finally:
+            mask.close()
+
+    for link in links:
+        if (type(link) not in (tuple, list) or len(link) != 5
+                or type(link[1]) is not str or link[1] not in edge_names
+                or type(link[3]) is not str or link[3] not in edge_names
+                or type(link[4]) is not bool):
+            raise ValueError("Invalid multi-edge link")
+        first_region, first_edge, second_region, second_edge, reverse_alignment = link
+        first_box = _region_box(first_region, image.size)
+        second_box = _region_box(second_region, image.size)
+        first_length, first_depth = edge_shape(first_edge, first_box)
+        second_length, second_depth = edge_shape(second_edge, second_box)
+        band_width = min(blend_width, first_depth, second_depth)
+        if first_box == second_box:
+            same_axis = (
+                first_edge in {"left", "right"}
+                and second_edge in {"left", "right"}
+            ) or (
+                first_edge in {"top", "bottom"}
+                and second_edge in {"top", "bottom"}
+            )
+            if not same_axis or first_edge == second_edge:
+                raise ValueError("A self-connected region must link opposite edges")
+            extent = (
+                first_box[2] - first_box[0]
+                if first_edge in {"left", "right"}
+                else first_box[3] - first_box[1]
+            )
+            band_width = min(band_width, extent // 2)
+        pair_samples = first_length * band_width
+        sample_count += pair_samples
+        if sample_count > 500_000:
+            raise ValueError("Multi-edge correction exceeds the sample working limit")
+
+        along_first = np.arange(first_length, dtype=np.int64)
+        if first_length == 1 or second_length == 1:
+            along_second = np.zeros(first_length, dtype=np.int64)
+        else:
+            fraction = along_first / (first_length - 1)
+            if reverse_alignment:
+                fraction = 1 - fraction
+            along_second = np.rint(fraction * (second_length - 1)).astype(np.int64)
+        depths = np.arange(band_width, dtype=np.int64)[None, :]
+        first_x, first_y = positions(first_edge, first_box, along_first[:, None], depths)
+        second_x, second_y = positions(second_edge, second_box, along_second[:, None], depths)
+        first_x, first_y = np.broadcast_arrays(first_x, first_y)
+        second_x, second_y = np.broadcast_arrays(second_x, second_y)
+        valid = (first_x != second_x) | (first_y != second_y)
+
+        first_mask = shape_mask(first_region, first_box)
+        second_mask = shape_mask(second_region, second_box)
+        if first_mask is not None:
+            valid &= first_mask[
+                first_y - first_box[1], first_x - first_box[0]
+            ]
+        if second_mask is not None:
+            valid &= second_mask[
+                second_y - second_box[1], second_x - second_box[0]
+            ]
+        if not np.any(valid):
+            continue
+
+        first_colors = original[first_y, first_x, :3]
+        second_colors = original[second_y, second_x, :3]
+        targets = (
+            first_colors.astype(np.float32) + second_colors.astype(np.float32)
+        ) * 0.5
+        weights = np.broadcast_to(
+            strength * (blend_width - depths) / blend_width, valid.shape
+        )
+        valid &= weights > 0
+        if not np.any(valid):
+            continue
+        target_colors = targets[valid]
+        pair_weights = weights[valid]
+        first_indices = first_y[valid] * width + first_x[valid]
+        second_indices = second_y[valid] * width + second_x[valid]
+        if protection is None:
+            first_allowed = second_allowed = np.ones(first_indices.size, dtype=bool)
+        else:
+            first_allowed = ~protection.ravel()[first_indices]
+            second_allowed = ~protection.ravel()[second_indices]
+        endpoint_indices.extend((first_indices[first_allowed], second_indices[second_allowed]))
+        endpoint_targets.extend((target_colors[first_allowed], target_colors[second_allowed]))
+        endpoint_weights.extend((pair_weights[first_allowed], pair_weights[second_allowed]))
+
+    if not endpoint_indices:
+        return Image.fromarray(original, "RGBA")
+
+    indices = np.concatenate(endpoint_indices)
+    targets = np.concatenate(endpoint_targets)
+    weights = np.concatenate(endpoint_weights).astype(np.float32, copy=False)
+    unique_indices, inverse = np.unique(indices, return_inverse=True)
+    target_sums = np.zeros((unique_indices.size, 3), dtype=np.float32)
+    weight_sums = np.zeros(unique_indices.size, dtype=np.float32)
+    strongest_weights = np.zeros(unique_indices.size, dtype=np.float32)
+    np.add.at(target_sums, inverse, targets * weights[:, None])
+    np.add.at(weight_sums, inverse, weights)
+    np.maximum.at(strongest_weights, inverse, weights)
+    target_average = target_sums / weight_sums[:, None]
+    original_flat = original.reshape(-1, 4)
+    source_colors = original_flat[unique_indices, :3].astype(np.float32)
+    original_flat[unique_indices, :3] = np.rint(
+        source_colors * (1 - strongest_weights[:, None])
+        + target_average * strongest_weights[:, None]
+    ).astype(np.uint8)
+    return Image.fromarray(original, "RGBA")
+
+
+def tiled_preview(
+    image: Image.Image,
+    columns: int = 3,
+    rows: int = 3,
+    *,
+    mirror_x: bool = False,
+    mirror_y: bool = False,
+    radial_segments: int | None = None,
+) -> Image.Image:
+    _validate_atlas(image)
+    if (type(columns) is not int or type(rows) is not int
+            or not 1 <= columns <= 8 or not 1 <= rows <= 8
+            or type(mirror_x) is not bool or type(mirror_y) is not bool
+            or (radial_segments is None
+                and image.width * columns * image.height * rows > MAX_ATLAS_PIXELS)):
+        raise ValueError("Tile preview exceeds supported dimensions")
+    if radial_segments is not None and (
+        type(radial_segments) is not int or not 2 <= radial_segments <= 32
+        or image.width * image.height * radial_segments > MAX_RADIAL_PREVIEW_WORK
+    ):
+        raise ValueError("Radial preview exceeds supported dimensions")
+    preview = None
+    source = None
+    try:
+        source = image if image.mode == "RGBA" else image.convert("RGBA")
+        if radial_segments is not None:
+            width, height = image.size
+            center = (width / 2, height / 2)
+            radius = math.hypot(width, height)
+            angle_step = 360 / radial_segments
+            preview = Image.new("RGBA", image.size, (0, 0, 0, 0))
+            for segment in range(radial_segments):
+                start = math.radians(segment * angle_step)
+                end = math.radians((segment + 1) * angle_step)
+                arc_steps = max(2, math.ceil(radius * (end - start) / 2))
+                points = [center]
+                points.extend(
+                    (
+                        center[0] + radius * math.cos(start + (end - start) * step / arc_steps),
+                        center[1] + radius * math.sin(start + (end - start) * step / arc_steps),
+                    )
+                    for step in range(arc_steps + 1)
+                )
+                mask = Image.new("L", image.size, 0)
+                try:
+                    ImageDraw.Draw(mask).polygon(points, fill=255)
+                    rotated = source.rotate(
+                        -segment * angle_step,
+                        resample=Image.Resampling.BICUBIC,
+                        expand=False,
+                        fillcolor=(0, 0, 0, 0),
+                    )
+                    try:
+                        preview.paste(rotated, (0, 0), mask)
+                    finally:
+                        rotated.close()
+                finally:
+                    mask.close()
+            return preview
+        preview = Image.new("RGBA", (image.width * columns, image.height * rows))
+        for y in range(rows):
+            for x in range(columns):
+                flip_x = mirror_x and x % 2 == 1
+                flip_y = mirror_y and y % 2 == 1
+                if flip_x and flip_y:
+                    tile = source.transpose(Image.Transpose.ROTATE_180)
+                elif flip_x:
+                    tile = source.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                elif flip_y:
+                    tile = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                else:
+                    tile = source
+                try:
+                    preview.paste(tile, (x * image.width, y * image.height))
+                finally:
+                    if tile is not source:
+                        tile.close()
+        return preview
+    except Exception:
+        if preview is not None:
+            preview.close()
+        raise
+    finally:
+        if source is not None and source is not image:
+            source.close()
+
+
+def _validate_project(document: dict) -> dict:
+    expected = {"format", "version", "source", "size", "regions", "settings", "working_png"}
+    if type(document) is not dict or set(document) != expected:
+        raise ValueError("Invalid atlas project fields")
+    if document["format"] != "formatomancer-texture-atlas" or document["version"] != 1:
+        raise ValueError("Unsupported atlas project format/version")
+    if type(document["source"]) is not str or len(document["source"]) > 4096:
+        raise ValueError("Invalid atlas project source path")
+    size = document["size"]
+    if (type(size) is not list or len(size) != 2
+            or any(type(value) is not int or value < 1 for value in size)
+            or size[0] * size[1] > MAX_ATLAS_PIXELS):
+        raise ValueError("Invalid atlas project dimensions")
+    regions = document["regions"]
+    if type(regions) is not list or len(regions) > MAX_REGIONS:
+        raise ValueError("Invalid or oversized atlas region list")
+    names = set()
+    for region in regions:
+        _region_box(region, tuple(size))
+        name = region.get("name")
+        if type(name) is not str or not name.strip() or len(name) > 256:
+            raise ValueError("Invalid atlas region name")
+        allowed = {
+            "name", "x", "y", "width", "height", "group", "locked",
+            "points", "mask_runs", "contours", "fold_guides",
+        }
+        if not set(region) <= allowed:
+            raise ValueError("Unsupported atlas region data")
+        if ("group" in region and (type(region["group"]) is not str or len(region["group"]) > 256)
+                or "locked" in region and type(region["locked"]) is not bool):
+            raise ValueError("Invalid atlas region properties")
+        if "points" in region:
+            points = region["points"]
+            if (type(points) is not list or len(points) < 3 or len(points) > 16_384
+                    or any(type(point) is not list or len(point) != 2
+                           or any(type(value) is not int for value in point)
+                           or not 0 <= point[0] < region["width"]
+                           or not 0 <= point[1] < region["height"]
+                           for point in points)):
+                raise ValueError("Invalid saved polygon selection")
+        if "mask_runs" in region:
+            _validate_mask_runs(
+                region["mask_runs"], (region["width"], region["height"])
+            )
+        if "contours" in region:
+            _validate_contours(
+                region["contours"], (region["width"], region["height"])
+            )
+        if "fold_guides" in region:
+            guides = region["fold_guides"]
+            if type(guides) is not list or len(guides) > 32:
+                raise ValueError("Invalid or oversized clothing fold-guide list")
+            for guide in guides:
+                if (type(guide) is not dict
+                        or set(guide) != {"start", "end", "strength"}):
+                    raise ValueError("Invalid saved clothing fold guide")
+                start, end, strength = (
+                    guide["start"], guide["end"], guide["strength"]
+                )
+                if (type(start) is not list or len(start) != 2
+                        or type(end) is not list or len(end) != 2
+                        or any(type(value) not in (int, float)
+                               or isinstance(value, bool)
+                               or not math.isfinite(value)
+                               or not 0 <= value <= 1
+                               for value in (*start, *end))
+                        or type(strength) not in (int, float)
+                        or isinstance(strength, bool)
+                        or not math.isfinite(strength)
+                        or not -100 <= strength <= 100
+                        or math.dist(start, end) < 0.02):
+                    raise ValueError("Invalid saved clothing fold-guide values")
+        if sum(field in region for field in ("points", "mask_runs", "contours")) > 1:
+            raise ValueError("Saved regions cannot combine shape representations")
+        names.add(name)
+    if type(document["settings"]) is not dict:
+        raise ValueError("Invalid atlas project settings")
+    working_png = document["working_png"]
+    if working_png is not None:
+        if type(working_png) is not str or len(working_png) > MAX_PROJECT_BYTES:
+            raise ValueError("Invalid embedded atlas image")
+        try:
+            raw = base64.b64decode(working_png, validate=True)
+            if len(raw) > MAX_ATLAS_PIXELS * 4 + 1024 * 1024:
+                raise ValueError("Embedded atlas image exceeds the size limit")
+            with io.BytesIO(raw) as stream:
+                with closing(Image.open(stream)) as image:
+                    if image.format != "PNG" or list(image.size) != size or getattr(image, "n_frames", 1) != 1:
+                        raise ValueError("Embedded atlas image does not match project dimensions")
+                    image.verify()
+        except Exception as error:
+            raise ValueError(f"Invalid embedded atlas image: {error}") from error
+    return document
+
+
+def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[int, int],
+                 regions: list[dict], settings: dict | None = None,
+                 working_image: Image.Image | None = None) -> None:
+    working_png = None
+    if working_image is not None:
+        _validate_atlas(working_image)
+        if working_image.size != tuple(image_size):
+            raise ValueError("Embedded atlas image dimensions do not match project")
+        buffer = io.BytesIO()
+        working_image.save(buffer, format="PNG")
+        working_png = base64.b64encode(buffer.getvalue()).decode("ascii")
+    document = _validate_project({
+        "format": "formatomancer-texture-atlas",
+        "version": 1,
+        "source": str(Path(source_path).resolve()),
+        "size": list(image_size),
+        "regions": regions,
+        "settings": settings or {},
+        "working_png": working_png,
+    })
+    payload = json.dumps(document, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+    if len(payload) > MAX_PROJECT_BYTES:
+        raise ValueError("Atlas project exceeds the 96 MiB limit")
+    with staged_output_path(path, preserve_existing_mode=True) as staged:
+        with open(staged, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def load_project(path: str | os.PathLike) -> dict:
+    with open(path, "rb") as handle:
+        payload = handle.read(MAX_PROJECT_BYTES + 1)
+    if len(payload) > MAX_PROJECT_BYTES:
+        raise ValueError("Atlas project exceeds the 96 MiB limit")
+    try:
+        document = json.loads(payload)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid atlas project JSON") from error
+    return _validate_project(document)
+
+
+def decode_project_image(document: dict) -> Image.Image | None:
+    document = _validate_project(document)
+    if document["working_png"] is None:
+        return None
+    raw = base64.b64decode(document["working_png"], validate=True)
+    with io.BytesIO(raw) as stream, closing(Image.open(stream)) as image:
+        image.load()
+        return image.convert("RGBA")
+
+
+def save_extractions(directory: str | os.PathLike, regions: list[tuple[str, Image.Image]]) -> list[str]:
+    target = Path(directory)
+    target.mkdir(parents=True, exist_ok=True)
+    outputs = []
+    for name, image in regions:
+        path = target / f"{name}.png"
+        with staged_output_path(path, overwrite=False) as staged:
+            image.save(staged, format="PNG")
+        outputs.append(str(path))
+    return outputs

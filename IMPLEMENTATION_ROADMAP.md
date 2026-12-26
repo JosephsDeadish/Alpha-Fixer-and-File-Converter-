@@ -1,0 +1,1814 @@
+# FORMATOMANCER 3.0 implementation roadmap
+
+This roadmap tracks the remaining work requested for FORMATOMANCER 3.0. A
+checkbox means the stated implementation and acceptance evidence are complete;
+existing partial features, passing focused tests, or planned work do not count
+as completion. Work in dependency order, preserve existing preferences and
+features, and update this file as stages are verified. Do not publish the
+release until every required gate at the end passes.
+
+## Implementation priority
+
+The acceptance items below remain authoritative. Complete them in this order:
+1. Texture Atlas Builder's complete 2D workflow and representative end-to-end
+   texture workflows.
+2. Settings and customization, including independent effect overrides.
+3. Application consistency, tooltips, branding, and legacy data migration.
+4. Optional 3D and offline extraction support, independent of core 2D use.
+5. Stability, full regression, native Windows, package, and release validation.
+
+The historical section numbers below do not change this priority. A partially
+working feature or focused test result does not complete a stage.
+
+## Verified starting point
+
+- [x] Converter compact-layout fix is present; its focused layout suite passed
+  (45 tests).
+- [x] Texture Atlas Builder has foundational core/UI implementation; its
+  focused core/UI suites passed (16 tests). This does **not** establish the
+  full feature set below.
+- [x] Video Builder compact workspace was reflowed into a scrollable surface;
+  project-header acceptance (24 cases) and Video layout acceptance (28 tests)
+  passed.
+- [x] GIF import re-entrancy coverage was corrected to exercise a queued event
+  during import; all four project-I/O cases passed.
+- [x] Editor-project acceptance passed (326 passed, 1 skipped).
+- [x] A prior Windows build and DPI workflow (run 51435285663) passed before
+  the latest Video/GIF changes. It is not current Windows validation.
+- [ ] Whole-repository pytest is not complete. A current non-fail-fast run
+  aborted natively around 60% after surfacing failures; an early `-x` run
+  exposed a stale Alpha detector test patch, which was corrected. The next
+  order-dependent failure was a 32px Video Builder white-point label clipping
+  issue; after fixing it, the ordered predecessor sequence passed (339 tests).
+  The full suite still needs rerunning to identify remaining failures and the
+  native abort; no incomplete run counts as passing. The latest full run at
+  `61e9543` segfaulted at 36% in
+  `test_frame_grid_reflows_when_application_font_stylesheet_changes` at line
+  113, after four earlier failures whose identities were not emitted before
+  the process abort. This is the same unresolved GIF stylesheet-change crash;
+  this full run predates the subsequent repeat-factor/orientation commits
+  `d4ccc78` and `ef6740e`; no whole-suite pass has been obtained for current
+  code.
+  the target module and smaller predecessor sequences have passed, but the
+  cumulative trigger remains unresolved. A fail-fast replay stopped earlier at
+  `test_unknown_page_count_preserves_first_page_and_discloses_limit` after
+  544 passes and 2,707 subtests; the test's worker emitted no `file_done`
+  signal in that ordered run. The exact test, its 210-test Converter module,
+  and the exact 548-test ordered prefix then passed (545 passed, 3 skipped,
+  2,707 subtests). Treat the failure as intermittent, not resolved. A later faulthandler
+  diagnostic collected 4,795 tests but was interrupted after 300 seconds
+  without identifying the abort; its temporary files were removed. The
+  300-second snapshot had 2,066 passed, two failed, and five skipped (43%),
+  with the lifecycle plateau test active. The two GIF font-layout failures
+  were reproduced with the application's inherited stylesheet and addressed as
+  described below. The latest faulthandler run collected 4,853 tests and
+  segfaulted at 35% in
+  `test_frame_grid_reflows_when_application_font_stylesheet_changes`, at the
+  first application stylesheet update. The exact test passed alone, its module
+  passed (15 passed, 1 skipped), and ordered 23- and 101-test predecessor
+  windows passed; a 501-test replay was stopped incomplete. The full suite
+  remains unresolved.
+  After deferring frame-grid relayout until Qt finishes style/font propagation,
+  a 5,211-test faulthandler run passed the former 35% GIF crash point and
+  advanced to 98%, but became non-responsive before producing a summary and
+  was terminated after more than 19 minutes. It also exposed multiple test
+  failures; this incomplete run is not a full-suite pass.
+  A subsequent 5,213-test verbose faulthandler run segfaulted at the GIF
+  stylesheet case around 35%, with 1,802 passes, three failures, and four
+  skips before termination. The failures were the intermittent Converter
+  `test_unknown_page_count_preserves_first_page_and_discloses_limit` and two
+  No Filter tooltip-variant count checks. The Converter module passed alone
+  (210 passed, three skipped), so its cumulative failure remains unresolved.
+  Tooltip variant counts were corrected and the affected tooltip selection
+  passed (122 tests, 68 subtests). A separate bounded theme/UI run timed out
+  in `test_tool_root_geometry_across_builtin_themes_and_font_extremes` after
+  showing eight failures; this is not evidence that it caused the earlier
+  98% stall. Those eight tests were rerun with retained failure output:
+  inaccurate tooltip expectations and stale incremental-GIF test fixtures
+  were updated, and the settings stub gained the required `sync` method.
+  The Video probe/export class then passed (60 passed, five skipped). Other
+  bounded selections passed: Painter/safe-save/seed-region (328), Video
+  precise-frame/audio (234 passed, one skipped), and Video timing/layout/
+  undo/workspace/cancellation (83 passed, one skipped, seven subtests).
+  None substitutes for a passing full suite or identifies the 98% stall. An
+  initial collection-only attempt found 5,244 tests but stopped because the
+  environment lacked `PyInstaller.compat`; after installing the already
+  declared `requirements-dev.txt` dependency, collection completed for 5,246
+  tests in 1.27 seconds. Collection did not execute tests or identify the
+  historical hanging test/teardown.
+  A bounded ordered suffix of 215 cases (Video preview/audio through XNB) ran
+  with verbose identities and a 45-second repeating Python faulthandler dump;
+  it completed in 10.91 seconds with 210 passed, four skipped, seven subtests
+  passed, and one failure, without a thread dump or reproducing the stall.
+  `test_video_workspace.py::test_compact_inspector_focus_is_not_clipped`
+  failed at 87%: under a 32px application font, its focused audio slider mapped
+  to y=4607 outside a 450x4280 splitter. It failed identically when rerun alone
+  (0.38 seconds), a separate deterministic layout failure and not evidence of
+  the cumulative hang. The focus reveal now expands the vertical workspace
+  controls pane if its focused descendant still exceeds that pane after the
+  inspector itself grows. The focused Video workspace/layout suites now pass
+  (38 tests), including the compact-font case. Neither this bounded run nor
+  collection identifies the historical hanging test/teardown.
+  A further targeted check mapped the 98% collection neighborhood to late
+  Video split/audio, TIFF import/timing, and Video layout/undo/workspace cases.
+  The generated split audio/GIF cases passed (3 passed, 1 skipped), TIFF and
+  timing passed (17), and the combined layout/undo/workspace/worker/XNB
+  selection passed on verbose rerun (89 passed, 1 skipped, 7 subtests in
+  8.10 seconds). An initial run of that combined selection hit its 120-second
+  timeout after 68 progress markers, but no individual file reproduced it.
+  The original active test remains unknown; these targeted reruns neither
+  establish a full-suite pass nor attribute the historical stall.
+- [ ] Resolve the order-dependent native abort without skipping tests. The
+  saved core resolves through `pthread_kill -> raise -> abort -> Qt
+  qt_assert`; its retained pytest evaluation context includes the active
+  shortcut-layout case's `minimumSizeHint().height()` assertion, which failed
+  at 44px versus a 46px hint in the captured run. The key-capture dialog now
+  sizes from its natural content hint before screen fitting; the shortcut UX
+  suite passes (19 tests). The exact case and the Settings module followed by
+  it also pass in isolation, so this fixes the recorded clipping but does not
+  prove it caused that native abort. The latest full run also exposed the
+  separate GIF stylesheet-change segfault described above; its order-dependent
+  trigger remains unidentified. This execution's pytest collection found
+  4,853 tests, with the GIF stylesheet target at collection index 1,779. An
+  isolated run of the immediately preceding `test_format_history_ux_regressions.py`
+  module followed by `test_gif_builder_drag_regressions.py` passed (92 passed,
+  1 skipped) with faulthandler enabled. That short sequence does not reproduce
+  or explain the cumulative full-suite crash. A separate process-isolated
+  229-test ordered selection (layout/UX predecessors plus the target, omitting
+  temporary-directory fixtures) also passed without a crash under Python 3.12,
+  PyQt 6.12.2 / Qt 6.12.0. On the `f5a8b33` snapshot, one process-isolated
+  replay of the exact 1,780-test prefix segfaulted at the stylesheet-update
+  target (collection position 1,780), while two subsequent exact-prefix
+  replays passed. The target alone and the first 889 predecessors plus target
+  passed; the second-half selection plus target timed out after 160 seconds.
+  The crash is intermittent, the timeout is unresolved, and no trigger or root
+  cause has been established. On current base `e47ff05`, the formerly crashing
+  GIF stylesheet case passed alone (1), both implicated GIF layout modules
+  passed together (24 passed, 1 skipped), and the previously intermittent
+  unknown-page-count Converter case passed alone (1). These checks do not
+  reproduce or resolve the cumulative full-suite crash/hang.
+  At `6b90bfc`, an additional 1,869-test ordered prefix timed out after 180
+  seconds before the GIF target, with three failures whose summaries were not
+  emitted; the crash cause remains unknown. A fail-fast replay stopped after
+  825 passes and 3 skips on an obsolete tooltip source-occurrence assertion,
+  independent of the native abort. That assertion was replaced with behavioral
+  coverage of all three tooltip modes and registration (2 focused tests
+  passed); the complete ordered prefix has not been rerun. GIF module (15 passed, 1 skipped),
+  Converter target (1 passed), and Linux lifecycle plateau (1 passed in
+  18.04 seconds) again passed individually.
+- 2026-12-25 follow-up: three fresh-process runs of the isolated GIF
+  stylesheet/font regression each passed (1 test per process). This confirms
+  only that the isolated target is currently non-reproducible; no cumulative
+  suite was restarted and the historical native crash remains undiagnosed.
+- 2026-12-25 targeted lifecycle follow-up: a single process ran the historical
+  predecessor UX module, the GIF drag/layout regression module containing the
+  stylesheet target, then the 15-cycle MainWindow/builder teardown regression:
+  93 passed, one platform-dependent drag test skipped. A separate lifecycle-
+  then-stylesheet sequence passed (2). These bounded sequences did not reproduce
+  the crash and are not the historical 1,780-test prefix or proof of resolution.
+- 2026-12-25 repeat: the predecessor UX module, GIF module and lifecycle stress
+  again completed together (93 passed, one platform-dependent skip). This
+  repeated bounded result still does not identify or rule out the cumulative
+  native crash.
+- 2026-12-25 free-interior Builder checkpoint: the bounded Atlas material,
+  Builder UI, preset, Details, contour, and tooltip regression set passed
+  (234 tests). The MainWindow/builder lifecycle module also passed (18 tests,
+  61.35 seconds); neither result reproduces or diagnoses the cumulative 98%
+  stall.
+- 2026-12-25 cumulative diagnostic on `70afbe8`: after installing the declared
+  test dependencies, `QT_QPA_PLATFORM=offscreen PYTHONFAULTHANDLER=1 python
+  -m pytest -q` passed the former GIF crash point around 36%, emitted multiple
+  failures (including the known intermittent TIFF page-count case), and
+  stalled at 98% for over 20 minutes without a summary. The process remained
+  unresponsive while waiting on a futex and was terminated; the active test and
+  native stack were not captured. The TIFF case then passed alone, and
+  `tests/test_converter.py` passed (210 passed, 3 skipped, 2,653 subtests).
+  These results do not resolve the cumulative failure or establish a full-suite
+  pass.
+- [x] Repair GIF grid reflow on stylesheet changes and preserve separate
+  font-change coverage. The frame-picker regression now exercises stylesheet
+  changes that the application actually applies. GIF layout suites passed
+  under both default and inherited application fonts/styles (39 passed, one
+  skipped per run). This does not establish a full-suite pass.
+- [x] Update obsolete GIF export source assertions for incremental encoding
+  and preserve behavioral coverage: an export-worker test with a mock MP4
+  encoder verifies closure before publication, and existing tests verify streamed GIF frames,
+  timing, cancellation, and writer cleanup. The focused export cases passed
+  (9 tests), the updated source contracts passed (2), and `test_core.py`
+  passed (636 tests, 24 subtests). This does not resolve the native abort.
+- [ ] CodeQL on committed code at `8b776af` reported zero alerts for Actions
+  and Python. A scan after the later Builder change at `7d877e3` timed out;
+  the tool instructed not to retry. The later attempt reported exhausted
+  budget, started no scan, and again instructed not to retry. An implementation
+  agent later reported a CodeQL invocation after `b9d361d` returned zero
+  Python/Actions alerts, but the result did not identify the scanned commit or
+  say whether uncommitted changes were included. It cannot certify the current
+  code: `b4c6cc5` and later remain unverified. The required scan after
+  `c4c8150` reported zero Actions/Python alerts. A follow-up scan after
+  `508fbec` timed out and explicitly instructed not to rerun; this newest
+  detector change is therefore unverified by CodeQL. A further scan after
+  `ee1ba58` also timed out and explicitly instructed not to rerun; it returned
+  no alert result and therefore does not validate that commit. Current
+  `508fbec` includes later material changes and has no successful CodeQL
+  result. A scan timed
+  out after focused tests at prior HEAD `d0b2db9`, with Painter changes staged
+  but not included. Respect the no-retry restriction.
+  The implementing agent reported an initial zero-alert scan and a later
+  timeout, without identifying the scanned commit or scope. The required
+  post-commit scan for the Details change did not start because the tool's
+  budget was exhausted and instructed not to retry. Current code therefore
+  remains unverified by CodeQL. The final radial-preview scan after
+  `1ad2eef` also timed out and explicitly instructed not to retry; it did not
+  return an alert result.
+- [ ] Current Windows validation, packaged executable verification, and
+  whole-application acceptance remain outstanding. On latest code `508fbec`,
+  [Windows build 51525115709](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525115709)
+  and
+  [fresh-machine validation 51525115719](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525115719)
+  are `action_required` with zero jobs. The repository owner must open each
+  link and choose GitHub's **Approve and run** action (if presented); neither
+  approval nor a started workflow is yet recorded as a validation pass.
+  At documentation-only commit `6b90bfc`, the later
+  [Windows build 51525363393](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525363393)
+  and
+  [fresh-machine validation 51525363445](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51525363445)
+  also require action; they do not validate subsequent code changes.
+  At code commit `9adf40f`,
+  [Windows build 51528652462](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51528652462)
+  and
+  [fresh-machine validation 51528652454](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51528652454)
+  likewise report `action_required`; owner approval, execution, and successful
+  validation are still required.
+  The later Windows build
+  [51610690503](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51610690503)
+  and fresh-machine validation
+  [51610690545](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51610690545)
+  at `e86a731` also require action; the latter had zero jobs. Neither validates
+  the later Details changes.
+  Current radial-preview commit `1ad2eef` has Windows build run
+  [51717696998](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51717696998)
+  and fresh-machine run
+  [51717697002](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/51717697002)
+  in `action_required` with zero jobs; no workflow logs or validation results
+  are available.
+  Approval is not a passing result; the previous `51493960912` and
+  `51493960854` runs were also action-required.
+- [x] Resolve ShellCheck SC2034 in `scripts/install_linux_deps.sh` by removing
+  its unused color variable. `shellcheck` and `bash -n` both pass.
+- [x] `src/version.py` centralizes version 3.0.0 and FORMATOMANCER display,
+  internal, and legacy storage identifiers; primary UI/package surfaces use
+  the new brand. Remaining surfaces, Windows metadata, and data migration are
+  still incomplete.
+
+## Stages
+
+### 1. Stability, layout, performance, and regression baseline
+
+- [x] Bound Atlas material tiling: render only the selected region, avoid the
+  expanded tile canvas and per-tile Python loops, and reject scaled tiles above
+  the configured pixel working limit before allocating them. Atlas core/UI
+  suites passed (22 tests) including offset/alpha semantics and oversized-scale
+  rejection. This is one targeted guard, not completion of the application-wide
+  memory/performance audit.
+- [x] Re-run Alpha, Converter, and Video compact-layout suites (114 passed),
+  and media-recovery, worker-cancellation, and malformed-image suites
+  (48 passed, 7 subtests). These runs preceded subsequent UI edits and are a
+  partial baseline only; other layouts, lifecycle/project coverage, and
+  large-media acceptance remain open.
+- [x] Re-run atomic-output and SVGZ-input regressions (70 passed). This does
+  not establish broader export or malformed-media coverage.
+- [x] Re-run TIM and XNB handler regressions (45 passed). This does not
+  establish coverage of all supported formats or large-media behavior.
+- [x] Refresh Video adjustment/trim label minimum heights when fonts or styles
+  change to prevent the white-point label from clipping at larger font sizes.
+  The ordered suite leading into GIF/Video builder font acceptance passed
+  (339 tests); whole-suite acceptance remains open.
+- [x] Stream Video Builder GIF exports instead of retaining the rendered
+  sequence, coalesce identical frames with GIF delay-limit splitting, and
+  retain cancellation/staged-output cleanup. Combined video responsiveness
+  and precise-frame suites initially reported five shutdown failures caused by
+  duplicate dialog and main-window settings syncs. Idempotent dialog cleanup
+  and coordinated parent shutdown fixed those cases; responsiveness,
+  precise-frame, and workspace suites then passed (218 passed, 1 skipped).
+  That run preceded the final settings edits. Nine selected GIF cases also
+  passed with Pillow 10.0.0.
+- [x] Re-run targeted Converter/Video layout, project/recovery, cancellation,
+  large-media, and Qt lifecycle checks. Converter behavior/journal/layout and
+  malformed-image regressions passed (335 passed, 3 skipped, 2,653 subtests);
+  combined Video tests passed (498 passed, 12 skipped, 7 subtests), including
+  a 3,000-frame random-seek clip. The Linux 15-cycle MainWindow resource
+  plateau, GIF shutdown, and GIF frame-picker style-change checks passed
+  (8 tests). These focused passes do not resolve the historical whole-suite
+  abort/hang or establish native Windows execution.
+- [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
+  for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
+  or disk-backed intermediates where measurements show they are needed.
+- [ ] Keep expensive work off the UI thread where appropriate; verify progress,
+  cancellation, partial-failure handling, and cleanup of workers, images,
+  temporary files, timers, and Qt resources.
+- [ ] Establish repeatable full-suite execution and record failures rather than
+  excluding tests or treating a timeout as a pass.
+- **Acceptance:** affected focused suites pass; resource and responsiveness
+  tests demonstrate bounded behavior; no unresolved known crash or layout
+  failure is labeled complete.
+
+### 2. Complete Texture Atlas Builder
+
+- [x] Move atlas editing out of Alpha & RGBA Adjuster. It now offers **Show
+  Atlas** and **Open in Texture Atlas Builder**; the latter transfers the
+  displayed regions without rescanning and confirms before replacing an open
+  Builder workspace. The legacy `alpha_preview_detect_atlas` preference is
+  retained. Alpha/Atlas handoff, saved-preference, stale-source, error and
+  layout regressions passed (91 tests); existing core detector coverage
+  remains.
+- [x] Add bounded 4-connected alpha-island fallback when grid detection finds
+  no regions, preserving existing grid results and limiting pixel count and
+  fragmentation. Island regions now carry sorted row-span masks, preserving
+  concavities and transparent holes through extraction, material application,
+  replacement, reconstruction, project persistence, and Builder resizing.
+  Alpha's Show Atlas reuses this detector and transfers masks without
+  rescanning. The focused Atlas suite passed (80 tests); 300 earlier randomized
+  comparisons passed. General opaque signal-based segmentation, large/highly
+  fragmented fallback inputs, and synchronous grid detection remain open.
+- [x] Add a core-only linked-edge blending primitive with forward/reversed
+  alignment, irregular-mask protection, alpha preservation, and unchanged
+  non-target pixels. The Atlas core suite passed (9 tests) and the existing
+  Atlas UI suite passed (9 tests); this does not yet expose manual links in
+  the UI or provide persistent/multi-edge seam relationships.
+- [x] Expose single-pair manual linking in the Seams panel with region/edge
+  selectors, alignment reversal, locked-region safeguards, undo/recovery
+  integration, and self-connected opposite-edge handling. Atlas core/UI tests
+  passed together (20 tests). Queued same-atlas links are now also persisted
+  in projects, templates, and recovery, with invalid/stale records discarded
+  safely; cross-file seam graphs and confidence suggestions remain open.
+- [x] Add a core-only, versioned workspace manifest for grouping legacy
+  atlas projects with stable workspace, file, and region identifiers. Read-only
+  migration preserves existing project files; resolution validates project
+  identity and region definitions and rejects stale index bindings or paths
+  outside the workspace. Explicit reconciliation can relink and preserve IDs
+  for caller-mapped regions after edits or reordering without guessing. The
+  implementing agent reported 58 passing workspace and Atlas core tests.
+  This is not integrated into Builder and does not yet support material/seam
+  projects, shared transactions, or IDs for materials, masks, meshes,
+  controls, seam links, and corner groups.
+- [x] Blend horizontal and vertical self-wrap edges from one original pixel
+  snapshot, combine overlapping corner bands symmetrically, and process large
+  corners in bounded chunks. Preserve alpha/protected pixels and leave
+  unrelated pixels unchanged. The full focused Atlas core/detection/material/
+  contour/preset run passed (114 tests), including chunk-size and corner
+  regressions. Simultaneous multi-edge correction across separate regions or
+  files remains open.
+- [x] Queue multiple region-edge pairs and correct them simultaneously from
+  one source snapshot, averaging shared-corner contributions. Blend distance
+  and strength are adjustable; locked/protected pixels and alpha are preserved,
+  and the correction is undoable. The expanded Atlas core/UI run passed
+  (116 tests). Same-atlas link definitions now round-trip through projects,
+  templates, and recovery, and queue edits schedule recovery. Cross-file seam
+  graphs remain open.
+- [x] Add alternating horizontal/vertical mirror choices to the Atlas tiled
+  preview and refresh the view when counts or mirror modes change. Core and UI
+  suites passed together (26 tests), including exact pixel/alpha arrangement,
+  unchanged source pixels, boolean validation, and live dimension updates.
+  Persist row/column counts and mirror choices with project/recovery settings;
+  older or invalid settings restore safe defaults. The expanded Atlas core/UI
+  suites passed together (27 tests), including project round-trip, safe
+  defaults, boolean/type checks, and spin-box range clamping. Radial/custom
+  wrap modes remain open.
+- [ ] Finish automatic/manual island detection, rectangular/irregular
+  selection, extraction, replacement, and exact reconstruction while preserving
+  placement, proportions, transparency, shading, and detail. Detected masks
+  now expose draggable, multi-ring contours, including concavities and holes;
+  source pixels and soft alpha remain unchanged when editing the selection.
+  Contours persist in projects and undo/redo, and legacy masks remain intact
+  until edited. The contour and Atlas regression suite passed (107 tests).
+  Grid detection remains synchronous and general segmentation is incomplete.
+- [x] Add connected color selection on the current atlas with adjustable
+  seed-relative RGB and alpha tolerances and a non-destructive preview.
+  Selected bounds and masks use the existing region history. Selection is
+  four-connected by default, with optional eight-connected diagonal growth,
+  capped at 1,048,576 pixels and 8,192 runs, and cannot infer soft edges outside
+  the chosen tolerances. Detector and dialog tests passed
+  (29 tests). An optional neighbor-gradient limit now permits gradual texture
+  variation while stopping at local color edges; the seed-relative color and
+  alpha bounds still apply. Detector and dialog regressions passed (37 tests).
+  Four-connected growth can split sharp texture or merge similar neighbors;
+  it is not general pattern segmentation.
+- [x] Add offline, user-supplied material application to selected rectangular
+  and polygon-masked regions using planar, radial, and four-corner perspective
+  mapping. The Builder provides a non-destructive preview, draggable
+  perspective corners, and an explicit Apply action. The image-ownership
+  regression now passes in the 60-test Atlas core/UI run. This is a generic 2D workflow, not
+  a tested library of per-category presets or geometry-aware 3D projection.
+- [x] Add adjustable scale, rotation/direction, offset, repetition, horizontal
+  and vertical mirroring, blend opacity, source-shading preservation, and
+  deterministic repeat variation. Source alpha and atlas placement are
+  preserved by default. Core and UI suites passed (10 and 19 tests,
+  respectively). Reusable material presets now save validated mapping controls
+  independently of a source image, atlas regions, and material-file contents.
+  A reload-selection regression was fixed so persisted presets are selected
+  when a Builder opens. Focused Atlas core/mapping/UI/preset suites passed
+  (87 tests), including the independent preset suite (9 tests).
+- [x] Add independent horizontal and vertical repeat-frequency factors to the
+  main Builder material workflow. Both default to 1, preserving existing
+  output; values are bounded to 1–32 and persist with project/recovery settings
+  and reusable presets. Core output/validation, UI argument/persistence, and
+  preset round-trip tests pass. The focused Atlas core/UI/material/contour/
+  preset/seam/workflow, standalone cross-file material, and three-mode tooltip
+  suites passed together (284 tests). Both the primary Builder and standalone
+  cross-file preview expose these factors.
+- [x] Add bounded offline orientation assistance: estimate the selected mask's
+  dominant image-space axis from its shape and let the user apply the suggested
+  angle as an editable material direction. Rectangular, polygon, contour-with-
+  hole, mask-run, ambiguous-shape, malformed-input and work-bound cases are
+  covered. The combined focused Atlas/cross-file/tooltip suite passed (284
+  tests). This only suggests a 2D principal-axis direction; it does not
+  automatically map curved, branching, radial or architectural shapes, infer
+  3D UV topology, or replace manual mapping controls.
+- [x] Add independent horizontal/vertical quadratic bends for planar material
+  mapping, with live controls, zero defaults, project persistence, and
+  atlas-coordinate continuity for all-region application. The Atlas
+  mapping/core/UI suites passed (94 tests: 27 mapping, 12 mapping UI, 33 core,
+  22 UI). This bends sampling coordinates only; arbitrary mesh deformation
+  remains distinct from the fixed-boundary mesh mapping below, and editable
+  vector curvature is still unimplemented.
+- [x] Add optional fixed-boundary 4×4 material-coordinate mapping with four
+  draggable interior vertices, normalized editable controls, non-destructive
+  preview, validated rejection of folded/nearly singular triangles, and
+  undoable application. Mesh controls persist in projects/recovery and
+  reusable material presets. Focused Atlas suites passed (135 tests). The
+  region boundary and silhouette do not deform.
+- [x] Extend fixed-boundary material mapping to adjustable rectangular grids
+  with draggable interior points, preview, project/preset persistence, legacy
+  four-point compatibility, and bounded mesh processing. The focused Atlas
+  regression suite passed (136 tests), followed by 90 focused tests after
+  additional malformed/oversized preset cases. The UI supports 2–16 rows and
+  columns, resets points on resizing, and applies mesh to one region. This is
+  not arbitrary silhouette deformation: the grid boundary remains fixed, and
+  the complete 2D stage remains open.
+- [x] Add an independent inverse-sampling mesh mapping mode. It keeps atlas
+  pixels, region masks, alpha, placement, and unrelated pixels as the final
+  coverage constraints while barycentrically mapping material coordinates
+  through a validated regular grid. Selectable/draggable handles, pins,
+  reset, adjustable 2–16 grid density, live preview, apply/undo, and
+  project/recovery/preset persistence are covered. Validation rejects
+  out-of-range, folded, inverted, degenerate, oversized, and malformed meshes.
+  The complete focused Atlas core/UI/material/contour/preset/workflow suite
+  passed (192 tests). Contour-constrained mapping has since extended this mode.
+- [x] Add dependency-free constrained triangulation for simple contour rings:
+  robust orientation checks, even–odd nesting, deterministic hole bridging and
+  ear clipping, disconnected components/nested islands, validated budgets, and
+  a documented pixel-cell raster-mask alternative. The triangulation agent's
+  dedicated suite passed (22 tests), covering concavities, holes, nesting,
+  order/winding, exact area/parity, invalid geometry, and bounds.
+- [x] Integrate the triangulation with the Builder's silhouette mesh mapping.
+  It inserts eligible boundary and interior sampling-grid vertices, maps
+  material UVs piecewise through the constrained mesh, and shows the active
+  refined triangles in the non-destructive preview. Raster masks with
+  self-touching contour boundaries can use bounded pixel-cell triangulation.
+  Alpha, holes, placement, unrelated pixels, source geometry, and existing
+  planar/radial/perspective/regular-mesh modes remain protected. Save/reopen,
+  pin, preview, apply, undo, and malformed-shape regressions passed in the
+  broader Atlas suite (273 tests); the contour/material/UI subset passed
+  separately (95 tests). Raster fallback is staircase-shaped and limited to
+  8,192 triangles; excessive/unsupported geometry reports an error in this
+  mode while existing mapping modes remain usable.
+- [x] Add selectable/draggable contour-vertex material sampling handles,
+  including hole vertices, pin/reset, non-destructive preview, project
+  restoration, and association across atlas undo/redo. The implementing agent
+  reported 195 focused mapping/contour/Builder tests passed, including grid
+  edit/resize rejection across modes and invalid project restoration. This
+  supports up to 256 contour vertices and rejects inverted sampling triangles.
+  Handle changes are not individual undo steps or material presets; raster
+  cell-edge clipping can leave degenerate sampling triangles, and at capacity
+  the oldest stale contour-history record may be discarded.
+- [x] Expose arbitrary interior material handles in Atlas Builder. Canvas clicks
+  add handles; selection, dragging, pinning, deletion, reset, localized influence,
+  live preview, visible constrained-mesh connections, validation rollback, project
+  and recovery persistence, preset reuse, Details-layer conformation, and
+  transactional undo/redo are integrated with the existing contour mesh. Invalid,
+  folded, out-of-region, duplicate, and over-budget mappings retain the last valid
+  state. Original region geometry, alpha, placement, and protected pixels remain
+  unchanged. Focused material, Builder UI, preset, Details, contour, and tooltip
+  regressions passed (234 tests); interactive canvas-add, influence, preset/project
+  round-trip, and undo/redo coverage is included.
+- [x] Combine overlapping free-handle influence with deterministic, bounded
+  displacement weighting. Handle insertion and falloff accumulation now use stable
+  coordinate ordering, and overlapping weights are normalized instead of
+  amplifying UV displacement without limit. The focused mapping, UI, constrained
+  triangulation, and contour regression suites passed (166 tests), including
+  reversed input order, nearby deformation, and fixed boundary samples.
+- [ ] Continue arbitrary interior deformation with curved directional material
+  flow and editable automatic suggestions for branching, radial, and architectural
+  regions. Dominant-axis orientation remains a 2D starting suggestion, not
+  curved-flow or UV-topology reconstruction.
+- [x] Add an editable flow-handle suggestion action for the selected silhouette.
+  Bounded mask sampling places free handles near transverse medians across the
+  region's dominant axis; ambiguous shapes return no suggestions. The Builder
+  applies the existing orientation suggestion where available, validates each
+  handle against the constrained mesh, and records the result through existing
+  preview, project/recovery, and undo/redo paths. Focused material, mapping UI,
+  triangulation, contour, and tooltip regressions passed (189 tests). These are
+  starting points for manual refinement, not an automatically computed curved
+  UV field; branching, radial, and architectural flow remain open.
+- [x] Add an opt-in **Auto-fit curved flow** action for selected silhouette mesh
+  regions. It estimates a sampled centerline, bends editable material UV
+  handles toward its end-to-end chord, and retries weaker/local deformation
+  only when the existing mesh validator rejects a candidate. The preview
+  leaves source pixels unchanged, is undoable, and saves through the existing
+  project/recovery and preset handle representation. Selected-region material
+  rendering now also excludes overlapping locked-region masks. This bounded
+  2D heuristic is not semantic shape recognition, full Smart Apply, or a
+  general solution for branching/radial shapes; users must review and refine
+  the preview. Unclear or invalid candidates retain the prior mapping. The
+  focused Atlas core, UI, mapping, contour, preset, Details, protection and
+  tooltip suites passed (332 tests).
+- [x] Apply one planar material in atlas coordinates across unlocked rectangular
+  and polygon regions in the current atlas, with non-destructive preview,
+  alpha, shading, masks, locked-overlap protection and one undo checkpoint.
+  Repeating and atlas-fitted modes, rotated phase and project scope persistence
+  are covered by the 60-test Atlas core/UI run. Each unlocked region is limited
+  to 4 million pixels and the sum of all region bounding-box areas to 16 million.
+- [x] Bound repeated preparation in all-region rendering: fit the
+  non-repeating atlas-sized material and build its sampling array once per
+  preview or application, reusing them across regions and releasing them on
+  success or failure. Focused material core tests passed (16); the Atlas
+  core/UI rerun passed (63), including preview, apply and undo.
+- [x] Re-run the expanded Atlas detector, UI, material, seam-evidence, and
+  Alpha handoff regressions after the latest Atlas/UI edits: 76 tests passed.
+  This remains focused coverage; the acceptance gaps below are still open.
+- [x] Expose precise gutter tolerance and an opaque-gutter toggle alongside
+  the existing minimum-size and alpha-threshold controls. Detection settings
+  round-trip through projects, templates and recovery, restore safe defaults
+  for legacy/invalid data, and retain regions on failed scans. Builder UI
+  regressions passed (33 tests).
+- [x] Detect bounded opaque islands against a uniform image border when grid
+  detection is inconclusive, preserving pixel masks and prioritizing existing
+  grid/alpha paths. Flat irregular objects are supported, and an adjustable
+  per-channel border-color tolerance handles bounded border noise; zero
+  tolerance preserves exact-match behavior. Detection settings persist through
+  projects, templates, and recovery. Core tests passed (39); focused Builder
+  detection/persistence tests passed (9, 16 deselected). Border-touching
+  objects, internal background-colored details, varied/noisy backgrounds,
+  large images, and highly fragmented inputs remain ambiguous or unsupported.
+- [x] Extend the uniform-opaque-border fallback to textured regions with
+  partially transparent edges while respecting the alpha threshold and
+  preserving transparent holes. Transparent-border images retain the alpha
+  island fallback, including flat islands. Atlas core/UI/material regressions
+  passed (91 tests). General opaque segmentation remains open.
+- [x] Add an opt-in bounded border-seeded opaque-background fallback for gentle
+  gradients and texture. The detector requires a fully opaque border within a
+  configured cumulative color range, then floods only through neighboring color
+  steps within the configured edge sensitivity; grid and established flat-border
+  detection keep priority. Irregular foreground masks, manual contour correction,
+  alpha and atlas placement remain supported, and ambiguous borders fall back
+  without inventing regions. The sensitivity controls live in a collapsible
+  advanced detection group and round-trip through projects/templates/recovery.
+  Focused core, Builder, and three-mode tooltip regressions passed; the expanded
+  Atlas detection, seam, workspace, protection, and tooltip run passed (113
+  tests). This conservative border-connected fallback does not segment touching
+  foreground objects by their internal material boundaries; general pattern and
+  touching-region segmentation remain open.
+- [ ] Support material continuity and seamless connections across multiple
+  regions, separate texture files, and self-wrapping textures. Builder now
+  opens separate two-image planar material and linked-edge preview dialogs,
+  which export new PNG copies without overwriting existing files. The material
+  dialog uses shared coordinates with live preview, shading, bend, mirroring,
+  variation, and source-sized grayscale silhouette/protection masks. The edge
+  dialog queues multiple cross-file or self-links and corrects them together,
+  including overlapping corners; each link supports alignment, reversal,
+  offset, and wrapping. A global RGB-distance filter skips dissimilar pairs.
+  Both dialogs support grayscale shape and protection masks. These
+  dialogs do not change the current workspace,
+  participate in its undo/project history, or provide a cross-file graph.
+  Mapping/dialog regressions passed (18 tests), and linked-edge/dialog
+  regressions passed (19 tests). Later silhouette/material regressions passed
+  (22 tests), linked-edge core regressions passed (14 tests), and the queued
+  dialog regressions passed (15 tests). Mask-scan work is bounded for both
+  edge lengths. Both dialogs now save and restore their own versioned JSON
+  projects with external image/mask references and no-overwrite saves;
+  material projects preserve transforms and regions, while seam projects
+  preserve the queue and per-link alignment. Their project regressions passed
+  (53 material tests and 28 seam-dialog tests). Reloading either source clears
+  the seam queue; these separate two-image projects do not integrate with the
+  Builder workspace or undo history and do not provide a general multi-file
+  graph or per-link masks. In the primary Builder, radial mapping now also
+  uses one atlas-coordinate center/radius across all unlocked regions, with
+  shared repetition, rotation, ellipse and seam settings; preview/apply is
+  transactional and honors protected masks and alpha. The expanded focused
+  Atlas core/material/UI/continuity/preset/tooltip suite passed (230 tests).
+  Queued same-atlas Builder seam links now also participate in its image,
+  region, and detail undo/redo snapshots, including queue, remove, clear, and
+  correction operations. The expanded Atlas detection/seam/workspace/protection/
+  tooltip regressions passed (113 tests). The standalone two-image dialogs still
+  do not join Builder history. Full cross-file workflows and the integrated
+  workspace remain incomplete.
+- [x] Add independent horizontal/vertical repeat-frequency factors to the
+  standalone cross-file material API and preview dialog; factors are bounded
+  to 1–32 and saved in its JSON project. Existing v1 projects without these
+  new optional controls load with frequency 1, preserving prior output.
+  Cross-file mapping/dialog and the complete focused Atlas/tooltip suites
+  passed together (277 tests). This does not integrate the standalone dialog
+  into the Builder workspace or create shared cross-file undo/history.
+- [x] Add an optional connected-endpoint correction to the standalone
+  cross-file seam dialog. At full strength, eligible unprotected edge
+  endpoints in a linked group share one original-color average; the setting
+  supports preview, export, and project reload, while older projects default
+  to the existing correction behavior. Color filtering, shape masks, alpha,
+  protection and partial strength remain in effect. The focused linked-edge
+  core/dialog suite passed (47 tests). Protected endpoints and partial
+  strength can intentionally prevent equality. This does not yet create a
+  workspace-wide corner graph or shared undo across files.
+- [ ] Integrate edge, contour, color, pattern, and transparency detection for
+  opaque atlases, partially transparent boundaries, and transparent holes.
+  Alpha-island masks now preserve holes and concave boundaries when grid
+  detection falls back to alpha; opaque segmentation supports reliable
+  uniform/tolerance-bounded borders, including objects occupying most of the
+  atlas, but does not provide general color/pattern matching or all partially
+  transparent boundaries. A majority-foreground opaque-object regression
+  passed in the focused detector run (15 tests); explicit per-region alpha
+  overrides are still absent.
+- [x] Add an explicit seed-based split for an existing editable region. The
+  connected selection is clipped to the parent's rectangle/polygon/contour/run
+  mask, and the operation replaces the parent with the disjoint remainder plus
+  a new child mask without changing source pixels or alpha. Locked regions and
+  seeds outside the active shape are rejected; undo/redo and project persistence
+  reuse existing region history. This is a manual 4-connected color split, not
+  automatic touching-pattern segmentation or a guarantee that similar-colored
+  objects can be separated.
+- [ ] Add explicit placement/orientation/dimension overrides and material
+  continuity across regions and files. Current operations preserve the source
+  extent and alpha by default and offer opacity/shading/variation controls, but
+  do not expose all requested per-region overrides or cross-file continuity.
+- [ ] Keep all core atlas workflows offline and independent of external
+  applications, network services, and optional 3D dependencies.
+- [ ] Add seam suggestions with calibrated confidence, manual edge linking,
+  and corrections across regions, separate files, and self-connected textures.
+  Do not claim guaranteed detection from flat textures alone.
+- [x] Protect every locked region by its actual rectangle, polygon, run mask,
+  or contour in wrapping, single-pair, and queued seam corrections. The
+  focused Atlas and workflow regression run passed (249 tests); the broader
+  seam-matching requirements remain open.
+- [x] Exercise representative 2D Builder workflows for curved creature
+  material, irregular building wood, soft-alpha foliage, and queued protected
+  seams with project, undo/redo, and reconstruction checks (4 tests). These do
+  not establish arbitrary mesh or the complete cross-file workflow.
+- [ ] Support color, brightness, contrast, pattern, direction, and transparency
+  matching; simultaneous multi-edge/corner correction must preserve unaffected
+  pixels and intentional boundaries.
+- [ ] Add horizontal, vertical, mirrored, radial, both-axis, and custom
+  wrapping with live previews; templates, material libraries, seam
+  relationships, batch work, project persistence/recovery, and undo/redo.
+  Radial material mapping now supports adjustable center, radius, ellipticity,
+  angular/radial repetition, rotation, and circular seam blending through the
+  existing mask, shading, and deformation paths. The controls persist in
+  Builder projects/recovery and reusable presets; seam blending reuses the
+  existing wrapping correction. The all-unlocked Builder scope additionally
+  shares radial sampling coordinates across multiple atlas regions and supports
+  preview/apply/undo while preserving gaps, masks and alpha. The focused Atlas
+  core/material/UI/continuity/preset/tooltip suites passed (230 tests). Cross-file
+  material continuity, linked seam graphs, reusable libraries, and the
+  integrated multi-file workspace remain incomplete.
+- [ ] Evaluate optional 3D import, UV detection, geometry-aware projection, and
+  seam correction without making core use depend on 3D packages, external
+  applications, or online services. The current Atlas workflow is 2D only and
+  has no model/UV import dependency. Isolated optional format adapters and a
+  UV-triangle overlay are a possible direction; implementation, format
+  coverage, and 2D-only compatibility tests remain outstanding.
+- [ ] Define an extensible offline extraction-adapter interface and add
+  verified adapters for explicitly supported formats. Document exact format
+  and version coverage; never claim universal game extraction support.
+- [ ] Add a dedicated Details workspace within Atlas Builder for imported
+  character, clothing, creature, and arbitrary surface details without a
+  predefined UV layout. Support independent non-destructive layer visibility,
+  opacity, masks, blending, placement, transforms, and deformation.
+- [x] Add an initial Details tab with up to 16 embedded image layers, numeric
+  placement/scale/rotation, opacity, visibility, ordering, removal, history,
+  project/recovery persistence, canvas and tiled preview, and reconstructed
+  PNG output. Layers retain the underlying atlas alpha and respect locked and
+  unlocked region shapes. The implementing agent reported 149 Atlas tests and
+  three Details workflow tests passing. Masks, blend modes, basic mean-RGB
+  matching, feathering and before/after preview were implemented in subsequent
+  items below. Direct canvas manipulation/deformation, material-aware matching,
+  editing tools and the remaining acceptance below are still outstanding;
+  extraction and base-editing operations use base pixels.
+- [x] Add persisted independent grayscale masks and Normal, Multiply, Screen,
+  and Add layer blending. Mask import, clearing, project/recovery, undo/redo,
+  alpha preservation and locked-region clipping are covered by the Details
+  workflow tests; legacy layers without these settings default to an empty
+  (fully enabled) mask and Normal blending. Focused Details, workspace and
+  Atlas core suites passed (63 tests).
+- [x] Add undoable Mirror Copy for a selected layer, including its independent
+  mask, transform, opacity, visibility and blend mode. The copy is positioned
+  across the atlas and remains subject to layer-count, embedded-byte,
+  transformed-pixel, locked-region and alpha protections.
+- [x] Add direct canvas movement plus proportional corner resize and rotation
+  handles for the selected Details layer. Optional snapping aligns the dragged
+  bounding box to unlocked region bounds. Each completed gesture creates one
+  undo/redo history entry; project data remains the numeric transform and the
+  renderer still preserves source and atlas alpha. Shape-aware deformation and
+  interactive selection among overlapping layers remain outstanding.
+- [x] Integrate Details layers with the existing contour-constrained material
+  mesh: opt-in conformation captures the selected region's validated sampling
+  grid and contour handles, warps the detail and its mask through the same
+  triangles, and clips to the region while preserving alpha and locked areas.
+  The association stores a region-definition signature and fails closed if
+  geometry changes. Tests cover a non-rectangular region, contour UV warp,
+  independent mask, locked overlap, undo/redo, save/reopen and PNG output.
+  This does not yet provide freeform deform handles on Details layers or
+  shared mesh editing across linked regions.
+- [x] Add a first smart-match workflow: sample mean RGB from nearby opaque,
+  unlocked atlas pixels or choose a manual RGB target; adjust persisted match
+  strength and 0–32 px edge feather; compare the base atlas with the live
+  composite.
+- [x] Extend Match Nearby with robust local median RGB, luminance spread,
+  bounded per-channel lighting gradients and high-frequency luminance grain
+  statistics. Contrast, lighting and grain transfer have independent,
+  persisted strengths; matching is deterministic and bounded by existing
+  layer/render pixel limits. Mirror Copy reflects the sampled horizontal
+  lighting gradients. Tests cover each transfer independently, invalid
+  profiles, deterministic rendering, project/history round trips, and exact
+  atlas alpha preservation. This transfers local statistical properties; it
+  is not semantic material recognition and does not synthesize grain.
+- [ ] Provide editable matching of detail color, undertones, brightness,
+  contrast, shading, grain, and transparency with live previews, plus
+  configurable symmetry axes/linked-region mirroring, healing, cloning,
+  localized blending and correction. Material-aware statistics and independent
+  brightness and warm/cool undertone adjustments are available in the existing
+  Details layer controls, with live preview, project persistence and undo. The
+  new Brushes tab also adds size/hardness/opacity/feather-adjustable clone,
+  healing, seam-paint and adaptive-stamp strokes on the base atlas, with local
+  color/brightness/shading/contrast/grain matching, protected-region clipping,
+  alpha preservation and undo. Brush settings persist with project/recovery;
+  its target can now be the base atlas or selected Details layer. Details
+  strokes map through layer placement/scale/rotation, preserve the layer image's
+  alpha and mask, leave base pixels unchanged, and use layer history and
+  project/recovery persistence. They also map through the saved validated
+  conformation mesh back to the embedded source image, retain the mesh and
+  deformation, and estimate local brush scale; changed or unmappable meshes
+  fail closed. Separate transparency matching, symmetry controls and remaining
+  localized correction tools are still outstanding.
+- [x] Provide assisted clothing/fabric replacement with editable fold-guide
+  lines, validated directional sampling-mesh deformation, contour-constrained
+  fitting, source-shading preservation, original alpha, locked-region
+  protection, project persistence and undo. The Clothing & Fabric tab reuses
+  Smart Apply and the existing material preview/apply path; guides are authored
+  by the user and do not claim to recognize garment boundaries or folds.
+  Broader automatic clothing classification, armor recoloring, and cross-file
+  pattern continuity remain outside this workflow.
+- **Acceptance:** tests cover exact reconstruction, irregular regions,
+  perspective/shape warping, transparency, multi-edge seams, wrapping,
+  persistence/recovery, undo/redo, batch failures, and operation without
+  optional 3D dependencies. Details acceptance also requires representative
+  character, fabric and environmental workflows, layer persistence/history,
+  editable matching, and offline operation without model dependencies.
+
+#### Expanded Atlas workflow requirements
+
+These track remaining acceptance gaps and extensions to completed mapping,
+region, Details, seam, and assisted clothing work.
+
+- [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
+  fitting, curved directional flow, intelligent wrapping, editable mesh
+  suggestions and seam correction, with a reversible preview and manual
+  overrides. Smart Apply now selects an unlocked region and material, suggests
+  orientation and bounded curved flow, and previews before applying; it resets
+  prior planar bend and reports failed flow fitting or preview rendering rather
+  than claiming success. Apply is accessible near the top of the material panel,
+  and the sampling grid scrolls independently so it does not widen that panel.
+  The Smart Apply control has five independently authored cycling variants in
+  each of the three tooltip modes and an accessible description. This is still
+  a 2D heuristic, not semantic material recognition, intelligent wrapping, or
+  automatic seam correction. Clothing now has a separate user-guided fold-fit
+  workflow integrated with Smart Apply; representative character, creature,
+  vegetation, and architectural acceptance remains open. Focused Atlas,
+  material, contour, protection, Details, UI, and tooltip regressions passed
+  (346 tests at that checkpoint); offscreen Smart Apply preview screenshots were captured at
+  1280×720 and 1920×1080 with a synthetic atlas.
+- [x] Add confidence-ranked, connected material segmentation candidates with
+  adjustable sensitivity, color/alpha/edge/local-texture features, live
+  candidate previews, rejection, and bounded manual include/remove corrections.
+  Accepted masks become editable Material regions; locked and transparent
+  pixels remain excluded and source pixels are unchanged. Confidence is a
+  2D heuristic, not semantic recognition; general opaque and touching-pattern
+  segmentation remains open. Eight-connectivity includes corner-touching
+  pixels but does not distinguish touching objects. Do not split repeating
+  internal patterns into regions by default.
+- [ ] Extend general bounded detection with opaque and touching-region
+  segmentation; material-aware magic-wand and smart-selection brushes.
+  Reuse existing connected-color selection and region masks. Broader
+  automatic semantic pattern segmentation remains open.
+- [ ] Complete cylindrical, cross-file, and self-wrap material replacement
+  with adjustable preservation of highlights, structural detail, and grain.
+  Existing planar, radial, perspective, fixed-boundary and contour-constrained
+  silhouette mappings include manual fold-guided directional deformation for
+  clothing; source shading, transparency and atlas placement are preserved by
+  the existing apply path.
+- [ ] Extend named and grouped regions to linked, mirrored, coordinated edits
+  across a unified multi-atlas project, with durable shared transactions,
+  undo/redo, autosave and recovery. Checked-region material application now
+  provides one rollback-safe cross-file transaction. A bounded adjacent
+  workspace history now persists its undo/redo cursor and transaction snapshots;
+  a write-ahead pending snapshot lets reopening the workspace roll back an
+  interrupted material or seam commit when files still match the journal. The
+  normal 1.5-second autosave refreshes this history sidecar and checkpoints
+  the active member's unsaved project, region definitions and stable-ID mapping.
+  Recover validates workspace identity and the saved project fingerprint before
+  restoring that working copy; each prior member is already persisted when
+  switching members. Versioned workspace-side links now pin source/target pairs
+  to stable IDs, can mirror individual targets, and expand into the same shared
+  material/texture transaction. The apply dialog previews selected outputs
+  together before commit (up to 24 target thumbnails). Simultaneous unsaved
+  working copies for every member remain open. The Details panel can synchronize
+  either selected appearance settings or the selected layer's actual pixels
+  and mask to a saved link's target regions as a separate shared transaction
+  with preview. Pixel transfer crops and fits the source layer to each target
+  region, applies the target's shape mask, and can create a matching layer when
+  one does not exist. Atlas alpha and locked/unrelated pixels remain protected.
+  Full workspace-specific layout templates save the source/selected stable-ID
+  targets, per-target mirror flags and normalized perspective landmarks with
+  validated material mapping controls; loading in a different workspace now
+  offers explicit per-region rebinding and refuses incomplete or duplicate
+  mappings.
+- [x] Integrate checked-region material application into Atlas Builder across
+  workspace members. Explicit atlas/region selections use planar, radial,
+  perspective, fixed-mesh, or silhouette-mesh mapping; locked targets are
+  protected, destination alpha and unrelated pixels are preserved, and stable
+  region IDs remain valid because the transaction changes pixels only. An
+  unlocked workspace region can also serve as the texture source for selected
+  targets using the active mapping controls. Project writes roll back together
+  on failure, while durable workspace undo/redo restores participating
+  projects. Focused end-to-end tests cover multi-atlas apply and region texture
+  transfer, alpha/locked-pixel preservation, process-reopen undo/redo,
+  interrupted transaction recovery, external-change refusal and rollback.
+- [x] Integrate queued cross-atlas seam correction into Atlas Builder. Users
+  choose stable-ID region-edge pairs and edit alignment, reversal, offset/wrap,
+  blend strength, color tolerance, and connected-corner behavior. Existing
+  linked-edge correction is reused with locked-region and region-shape masks;
+  results are committed through shared durable workspace history. The
+  workspace-side links registry now also persists an editable edge graph with
+  stable region IDs, edge correspondence, alignment, reversal, offset/wrap and
+  corner-unification policy; reopening the dialog restores the graph. Queued
+  pairs can be selected and edited without changing their stable IDs. A
+  synchronized preview shows every participating atlas calculated from the
+  same source snapshot before commit; cancelling leaves project pixels
+  unchanged. Stale IDs and invalid edge settings fail validation.
+- [x] Integrate manifest-backed multi-atlas creation and browsing in Atlas
+  Builder. Users can migrate selected legacy projects into a workspace, browse
+  members, verify stable region IDs, and open a chosen project. Changed
+  definitions fail closed instead of silently rebinding IDs, and project
+  references remain workspace-relative. Editing a member preserves IDs by
+  editor region identity when members are saved or switched, including after
+  reordering or adding regions; conflicting external member-file edits block
+  overwrite. Explicit multi-atlas material operations now share the durable
+  workspace transaction history; other member edits remain independent.
+  Persistent cross-file seam graphs and their synchronized pre-commit preview
+  are integrated above. Workspace-wide recovery of arbitrary simultaneous
+  unsaved working copies remains open.
+- [ ] Extend workspace region texture transfer with persistent correspondence
+  links, persistent per-target landmark sets and reusable layout templates.
+  Perspective transfers now provide a focused editor for four normalized
+  landmarks per checked target; a reusable single-target perspective mapping
+  template can be saved and loaded onto another target. Other mappings still
+  use the shared controls. In addition to one-shot source mirroring, a bounded
+  workspace-side stable-ID link registry persists directed source/target pairs
+  and per-target mirroring. Linked targets join coordinated texture/material
+  application and appear in a shared pre-commit preview; writes remain one
+  undoable workspace transaction. Perspective layouts now persist all selected
+  target landmarks and mapping controls in one validated workspace-specific
+  template. It requires the same stable-ID source and target selection when
+  loaded; cross-workspace rebinding is explicit and requires mapping every
+  template region to the currently selected destination regions. General
+  non-perspective layout capture remains open. Linked operations now support
+  material/texture application and both Details appearance and pixel/mask edits.
+  The integrated Character & Skin panel now reuses this reference/target/link
+  flow for cross-atlas complexion texture matching instead of creating another
+  workspace transaction or texture-transfer implementation.
+- [x] Add durable recovery for simultaneous unsaved workspace members.
+  Autosave/checkpoint records each member's workspace identity, base project
+  fingerprint, region-to-stable-ID mapping, settings and image. Member
+  switching checkpoints without publishing; recovery lists drafts across the
+  workspace and restores one member at a time. Recovery refuses changed source
+  projects and reinstates each member as dirty so the user explicitly
+  publishes it. Coordinated operations refuse to overwrite participating
+  non-active member drafts.
+- [ ] Complete healing, cloning, seam painting, adaptive detail stamps,
+  configurable symmetry and clothing/fabric replacement while retaining folds
+  and shading. The Builder now has undoable clone, heal, seam-paint and adaptive
+  stamp brushes over the base atlas, with adjustable size, hardness, opacity,
+  feathering and local color/brightness/shading/contrast/grain adaptation.
+  They also edit the selected Details layer directly; atlas-space strokes map
+  through its placement, scale, and rotation, change only its embedded image,
+  preserve layer alpha/mask and the base atlas, and are undoable and persisted
+  with project/recovery. Conformed strokes map through the saved mesh into the
+  embedded image, preserving the deformation and mesh association; stale or
+  unmappable mesh data is rejected.
+  Atlas strokes preserve alpha, source images, UV placement, locked regions and
+  pixels outside the stroke. Configurable symmetry, clothing/material
+  recognition, and fold-conformed
+  replacement remain open.
+- [ ] Add integrated Character & Skin workflows for complexion creation and
+  reference matching, editable anatomical landmarks/body-layout presets, and
+  adaptive anatomical detail libraries without assuming a model or UV layout.
+  The new Character & Skin tab creates an editable RGB tone, previews and
+  applies it to selected or all unlocked irregular region masks, and can retain
+  source luminance variation for folds/highlights. Strength and tone persist
+  in project/recovery; alpha, source images, region placement, locked overlaps
+  and unrelated pixels are protected. For cross-atlas reference matching, its
+  guided action reuses workspace source/target/link selection, existing mapping
+  and shared durable undo. The panel now samples an alpha-weighted color from
+  an unlocked selected region (excluding locked overlaps) or an offline
+  reference image, and saves named local presets for color, strength and
+  shading. The entire first frame of an external reference is sampled; this
+  does not infer a skin mask. Details Mirror Copy supports an optional editable
+  vertical atlas-space symmetry axis, project/recovery persistence, and
+  undo/redo. For a conformed layer, copy is limited to one unlocked, equal-sized,
+  shape-mirrored counterpart region; it updates the copied layer's region
+  association while retaining its mesh, and refuses ambiguous or missing
+  counterparts. The Character & Skin panel now provides
+  editable named, normalized anatomical landmarks and realistic-human,
+  stylized, and nonhuman starter layouts. Layouts persist in project/recovery
+  and bounded JSON templates can be saved or loaded offline. A selected Details
+  layer can be placed at a landmark as one undoable edit.
+  A conformed layer uses the inverse saved mesh mapping and adjusts its
+  sampling offset without changing that mesh; stale or unmappable points fail
+  closed. A selected unlocked region can request a user-confirmed suggestion
+  from a built-in layout; the confirmation lists projected atlas coordinates
+  before replacing the editable landmark list. This projects a chosen
+  region-relative template and does not infer anatomy from image pixels.
+  Automatic image-based landmark inference, arbitrary mesh symmetry, and
+  semantic anatomy remain open.
+- [ ] Add selective clothing, armor and fabric replacement with fold-, contour-
+  and direction-aware preservation. Existing material mapping, shading
+  preservation, Details masks, mesh conformation, and adaptive brushes remain
+  available as editable 2D building blocks. Fabric assets can be loaded from
+  the unified catalog and reused by Smart Apply, editable contour/silhouette
+  mesh and direction controls, and linked workspace material application.
+  Shading preservation modulates the replacement by source luminance and
+  preserves source alpha, but the workflow does not infer clothing boundaries,
+  fold direction or structure and is not automatic fold-conformed replacement.
+- [ ] Extend reusable material, detail, brush, mask and preset libraries with
+  categories, favorites, thumbnails and offline user imports. Atlas Builder now
+  provides a bounded local searchable catalog for material, fabric, complexion,
+  detail, brush, mask and anatomy assets, with categories, favorites, thumbnails,
+  portable JSON import/export and adapters to existing controls; importing
+  assets does not modify the original source files. Existing material presets
+  and project compatibility remain.
+  Selective clothing/armor recognition and fold-conformed replacement, semantic
+  anatomy, and broader patterned/material-aware segmentation remain open.
+- [ ] Add texture-variant generation, LOD synchronization and game-texture
+  export protections without silently changing source files or dimensions.
+  Atlas Builder can now export bounded per-atlas LOD PNG copies at synchronized
+  power-of-two halving levels, retaining normalized atlas layout and nearest-
+  sampled alpha; the source and current project are unchanged, and existing
+  output files are refused. Workspace Builder now exports each member's own
+  rendered project image and Details overlays at the same halving levels, using
+  stable-atlas-ID filenames and preflighting all paths for collisions. The
+  export validates alpha-capable PNG/TGA format, a configurable maximum side
+  length, and optional power-of-two dimensions; each file is staged without
+  overwriting existing outputs. Source image pixels and UV placement are not
+  changed. Engine-specific metadata, compression profiles, texture-variant
+  policy and game-engine import validation remain open.
+
+#### Additional cross-tool requirements
+
+Extend and verify existing workflows rather than replacing them. Atlas Builder
+remains the home for full atlas editing.
+
+- [x] Add lossless full-channel alpha transfer from Alpha Fixer's preview to
+  Alpha Painter. Painter can restore the reference channel over painted,
+  enabled, unlocked zones while leaving other source pixels unchanged. Advanced
+  alignment supports fit, fill, stretch, native placement, pixel offsets, and
+  nearest (exact-value) or smooth resampling; a read-only difference preview
+  uses the same alignment. Target output alpha, mask coverage, and highlight
+  opacity remain separate concepts. Focused Painter workflow and tooltip tests
+  pass (151 tests), including exact-value restoration.
+- [x] Add external reference-texture loading and selective reference-alpha
+  restoration in Alpha Painter. Restore-brush strokes use a separate,
+  undoable coverage mask, show a coverage readout and tinted overlay, blend
+  soft coverage, and restore exact reference values at full coverage. Existing
+  aligned comparison uses the same placement/resampling controls as Apply;
+  whole-image and batch transfer remain in Alpha Fixer. Focused Painter,
+  Alpha Fixer layout, core-alpha, tooltip, and folder-transfer regressions
+  passed (498 targeted UI/workflow tests plus 181 core-alpha tests).
+- [x] Add reviewed batch original/replacement-folder alpha transfer in Alpha
+  Fixer. Pair exact relative-path stems first, then permit only a unique exact
+  basename-stem match; ambiguous pairs block output and unmatched replacements
+  are skipped. Review pairs before confirmation, retain replacement paths in a
+  new lossless PNG output tree, and nearest-resample original alpha. Input
+  folders are unchanged. Focused folder-transfer tests cover HD resampling,
+  path priority, ambiguity, and existing-output refusal.
+- [ ] Complete coordinated atlas resizing to custom and proportional
+  dimensions. Consistently map regions, contours, masks, mesh handles, seam
+  links, detail layers and material coordinates while preserving aspect,
+  silhouettes, transparency, holes and protected regions; retain source images
+  and material references when feasible to avoid repeated destructive scaling.
+- [ ] Make original-alpha preservation the default throughout Smart Apply,
+  wrapping, replacement, Details, reconstruction and multi-atlas operations;
+  offer explicitly selected replacement, combined and reference-alpha modes.
+  Keep ordinary material replacement in Atlas Builder and advanced controls
+  collapsed by default.
+- [x] For single and batch Atlas region replacement, preserve the original
+  atlas alpha channel exactly by default, including intermediate values. The
+  optional collapsed alpha controls select replacement alpha, the former
+  multiplicative behavior, or an external reference alpha. Locked regions
+  override overlapping replacements.
+  Batch replacement refuses ambiguous normalized region names rather than
+  silently replacing multiple regions from one file.
+- [x] Add Atlas Builder reference-alpha replacement for single and batch
+  operations. The source alpha (or grayscale for alpha-less images) is aligned
+  to the atlas origin and resized with explicit nearest (exact 8-bit values) or
+  smooth sampling; matching dimensions are not resampled. Original atlas alpha
+  remains the default. Focused tests verify low-resolution reference alpha
+  transfer to a larger atlas, exact values, undo/redo and tooltip variants.
+- [x] Add bounded custom/proportional atlas resizing as one undoable project
+  operation. Region bounds, polygon points, run masks and contours transform
+  with the atlas; detail images, masks, positions, contour handles, and
+  conformation signatures are remapped; normalized material mesh coordinates
+  and index-based seam links remain stable. RGB can use smooth or nearest
+  sampling while atlas and detail alpha use nearest-neighbor to retain source
+  values. The original source dimensions/path are retained for compatible
+  resized-template reopening. Focused core, workflow, Details, mapping, and
+  tooltip tests passed (312) under NumPy 2.5.5. A separate Alpha Fixer/Painter
+  regression selection passed 713 tests; three unrelated legacy checks were
+  excluded after failing in the full run.
+- [x] Correct the NumPy 2.5.5 curved-flow suggestion regression. Nearly
+  axis-aligned masks now sample their row/column centerline rather than a
+  skew-sensitive PCA slab; the original curvature assertion passes unchanged.
+- [x] Extend reference-alpha transfer from Alpha Fixer to Alpha Painter with
+  selected-zone restoration, alignment adjustments, and a transparency-
+  difference preview. Matching-size, flipped-channel exact restoration and
+  unpainted-pixel preservation are covered by the Painter acceptance workflow.
+- [ ] Extend original-alpha defaults consistently to Smart Apply, wrapping,
+  Details, reconstruction, and multi-atlas operations; implement coordinated
+  multi-atlas resizing and remaining advanced segmentation/Smart Apply work.
+- [x] Begin the Alpha Painter workspace redesign with a persistent central
+  canvas, compact left tool palette, contextual top actions/tool information,
+  right-hand inspector, and bottom status bar. Existing widgets, editing
+  handlers, shortcuts, and registered tooltip variants are retained; palette
+  labels adapt for compact widths and large fonts while accessible names stay
+  descriptive. The Painter workflow acceptance suite passed (67 tests), and
+  the focused Painter workflow/tooltip/zone/layout selection passed (366
+  tests). The updated selection passes (367 tests). Current screenshots with
+  visible zone layers were visually inspected and published as GitHub
+  attachments at [1280×720](https://github.com/user-attachments/assets/0701b6fd-0ec4-47e3-89ab-7d5430b39d7a)
+  and [1920×1080](https://github.com/user-attachments/assets/02c64cd6-bc53-4732-9b9f-fbbfb1067f36).
+- [x] Add layer-style controls for the seven UI-visible alpha zones: live mask
+  thumbnails, existing zone names, visibility toggles, edit locks, grouping
+  labels, and duplication into the next empty unlocked zone. Duplication copies
+  both mask and alpha in one undo step; locked destinations are protected from
+  drawing, clearing, paste, and bulk replacement. Groups are organizational
+  only. Existing overlap behavior is explicit: lower-numbered zones win when
+  saving, and hiding a layer hides only its preview overlay, not its applied
+  mask. Layer interaction, Apply/visibility, lock/paste, undo, and tooltip
+  regressions passed; the 367-test Painter selection includes these checks.
+  Undo and redo can still restore a locked mask; locks do not freeze history.
+- [x] Replace the drawing-tool glyphs with scalable, theme-aware icons and an
+  optional saved-label preference; add a reversible canvas focus mode and
+  larger layer mask thumbnails. A bounded selection after the last theme fixes
+  passed (14 tests); a broader Painter selection passed earlier (88 tests),
+  and the final canvas-focus icon correction passed a further bounded
+  selection (9 tests). An existing public DDS texture was opened and painted
+  in the active [Panda Dark theme at 1280×720](https://github.com/user-attachments/assets/0db9dc62-9bb5-4182-8a1e-ab511fd6cfda)
+  and [Panda Light at 1920×1080](https://github.com/user-attachments/assets/d2a0b161-5ca6-4e8f-806e-32e3a7f6c845);
+  both offscreen screenshots were inspected. The updated 1280×720 inspector
+  and open contextual settings menu were captured and visually inspected at
+  [inspector](https://github.com/user-attachments/assets/d3d056af-eec9-4289-8e1c-ad2de3fed34a)
+  and [tool settings](https://github.com/user-attachments/assets/1b58b590-f46d-4ba2-b4be-48c86d680049).
+- [x] Organize the Alpha Painter inspector into Zones, Clipboard, Saved
+  Masks/Layouts, and View tabs, with active-zone alpha controls pinned above
+  the tabs. Move brush/eraser sizing, edge snapping, and tool labels to the
+  contextual top-toolbar menu. Replace unsupported zoom glyphs with scalable
+  theme-aware icons; preserve separate cycling tooltip variants across the
+  supported modes. The full Painter regression selection passes (375 tests).
+- [x] Persist single-zone masks and complete layouts, including slot names,
+  per-zone alpha values, and slot ordering, in a versioned per-user store.
+  Reads validate metadata, dimensions, compressed data, collection bounds, and
+  aggregate storage limits before replacing initialized slot state; writes are
+  atomic. Malformed stores are ignored without partial restoration.
+- [x] Separate per-zone output enablement and explicit overlap priority from
+  preview visibility and edit locks. Legacy output remains unchanged by
+  default; disabled zones are omitted from Apply, and priority is persisted
+  independently. Alpha values appear in layer rows. Focused Painter workflow
+  and tooltip regressions passed (82 tests).
+- [x] Safely support expandable zones with persisted stable IDs while keeping
+  the original seven-zone layout and ordering intact. Dynamic zones append
+  without renumbering legacy zones; compact selectors retain theme-aware labels.
+- [x] Remember the selected inspector tab, panel splitter sizes, and advanced
+  reference-alpha state when restoring the Alpha Painter workspace.
+- [ ] Complete simple/advanced and canvas-only workspaces, customizable
+  shortcuts, clipboard/layout interoperability, and compatible workspace
+  principles for Atlas Builder.
+- [x] Add opt-in transparent-edge RGB bleed to Alpha Fixer preview and batch
+  processing. It fills fully transparent RGB up to a configurable radius while
+  preserving alpha and all visible-pixel colors.
+- [x] Import a selected channel from a reference image into any RGBA channel,
+  resize the reference channel to fit, swap image channels, and export any
+  original or adjusted channel as grayscale. Preview and batch processing use
+  the same operations; source images remain unchanged.
+- [ ] Extend Alpha Fixer and RGBA Adjuster's existing alpha-zone clipboard
+  where necessary for lossless full-channel gradients, adjusted previews and
+  higher-resolution replacements. Alpha difference preview and reviewed
+  original/replacement folder transfer are also implemented; preserve existing
+  batch and Painter handoffs.
+- [x] Improve Selective Alpha brushes with adjustable hardness, opacity, flow,
+  feathering, gradient painting, symmetry and restoration of original alpha.
+  Preserve and improve the existing zone clipboard, slots, selections and
+  paste workflows instead of introducing a competing clipboard. Brush
+  dynamics/presets, gradients, symmetry, restoration and advanced refinement
+  are implemented; the external reference-alpha workflow is documented above.
+- [x] Add persisted 0–10 path stabilization for freehand brush and eraser
+  strokes in contextual Tool settings, defaulting to direct pointer tracking.
+  Completed strokes now refresh active-zone geometric coverage immediately,
+  while intermediate drag updates remain coalesced; undo/redo, persistence,
+  tooltip-mode, accessibility, and exact output-alpha regressions pass.
+- [x] Add freehand/eraser brush hardness, opacity, flow, spacing and feather
+  controls with built-in and reusable named presets. Soft coverage is previewed
+  distinctly from target zone alpha and overlay opacity, and partially covered
+  pixels blend from source alpha toward the exact zone target on Apply. Preserve
+  v1 saved-slot binary masks through migration; current slots store v2 coverage.
+  Undo/redo and clipboard/layout paths retain soft coverage.
+- [x] Add linear and radial coverage gradients with live endpoint/radius
+  adjustment, coverage-strength previews, exact source-to-target alpha blending,
+  and single-step undo/redo. Add Off/Horizontal/Vertical/Both symmetry for
+  brush, eraser, restoration, and gradients; add an undoable Restore Alpha brush
+  that clears coverage across unlocked zones while respecting locks. Edge
+  refinement now exposes persisted search radius and strength threshold in the
+  contextual tool settings. New Painter controls have independent cycling
+  variants in Normal, Beginner, and No Filter modes. Validation:
+  `python -m pytest -q tests/test_painter*.py` (387 passed) and
+  `python -m pytest -q tests/test_settings_acceptance.py
+  tests/test_theme_settings_regressions.py` (645 passed). Post-commit gradient
+  handle editing, broader Atlas work, CodeQL, and
+  whole-application release validation remain incomplete.
+- [x] Add ordered Converter recipes for resize, alpha transfer, channel
+  copy/swap, transparent-edge cleanup, and final-format selection. Named
+  presets are remembered and support visual editing, import/export, and the
+  existing Before/After preview where references are resolvable. Recipe work
+  uses ConverterWorker, Alpha Fixer's channel/edge/alpha processors, atomic
+  staged publication, folder-preserving output routing, and existing
+  metadata/format-specific options.
+  Pixel recipes on TIFF-to-TIFF are explicitly rejected to retain every page.
+- [x] Add explicit overwrite/skip/keep-both collision choices and avoid
+  rewriting byte-identical output. The Converter also already provides
+  detailed failure reports and failed-file retry; Alpha Fixer's reviewed
+  original/replacement folder transfer preserves the replacement tree.
+- [x] Add reviewed per-file original/replacement pairing to Converter recipe
+  alpha transfer, rejecting missing or ambiguous matches and preserving the
+  source folder structure. Folder-reference previews resolve the selected file
+  with the same saved source root and recipe used for batch matching; preview
+  does not replace the explicit per-batch match review.
+- [ ] Add resumable persisted Converter batch jobs with safe restart and
+  changed-input detection. Journaling and restart reconciliation now support
+  Windows using flushed journal/output data and write-through atomic
+  `MoveFileExW` publication. Selected GIF frames are staged durably beside the
+  journal; both extracted frames and their original GIF are fingerprinted, and
+  cache files remain while a job is resumable. Linux journal/worker/atomic,
+  Converter, and interrupted-GIF recovery tests passed (335 passed, 3 skipped,
+  2,653 subtests). Native Windows execution remains unverified: the Windows
+  workflow now includes these regressions but is approval-gated (`action_required`).
+  Non-cooperating writers can still race a final overwrite after the journal's
+  last destination check; changed inputs and ambiguous restart states fail
+  closed.
+- [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
+  reverse, ping-pong, and multi-frame timing adjustments. Support animated WebP
+  and APNG import/export with timing and transparency validation; encoders that
+  alter frames or timing are rejected rather than silently changing the result.
+- [x] Add GIF Builder sprite-sheet slicing and PNG export, preserving alpha and
+  using the existing frame history and background export flow. Sprite sheets
+  do not retain frame timing.
+- [x] Add a single-play animation setting for GIF, WebP, and APNG; preserve
+  zero-as-infinite and positive repeat counts, with explicit history/tooltip
+  semantics.
+- [x] Improve Video Builder workflows with current-frame and trimmed clip
+  sequence PNG extraction, centered crop, rotation, and flips. Transforms are
+  project-persisted and apply consistently to preview, export, and extraction;
+  PNG retains full alpha, GIF binary transparency, and MP4 remains opaque.
+  Existing image/GIF-to-GIF or video-to-GIF/MP4 conversion, zoomable/
+  reorderable timeline, saved export presets, and incremental rendering remain
+  supported. Video Builder also streams animated WebP and APNG through FFmpeg;
+  finalization rejects encoder errors and checks output metadata.
+- [x] Extend named Video export presets to persist transform settings and
+  validate timeline responsiveness with large-media projects. Presets save and
+  restore transforms; legacy presets default to no transforms. The combined
+  Video suite now passes (498 passed, 12 skipped, 7 subtests), including the
+  3,000-frame random-seek acceptance and a synthetic 128-clip preview scrub
+  that holds only the current reader. This rerun verifies the previously
+  reported compact/high-font layout failures no longer reproduce. Native
+  Windows/DPI execution and whole-repository stability remain separate gates.
+- [x] Transfer Alpha Fixer's adjusted preview directly into Texture Atlas
+  Builder as a detached RGBA image, preserving dimensions and source pixels;
+  continue to use existing in-memory handoffs in the other inspected paths.
+
+#### Later optional stages
+
+- [ ] Evaluate normal, height and roughness map generation, optional offline
+  intelligent image processing, and optional 3D/UV visualization after the
+  core workflows. None may require a model, dedicated GPU, network connection
+  or optional 3D dependency for normal offline 2D use.
+
+### 3. Theme and effects behavior
+
+- [x] Keep a disabled noodle cursor trail stopped when settings are applied,
+  retaining the chosen style for the next enable. Main and child overlay
+  regressions passed in the trail settings suite (14 tests).
+- [x] Centralize main/dialog/child mouse-trail color and style resolution.
+  Manual mode uses the saved custom color; theme mode uses explicit theme
+  values or the same legacy fallback/style mapping in every window. Both
+  overlay paths passed manual and theme-mode resolver cases (6); related theme
+  trail regressions passed (8). This does not complete effect ownership,
+  Off/Theme/Custom auditing, or reproduce the referenced screenshots.
+- [x] Restore the cursor-trail appearance resolver at module scope; its new
+  isolated regression passed (1 test, reported separately). Visual trail
+  rendering and the broader effects audit remain open.
+- [x] Render emoji cursor trails using the configured custom color instead of
+  the platform emoji's white/default glyph color. Cache tinted glyph images
+  and invalidate that cache when the configured color changes. The focused
+  rendered-pixel and cache-invalidation regression passed (1 test).
+- [x] Default optional button-press animation to off while retaining an
+  explicitly saved opt-in. The disk-backed default/preservation test passed,
+  as did the updated main-window fallback contract test.
+- [x] Add direct runtime flock-precedence acceptance for Panda Dark: theme
+  flock mode disables flock when the theme defines no `_flock`, while manual
+  mode keeps the explicitly selected bats style. The background-style suite
+  passed (16 tests). The reported screenshots were unavailable, so this does
+  not establish visual reproduction or resolve the broader effect audit.
+- [x] Separate background-flock ownership from banner-animation ownership.
+  Previously, starting background flock marked the banner animation active,
+  so disabling background flock could leave the shared emitter running. The
+  corrected lifecycle stops the emitter and removes only its owned particles,
+  preserving unrelated click particles and an independently enabled banner.
+  Background-style regressions passed (18), MainWindow lifecycle passed (18),
+  and theme-effect mapping checks passed (7).
+- [x] Track ownership of background blood/water drips and clear their
+  particles immediately when disabled or when the drip type changes, without
+  removing unrelated particles or interrupting active hold effects.
+  Background-style regressions passed (21 tests). Other effect categories and
+  multi-window/DPI acceptance remain open.
+- [x] Add independent Off, Use Theme, and Custom selectors across the
+  theme-controlled Settings components: click/hold effects, drips, flocks,
+  ambience, notifications, mouse trails, cursors, sounds, button/banner
+  animations, and backgrounds. Selectors retain each component's existing saved
+  style while disabled or theme-driven, apply changes live, and preserve modes
+  across theme switches. Notification overlays now have an individual reset.
+  All three tooltip modes have distinct, component-specific cycling variants.
+  Focused mode, reset, persistence, and tooltip tests passed (51); background
+  lifecycle/ownership regressions passed (26), as did mouse-trail regressions
+  (9). The focused Settings/theme/effects/tooltip selection passed (847).
+- [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
+  sounds, and custom settings before changing resolution or lifecycle behavior.
+- [x] Resolve flock, drip, and ambient metadata consistently for every preset
+  and unlockable theme. Matrix coverage verifies missing metadata disables the
+  effect and saved manual styles remain unchanged; Mermaid-to-Panda Dark
+  switching clears the old flock/drip/ambient timers. Main and Settings
+  overlays share the same resolver.
+- [x] Resolve the Panda Dark discrepancy: Use Theme flock is absent because
+  Panda Dark declares no `_flock`; its bamboo animation is a separate themed
+  ambient effect. Regression coverage verifies no bats leak into Panda Dark
+  and the ambient remains independently active.
+- [x] Enforce master Off for the startup splash, dismiss existing notifications
+  when overlays or master effects are disabled, and reposition/clamp toasts
+  when the parent moves or resizes.
+- [x] Prevent the button abduct mode from starting the competing shatter
+  geometry/visibility animation; retain only its particle burst.
+- [ ] Inventory remaining achievements, sound effects, button/banner
+  animation, cursors, welcome screens, and custom themes across all windows;
+  the metadata matrix above does not establish end-to-end visual or DPI
+  acceptance for those categories.
+- [ ] Audit colors, backgrounds, button styles, click/hold effects, press
+  animation, ambience, flocks, drips, cursors/trails, banners, SVG animation,
+  welcome/splash screens, notifications, and sounds across themes and windows.
+- [x] Standardize independent Off, Use Theme, and Custom resolution where
+  appropriate. Off wins; Theme and Custom cannot both apply; missing theme
+  configuration cannot inherit stale effects; switching themes cannot enable a
+  disabled effect. Turning an effect off immediately stops it and clears
+  existing particles/animations. Focused Settings persistence/mode/tooltip,
+  master-Off, theme-matrix, and lifecycle regressions passed in this pass
+  (866 tests across the Settings, theme/effect, and lifecycle suites).
+- [x] Share effect resolution for the main-window and Settings-dialog overlays,
+  including click/hold, drip, flock, and ambient precedence.
+- [ ] Complete the wider audit of render layers, event routing, coordinate/DPI
+  mapping, and cleanup for all overlays. Decorative effects must not overlap
+  controls/canvases/previews or enter exported files.
+- [x] Reproduce and fix the reported Panda Dark bamboo/bat flock discrepancy
+  by unifying both overlay resolvers and verifying bamboo ambient separately.
+- [ ] Verify multi-window positions, colors, clipping, DPI scaling, and
+  immediate disable for all effects; cursor-trail tint has focused pixel
+  coverage, but full cross-monitor acceptance remains open.
+- **Verified in this pass:** 198 effect-mode/background-style tests, 647
+  Settings persistence/reset/tooltip tests, 21 lifecycle/restoration tests,
+  9 trail tests, 2 button-animation tests, and 2 splash-Off tests passed.
+  Coverage includes the built-in/unlockable flock, drip, and ambient metadata
+  matrix, Panda Dark, a Mermaid-to-Panda theme switch, notification cleanup,
+  and shared main/dialog overlay resolution. The remaining cross-category
+  visual, DPI, and multi-window acceptance is still open.
+
+### 4. Settings and customization redesign
+
+- [x] Add settings search, individual resets, a saved-value-preserving
+  visual-effects override, clearer checkbox states, and compact footer
+  improvements. After the final search changes, settings acceptance passed
+  (44 tests), as did selected layout/background cases (140 tests).
+  Search now also scrolls the first matching group into view without changing
+  preferences; focused search acceptance passed (21 tests).
+  The master effects control is now included in category search, and hidden
+  categories are excluded from search results. Settings acceptance, tooltip,
+  and checkbox-state tests passed (62 tests). The wider redesign remains open.
+  Settings tooltip cycling now includes distinct variants for 42 keys; focused
+  tooltip checks passed (66). Other registered controls still need an audit.
+  Background-style/lifecycle regressions passed (39 tests) before the final
+  search changes. Earlier, broader tooltip/theme settings (641 tests) and
+  settings/trail/live-restoration (51 tests) passed before later edits; they
+  need rerunning on the final state. This is not a complete theme/effect audit.
+- [x] Keep Settings organized into compact, categorized Theme, General, Sound,
+  and Effects pages with scrollable content and reachable footer actions.
+  Replacing paired enable/theme checkboxes with one mode selector reduces
+  control clutter without removing customization options. Explicit sound-tab
+  keyboard order and compact screen/font coverage passed in the focused
+  Settings/theme/effects regression run (847 tests).
+- [x] Make checkbox checked/unchecked/disabled/hover/focus states visually
+  distinct across built-in, unlockable, and a custom theme. Contrast-aware
+  painted indicators update on live theme changes; focused visual/keyboard
+  coverage passed (3 tests), and the preference remains unchanged by theme
+  updates. Custom image backgrounds cannot guarantee indicator contrast.
+- [x] Clearly distinguish Off, saved Custom, and theme-provided modes for
+  theme-controlled components. Feature-specific controls remain hidden when
+  disabled; existing custom style preferences are retained.
+- [x] Provide searchable settings, category-specific resets (including
+  achievement notifications), live effect previews/application, and a
+  saved-value-preserving master disable-effects control.
+- [x] Preserve automatic saving, immediate application, and preference-backup
+  compatibility. Export/import and legacy-value regressions passed as part of
+  the focused Settings acceptance suite (847 tests total).
+- **Acceptance:** compact/large-font layouts and all themes retain reachable,
+  legible controls; search/reset/previews/master-off work; backup round trips
+  preserve existing custom preferences.
+
+### 5. Tooltip coverage and mode resolution
+
+- [x] Clarify Converter's Preserve Metadata tooltip in Normal, Beginner, and
+  No Filter, covering supported output formats, page-1 preview/output behavior,
+  multipage TIFF-to-TIFF, and unsupported private TIFF fidelity. Two registry
+  regressions passed. Thirteen previously unregistered Converter controls now
+  have explicit Normal, Beginner, and No Filter variants, including important
+  mode limitations; focused Converter tooltip and manager tests passed
+  (56 tests, 132 subtests). Tooltips for other tools still need a complete
+  inventory.
+- [x] Apply Settings tooltip-mode changes immediately, including Off, while
+  retaining the debounced general refresh. Changing or resetting the mode
+  dismisses the old tooltip. Settings acceptance and tooltip live-style tests
+  passed (96 tests); selected tooltip and preference-flush regressions passed
+  (59 tests). Full control coverage remains unaudited.
+- [x] Preserve a useful accessible description for registered controls without
+  explicit descriptions when tooltip popups are disabled. Re-registering a
+  widget updates generated descriptions without overwriting explicit ones.
+  Tooltip manager tests passed (50), UI manager checks passed (22 tests and 68
+  subtests), and tooltip settings regressions passed (4). This does not
+  establish complete control inventory or runtime mode coverage.
+- [x] Expose the simplified wording mode as **Beginner** and map legacy
+  `Dumbed Down` preferences to it without changing their saved tooltip content.
+  Focused tooltip-manager tests passed (41) and tooltip settings regressions
+  passed (4). After correcting the stale Painter claims below, tooltip tests
+  passed across the manager/settings suites (45) and selected UI component
+  checks (29 tests, 1,665 subtests); full registry-wide coverage remains open.
+- [x] Repair outdated Painter zone-clipboard tooltip claims across Normal,
+  Beginner, and No Filter, including the one-zone clipboard limit and
+  replacement/add-coverage behavior. The focused content acceptance case
+  passed (1 test, 1,597 subtests), and the broader selected tooltip checks
+  passed as noted above; the full tooltip audit remains open.
+- [x] Clarify Alpha Painter active-zone alpha behavior in all three tooltip
+  modes: where masks overlap, lower-numbered zones take priority when saving.
+  The focused tooltip, live-mode, and core command passed (11 tests); this
+  documents existing processor behavior without changing rendering.
+- [x] Complete three-mode variants for all 35 registered Alpha Adjuster
+  controls and verify runtime mode resolution for ten existing Atlas
+  contextual-help controls. Correct preview-alpha wording so it does not claim
+  to predict processing results, and clarify opaque RGB atlas detection.
+  Focused tooltip checks passed (60 tests); the Alpha/Atlas UI/tooltip selection
+  passed (130 tests). Atlas controls without existing contextual help and the
+  broader app-wide tooltip audit remain open.
+- [x] Audit GIF Builder's 23 registered controls across Normal, Beginner, and
+  No Filter. Clarify per-frame versus global delay, supported source delays,
+  video-stream import confirmation, export resize bounds, preview timing,
+  shortcut customization, and GIF's binary alpha cutoff. The focused command
+  `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python -m pytest -q
+  -p no:cacheprovider tests/test_gif_builder_tooltips.py
+  tests/test_tooltip_manager_live_style.py
+  tests/test_gif_undo_redo.py::test_reorder_buttons_register_distinct_mode_aware_tooltips
+  tests/test_gif_tiff_import.py -k 'tooltip or stream'` passed (62 tests,
+  22 deselected). Some controls share broad tooltip keys; Undo/Redo and
+  diagnostics still lack dedicated registrations.
+- [x] Add mode-aware registrations for Video Builder's timeline clearing,
+  import diagnostics, preview-audio controls, and export presets. Dynamic
+  Undo/Redo descriptions now remain accessible without replacing registered
+  tooltip-mode content. Registered Video and project controls were tested at
+  runtime in all three modes (5 focused tests); an additional tooltip-manager
+  registry check passed (1 test, 636 deselected). Other tools and unregistered
+  video controls still require a complete inventory.
+- [x] Register Settings search, theme/background override, effects, sound-file,
+  cursor, layout, reset, close, and Settings-tab controls with complete
+  Normal/Beginner/No Filter wording. Recovery/reset copy now explains what is
+  restored and what is retained. The focused Settings tooltip/live-style suite
+  passed (60 tests). A broader run reported 105 passed, 3 failed; two
+  assertions were fixed but the broader run was not repeated, and
+  `test_custom_background_preview_animates_video_files` remains blocked by
+  missing `imageio`. Legacy tooltip variants are not all individually audited.
+- [x] Audit Selective Alpha Painter's 43 registered tooltip keys. Correct
+  Normal, Beginner, and No Filter wording for Save, zone alpha, erasing, edge
+  snapping, and the Line brush-size control; registry completeness and runtime
+  resolution passed (9 focused tests). Existing processing behavior is
+  unchanged.
+- [x] Inventory Atlas Builder contextual help across file/project actions,
+  detection, selection, region metadata and geometry, extraction/replacement,
+  material presets/mapping/mesh controls, seam links, wrapping, tiling, and
+  reconstruction. Registered controls and viewports resolve all three modes,
+  including Off-mode behavior. The focused Atlas selection passed 62 tests
+  (17 tooltip, 30 Atlas UI, 15 material-mapping UI).
+- [x] Replace generic fallback copy for 25 registered controls with all three
+  variants, reject missing or incomplete registered keys, normalize invalid
+  modes, and dismiss stale tooltips on mode change. Tooltip coverage and
+  settings-focused checks passed (66 tests, 68 subtests). A concurrent broad
+  tooltip/theme run reported five settings layout/hint-count failures. Later
+  settings-focused runs passed (44 acceptance and 140 layout/background tests).
+  The current-state theme/settings/effects/trail selection passed (630 tests),
+  but it was not the exact broad run that reported 633 passes and five settings
+  failures; that exact failing suite still needs rerunning.
+- [x] Route dynamic context-menu actions through the mode-aware registry for
+  Alpha Fixer, Selective Alpha, GIF Builder, preview-copy, and MainWindow help
+  and shortcut menus. Preserve generated Video Builder import diagnostics and
+  seconds-based timing detail alongside each selected mode's registered help.
+  The combined tooltip/menu regressions passed (240 tests); the inventory below
+  remains the source of truth for unreviewed controls.
+- [x] Add opt-in screenshot capture through `UI_ACCEPTANCE_SCREENSHOT_DIR` for
+  compact tool workspaces and GIF/Video Builder desktop layouts. Captures were
+  inspected at 480×400 and 640×480 with Panda Dark/Light and 13px/24px fonts,
+  and at 1280×720 and 1920×1080 with both themes and 11px/18px fonts. Settings,
+  theme, and compact-layout regressions passed (723 tests); Atlas compact
+  screenshots passed at both target sizes.
+- [x] Inventory supported public controls in the initial live widget trees
+  across all six tools. Every control has a registered mode-aware tooltip or
+  explicit accessible help; buttons also have visible text or an accessible
+  name. Dynamic menus and dialogs remain covered by their focused regressions.
+- [x] Use a centralized registry with stable identifiers and complete variants
+  for Normal, Beginner, and No Filter. Preserve existing useful content and
+  personality; No Filter remains funny/sarcastic and functionally accurate.
+- [x] Update existing and newly created widgets immediately when the mode
+  changes. Missing variants must be surfaced and filled, never silently
+  replaced with Normal.
+- [x] Keep tooltip-off behavior and accessibility names usable independently
+  of tooltip visibility.
+- **Acceptance:** registry completeness and mode-resolution tests cover every
+  registered control class, all three modes, runtime mode changes, and dynamic
+  widget creation.
+- **Latest tooltip inventory checkpoint:** expanded registrations for
+  previously uncovered status, capability, and secondary-action controls in
+  Alpha Fixer, Converter, Painter, GIF Builder, Video Builder, and History.
+  The registry has 583 keys, with at least two unique variants per public mode
+  and distinct variant lists across modes. The cross-tool tooltip selection
+  passed (291 tests, 2,432 subtests); theme/compact Settings regressions passed
+  (127), and representative Alpha/Atlas and Painter screenshots passed (4).
+  Registered-key coverage does not establish that every meaningful control
+  across every tool has been inventoried; the broader inventory and
+  application-wide consistency checklist items above and below remain open.
+- **Runtime-control follow-up:** compared the shared Video, GIF, and Painter
+  widget registrations with the live controls. Reused Video/GIF registry keys
+  now retain per-control contextual help and accessible descriptions without
+  adding tooltip keys. Painter's dynamic all-zone toggle now selects the
+  existing Show All or Hide All registry key that matches its current action.
+  The all-tool tooltip selection passed (292 tests, 2,432 subtests), including
+  all three public modes and Off; GIF/Video layout acceptance passed (43).
+  The all-tool inventory remains open until the remaining meaningful controls
+  are reviewed individually.
+- **Final tooltip inventory:** added mode-aware help for Atlas detail-layer
+  actions/settings and contour sampling controls, Video section toggles, and
+  GIF/Video diagnostics. The six-tool live-widget inventory acceptance test
+  passed with the focused tooltip suites (132 tests, 162 subtests).
+
+### 6. Application-wide UI consistency
+
+- [x] Make History's clear-action accessible description and Alpha Fixer
+  timestamp tooltip use consistent tool names. History UI regressions passed
+  (26 tests); the broader naming and accessibility audit remains open.
+- [x] Add explicit accessible names to Converter file/folder/clear/browse
+  actions and GIF Builder add/remove/clear/export actions. Converter layout
+  passed (46 tests); GIF layout and Video accessibility checks passed
+  (16 tests), and cross-builder action checks passed (3 tests). Video's
+  primary actions and Painter workflow/slot actions already had names.
+  Complete application-wide accessibility and consistency review remains open.
+- [x] Make Atlas Builder action rows horizontally scrollable instead of letting
+  long toolbar labels force the entire window wider than the requested size.
+  Screenshot acceptance now asserts the captured Atlas window matches its
+  requested 480×400 and 640×480 dimensions.
+- [x] Add a software-verifiable live-widget audit across all six tools for
+  tooltip/accessibility coverage and named buttons. The focused tooltip suites
+  passed (132 tests, 162 subtests).
+- [ ] Complete the remaining cross-tool review of naming, terminology,
+  capitalization, icon consistency, shortcuts/shared actions, sizing, spacing,
+  selection states, toolbars, dialogs, errors, and empty states.
+- [ ] Reuse shared theme-aware components where this preserves each tool's
+  workflow; ensure all themes retain readable text, recognizable icons, and
+  clear interaction states.
+- **Acceptance:** shared conventions have focused tests and per-tool review;
+  no unnecessary workflow redesign or feature removal.
+- **Manual hardware acceptance requiring user testing:** on a physical
+  multi-monitor system with different display scaling factors, move the main
+  window and floating tool/settings dialogs between monitors and check
+  reflow, clipping, focus, and tooltip placement. Verify cursor trails,
+  banners, notifications, and other window-bound effects remain on the correct
+  display and are cleaned up when windows move or close; offscreen screenshots
+  cannot validate monitor-local DPI transitions or physical edge behavior.
+
+### 7. FORMATOMANCER 3.0 branding and compatibility
+
+- [x] Centralize the 3.0.0 version, base application name, and `FORMATOMANCER
+  3.0` display name; apply the display name to the main window, About panel,
+  splash, theme-banner fallback, restored tool titles, and welcome heading.
+  Focused branding/theme/UI tests passed (10 tests) and updated modules compiled.
+  This does not complete documentation, packaging, Windows metadata, or legacy
+  data migration. Validation on commit `518e3a2`: secret scan found no secrets,
+  CodeQL found 0 alerts, and focused commands passed:
+  `pytest tests/test_converter.py -k app_name` (1 passed),
+  `pytest tests/test_ui_components.py -k 'get_theme_banner_fallback or unknown_theme_returns_single_frame or tutorial_step_starts_at_top_after_scrolling'`
+  (3 passed), and
+  `pytest tests/test_batch_builder_ux_regressions.py::test_real_completion_feedback`
+  (6 passed). Windows validation remains open; PR build run 51448666005 was
+  `action_required`, pre-branding dispatched run 51448328831 completed
+  successfully, and run 51449850515 was building commit `518e3a2` before the
+  flock lifecycle change, so it is not current validation for that change.
+- [x] Make both PyInstaller specs derive the executable and bundle name from
+  `APP_INTERNAL_NAME`, update build scripts/workflows and user-facing build
+  instructions to FORMATOMANCER, and add spec-name acceptance assertions. The
+  focused packaging contract checks passed (4 distinct tests); Bash syntax and both
+  spec files compiled. This is not yet a Windows package verification, and
+  legacy user-data paths remain unchanged pending migration work.
+- [x] Make packaged-validation executable discovery derive folder, one-file,
+  macOS app, and Linux targets from `APP_INTERNAL_NAME`; update the verifier's
+  user-facing package description. Focused platform/path and validation-profile
+  checks passed (7 tests). This does not substitute for packaged executable
+  verification.
+- [x] Centralize the legacy per-user folder and settings filename identifier
+  without changing existing paths or stored preferences. App-path compatibility
+  and frozen settings/log fallback tests passed (3 tests); migration to any new
+  storage identifier remains open.
+- [x] Verify branded SettingsManager startup can reopen and update a legacy
+  `AlphaFixerConverter.ini` without dropping an existing preference, unlock
+  flag, or saved-theme record. The focused read/write/reload regression passed
+  (the full application-path test class passed, 3 tests). This is compatibility
+  by retaining the established storage path, not a migration of separate
+  project, history, backup, or portable-folder data; those remain part of the
+  migration audit below.
+- [x] Use the current display name in the single-instance notice and supply
+  centrally derived Windows version information to both PyInstaller specs.
+  Packaging/branding tests passed (31 tests), including serialization of the
+  version resource and both lock outcomes. The legacy lock path is unchanged
+  so old and new builds still prevent concurrent instances. Actual Windows
+  executable metadata and packaged builds remain unverified.
+- [ ] Verify both Windows package variants emit `FORMATOMANCER.exe`; finish
+  consistent branding across remaining app surfaces and Windows metadata.
+- [ ] Audit window titles, splash/welcome/About, notifications, banners,
+  settings, tooltips, documentation/README, executable names, build
+  specifications, Windows metadata, archives, and release workflows.
+- [x] Retain the former name only for required compatibility or historical
+  documentation. Keep existing settings/history and recovery paths, reuse or
+  non-destructively copy sibling portable preferences, and leave supported
+  project formats/readers unchanged. Regression coverage verifies preferences,
+  history, themes/unlocks, the legacy Qt app-data directory, and writable and
+  read-only portable installs (237 tests, 3 subtests). Existing backups and
+  projects are not relocated or rewritten.
+- [x] Update README feature terminology for Alpha Fixer and Texture Atlas
+  Builder and document the relocated controls; focused branding/documentation
+  tests passed (3).
+- [x] Update the Linux dependency installer's visible banner to FORMATOMANCER
+  3.0. Shell syntax and the banner were checked without installing packages.
+- [x] Update visible Alpha Fixer naming in theme banners/tab labels, History,
+  Settings, tutorial, tooltip variants, and Alpha Painter cross-tool guidance.
+  Focused branding/UI checks passed (20 tests, 1,038 deselected); persisted
+  history/settings identifiers remain unchanged.
+- [x] Update and verify the MainWindow Alpha Fixer tab label, tooltip,
+  shortcut description, and drag-target choices/routing. Focused
+  cross-surface tests passed (3).
+- [ ] Audit remaining branding surfaces and both Windows packages; broad
+  visual, migration, metadata, and distribution coverage remains open.
+- **Compatibility audit:** the old application identifier remains in
+  established settings/history, recovery, and Qt app-data paths; sibling
+  portable preferences are reused when writable or copied without removing
+  the source. Supported project formats/readers and existing backups are
+  unchanged. Regression coverage passed for legacy settings/history,
+  per-user paths, portable preferences, recovery/project behavior, and
+  packaging contracts (237 tests, 3 subtests). Both actual Windows package
+  variants and physical multi-monitor/DPI behavior remain unverified.
+- **Acceptance:** migration tests prove legacy data remains available and
+  unchanged; both packaged Windows executable variants show correct branding
+  and retain access to migrated data.
+
+### 8. Final release validation (hard release gate)
+
+- [ ] Test all six tools, every built-in/unlockable theme, every effect
+  category, and all tooltip modes.
+- [ ] Verify effect precedence/immediate disable, theme switching, settings
+  migration, cleanup, compact layouts, native Windows interactions, multiple
+  DPI scales, and extended sessions.
+- [ ] Validate Atlas reconstruction, warping, seams, alpha, wrapping, projects,
+  recovery, batch operation, and operation without optional 3D dependencies.
+- [ ] Complete full regression tests, CodeQL, and secret scanning.
+- [x] CodeQL at `8b776af` reported zero Actions/Python alerts.
+- [ ] The scan after the `7d877e3` Builder change timed out and instructed not
+  to retry. An agent later reported a zero-alert scan after `b9d361d`, but its
+  output did not identify the scanned commit or inclusion of uncommitted
+  changes; the scan after `ee1ba58` also timed out with explicit instruction
+  not to rerun. Later code at `ef6740e` has no successful CodeQL result.
+  Earlier failed, timed-out, and budget-exhausted attempts remain incomplete.
+- [ ] Build and verify both packaged Windows variants, including
+  `FORMATOMANCER.exe`, current DPI matrix, metadata, and distribution archives.
+- [ ] Update user/developer documentation and this roadmap with actual results;
+  list remaining limitations explicitly.
+- [ ] Release only after every required gate above is complete and verified.
+
+## Change tracking
+
+For each implementation stage, record its commit(s), focused/full test
+commands and results, Windows run/link where applicable, CodeQL and secret-scan
+results, and any remaining limitations here. Keep incomplete items unchecked.
+Do not treat a prior result as evidence for later code changes unless the
+relevant code and validation scope are unchanged.
+
+- Commits `66d10bb`, `479023e`, and `7262587`: focused packaging and
+  single-instance verification used `pytest -q tests/test_bundle_dependencies.py
+  tests/test_packaged_validation_profiles.py tests/test_single_instance_branding.py
+  tests/test_windows_version_info.py` (31 passed); version-resource tests were
+  rerun after the platform-mocking adjustment (2 passed). The effect and UI
+  results are recorded in their stages above. Secret scans found no secrets.
+  Windows package validation and current CodeQL remain outstanding.
+- Additional partial baseline: `pytest -q tests/test_alpha_layout.py
+  tests/test_converter_layout.py tests/test_video_tool_layout.py` (114 passed,
+  before later UI edits); `pytest -q tests/test_media_resource_recovery.py
+  tests/test_worker_cancellation_regressions.py
+  tests/test_malformed_image_resources.py` (48 passed, 7 subtests);
+  `pytest -q tests/test_atomic_output_noreplace.py tests/test_svgz_input.py`
+  (70 passed); and `pytest -q tests/test_tim_handler.py tests/test_xnb_handler.py`
+  (45 passed). All ran with offscreen Qt.
+- Commits `cf684a2` and `c00c9b9`: GIF streaming and bounded Atlas islands;
+  results for those and the subsequent shutdown fix are in stages 1 and 2. Atlas tests
+  used `pytest -q tests/test_texture_atlas_core.py tests/test_texture_atlas_ui.py`;
+  Video used `pytest -q tests/test_video_export_responsiveness.py
+  tests/test_video_precise_frames.py tests/test_video_workspace.py`.
+- Settings follow-up: `pytest -q tests/test_settings_acceptance.py` passed
+  44 tests and `pytest -q tests/test_theme_settings_regressions.py -k
+  'layout or footer or guidance or custom_background'` passed 140 tests after
+  the search fix. All of these tests used offscreen Qt. These results do not
+  replace full-suite or Windows validation.
+- Commits `e182936`, `76a67e3`, and `8f4e12c`: reusable atlas material presets,
+  draggable polygon/freehand contour vertices, three-mode Converter metadata
+  tooltip coverage, flat opaque-island detection, and adjustable opaque-border
+  color tolerance. Atlas core detection tests passed (39); the focused Builder
+  detection/persistence selection passed (9, 16 deselected). The isolated native
+  abort case passed. CodeQL at `8f4e12c` found zero Actions/Python alerts, and
+  the changed source/test/roadmap files passed secret scanning. Whole-suite,
+  Windows/package, and release validation remain open. No release was
+  published.
+- Commit `8b776af`: key-capture dialog sizing and converter decoder mocks.
+  `tests/test_shortcut_dialog_ux_regressions.py` passed 19 tests;
+  `tests/test_release_readiness.py -k
+  wrong_dimensions_and_lost_alpha_are_rejected` passed 1 test and 2 subtests;
+  `tests/test_processing_queue_readiness.py -k
+  thousand_input_queue_repeated_completion_and_cleanup` passed 2 tests. The
+  captured `44 >= 46` UI assertion is addressed, but the native abort itself
+  remains unresolved pending an ordered/full-suite rerun. CodeQL reported zero
+  alerts on this commit; Windows workflows still require approval.
+- Commit `7d877e3`: Builder now selects the first persisted material preset
+  when reopened. Focused Atlas core/mapping/UI/preset suites passed (87 tests),
+  with 9 preset tests also passing independently. Secret scanning found no
+  secrets. A fresh CodeQL scan timed out and instructed not to retry. Current
+  Windows build and fresh-machine runs 51482733397 and 51482733391 both need
+  owner approval and have zero jobs. Whole-suite, native Windows/package, and
+  release validation remain incomplete; no release was published.
+- Commit `96c753e`: simultaneous Atlas self-wrap correction now uses one source
+  snapshot and bounded, symmetric corner blending; 13 previously missing
+  Converter controls have all three tooltip variants. Focused Atlas tests
+  passed (114); the tooltip/manager tests were run by the implementation agent
+  (56 tests, 132 subtests), and review found no significant issues. Secret
+  scanning found no secrets. `PYTHONFAULTHANDLER=1 pytest -q` collected 4,853
+  tests but segfaulted at 35% in the GIF stylesheet-change case. The exact
+  case, its module (15 passed, 1 skipped), and ordered 23-/101-test windows
+  passed; the 501-test replay was stopped incomplete. CodeQL timed out on the
+  preceding Builder change and instructed not to retry; this commit was not
+  scanned. Current Windows runs 51483870607 and 51483870559 are
+  `action_required` with zero jobs. No release was published.
+- Commit `ae25d42`: added fixed-boundary 4×4 Atlas mesh material mapping and
+  Settings search reveal after scrolling. The implementation agents reported
+  135 focused Atlas tests and 21 focused Settings tests passing. Secret
+  scanning found no secrets. Crash-reduction runs against the `f5a8b33`
+  snapshot yielded one 1,780-test prefix segfault, two later exact-prefix
+  passes, passes for target-alone and first-half-plus-target, and a
+  second-half-plus-target timeout at 160 seconds. The failure remains
+  intermittent with no known cause. At that commit, Windows workflows
+  `51488690873` and `51488690956` were `action_required` with zero jobs;
+  CodeQL remained unavailable for a retry. Full regression, Windows packaging,
+  CodeQL, migration, and release-gate validation remain incomplete.
+- Commit `5a34083`: added theme-aware painted checkbox indicators for
+  checked/unchecked, disabled, hover, and focus states, plus visual, keyboard,
+  and saved-preference regressions. Focused command:
+  `QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_settings_checkbox_states.py
+  tests/test_settings_acceptance.py -k 'checkbox or ui_scale_preview_updates_theme_colors'
+  --basetemp=.diagnostic-work/checkbox-focused -p no:cacheprovider` (3 passed).
+  The broader Settings command reported 646 passed and two failures: one test
+  could not import the pre-existing `imageio` dependency, and an obsolete
+  stylesheet-string assertion was removed and replaced with visual coverage;
+  that broad run was not repeated after the assertion change. Secret scanning
+  found no secrets and read-only review found no significant issues. Latest
+  Windows runs `51489708896` and `51489708916` are `action_required` with zero
+  jobs; full Settings acceptance, CodeQL, packaged Windows testing, and release
+  validation remain incomplete.
+- Commit `e19fd9b`: queued same-atlas seam links now persist through project,
+  template, and recovery settings with validation of record shape, region
+  indices, edge names, and reversal flags; legacy projects without links
+  restore an empty queue. Queue changes schedule recovery, and links are
+  cleared when regions change or undo/redo restores a checkpoint. The focused
+  seam selection passed (5 tests); Atlas core/UI suites passed (73 tests).
+  Secret scanning found no secrets. An agent reported a zero-alert CodeQL
+  invocation after `b9d361d`, but its output did not identify the scan target;
+  no later scan was run. Latest Windows runs `51490393007` and `51490392992`
+  are `action_required` with zero jobs. Cross-file seam graphs, whole-suite,
+  Windows/package, and release-gate validation remain incomplete.
+- Commit `08a780a`: all 35 registered Alpha Adjuster controls have complete
+  Normal, Beginner, and No Filter variants, and ten Atlas contextual-help
+  controls resolve through the shared registry at runtime. Preview-alpha and
+  opaque-RGB atlas detection wording was corrected. Focused tooltip tests
+  passed (60); focused Alpha/Atlas UI and tooltip suites passed (130). Secret
+  scanning found no secrets. Latest Windows runs `51490850060` and
+  `51490850014` are `action_required` with zero jobs. Atlas controls without
+  existing contextual help, other tools' complete inventory, current CodeQL,
+  Windows/package, and full release validation remain incomplete.
+- Commit `40ecbce`: clarified GIF Builder help across all three tooltip modes
+  and tested all 23 currently registered controls. The focused command in the
+  Tooltip stage above passed 62 tests with 22 deselected. Some controls reuse
+  broad tooltip identifiers, and GIF Undo/Redo and diagnostic controls remain
+  unregistered. Secret scanning found no secrets. Latest Windows runs
+  `51491291993` and `51491291959` are `action_required` with zero jobs. Current
+  CodeQL, complete all-tool tooltip inventory, full regression, Windows/package,
+  and release-gate validation remain incomplete.
+- Commit `16f9c19`: registered Video Builder timeline clearing, import
+  diagnostics, preview audio, and export presets with complete Normal,
+  Beginner, and No Filter variants. Focused Video/runtime checks passed (5);
+  the video/GIF tooltip registry contract passed (1, 636 deselected). Secret
+  scanning found no secrets. Latest Windows runs `51491836861` and
+  `51491836849` are `action_required` with zero jobs. Broader tooltip inventory,
+  full regression, current CodeQL, Windows/package, and release-gate validation
+  remain incomplete.
+- Commit `730944a`: expanded Settings tooltip registrations and recovery/reset
+  wording. Focused command:
+  `QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_settings_tooltips.py
+  tests/test_tooltip_manager_live_style.py --basetemp=.diagnostic-work/settings-tooltip-focused`
+  passed (60). The broader command reported 105 passed and 3 failed; it was
+  not rerun after two assertion fixes, while
+  `tests/test_settings_acceptance.py::test_custom_background_preview_animates_video_files`
+  is blocked by missing `imageio`. Secret scanning found no secrets. Latest
+  Windows runs `51492465848` and `51492465859` are `action_required` with zero
+  jobs. Legacy tooltips, full Settings acceptance, CodeQL, Windows/package, and
+  release-gate validation remain incomplete.
+- Commits `089f2de` and `7932e01`: began the Alpha Painter workspace redesign,
+  retaining its existing canvas/editor controls while moving them into a
+  top context/action bar, left drawing palette, central canvas, right
+  inspector, and persistent bottom status bar. Compact palette controls use
+  short visible labels at constrained widths and large fonts while retaining
+  registered tooltip variants and accessible names. `QT_QPA_PLATFORM=offscreen
+  python -m pytest tests/test_painter_workflow_acceptance.py -q` passed
+  (67 tests); the combined Painter workflow, registered-tooltip, zone-alpha,
+  full-layout, paste-sizing, shared-zone, alpha-label, preview, and coverage
+  selection passed (367 tests). Screenshots at 1280×720 and 1920×1080 were
+  visually inspected and published as linked attachments in the Painter
+  roadmap entry. The earlier whole-suite outcome remains incomplete: the
+  `70afbe8` run stalled at 98% for over 20 minutes without a summary and was
+  terminated; targeted suffix reruns have not reproduced or attributed the
+  active test. No full-suite pass is established. Advanced brushes/workspaces,
+  broader regression, current CodeQL, Windows/package, and release validation
+  remain open.
+- Commit `09827c2`: corrected Painter Save, zone-alpha, erase, edge-snap, and
+  Line brush-size guidance across Normal, Beginner, and No Filter. Registry
+  completeness/runtime tests passed (9); changed modules/tests compiled and
+  `git diff --check` passed. Secret scanning found no secrets. A CodeQL attempt
+  timed out at prior HEAD `d0b2db9` before the Painter changes were committed;
+  no retry was made. Latest Windows runs `51493960912` and `51493960854` are
+  `action_required` with zero jobs. Complete tooltips, full regression,
+  current CodeQL, Windows/package, and release-gate validation remain incomplete.
+- Commit `b4c6cc5`: added mode-aware help for Atlas file/project actions,
+  selection, detection, region editing, extraction/replacement, material/mesh,
+  seam, wrapping, tile, and reconstruction controls, with runtime inventory
+  coverage in Normal, Beginner, No Filter, and Off. The focused Atlas selection
+  passed 62 tests (17 tooltip, 30 Atlas UI, 15 material-mapping UI). Secret
+  scanning found no secrets. Latest Windows runs `51493960912` and
+  `51493960854` are `action_required` with zero jobs. Unregistered/dynamic
+  application controls, full regression, CodeQL, Windows/package, and
+  release-gate validation remain incomplete.
+- Commits `c9dc178`, `023d5df`, and `836f31b`: enabled write-through Windows
+  journal/output replacement and process-lifetime locking, persisted selected
+  GIF frames with source-GIF fingerprints, and added Windows Converter
+  recovery regressions to the build workflow. Converter validation passed
+  (335 passed, 3 skipped, 2,653 subtests); the combined Video selection passed
+  (498 passed, 12 skipped, 7 subtests), including 3,000-frame seeking. The
+  Linux MainWindow resource plateau, GIF shutdown, and GIF style-change
+  checks passed (8). Secret scanning found no secrets. CodeQL reported zero
+  alerts after `023d5df`; the post-`836f31b` scan timed out and instructed not
+  to retry. Windows build run `52010175515` is `action_required` with zero
+  jobs and needs repository approval; Windows execution and packaged builds
+  remain unverified. Whole-suite native abort/hang and external-writer
+  overwrite races remain open.

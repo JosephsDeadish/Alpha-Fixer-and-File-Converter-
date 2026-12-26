@@ -1,0 +1,954 @@
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image, ImageDraw
+import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+from src.core.settings_manager import SettingsManager
+from src.core.texture_atlas import load_project, save_project
+from src.ui.main_window import MainWindow
+from src.ui.texture_atlas_builder import AtlasCanvas, TextureAtlasBuilder
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def atlas_builder(app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+    widget = TextureAtlasBuilder(settings)
+    widget._recovery_path = tmp_path / "recovery.atlas.json"
+    pixels = np.zeros((20, 24, 4), dtype=np.uint8)
+    pixels[2:18, 2:22] = (70, 90, 110, 180)
+    image = Image.fromarray(pixels, "RGBA")
+    widget._load_atlas(str(tmp_path / "source.png"), image)
+    try:
+        yield widget
+    finally:
+        widget.close()
+        sip.delete(widget)
+        settings.sync()
+        sip.delete(settings._qs)
+        app.processEvents()
+
+
+def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
+        app, atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 10, 10)
+    region = builder._regions[0]
+    assert region["x"] == 2 and region["width"] == 10
+    assert builder._region_list.count() == 1
+
+    builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    builder._material_shading.setChecked(False)
+    builder._material_offset_x.setValue(3)
+    builder._tile_columns.setValue(5)
+    builder._tile_rows.setValue(2)
+    builder._tile_mirror_x.setChecked(True)
+    builder._apply_material()
+    assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+    builder.undo()
+    assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
+    builder.redo()
+    assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+
+    builder._recovery_path = tmp_path / "recovery.atlas.json"
+    builder._autosave()
+    assert builder._recovery_path.is_file()
+    builder._regions[0]["name"] = "changed"
+    builder._load_project(str(builder._recovery_path))
+    assert builder._regions[0]["name"] == "Region 1"
+    assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
+    assert builder._material_offset_x.value() == 3
+    assert builder._material_shading.isChecked() is False
+    assert builder._tile_columns.value() == 5
+    assert builder._tile_rows.value() == 2
+    assert builder._tile_mirror_x.isChecked() is True
+    assert builder._tile_mirror_y.isChecked() is False
+    assert builder._tile_radial.isChecked() is False
+
+
+def test_legacy_or_invalid_tiling_settings_restore_safe_defaults(atlas_builder):
+    builder = atlas_builder
+    builder._tile_columns.setValue(6)
+    builder._tile_rows.setValue(4)
+    builder._tile_mirror_x.setChecked(True)
+    builder._tile_mirror_y.setChecked(True)
+
+    builder._restore_project_settings({})
+
+    assert builder._tile_columns.value() == 3
+    assert builder._tile_rows.value() == 3
+    assert builder._tile_mirror_x.isChecked() is False
+    assert builder._tile_mirror_y.isChecked() is False
+    assert builder._tile_radial.isChecked() is False
+
+    builder._restore_project_settings({
+        "tile_columns": True,
+        "tile_rows": 99,
+        "tile_mirror_x": "yes",
+        "tile_mirror_y": True,
+    })
+
+    assert builder._tile_columns.value() == 3
+    assert builder._tile_rows.value() == 8
+    assert builder._tile_mirror_x.isChecked() is False
+    assert builder._tile_mirror_y.isChecked() is True
+    assert builder._tile_radial.isChecked() is False
+
+
+def test_radial_tiling_controls_refresh_preview_and_persist(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._tile_radial.setChecked(True)
+    builder._tile_radial_segments.setValue(4)
+    assert not builder._tile_columns.isEnabled()
+    assert not builder._tile_mirror_x.isEnabled()
+    assert builder._tile_radial_segments.isEnabled()
+
+    builder._show_tiling_preview()
+    assert builder._preview_image.size == builder._working_image.size
+    assert "4 sectors" in builder._status.text()
+
+    settings = builder._project_settings()
+    assert settings["tile_radial"] is True
+    assert settings["tile_radial_segments"] == 4
+    builder._restore_project_settings({})
+    assert builder._tile_radial.isChecked() is False
+    assert builder._tile_radial_segments.value() == 8
+    assert builder._tile_columns.isEnabled()
+    assert not builder._tile_radial_segments.isEnabled()
+    builder._restore_project_settings({
+        "tile_radial": True,
+        "tile_radial_segments": 12,
+    })
+    assert builder._tile_radial.isChecked() is True
+    assert builder._tile_radial_segments.value() == 12
+
+    builder._recovery_path = tmp_path / "radial-recovery.atlas.json"
+    builder._autosave()
+    builder._tile_radial.setChecked(False)
+    builder._load_project(str(builder._recovery_path))
+    assert builder._tile_radial.isChecked() is True
+    assert builder._tile_radial_segments.value() == 12
+
+
+def test_invalid_radial_tiling_settings_restore_safe_defaults(atlas_builder):
+    builder = atlas_builder
+    builder._tile_radial.setChecked(True)
+    builder._tile_radial_segments.setValue(16)
+    builder._restore_project_settings({
+        "tile_radial": "yes",
+        "tile_radial_segments": True,
+    })
+    assert builder._tile_radial.isChecked() is False
+    assert builder._tile_radial_segments.value() == 8
+
+
+def test_resizing_detected_mask_region_updates_persisted_shape(atlas_builder, tmp_path):
+    builder = atlas_builder
+    region = {
+        "name": "Island", "group": "", "locked": False,
+        "x": 2, "y": 2, "width": 8, "height": 8,
+        "mask_runs": [[0, 1, 7], [1, 0, 8], [2, 1, 7], [3, 2, 6]],
+    }
+    builder._regions = [region]
+    builder._selected = 0
+    builder._refresh_region_list()
+
+    builder._region_spins["width"].setValue(5)
+
+    assert region["width"] == 5
+    assert region["mask_runs"]
+    assert all(0 <= y < region["height"] and 0 <= left < right <= region["width"]
+               for y, left, right in region["mask_runs"])
+    builder._recovery_path = tmp_path / "mask-recovery.atlas.json"
+    builder._autosave()
+    assert load_project(builder._recovery_path)["regions"] == [region]
+
+
+def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    builder._region_locked.setChecked(True)
+    builder._wrap_horizontal.setChecked(True)
+    builder._wrap_vertical.setChecked(True)
+    before = np.asarray(builder._working_image).copy()
+    builder._correct_seams()
+    assert np.array_equal(
+        np.asarray(builder._working_image)[2:10, 2:10],
+        before[2:10, 2:10],
+    )
+    builder._show_tiling_preview()
+    assert builder._preview_image.size == (72, 60)
+    builder._restore_atlas_view()
+
+    target = tmp_path / "reconstructed.png"
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+        return_value=(str(target), "PNG Image (*.png)"),
+    ):
+        builder._save_reconstruction()
+    with Image.open(target) as reconstructed:
+        assert reconstructed.size == builder._working_image.size
+        assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
+
+
+def test_export_texture_lods_preserves_source_and_refuses_overwrite(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    source_before = np.asarray(builder._working_image).copy()
+    output = tmp_path / "lod"
+    output.mkdir()
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getInt",
+            return_value=(2, True)), patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+            return_value=str(output)):
+        builder._export_texture_lods()
+    first = output / "source_LOD01.png"
+    second = output / "source_LOD02.png"
+    assert first.exists() and second.exists()
+    with Image.open(first) as image:
+        assert image.size == (12, 10)
+        with builder._working_image.getchannel("A") as alpha:
+            with alpha.resize(image.size, Image.Resampling.NEAREST) as expected_alpha:
+                assert np.array_equal(
+                    np.asarray(image)[:, :, 3], np.asarray(expected_alpha),
+                )
+    assert np.array_equal(np.asarray(builder._working_image), source_before)
+
+    with patch(
+            "src.ui.texture_atlas_builder.QInputDialog.getInt",
+            return_value=(2, True)), patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+            return_value=str(output)), patch.object(builder, "_show_error") as show_error:
+        builder._export_texture_lods()
+    show_error.assert_called_once()
+    assert np.array_equal(np.asarray(builder._working_image), source_before)
+
+
+def test_queued_multi_edge_correction_protects_locks_and_supports_undo(atlas_builder):
+    builder = atlas_builder
+    builder._regions = [
+        {"name": "corner", "x": 2, "y": 2, "width": 4, "height": 4,
+         "locked": False},
+        {"name": "right", "x": 10, "y": 2, "width": 4, "height": 4,
+         "locked": False},
+        {"name": "bottom", "x": 2, "y": 12, "width": 4, "height": 4,
+         "locked": False},
+    ]
+    draw = ImageDraw.Draw(builder._working_image)
+    draw.rectangle((2, 2, 5, 5), fill=(20, 40, 60, 180))
+    draw.rectangle((10, 2, 13, 5), fill=(220, 180, 140, 180))
+    draw.rectangle((2, 12, 5, 15), fill=(100, 160, 220, 180))
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._refresh_canvas()
+    builder._reset_history()
+    builder._seam_width.setValue(2)
+    builder._seam_strength.setValue(50)
+
+    def select_link(first, first_edge, second, second_edge):
+        builder._linked_first_region.setCurrentIndex(
+            builder._linked_first_region.findData(first)
+        )
+        builder._linked_first_edge.setCurrentIndex(
+            builder._linked_first_edge.findData(first_edge)
+        )
+        builder._linked_second_region.setCurrentIndex(
+            builder._linked_second_region.findData(second)
+        )
+        builder._linked_second_edge.setCurrentIndex(
+            builder._linked_second_edge.findData(second_edge)
+        )
+        builder._queue_linked_region_edge()
+
+    select_link(0, "right", 1, "left")
+    select_link(0, "bottom", 2, "top")
+    assert builder._seam_link_list.count() == 2
+    builder._regions[0]["locked"] = True
+    before = np.asarray(builder._working_image).copy()
+
+    builder._blend_queued_seam_links()
+    corrected = np.asarray(builder._working_image)
+    assert np.array_equal(corrected[2:6, 2:6], before[2:6, 2:6])
+    assert not np.array_equal(corrected[2, 10, :3], before[2, 10, :3])
+    assert not np.array_equal(corrected[12, 2, :3], before[12, 2, :3])
+    assert np.array_equal(corrected[..., 3], before[..., 3])
+
+    builder.undo()
+    assert np.array_equal(np.asarray(builder._working_image), before)
+    assert len(builder._seam_links) == 2
+
+
+@pytest.mark.parametrize("template", [False, True])
+def test_queued_seam_links_project_and_recovery_round_trip(atlas_builder, tmp_path, template):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(10, 2, 4, 4)
+    builder._linked_first_region.setCurrentIndex(builder._linked_first_region.findData(0))
+    builder._linked_second_region.setCurrentIndex(builder._linked_second_region.findData(1))
+    builder._linked_first_edge.setCurrentIndex(builder._linked_first_edge.findData("right"))
+    builder._linked_second_edge.setCurrentIndex(builder._linked_second_edge.findData("left"))
+    builder._linked_reverse.setChecked(True)
+    builder._autosave_timer.stop()
+    builder._queue_linked_region_edge()
+    assert builder._autosave_timer.isActive()
+    expected = [(0, "right", 1, "left", True)]
+    builder._autosave()
+    assert load_project(builder._recovery_path)["settings"]["seam_links"] == [
+        [0, "right", 1, "left", True]
+    ]
+
+    path = tmp_path / "saved.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(path), "")):
+        builder._save_project_dialog_impl(template=template)
+    for saved in (path, builder._recovery_path):
+        builder._clear_queued_seam_links()
+        builder._load_project(str(saved))
+        assert builder._seam_links == expected
+        assert builder._seam_link_list.count() == 1
+        assert "reversed" in builder._seam_link_list.item(0).text()
+
+    builder._delete_region()
+    assert builder._seam_links == []
+    builder.undo()
+    assert builder._seam_links == expected
+
+
+def test_queued_seam_link_edits_participate_in_undo_redo(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(10, 2, 4, 4)
+    builder._linked_first_region.setCurrentIndex(
+        builder._linked_first_region.findData(0)
+    )
+    builder._linked_second_region.setCurrentIndex(
+        builder._linked_second_region.findData(1)
+    )
+    builder._linked_second_edge.setCurrentIndex(
+        builder._linked_second_edge.findData("right")
+    )
+    builder._queue_linked_region_edge()
+    link = (0, "left", 1, "right", False)
+    assert builder._seam_links == [link]
+    builder.undo()
+    assert builder._seam_links == []
+    builder.redo()
+    assert builder._seam_links == [link]
+
+    builder._seam_link_list.setCurrentRow(0)
+    builder._remove_queued_seam_link()
+    assert builder._seam_links == []
+    builder.undo()
+    assert builder._seam_links == [link]
+    builder._clear_queued_seam_links()
+    assert builder._seam_links == []
+    builder.undo()
+    assert builder._seam_links == [link]
+
+
+def test_invalid_and_legacy_seam_link_settings(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(10, 2, 4, 4)
+    valid = [0, "top", 1, "bottom", False]
+    builder._restore_project_settings({"seam_links": [
+        valid, None, {}, [], [0, "top", 1, "bottom"],
+        [True, "top", 1, "bottom", False],
+        [-1, "top", 1, "bottom", False],
+        [0, "top", 2, "bottom", False],
+        [0, [], 1, "bottom", False],
+        [0, "TOP", 1, "bottom", False],
+        [0, "top", 1, "bad", False],
+        [0, "top", 1, "bottom", 1],
+        [0, "top", 1, "bottom", False, "extra"],
+    ]})
+    assert builder._seam_links == [tuple(valid)]
+    assert builder._seam_link_list.count() == 1
+
+    path = tmp_path / "invalid-links.atlas.json"
+    save_project(path, builder._source_path, builder._source_image.size, builder._regions,
+                 {"seam_links": [valid, [0, "top", 99, "bottom", False]]},
+                 builder._working_image)
+    builder._load_project(str(path))
+    assert builder._seam_links == [tuple(valid)]
+
+    save_project(path, builder._source_path, builder._source_image.size, builder._regions,
+                 {}, builder._working_image)
+    builder._load_project(str(path))
+    assert builder._seam_links == []
+
+    for settings in ({"seam_links": "invalid"}, {"seam_links": {}}, {}):
+        builder._seam_links = [tuple(valid)]
+        builder._restore_project_settings(settings)
+        assert builder._seam_links == []
+        assert builder._seam_link_list.count() == 0
+
+
+def test_removing_and_clearing_seam_links_schedule_recovery(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._seam_links = [(0, "top", 0, "bottom", False)] * 2
+    builder._refresh_queued_seam_link_list()
+    builder._seam_link_list.setCurrentRow(0)
+    builder._autosave_timer.stop()
+    builder._remove_queued_seam_link()
+    assert builder._autosave_timer.isActive()
+    builder._autosave()
+    assert len(load_project(builder._recovery_path)["settings"]["seam_links"]) == 1
+    builder._autosave_timer.stop()
+    builder._clear_queued_seam_links()
+    assert builder._autosave_timer.isActive()
+    builder._autosave()
+    assert load_project(builder._recovery_path)["settings"]["seam_links"] == []
+
+
+def test_detection_limit_reports_error_without_discarding_existing_regions(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    original_regions = [region.copy() for region in builder._regions]
+    with patch("src.core.texture_atlas.detect_atlas_cells", return_value=[]), \
+            patch("src.core.texture_atlas.MAX_ISLAND_PIXELS", 10), \
+            patch.object(builder, "_show_error") as error:
+        builder._detect()
+    assert builder._regions == original_regions
+    assert error.call_count == 1
+    assert "manual selection" in str(error.call_args.args[1])
+
+
+def test_detection_controls_forward_defaults_and_adjusted_values(atlas_builder):
+    builder = atlas_builder
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=[]) as detect:
+        builder._detect()
+        detect.assert_called_once_with(
+            builder._working_image, min_size=4, alpha_threshold=8,
+            seam_tolerance=0.98, opaque_gutters=True,
+            opaque_color_tolerance=0,
+            opaque_background_seeded=False, opaque_background_tolerance=48,
+            opaque_gradient_tolerance=16,
+        )
+        builder._detect_min.setValue(7)
+        builder._detect_alpha.setValue(180)
+        builder._detect_tolerance.setValue(98.5)
+        builder._detect_opaque_gutters.setChecked(False)
+        builder._detect_color_tolerance.setValue(4)
+        builder._detect()
+        detect.assert_called_with(
+            builder._working_image, min_size=7, alpha_threshold=180,
+            seam_tolerance=0.985, opaque_gutters=False,
+            opaque_color_tolerance=4,
+            opaque_background_seeded=False, opaque_background_tolerance=48,
+            opaque_gradient_tolerance=16,
+        )
+
+
+def test_detection_thresholds_change_real_scan_results(atlas_builder):
+    builder = atlas_builder
+    builder._detect()
+    assert len(builder._regions) == 1
+    builder._detect_alpha.setValue(180)
+    builder._detect()
+    assert builder._regions == []
+    builder._detect_alpha.setValue(8)
+    builder._detect_min.setValue(21)
+    builder._detect()
+    assert builder._regions == []
+
+
+def test_opaque_gutter_control_changes_real_scan_results(atlas_builder, tmp_path):
+    builder = atlas_builder
+    rng = np.random.default_rng(42)
+    pixels = np.full((24, 24, 4), (20, 110, 220, 255), dtype=np.uint8)
+    for y in (2, 14):
+        for x in (2, 14):
+            pixels[y:y + 8, x:x + 8, :3] = rng.integers(
+                40, 220, (8, 8, 3), dtype=np.uint8,
+            )
+    builder._load_atlas(str(tmp_path / "opaque.png"), Image.fromarray(pixels, "RGBA"))
+    builder._detect()
+    assert len(builder._regions) == 4
+    builder._detect_opaque_gutters.setChecked(False)
+    builder._detect()
+    assert builder._regions == []
+
+
+def test_opaque_color_tolerance_control_changes_real_scan_results(
+        atlas_builder, tmp_path, monkeypatch):
+    builder = atlas_builder
+    pixels = np.full((14, 14, 4), (7, 11, 13, 255), dtype=np.uint8)
+    pixels[2:5, 2:5] = (200, 40, 30, 255)
+    pixels[4:8, 2:9] = (200, 40, 30, 255)
+    pixels[0, 0, :3] = (11, 15, 17)
+    builder._load_atlas(str(tmp_path / "noisy-border.png"), Image.fromarray(pixels, "RGBA"))
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    builder._detect()
+    assert builder._regions == []
+    builder._detect_color_tolerance.setValue(4)
+    builder._detect()
+    assert [(region["x"], region["y"], region["width"], region["height"])
+            for region in builder._regions] == [(2, 2, 7, 6)]
+
+
+def test_border_seeded_controls_detect_gradient_background_and_persist(
+        atlas_builder, tmp_path, monkeypatch):
+    builder = atlas_builder
+    height, width = 24, 28
+    y, x = np.indices((height, width))
+    pixels = np.empty((height, width, 4), dtype=np.uint8)
+    pixels[:, :, 0] = 18 + x // 3
+    pixels[:, :, 1] = 32 + y // 3
+    pixels[:, :, 2] = 48 + (x + y) // 6
+    pixels[:, :, 3] = 255
+    pixels[5:17, 7:19, :3] = (180, 90, 45)
+    builder._load_atlas(str(tmp_path / "gradient.png"), Image.fromarray(pixels, "RGBA"))
+    monkeypatch.setattr(
+        "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
+    )
+    builder._detect()
+    assert builder._regions == []
+    builder._detect_advanced_group.setChecked(True)
+    builder._detect_background_tolerance.setValue(24)
+    builder._detect_gradient_tolerance.setValue(4)
+    builder._detect()
+    assert [(region["x"], region["y"], region["width"], region["height"])
+            for region in builder._regions] == [(7, 5, 12, 12)]
+
+    settings = builder._project_settings()
+    assert settings["opaque_background_seeded"]
+    assert settings["opaque_background_tolerance"] == 24
+    assert settings["opaque_gradient_tolerance"] == 4
+    builder._detect_border_seeded.setChecked(False)
+    builder._restore_project_settings(settings)
+    assert builder._detect_border_seeded.isChecked()
+    assert builder._detect_background_tolerance.value() == 24
+    assert builder._detect_gradient_tolerance.value() == 4
+
+
+@pytest.mark.parametrize("template", [False, True])
+def test_detection_settings_round_trip_project_and_template(atlas_builder, tmp_path, template):
+    builder = atlas_builder
+    builder._detect_min.setValue(12)
+    builder._detect_alpha.setValue(31)
+    builder._detect_tolerance.setValue(98.5)
+    builder._detect_opaque_gutters.setChecked(False)
+    builder._detect_color_tolerance.setValue(12)
+    assert builder._autosave_timer.isActive()
+    path = tmp_path / "saved.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(path), "")):
+        builder._save_project_dialog_impl(template=template)
+    assert load_project(path)["settings"]["seam_tolerance"] == 98.5
+    builder._detect_min.setValue(1)
+    builder._detect_alpha.setValue(0)
+    builder._detect_tolerance.setValue(0)
+    builder._detect_opaque_gutters.setChecked(True)
+    builder._detect_color_tolerance.setValue(0)
+    builder._load_project(str(path))
+    assert (builder._detect_min.value(), builder._detect_alpha.value(),
+            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked(),
+            builder._detect_color_tolerance.value()) == (12, 31, 98.5, False, 12)
+
+
+def test_legacy_and_invalid_detection_settings_restore_safely(atlas_builder):
+    builder = atlas_builder
+    builder._restore_project_settings({
+        "detection_min": 7, "alpha_threshold": 11, "seam_tolerance": 99,
+    })
+    assert (builder._detect_min.value(), builder._detect_alpha.value(),
+            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked()) == (
+                7, 11, 99, True)
+    builder._restore_project_settings({
+        "detection_min": True, "alpha_threshold": 10**100,
+        "seam_tolerance": float("nan"), "opaque_gutters": "false",
+        "opaque_color_tolerance": True,
+    })
+    assert (builder._detect_min.value(), builder._detect_alpha.value(),
+            builder._detect_tolerance.value(), builder._detect_opaque_gutters.isChecked(),
+            builder._detect_color_tolerance.value()) == (4, 8, 98, True, 0)
+    builder._detect_opaque_gutters.setChecked(False)
+    builder._restore_project_settings({})
+    assert builder._detect_opaque_gutters.isChecked()
+
+
+def test_detection_settings_round_trip_recovery(atlas_builder):
+    builder = atlas_builder
+    builder._detect_tolerance.setValue(95.25)
+    builder._detect_opaque_gutters.setChecked(False)
+    builder._detect_color_tolerance.setValue(27)
+    builder._autosave()
+    builder._detect_tolerance.setValue(0)
+    builder._detect_opaque_gutters.setChecked(True)
+    builder._detect_color_tolerance.setValue(0)
+    builder._load_project(str(builder._recovery_path))
+    assert builder._detect_tolerance.value() == 95.25
+    assert not builder._detect_opaque_gutters.isChecked()
+    assert builder._detect_color_tolerance.value() == 27
+
+
+def test_detection_failure_keeps_selection_regions_and_history(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    regions = builder._regions
+    selected = builder._selected
+    history_index = builder._history_index
+    with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=ValueError("broken")), \
+            patch.object(builder, "_show_error") as error:
+        builder._detect()
+    assert builder._regions is regions
+    assert builder._selected == selected
+    assert builder._history_index == history_index
+    error.assert_called_once()
+
+
+def test_detection_review_corrects_false_positives_and_is_undoable(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 5, 5)
+    original = [dict(region) for region in builder._regions]
+    history = (builder._history_index, len(builder._history))
+    candidates = [
+        {"name": "Region 1", "x": 2, "y": 2, "width": 4, "height": 4},
+        {"name": "Region 2", "x": 12, "y": 2, "width": 4, "height": 4},
+    ]
+    builder._detect_review_candidates.setChecked(True)
+    settings = builder._project_settings()
+    assert settings["detection_review_candidates"]
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=[dict(item) for item in candidates]):
+        builder._detect()
+    assert builder._regions == original
+    assert (builder._history_index, len(builder._history)) == history
+    assert builder._detection_review_list.count() == 2
+    builder._detection_review_list.item(1).setCheckState(Qt.CheckState.Unchecked)
+    builder._accept_detection_candidates()
+    assert [(region["x"], region["y"]) for region in builder._regions] == [(2, 2)]
+    assert builder._history_index == history[0] + 1
+    builder.undo()
+    assert builder._regions == original
+    builder.redo()
+    assert [(region["x"], region["y"]) for region in builder._regions] == [(2, 2)]
+
+    accepted = [dict(region) for region in builder._regions]
+    history = (builder._history_index, len(builder._history))
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=[dict(item) for item in candidates]):
+        builder._detect()
+    builder._discard_detection_candidates()
+    assert builder._regions == accepted
+    assert (builder._history_index, len(builder._history)) == history
+    restored = builder._project_settings()
+    builder._detect_review_candidates.setChecked(False)
+    builder._restore_project_settings(restored)
+    assert builder._detect_review_candidates.isChecked()
+
+
+def test_tiling_preview_mirrors_alternating_axes_and_updates_live(atlas_builder):
+    builder = atlas_builder
+    builder._working_image.putpixel((0, 0), (255, 0, 0, 255))
+    builder._tile_columns.setValue(2)
+    builder._tile_rows.setValue(2)
+    builder._tile_mirror_x.setChecked(True)
+    builder._tile_mirror_y.setChecked(True)
+
+    builder._show_tiling_preview()
+
+    assert builder._preview_image.size == (48, 40)
+    assert builder._preview_image.getpixel((0, 0)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((47, 0)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((0, 39)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((47, 39)) == (255, 0, 0, 255)
+
+    builder._tile_columns.setValue(3)
+    assert builder._preview_image.size == (72, 40)
+    assert builder._preview_image.getpixel((48, 0)) == (255, 0, 0, 255)
+
+    builder._tile_mirror_y.setChecked(False)
+    assert builder._preview_image.getpixel((0, 20)) == (255, 0, 0, 255)
+    assert builder._preview_image.getpixel((0, 39)) == (0, 0, 0, 0)
+
+
+def test_manually_linked_region_edges_preserve_pixels_and_support_undo(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(12, 2, 4, 4)
+    builder._working_image.putpixel((5, 4), (20, 30, 40, 180))
+    builder._working_image.putpixel((12, 4), (220, 230, 240, 180))
+    before_unlinked = builder._working_image.getpixel((8, 4))
+    before_outside = builder._working_image.getpixel((0, 0))
+
+    builder._linked_first_region.setCurrentIndex(
+        builder._linked_first_region.findData(0)
+    )
+    builder._linked_first_edge.setCurrentIndex(
+        builder._linked_first_edge.findData("right")
+    )
+    builder._linked_second_region.setCurrentIndex(
+        builder._linked_second_region.findData(1)
+    )
+    builder._linked_second_edge.setCurrentIndex(
+        builder._linked_second_edge.findData("left")
+    )
+    builder._correct_linked_region_edges()
+
+    assert builder._working_image.getpixel((5, 4)) == (120, 130, 140, 180)
+    assert builder._working_image.getpixel((12, 4)) == (120, 130, 140, 180)
+    assert builder._working_image.getpixel((8, 4)) == before_unlinked
+    assert builder._working_image.getpixel((0, 0)) == before_outside
+    builder.undo()
+    assert builder._working_image.getpixel((5, 4)) == (70, 90, 110, 180)
+    assert builder._working_image.getpixel((12, 4)) == (70, 90, 110, 180)
+
+
+def test_polygon_vertices_drag_persist_and_undo_without_changing_atlas(
+        app, atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_polygon({
+        "x": 3, "y": 4, "width": 10, "height": 8,
+        "points": [[1, 1], [8, 1], [8, 6], [1, 6]],
+    })
+    before_pixels = builder._working_image.tobytes()
+    builder._contour_editing.setChecked(True)
+    builder.resize(1000, 700)
+    builder.show()
+    app.processEvents()
+
+    canvas = builder._canvas
+    start = canvas.mapFromScene(QPointF(4, 5))
+    destination = canvas.mapFromScene(QPointF(5, 6))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), destination, delay=20)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=destination)
+
+    edited = [[2, 2], [8, 1], [8, 6], [1, 6]]
+    assert builder._regions[0]["points"] == edited
+    assert (builder._regions[0]["x"], builder._regions[0]["y"],
+            builder._regions[0]["width"], builder._regions[0]["height"]) == (3, 4, 10, 8)
+    assert builder._working_image.tobytes() == before_pixels
+
+    path = tmp_path / "vertices.atlas.json"
+    save_project(path, builder._source_path, builder._source_image.size,
+                 builder._regions, builder._project_settings(), builder._working_image)
+    assert load_project(path)["regions"][0]["points"] == edited
+
+    builder.undo()
+    assert builder._regions[0]["points"] == [[1, 1], [8, 1], [8, 6], [1, 6]]
+    builder.redo()
+    assert builder._regions[0]["points"] == edited
+    assert builder._working_image.tobytes() == before_pixels
+
+
+def test_contour_editing_keeps_mask_run_holes_and_legacy_regions(atlas_builder, tmp_path):
+    builder = atlas_builder
+    region = {
+        "name": "Island", "group": "", "locked": False,
+        "x": 4, "y": 3, "width": 5, "height": 5,
+        "mask_runs": [[0, 0, 5], [1, 0, 5], [2, 0, 2], [2, 3, 5],
+                      [3, 0, 5], [4, 0, 5]],
+    }
+    builder._regions = [region]
+    builder._selected = 0
+    builder._after_region_change("Loaded a mask-run island.")
+    builder._contour_editing.setChecked(True)
+    assert builder._contour_editing.isEnabled()
+    assert builder._regions[0]["mask_runs"] == region["mask_runs"]
+
+    path = tmp_path / "mask-run.atlas.json"
+    save_project(path, builder._source_path, builder._source_image.size,
+                 builder._regions, builder._project_settings(), builder._working_image)
+    saved_region = load_project(path)["regions"][0]
+    assert saved_region["mask_runs"] == region["mask_runs"]
+    assert "points" not in saved_region
+
+    legacy_path = tmp_path / "legacy.atlas.json"
+    rectangle = {
+        "name": "Old region", "x": 1, "y": 2, "width": 3, "height": 4,
+    }
+    save_project(legacy_path, builder._source_path, builder._source_image.size,
+                 [rectangle], {}, builder._working_image)
+    assert load_project(legacy_path)["regions"] == [rectangle]
+
+
+def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    builder._material_shading.setChecked(False)
+    builder._apply_material()
+    discarded_redo = builder._history[-1][0]
+    builder.undo()
+    builder._regions[0]["name"] = "renamed"
+    builder._push_history()
+    with pytest.raises(ValueError, match="closed"):
+        discarded_redo.getpixel((0, 0))
+
+    old_history_images = [image for image, _regions in builder._history]
+    old_working = builder._working_image
+    replacement = Image.new("RGBA", (4, 4), (1, 2, 3, 255))
+    builder._load_atlas(str(tmp_path / "replacement.png"), replacement)
+    for image in old_history_images:
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+    with pytest.raises(ValueError, match="closed"):
+        old_working.getpixel((0, 0))
+
+
+def test_replace_selected_region_uses_dialog_and_preserves_uvs(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    replacement_path = tmp_path / "replacement.png"
+    Image.new("RGBA", (3, 5), (190, 20, 40, 255)).save(replacement_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(replacement_path), "Images (*.png)"),
+    ):
+        builder._replace_selected()
+    assert builder._working_image.getpixel((5, 5)) == (190, 20, 40, 180)
+    assert builder._regions[0]["x"] == 2 and builder._regions[0]["y"] == 2
+    assert builder._regions[0]["width"] == 8 and builder._regions[0]["height"] == 8
+    replacement_path.unlink()
+
+
+def test_batch_replace_matches_region_filenames_and_skips_locked_regions(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 4, 4)
+    builder._add_region_from_selection(12, 4, 4, 4)
+    builder._regions[1]["locked"] = True
+    first_path = tmp_path / "Region_1.png"
+    locked_path = tmp_path / "Region_2.png"
+    Image.new("RGBA", (2, 2), (190, 20, 40, 255)).save(first_path)
+    Image.new("RGBA", (2, 2), (40, 190, 20, 255)).save(locked_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileNames",
+        return_value=([str(first_path), str(locked_path)], "Images (*.png)"),
+    ):
+        builder._replace_batch()
+    assert builder._working_image.getpixel((3, 3)) == (190, 20, 40, 180)
+    assert builder._working_image.getpixel((13, 5)) == (70, 90, 110, 180)
+    assert builder._regions[1]["locked"] is True
+
+
+def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_path):
+    canvas = AtlasCanvas()
+    image = Image.new("RGBA", (24, 20), (10, 30, 50, 255))
+    selections = []
+    canvas.selection_finished.connect(lambda *box: selections.append(box))
+    canvas.resize(480, 320)
+    canvas.set_image(image, [])
+    canvas.show()
+    canvas.set_selection_enabled(True)
+    app.processEvents()
+    start = canvas.mapFromScene(QPointF(2.5, 3.5))
+    end = canvas.mapFromScene(QPointF(12.5, 13.5))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), end, 20)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    app.processEvents()
+    assert selections == [(2, 3, 10, 10)]
+    polygons = []
+    canvas.polygon_finished.connect(polygons.append)
+    canvas.set_selection_mode("polygon")
+    canvas.set_selection_enabled(True)
+    points = [QPointF(3.5, 3.5), QPointF(16.5, 3.5), QPointF(8.5, 15.5)]
+    for point in points[:2]:
+        QTest.mouseClick(
+            canvas.viewport(), Qt.MouseButton.LeftButton,
+            pos=canvas.mapFromScene(point),
+        )
+    QTest.mouseDClick(
+        canvas.viewport(), Qt.MouseButton.LeftButton,
+        pos=canvas.mapFromScene(points[2]),
+    )
+    assert len(polygons) == 1
+    assert len(polygons[0]["points"]) >= 3
+    assert polygons[0]["width"] > 0 and polygons[0]["height"] > 0
+    canvas.close()
+    sip.delete(canvas)
+    image.close()
+
+    with patch(
+        "src.core.settings_manager._settings_ini_path",
+        return_value=str(tmp_path / "main-settings.ini"),
+    ):
+        settings = SettingsManager()
+        window = MainWindow(settings)
+    try:
+        assert window._tabs.count() == 5
+        assert window._tabs.widget(3) is window._selective_alpha_tab
+        assert window._tabs.widget(4) is window._texture_atlas_tab
+        assert "Texture Atlas Builder" in window._tabs.tabBar().tabToolTip(4)
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+        app.processEvents()
+
+
+@pytest.mark.parametrize("size", [(480, 350), (760, 420)])
+def test_atlas_inspector_pages_keep_controls_reachable_without_horizontal_scroll(
+        app, atlas_builder, size):
+    builder = atlas_builder
+    builder.resize(*size)
+    builder.show()
+    app.processEvents()
+    for index in range(builder._inspector.count()):
+        page = builder._inspector.widget(index)
+        assert page.horizontalScrollBar().maximum() == 0, (
+            index, page.horizontalScrollBar().maximum()
+        )
+    builder.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+def test_smart_apply_mesh_keeps_primary_controls_visible_at_screen_sizes(
+        app, atlas_builder, size):
+    builder = atlas_builder
+    builder.resize(*size)
+    builder.show()
+    builder._inspector.setCurrentIndex(1)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._material_mesh_columns.setValue(16)
+    app.processEvents()
+
+    page = builder._inspector.currentWidget()
+    assert page.horizontalScrollBar().maximum() == 0
+    assert builder._btn_smart_apply.isVisible()
+    assert builder._btn_apply_material.isVisible()
+    for button in (builder._btn_smart_apply, builder._btn_apply_material):
+        bounds = button.rect()
+        top_left = button.mapTo(page.viewport(), bounds.topLeft())
+        bottom_right = button.mapTo(page.viewport(), bounds.bottomRight())
+        assert page.viewport().rect().contains(top_left)
+        assert page.viewport().rect().contains(bottom_right)
+    page.ensureWidgetVisible(builder._material_sampling_scroll)
+    QTest.qWait(20)
+    assert builder._material_sampling_scroll.horizontalScrollBar().maximum() > 0
+    assert page.horizontalScrollBar().maximum() == 0
+
+
+def test_close_flushes_pending_autosave_for_recovery(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    assert builder._autosave_timer.isActive()
+    builder.close()
+    assert builder._recovery_path.is_file()
+    document = load_project(builder._recovery_path)
+    assert document["regions"][0]["x"] == 2

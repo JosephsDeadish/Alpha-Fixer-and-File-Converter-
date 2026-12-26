@@ -5,7 +5,7 @@ Modes
 -----
   Normal        – helpful tips, cycles through 5 variants
   Off           – no tooltips
-  Dumbed Down   – simplified/funny tips that gently mock the user
+  Beginner      – simplified/funny tips that gently mock the user
   No Filter 🤬 – extremely vulgar, profanity-filled, still helpful
 
 Usage
@@ -14,7 +14,9 @@ Usage
     mgr.install_on_app(QApplication.instance())
     mgr.register(my_button, "add_files")
 
-Tip variants are stored in this file.  Add new tip keys for new widgets.
+Tip variants are stored in this file. Add each registered key to Normal,
+Beginner, and No Filter; incomplete or unknown registered keys raise instead
+of silently falling back to generic wording.
 
 The active mode is stored in settings under the key "tooltip_mode".
 """
@@ -31,13 +33,128 @@ from ..core.settings_manager import SettingsManager as _SettingsManager
 
 # Normal – up to 6 helpful variants per key (commonly-used keys have 6; others may have 5 or more)
 _NORMAL: dict[str, list[str]] = {
+    "runtime_capability": [
+        "Capability summary for this tool in the current application build.",
+        "Hover details list supported operations and any environment-dependent limits.",
+        "Available formats and features depend on the installed libraries.",
+    ],
+    "alpha_profile": [
+        "Apply a documented alpha-processing profile to preview and output.",
+        "Choose a profile only when its description matches the target format or game; Manual preserves direct settings.",
+        "Platform alpha pipelines vary by format and title, so review each profile before applying it.",
+    ],
+    "alpha_quick_range": [
+        "Set a common output-alpha minimum and maximum; manual edits return this selector to Custom.",
+        "Choose a documented range preset without changing unrelated advanced options.",
+        "The preset changes the output range only; it does not choose an alpha-processing profile.",
+    ],
+    "alpha_edge_cleanup": [
+        "Extend visible RGB into fully transparent pixels to reduce filtered edge fringes.",
+        "This color bleed cleanup preserves alpha and the RGB of visible pixels.",
+        "Enable only when transparent-edge RGB causes dark or colored halos during filtering.",
+    ],
+    "alpha_edge_radius": [
+        "Set the maximum pixel distance for RGB extension into transparent areas.",
+        "Larger radii fill farther transparent pixels; alpha remains unchanged.",
+        "Choose how far edge colors spread. This does not resize the image.",
+    ],
+    "alpha_advanced_status": [
+        "Summary of active advanced alpha and RGBA processing settings.",
+        "The current status shows enabled options and retained disabled channel adjustments.",
+        "Review the status before processing to see which advanced changes will apply.",
+    ],
+    "alpha_open_atlas": [
+        "Open the adjusted preview and displayed atlas regions in Texture Atlas Builder.",
+        "If no preview exists yet, the selected source image is opened instead.",
+        "This sends the current image view to the Atlas Builder; it does not alter processing settings.",
+    ],
+    "alpha_compare_redock": [
+        "Return the comparison preview from its floating window to Alpha Fixer.",
+        "Docking back restores the embedded before-and-after comparison panel.",
+        "Close the floating comparison and return it to the main Alpha Fixer layout.",
+    ],
+    "alpha_batch_undo": [
+        "Restore originals from the most recent batch processed in-place.",
+        "The backup remains available until a later batch replaces it.",
+        "This restores the last in-place batch only; it does not undo unrelated processing.",
+    ],
+    "conv_resume_batch": [
+        "Resume the newest interrupted conversion batch after checking its inputs and outputs.",
+        "Ctrl+Shift+R resumes an available saved batch; review the verification prompt first.",
+        "Resume uses the saved batch journal and verifies current files before continuing.",
+    ],
+    "conv_advanced_status": [
+        "Summary of enabled advanced conversion settings and their current values.",
+        "Review this status to see which hidden advanced options still apply.",
+        "Collapsing the Advanced section hides controls but does not disable their settings.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame and its source media.",
+        "Review source, frame timing, dimensions, and alpha details shown for this frame.",
+        "This report describes the current preview frame; it does not predict export success.",
+    ],
+    "sa_alpha_values": [
+        "Show alpha-value labels on painted zones in the canvas preview.",
+        "Labels are a visual aid and are not included in exported image data.",
+        "Use the Labels section to adjust their appearance or limit them to the active zone.",
+    ],
+    "sa_overlay_opacity": [
+        "Set the transparency of zone-color overlays in the canvas preview.",
+        "This changes overlay visibility only, not mask coverage or output alpha.",
+        "Lower the value to see more of the source image beneath colored zones.",
+    ],
+    "sa_zone_coverage": [
+        "Reports nonzero mask-pixel coverage for the active zone.",
+        "Coverage includes painted pixels even when the zone output alpha is zero.",
+        "This geometric count is not opacity, overlap composition, or effective output coverage.",
+    ],
+    "sa_alpha_label_size": [
+        "Set the base point size for alpha-value labels on the canvas.",
+        "Zoom scales label size within bounds, with the application font as a minimum.",
+        "This changes preview labels only, not image resolution or exported pixels.",
+    ],
+    "sa_alpha_label_background": [
+        "Draw alpha values as white text on a solid black label background.",
+        "The background improves label readability over busy canvas colors.",
+        "This affects preview labels only; it does not paint onto the image.",
+    ],
+    "sa_alpha_label_active_only": [
+        "Show labels only for the active zone when that zone is visible.",
+        "The Show α values control must also be enabled for these labels to appear.",
+        "This narrows preview labels to one zone without changing saved masks.",
+    ],
+    "sa_zone_color": [
+        "Choose the overlay color used to identify this zone on the canvas.",
+        "Changing the swatch affects display color only; painted mask data is preserved.",
+        "Pick a color that makes this zone easier to distinguish from neighboring overlays.",
+    ],
+    "sa_zone_name": [
+        "Rename the active zone without changing its mask or alpha value.",
+        "Leave the name blank to use the automatically derived color name.",
+        "Press Enter or Tab to confirm the custom zone name.",
+    ],
+    "sa_paste_sizing": [
+        "Choose how pasted or imported zones fit the image: stretch, fit, fill, or center.",
+        "Fit adds empty space, Fill crops, and Center keeps the source size.",
+        "Sizing applies to single-zone, full-layout, and shared-zone imports; saved alpha values are preserved.",
+    ],
+    "sa_paste_mode": [
+        "Replace overwrites the destination mask; Add coverage fills only where it is empty.",
+        "This mode affects single-zone pastes only; full-layout pastes are unchanged.",
+        "Choose whether a pasted zone replaces or adds coverage to the destination mask.",
+    ],
+    "sa_paste_preview": [
+        "Preview eligible single-zone pastes before committing them to the canvas.",
+        "Full-layout and shared-layout pastes are applied immediately, without this preview.",
+        "This session-only option is off by default and does not affect existing masks until confirmed.",
+    ],
     "add_files": [
         "Click to add image files to the processing queue.",
         "Supports PNG, DDS, JPEG, BMP, TIFF, WEBP, TGA, ICO, GIF, AVIF, QOI, and SVG.",
         "You can also drag and drop files directly into the list below.",
         "Hold Ctrl in the file dialog to select multiple files at once.",
         "Shortcut: Ctrl+O opens the Add Files dialog.",
-        "Tip: you can add the same file multiple times for batch preset testing.",
+        "Files already in the queue are skipped to avoid duplicate processing.",
         "SVG files are now supported — they are rendered to raster on import.",
         "Files already in the list are automatically deduplicated — adding the same file twice is safe.",
         "Add. Files. That's the button's name. That's its function. Revolutionary overlap.",
@@ -74,7 +191,7 @@ _NORMAL: dict[str, list[str]] = {
         "Start processing all queued files with the current settings.",
         "Alpha adjustments are applied non-destructively (unless overwrite is on).",
         "Check the log below for per-file results after processing.",
-        "Shortcut: F5 starts processing from anywhere in the Alpha & RGBA Adjuster tab.",
+        "Shortcut: F5 starts processing from anywhere in the Alpha Fixer tab.",
         "Large batches? The progress bar shows completion %. You can stop with Esc.",
         "Processing each file also counts toward unlocking hidden themes!",
         "Output filenames with a suffix (e.g. '_fixed') prevent overwriting the originals.",
@@ -134,16 +251,16 @@ _NORMAL: dict[str, list[str]] = {
         "Gone is gone. Make a new one if you need it back.",
     ],
     "threshold_spin": [
-        "Advanced: only process pixels with alpha strictly below this value (0 = process all pixels).",
-        "0 = process every pixel regardless of its current alpha (default — affects the whole image).",
-        "Useful for preserving already-opaque areas: set to 128 to leave fully-opaque pixels untouched.",
-        "128 = only adjust pixels that are less than 50% opaque; fully opaque pixels are skipped.",
-        "255 = process all pixels except those that are already fully opaque (alpha=255).",
-        "Combine with Binary Cut to create a hard-edge transparency mask at the threshold value.",
-        "Threshold is checked BEFORE invert; if invert is on the skipped pixels are still the original high-alpha ones.",
-        "Combine Threshold=128 with Binary Cut for a clean 50% opacity cutoff — every pixel ends up 0 or 255.",
-        "Think of it as a cutoff. Below = process. At or above = skip. That's how thresholds work.",
-        "If unsure, 0 processes everything. Starting point for the confused.",
+        "Binary off: only alpha strictly below this threshold is inverted/scaled; 0 processes all pixels.",
+        "Binary off: 0 processes every pixel regardless of its current alpha.",
+        "Binary off: 128 protects high-alpha pixels from the alpha fix, but not from enabled RGBA deltas.",
+        "Binary off: 128 selects alpha below 128 for inversion and range normalization.",
+        "Binary off: 255 protects only alpha=255 from the alpha fix; RGBA deltas still apply to all pixels.",
+        "Binary on: the cutoff is tested after inversion and range normalization, before the final Min/Max clamp.",
+        "Binary off: selection is checked BEFORE inversion using the source alpha.",
+        "Binary on: normalized alpha at or above the cutoff becomes 255, below it 0, then clamps to Min/Max.",
+        "Binary off: below = process; at or above = protect from the alpha fix. RGBA deltas run afterwards.",
+        "At 0, Binary off processes everything; Binary on makes everything opaque before the final range clamp.",
         "Adjust. See the preview change. That's the whole workflow. You've got this.",
     ],
     "clamp_min_spin": [
@@ -184,14 +301,14 @@ _NORMAL: dict[str, list[str]] = {
         "Works best with threshold set. Just leave it unchecked if you don't know why you'd need this.",
     ],
     "binary_cut_check": [
-        "Binary cut: pixels at or above the threshold become 255 (fully opaque); below become 0 (fully transparent).",
-        "Produces hard-edge transparency with no soft gradients or anti-aliasing.",
+        "Binary cut tests alpha after inversion and range normalization: at or above cutoff → 255, below → 0, then clamps to Min/Max.",
+        "Produces a hard split, then clamps the result to Min/Max; enabled RGBA deltas apply afterwards.",
         "The Threshold spinbox (in Advanced Options below) sets the cut point.",
         "Useful for sprite textures that require crisp, clean alpha edges.",
-        "Result: every pixel's alpha is either 0 or 255 — nothing in between.",
-        "Binary cut ignores Min/Max remapping — alpha is simply 0 or 255.",
+        "Before the final range clamp and RGBA deltas, every pixel's alpha is either 0 or 255.",
+        "Binary cut uses Min/Max normalization first, then cuts, then clamps to Min/Max again.",
         "Ideal for UI sprites, HUD icons, and stylised pixel art where soft alpha edges look wrong.",
-        "Combine with Threshold spinbox: set Threshold=128 for a mid-tone cut, or any value you need.",
+        "Set the cutoff to 128 for a mid-tone split of the normalized alpha, not the original source values.",
         "On = hard edges. Off = gradients. That's literally the entire feature.",
         "Great for sprite sheets where you want clean, pixel-perfect transparency. Try it.",
         "Congratulations, you found Binary Cut. It cuts alpha into binary. You get it.",
@@ -213,7 +330,7 @@ _NORMAL: dict[str, list[str]] = {
         "When enabled, subfolders inside the selected folder are also scanned.",
         "Useful for processing entire project trees of images in one go.",
         "Disable if you only want images directly in the selected folder.",
-        "Works for both Add Folder in Alpha & RGBA Adjuster and the Converter tab.",
+        "Works for both Add Folder in Alpha Fixer and the Converter tab.",
         "Deep nested directories are all included when this is checked.",
         "The file counter updates to reflect all images found recursively.",
         "When unchecked, only images in the top-level folder are included — subfolders are ignored.",
@@ -240,10 +357,10 @@ _NORMAL: dict[str, list[str]] = {
         "Red = fully transparent (α 0), Yellow = semi-transparent (α 128), Green = fully opaque (α 255).",
         "This is a visual aid only — it has no effect on the files that get processed.",
         "Useful for spotting small patches of nearly-transparent pixels that are easy to miss.",
-        "Turn this on to see exactly which areas will be affected by your alpha settings.",
+        "The overlay shows alpha values in the displayed previews; it does not predict which pixels your processing settings will change.",
         "The heat-map blends with the original colours so detail remains visible.",
         "Alpha visualisation is per-preview only — it is never written to the output file.",
-        "Green regions confirm your settings are working; red regions show pixels that will be fully transparent.",
+        "Overlay colors describe the current preview alpha, not the result of the selected alpha settings.",
         "Colour-coded = easier to see. Red = invisible, green = solid. Simple visualization.",
         "Toggle it. See the colour map. Toggle off. Normal again. That's how checkboxes work.",
         "Congratulations, you discovered the alpha visualizer. It does not change your files.",
@@ -273,6 +390,7 @@ _NORMAL: dict[str, list[str]] = {
         "Input format. Output format. Click Convert. Files change. Wild, right?",
         "Congratulations, you found the Convert button. It converts. Click it.",
         "Make sure you've picked an output format first. Then this button does its job.",
+        "This is the part where the queue becomes actual fucking files instead of possibilities.",
     ],
     "format_combo": [
         "Choose the target image format for conversion.",
@@ -286,6 +404,7 @@ _NORMAL: dict[str, list[str]] = {
         "DDS needs DirectX libraries installed. If it fails, that's probably why.",
         "BMP = huge uncompressed file. Please think twice before picking BMP.",
         "Congratulations on picking a format. Now click Convert. You're almost there.",
+        "Pick a format that matches the job: alpha, size, speed, or game-engine bullshit.",
     ],
     "quality_spin": [
         "Quality percentage for lossy formats (JPEG, WEBP).",
@@ -309,9 +428,10 @@ _NORMAL: dict[str, list[str]] = {
         "Tip: hover over settings controls to get detailed tooltips explaining each option.",
         "Settings are written to an INI file next to the app — safe to back up or copy to another machine.",
         "Export/Import Settings (under Help menu) backs up or restores the full settings file.",
-        "Settings. It has settings in it. The name checks out.",
-        "Congratulations on finding Settings. A whole world of options awaits you in there.",
+        "Open this when you want to adjust visuals, interaction feedback, or app behavior.",
+        "Most settings apply immediately, so this is the main place to fine-tune the app.",
         "Everything you can change is in here. Except file settings. Those are in the main tabs.",
+        "This is where you tell the app what kind of chaos, polish, or profanity you want from it.",
     ],
     "theme_combo": [
         "Choose a visual theme for the application.",
@@ -322,7 +442,7 @@ _NORMAL: dict[str, list[str]] = {
         "First time changing the theme unlocks the Candy Land 🍭 theme — just switch once!",
         "Hidden themes: Snake Pit 🐍 at 11 500 clicks, Ghost 👻 at 12 000, Slime 🟢 at 12 500. Keep clicking!",
         "Ghost 👻 also unlocks after 2 500 alpha fixes. Slime 🟢 also unlocks after 2 500 conversions.",
-        "Switching themes is undoable in the sense that you can just switch back. Very forgiving.",
+        "You can switch themes at any time, so trying one never locks you in.",
     ],
     "theme_color_btn": [
         "Click this color swatch to change that part of the theme's color palette.",
@@ -334,8 +454,8 @@ _NORMAL: dict[str, list[str]] = {
         "Save your custom color scheme with the Save Custom Theme button before switching themes.",
         "Up to 15 palette roles can be independently customized: bg, surface, primary, accent, text and more.",
         "Each theme has 15 colors you can customize. This is one of them.",
-        "You can reset to defaults if your color choices turn out to be catastrophic.",
-        "Congratulations on picking a custom color. The theme is now slightly yours.",
+        "You can always revert by switching themes or loading a saved theme preset.",
+        "Custom colors let you keep the current theme structure while tailoring the palette.",
     ],
     "effect_combo": [
         "Choose the click particle effect style for this theme.",
@@ -363,35 +483,137 @@ _NORMAL: dict[str, list[str]] = {
         "Clear All removes every emoji you added. Re-add from the dropdown. Simple.",
         "Yes, up to about 70 choices exist in the dropdown. Someone had a lot of time.",
     ],
+    "emoji_add_btn": [
+        "Click Add to insert the selected emoji into your custom click-particle list.",
+        "Choose an emoji from the dropdown above, then click Add — it joins the particle roster.",
+        "Added emoji fire randomly on every click when the Effect is set to 'Custom'.",
+        "Up to 10 emoji can be active at once — each one fires randomly for variety.",
+        "You can add the same emoji multiple times to weight it more heavily in the random pool.",
+        "Tip: mix wildly different emoji for maximum chaotic particle energy.",
+        "Emoji added here are saved between sessions — your particle roster persists on restart.",
+        "After clicking Add, switch the Effect dropdown to 'Custom' to see them fire on click.",
+    ],
+    "emoji_clear_btn": [
+        "Remove all emoji from the custom click-particle list with one click.",
+        "Clears the entire custom emoji roster — start fresh with a new selection.",
+        "After clearing, add new emoji from the dropdown and click Add to rebuild your set.",
+        "Your custom effect won't fire anything until you add emoji back after clearing.",
+        "Clear All is non-destructive to your app settings — just resets the emoji list.",
+        "Useful when you want to completely replace your emoji set without removing one by one.",
+        "Cleared emoji can be re-added from the dropdown at any time.",
+        "After clearing, the 'Custom' effect will fire nothing until you add emoji back.",
+    ],
+    "bg_drip_check": [
+        "Enable a continuous drip animation that plays in the background, independent of click effects.",
+        "Blood Drip: crimson tear-shaped drops fall continuously from the top of the window.",
+        "Water Drip: translucent cyan drops fall from the top for ocean/aquatic themes.",
+        "The drip runs at all times when enabled — no clicking required.",
+        "Pair Blood Drip with the Gore or Shark theme for a fully atmospheric look.",
+        "Use Water Drip alongside the Mermaid or Ocean theme for maximum thematic coherence.",
+        "Performance impact is minimal — the drip uses a lightweight overlay layer.",
+        "Works independently of click effects — both can be active at the same time.",
+    ],
+    "use_theme_drip": [
+        "Automatically selects Blood or Water drip based on the currently active theme.",
+        "Gore and Shark themes → Blood Drip. Ocean, Ripple, and Mermaid themes → Water Drip.",
+        "All other themes use whichever drip style you've selected manually in the combo below.",
+        "Disable to manually control the drip style regardless of which theme is active.",
+        "When enabled, switching themes automatically switches the drip style to match.",
+        "Pairs with 'Use Theme Trail' and 'Use Theme Cursor' for a fully automated themed experience.",
+        "Theme drip auto-mode keeps things cohesive without any manual intervention.",
+        "Uncheck to lock in a specific drip style that won't change when you switch themes.",
+    ],
+    "bg_drip_combo": [
+        "Choose the drip style when 'Use theme drip' is turned off.",
+        "Blood Drip: dark crimson teardrop shapes fall from the top of the window.",
+        "Water Drip: translucent cyan droplets fall — great for ocean and aquatic themes.",
+        "The drip style takes effect immediately without needing to click Apply & Close.",
+        "Disabled automatically when 'Use theme drip' is checked — the theme overrides it.",
+        "Blood Drip pairs best with dark themes; Water Drip suits brighter or aquatic themes.",
+        "Drip speed and intensity are set automatically — only the style is configurable here.",
+        "Only two options for now — Blood or Water. The classic dichotomy.",
+    ],
+    "bg_flock_check": [
+        "Enable a background flock of emoji that periodically fly across the top of the window.",
+        "The flock animation runs independently of click effects — no clicking required.",
+        "Flocks appear at random intervals and fly from one side of the window to the other.",
+        "Choose the flock emoji style using the Flock Style dropdown below.",
+        "Bat Cave theme + Bats flock = fully atmospheric flying bat background.",
+        "The flock uses a lightweight overlay — performance impact is negligible.",
+        "Works great with click effects and mouse trail enabled simultaneously.",
+        "Disable if you find background animations distracting during heavy batch work.",
+    ],
+    "bg_flock_combo": [
+        "Choose which emoji make up the background flock animation.",
+        "Match Theme: uses the active theme's mascot emoji for the flock.",
+        "Options include Bats 🦇, Fairies 🧚, Fish 🐟, Butterflies 🦋, Birds 🐦, Stars ⭐, and Petals 🌸.",
+        "Bats pair perfectly with Bat Cave or Gothic themes.",
+        "Fairies and Petals suit the Fairy Garden or Sakura themes beautifully.",
+        "Fish work well with Mermaid, Ocean, or Aquatic themes.",
+        "Stars give a Galaxy or Space theme a living, animated sky.",
+        "Match Theme auto-picks the best flock emoji for whatever theme is currently active.",
+    ],
+    "use_theme_ambient": [
+        "Auto-selects the ambient animation style defined by the active theme.",
+        "Themes like Bat Cave use Ghost Wisps, Galaxy uses Shooting Stars, Gore uses Embers.",
+        "Themes without a defined ambient disable the ambient when this is on, while Panda themes use Bamboo Leaves.",
+        "This prevents Panda getting snow or Goth getting confetti — effects match the mood.",
+        "Uncheck to manually pick any ambient style regardless of the active theme.",
+        "When enabled, switching themes automatically updates the ambient to match.",
+        "Pairs with 'Use Theme Trail', 'Use Theme Flock', and 'Use Theme Cursor' for full automation.",
+        "Ambient theme linking — because every detail should reflect the chosen aesthetic.",
+    ],
+    "bg_ambient_check": [
+        "Enable a continuous ambient background animation — Snow Drift, Ember Drift, Sakura Petals, and more.",
+        "The ambient effect runs continuously in the background regardless of the active theme.",
+        "Works independently of click effects, mouse trail, drip, and flock — all can be active together.",
+        "Choose the ambient style using the Ambient Style dropdown below.",
+        "Snow Drift is subtle and calming — great for any theme in a focused work session.",
+        "Ghost Wisps pairs beautifully with the Gothic or Halloween theme for full atmospheric effect.",
+        "Performance impact is low — ambient particles are rendered on a shared lightweight overlay.",
+        "Disable if you want a clean, distraction-free background during intense batch processing.",
+    ],
+    "bg_ambient_combo": [
+        "Choose the ambient background animation style.",
+        "Snow Drift ❄️: gentle snowflakes drift slowly downward — calm and subtle.",
+        "Ember Drift 🔥: glowing embers rise and fade — pairs perfectly with Gore or Volcano themes.",
+        "Sakura Petals 🌸: soft cherry blossoms drift and spin — ideal for Sakura or Fairy themes.",
+        "Shooting Stars ✨: stars streak across the background — great with Galaxy or Space themes.",
+        "Rising Bubbles 🫧: translucent bubbles float upward — suited to Mermaid or Ocean themes.",
+        "Neon Flicker 🌈: colorful neon sparks — pairs perfectly with the Neon or Rainbow theme.",
+        "Ghost Wisps 👻: translucent wisps drift slowly — atmospheric with Gothic or Halloween themes.",
+    ],
     "tooltip_mode_combo": [
-        "Controls how tooltips appear throughout the application.",
-        "Normal: cycles through up to 6 helpful tips per widget.",
-        "Off: disables all tooltips.",
-        "Dumbed Down: simplified tips with some light roasting.",
-        "No Filter 🤬: extremely vulgar, funny, and still helpful.",
-        "Tip: changing this mode for the first time can unlock a hidden theme!",
+        "Controls the tooltip writing style used across the app.",
+        "Normal: straightforward, detailed help text that stays matched to the control.",
+        "Off: disables tooltip popups.",
+        "Beginner: shorter, snarkier help with the same basic guidance.",
+        "No Filter 🤬: the fully unfiltered mode — profane, joke-heavy help that still explains the control.",
+        "Mode changes the wording; Tooltip Style below changes the box look.",
+        "Pick the mood you want from your tooltips: polite, snarky, or fully unfiltered No Filter 🤬.",
         "Tooltip content updates live — switch mode and immediately hover any widget to see the change.",
-        "Switching mode for the first time may unlock a secret hidden theme — try all four modes!",
-        "Changing this affects all tooltips immediately. Like this one. Meta as ever.",
-        "Quiet mode shows only one tip. No cycling. One and done.",
-        "Congratulations on finding the Tooltip Mode setting. Very recursive.",
+        "Changing this affects every registered tooltip immediately across the app.",
+        "Off mode keeps tooltip boxes from appearing while leaving the rest of the UI unchanged.",
+        "Use this together with Tooltip Style when you want to adjust both wording and appearance.",
     ],
     "tooltip_style_combo": [
-        "Controls the visual shape of tooltip boxes — separate from their text content.",
+        "Controls the visual shape of tooltip boxes — separate from the text content.",
         "Auto follows the active theme (Gore gets angular, Fairy gets bubbly, etc.).",
-        "Angular: sharp corners, left accent bar — clinical and precise.",
+        "Angular: sharp corners and a straight edge — clean and precise.",
         "Bubbly: large rounded corners — soft and friendly.",
         "Rounded: medium corners — clean and modern.",
         "Icy: alternating corner radii — crystalline and asymmetric.",
-        "Wavy: wide/narrow alternating corners — organic and flowing.",
-        "Neon: monospace text, glowing accent border — cyberpunk terminal vibes.",
-        "Classic: plain dark box, grey border — classic tooltip look.",
-        "The shape of the box that tells you things. Very important decision, truly.",
-        "Congratulations, you found the style settings for the boxes that explain things.",
-        "Change it. Look at tooltips around the app. See if you like it. Very experimental.",
+        "Wavy: alternating corners — organic and flowing.",
+        "Neon: glowing border and bold text — cyberpunk terminal vibes.",
+        "Classic: plain dark box with a simple border.",
+        "The style changes the shell, not the message.",
+        "Pick a shape that matches the theme vibe: tidy, bubbly, icy, wavy, neon, or old-school classic.",
+        "This changes tooltip appearance only — the wording still comes from Tooltip Mode.",
+        "Auto is the easiest choice when you want the tooltip box to match the active theme.",
+        "Try a fixed style here if you want consistent tooltip visuals while switching themes.",
     ],
     "patreon_btn": [
-        "Support development on Patreon!",
+        "Support development on Patreon if you want more themes, effects, and polish.",
         "Your support funds new features and themes.",
         "Patrons get early access to new hidden themes.",
         "Even $1/month helps keep the panda well-fed 🐼",
@@ -401,19 +623,22 @@ _NORMAL: dict[str, list[str]] = {
         "No account needed to view the page — but supporters get early theme access and devlog updates.",
         "Yes, clicking it opens Patreon in your browser. That's how links work.",
         "Congratulations on considering supporting the developer. The panda appreciates it.",
+        "If you like ridiculous UI polish, this is the button that buys more of it.",
     ],
     "help_btn": [
-        "Open the Help menu: keyboard shortcuts, About, and settings export/import.",
+        "Open Help for shortcuts, About, and settings export/import.",
         "Click to see all keyboard shortcuts (F1 for quick access).",
         "Also has About info and Export/Import Settings options.",
-        "Keyboard shortcuts, about the app, and settings backup — all here.",
+        "Keyboard shortcuts, about the app, and preferences backup — all here.",
         "F1 opens the shortcuts dialog directly.",
         "Export Settings saves a full INI backup so you can restore if something goes wrong.",
         "Import Settings restores from a previously exported INI — useful when moving to a new machine.",
-        "The About dialog shows app version, build date, and a link to the project repository.",
+        "Reset buttons live in Settings if you need to roll everything back.",
+        "The About dialog shows the app version and feature summary.",
         "The Help menu. Wild concept: press F1 instead and skip this button entirely.",
         "Keyboard shortcuts are listed in here. You'll use them eventually.",
         "Congratulations on finding the Help menu. The irony of getting a tooltip for Help is not lost.",
+        "This is the place for shortcuts, app info, and the backup/restore escape hatch.",
     ],
     "use_theme_sound": [
         "Play a click sound that matches the active theme.",
@@ -449,7 +674,7 @@ _NORMAL: dict[str, list[str]] = {
         "Pick a profile that matches your mood. Sparkle for focus, Dark for late-night sessions, etc.",
     ],
     "alpha_fixer_tab": [
-        "The Alpha & RGBA Adjuster tab — fix and adjust transparency in image files.",
+        "The Alpha Fixer tab — fix and adjust transparency in image files.",
         "Add files, pick a preset or manual mode, then hit Process (F5). Ctrl+1 to jump here.",
         "Live preview shows you the before/after side by side.",
         "Presets include PS2, GameCube, N64, and PSP alpha corrections.",
@@ -485,7 +710,8 @@ _NORMAL: dict[str, list[str]] = {
         "Export any sub-tab to CSV for auditing, spreadsheet analysis, or external record-keeping.",
         "Ctrl+3 gets you here. In case clicking is still a challenge.",
         "Congratulations on finding History. Your past batches are all recorded here.",
-        "Three sub-tabs: Converter, Alpha, and Selective Alpha. Very organized.",
+        "Three sub-tabs: Converter, Alpha, and Alpha Painter. Very organized.",
+        "Everything that got processed shows up here, because memory is for humans and logs are for machines.",
     ],
     "history_refresh_btn": [
         "Refresh the history list to show the latest processing sessions.",
@@ -499,12 +725,13 @@ _NORMAL: dict[str, list[str]] = {
         "Click it and the list updates. Very standard button behavior.",
         "Congratulations, you found Refresh. New sessions appear after clicking it.",
         "It reloads from the log file. If new entries are missing, this fixes it.",
+        "Smack this if the history view is being lazy and hasn't caught up yet.",
     ],
     "history_export_btn": [
         "Export the currently visible history sub-tab to a CSV file.",
         "Saves Time, Format/Preset, file counts, and file names to a .csv file.",
         "Useful for auditing batch runs, tracking files processed, or making a backup log.",
-        "Only the active sub-tab is exported — switch to Converter or Alpha & RGBA Adjuster first.",
+        "Only the active sub-tab is exported — switch to Converter or Alpha Fixer first.",
         "The CSV is standard format and can be opened in Excel, Google Sheets, or any text editor.",
         "The exported CSV includes session timestamp, preset/format, file count, and error count.",
         "Open the file in Excel or Google Sheets for sorting, filtering, and pivot analysis.",
@@ -512,38 +739,40 @@ _NORMAL: dict[str, list[str]] = {
         "Congratulations, you can now export your processing history. Spreadsheet awaits.",
         "The resulting CSV can go into Excel, Google Sheets, or literally any text editor.",
         "Switch between sub-tabs first if you want to export a different type of history.",
+        "Export the receipts before some future you claims the batch never happened.",
     ],
     "history_clear_btn": [
-        "Clear all history entries for both the Converter and Alpha & RGBA Adjuster tabs.",
+        "Clear all history entries for the Converter and Alpha Fixer tabs.",
         "This permanently removes past session records — there's no undo.",
         "Use this to clean up after testing or to reset your session log.",
         "Only clears the history list, not any processed files on disk.",
         "Your settings and presets are NOT affected — just the history log.",
-        "Clears all three sub-tab histories simultaneously — Converter, Alpha Fixer, and Selective Alpha.",
+        "Clears all three sub-tab histories simultaneously — Converter, Alpha Fixer, and Alpha Painter.",
         "History clear cannot be undone; export to CSV first if you need an archive.",
         "Settings, presets, custom themes, and processed files are completely unaffected.",
         "Confirms before deleting. So it takes two clicks to accidentally nuke everything.",
         "Congratulations on finding the delete-all-history button. Proceed with care.",
         "Only deletes the history records. Your actual processed files are fine. Breathe.",
+        "If you like a fresh start, this is the big red history reset that actually means it.",
     ],
     "history_conv_sub": [
         "The Converter sub-tab lists every batch conversion session you have run.",
         "Each row shows the time, output format, total file count, successes, and errors.",
-        "The last column shows the first 10 file names processed in that session.",
+        "The last column shows file names processed in that session.",
         "Rows with errors are highlighted in yellow so they stand out.",
-        "History entries are kept for the last 50 sessions.",
+        "History entries are kept up to your configured limit (default 100 sessions).",
         "Click a column header to sort the list — useful for finding the longest or most error-prone sessions.",
-        "History is capped at 50 sessions; the oldest entry is removed when a new one is added.",
+        "History is capped at your configured limit; the oldest entry is removed when a new one is added.",
         "Click Export to save this tab's history as a CSV file for external review.",
         "Converter conversion history. Each row = one session. That's the whole thing.",
         "Congratulations, you clicked the Converter sub-tab. Your conversion logs are here.",
         "Click a row to expand it and see the individual file names. Hidden details!",
     ],
     "history_alpha_sub": [
-        "The Alpha & RGBA Adjuster sub-tab lists every alpha-fixing batch session you have run.",
+        "The Alpha Fixer sub-tab lists every alpha-fixing batch session you have run.",
         "Each row shows the timestamp, preset or mode used, file count, and error count.",
         "Rows with errors are highlighted in yellow — click to review what went wrong.",
-        "The first 10 file names are shown for quick reference.",
+        "File names are shown for quick reference.",
         "History is saved automatically at the end of every batch run.",
         "The 'Preset / Mode' column shows 'manual' when fine-tune was used without a named preset.",
         "Click a column header to sort — find the preset with the most errors quickly.",
@@ -553,16 +782,16 @@ _NORMAL: dict[str, list[str]] = {
         "Click a row to expand it and see per-file results. The details are there if you want them.",
     ],
     "history_sel_sub": [
-        "The Selective Alpha sub-tab lists every selective alpha batch session you have run.",
+        "The Alpha Painter sub-tab lists every Alpha Painter batch session you have run.",
         "Each row shows the timestamp, zone/mode used, file count, successes, and errors.",
         "Rows with errors are highlighted in yellow for quick identification.",
-        "The first 10 file names processed are shown in the last column.",
-        "History entries are saved automatically and capped at 50 sessions.",
+        "File names processed are shown in the last column.",
+        "History entries are saved automatically up to your configured limit.",
         "Each entry records the zone configuration mode used at the time of the batch run.",
-        "Click a column header to sort — useful for finding large-batch selective alpha sessions.",
-        "Export to CSV to keep a log of all selective alpha operations performed.",
-        "Selective Alpha history. Each row = one selective alpha session you ran.",
-        "Congratulations, you found the Selective Alpha history. Very specific records await.",
+        "Click a column header to sort — useful for finding large-batch Alpha Painter sessions.",
+        "Export to CSV to keep a log of all Alpha Painter operations performed.",
+        "Alpha Painter history. Each row = one Alpha Painter session you ran.",
+        "Congratulations, you found the Alpha Painter history. Very specific records await.",
         "Click a row to see the file names. The table is expandable. Fancy.",
     ],
     "history_conv_tree": [
@@ -570,13 +799,13 @@ _NORMAL: dict[str, list[str]] = {
         "Hover the column headers for details on what each column means.",
         "Yellow rows contain errors — these batches had at least one file that failed to convert.",
         "Click any column header to sort the list by that column.",
-        "Double-click a row to expand the file list (first 10 files shown in the last column).",
+        "Double-click a row to expand the file list — all file names are shown in the last column.",
         "Rows are sorted newest-first by default — click the Time column header to reverse.",
-        "The File Names column truncates at 10 entries; export to CSV for the full list.",
+        "The File Names column shows all files; export to CSV for external review.",
         "Search box above filters all columns — type a format name to filter by format.",
         "Click a row to expand it and see each individual file that was converted.",
         "Congratulations on finding the conversion history table. Now look at what you've done.",
-        "The table keeps up to 50 sessions. After that, old ones fall off. Natural selection.",
+        "The table keeps up to your configured limit. After that, old ones fall off. Natural selection.",
     ],
     "history_alpha_tree": [
         "Each row is one alpha-fix batch run. Columns: time, preset/mode, files, successes, errors.",
@@ -592,7 +821,7 @@ _NORMAL: dict[str, list[str]] = {
         "50 rows max. After that, ancient history disappears. Sad but necessary.",
     ],
     "history_sel_tree": [
-        "Each row is one selective alpha batch run. Columns: time, mode, files, successes, errors.",
+        "Each row is one Alpha Painter batch run. Columns: time, mode, files, successes, errors.",
         "Hover column headers for descriptions of what each column tracks.",
         "Yellow rows had errors — check the zone mode or file format if errors are appearing.",
         "History is capped at 50 entries. Older runs are removed as new ones are added.",
@@ -600,8 +829,8 @@ _NORMAL: dict[str, list[str]] = {
         "Rows are sorted newest-first by default — click any column header to re-sort.",
         "The File Names column truncates at 10 entries; export to CSV for the full list.",
         "Search box filters all columns in real-time — type a zone name or file fragment.",
-        "Click a row to expand it and see per-file details from that selective alpha run.",
-        "Congratulations, you found the selective alpha log. Very specific records in here.",
+        "Click a row to expand it and see per-file details from that Alpha Painter run.",
+        "Congratulations, you found the Alpha Painter log. Very specific records in here.",
         "50 sessions max. After that, the oldest ones quietly vanish.",
     ],
     "history_conv_summary": [
@@ -631,17 +860,17 @@ _NORMAL: dict[str, list[str]] = {
         "Refreshes when you hit Refresh. Same as everything else in this tab.",
     ],
     "history_sel_summary": [
-        "Summary of your selective alpha history — total sessions and files processed.",
-        "Shows aggregate counts across all logged selective alpha batches.",
+        "Summary of your Alpha Painter history — total sessions and files processed.",
+        "Shows aggregate counts across all logged Alpha Painter batches.",
         "Total files = all files submitted. ✔ OK = processed cleanly. ✘ Err = failures.",
         "Errors may mean unsupported formats or zone configuration issues.",
         "Counts reset when you clear history using the 'Clear All History' button.",
         "Summary stats are computed across all visible (filtered) rows, not just the full history.",
         "Filter by zone or mode to narrow down which configuration produces the most errors.",
         "Summary resets to zero when history is cleared — use CSV export for long-term tracking.",
-        "Summary of all selective alpha sessions. Aggregate view.",
+        "Summary of all Alpha Painter sessions. Aggregate view.",
         "Congratulations on finding the summary at the bottom. Very thorough of you.",
-        "Grand total of all the selective alpha work you've done. Impressive or alarming.",
+        "Grand total of all the Alpha Painter work you've done. Impressive or alarming.",
     ],
     "history_search": [
         "Type to filter history rows in real time — searches across all columns.",
@@ -655,32 +884,48 @@ _NORMAL: dict[str, list[str]] = {
         "Type here to find specific sessions. Format, date, file name — it searches all of it.",
         "Works in real time. The list shrinks as you type. Very satisfying.",
         "Congratulations, you found the search box. It works exactly like you'd expect.",
+        "Search the logs when you need to find that one weird session you half-remember and half-resent.",
     ],
     "settings_theme_tab": [
-        "The Theme tab: choose a preset theme or build your own custom color scheme.",
-        "Click any color swatch to change that part of the app's palette — changes apply live.",
-        "Export your custom theme to share it, or import a theme someone else made.",
-        "Hidden themes appear here once you unlock them — shown with 🔓 prefix.",
-        "Use the search box to filter themes when you have many custom ones saved.",
+        "Theme tab: choose presets, edit colors, and keep a JSON recovery backup of your setup.",
+        "Click any color swatch to change that part of the palette. Changes update live.",
+        "Export your current theme as a JSON recovery backup or import one to restore a saved look.",
+        "Hidden themes appear here once you unlock them.",
+        "Use the search box to filter presets and custom themes when the list gets long.",
         "Custom color themes are saved in the INI settings file and persist across sessions.",
-        "Import themes created by the community using the Import button — JSON format.",
-        "Locked hidden themes are greyed out until unlocked — earn them through usage milestones.",
+        "Import themes created by the community using the Import button.",
+        "Locked themes stay greyed out until they are unlocked through normal use.",
         "15 customizable color slots. Click any swatch to change it. Instant preview.",
-        "Congratulations on arriving at the Theme tab. Make it look exactly how you want.",
-        "Locked themes show a lock icon. Keep using the app and they unlock. Patience rewarded.",
+        "This tab keeps theme presets, custom backgrounds, palette editing, and backup recovery together.",
+        "Locked themes show a lock icon until they unlock naturally.",
+        "Pick a palette here when you want the UI to feel like yours instead of stock software.",
     ],
     "settings_general_tab": [
-        "The General tab: configure click effects, trails, cursor, sounds, font, and tooltip style.",
-        "All settings apply immediately — no need to click Save or Apply.",
-        "Trail and cursor options include theme-matched styles that change automatically with the theme.",
-        "Tooltip Mode changes how tips are written — Normal, Dumbed Down, or No Filter.",
-        "Font size, sound effects, and reset options are also here.",
-        "All changes are previewed live — no need to restart or click Save for most settings.",
+        "General settings for click effects, trails, cursor, font, tooltip style, and live preview helpers.",
+        "Most settings apply immediately, so you can preview changes without clicking Apply.",
+        "Trail and cursor options include theme-matched styles that automatically match the active theme.",
+        "Tooltip Mode changes how tips are written — Normal stays straightforward, Beginner stays snarky, and No Filter 🤬 stays fully unfiltered.",
+        "Font size, live preview helpers, and reset options are here too.",
+        "Changes update live for most controls, so you can tune the UI without restarting.",
         "Apply & Close commits all changes; Close without Apply discards unsaved changes.",
-        "The Reset All Settings button here returns everything to factory defaults — use with caution.",
-        "Sounds, effects, trails, fonts, resets — it's all here in one glorious tab.",
-        "Congratulations on finding General Settings. You'll probably spend a while in here.",
+        "The Reset All Settings button returns everything to factory defaults, including saved themes.",
+        "This tab is mainly for interaction, appearance, and tooltip behavior rather than file-processing options.",
+        "Use this area when you want to simplify the interface feel without changing theme colors.",
         "Every cosmetic tweak lives in here. None of it affects file processing. Just vibes.",
+        "This is the personality board: cursor, trail, click noise, font, and tooltip behavior all live here.",
+        "It is also the place where the app decides how chatty, snarky, or unfiltered the tooltips should be.",
+    ],
+    "settings_sound_tab": [
+        "Sound settings for click audio, profiles, and volume.",
+        "All sound settings apply immediately — no restart needed.",
+        "Use theme sound: let the active visual theme pick the click-sound profile automatically.",
+        "Sound profile: choose a specific tone for all click sounds when Use theme sound is off.",
+        "Volume slider controls the master volume for all application sounds.",
+        "Event sounds: individually toggle sounds for theme changes, tab switches, and file drag-in.",
+        "All sounds are off by default to keep the app unobtrusive.",
+        "Congratulations on finding the Sound tab. Your ears will thank you.",
+        "Enable sounds and pick a profile that matches your mood. Rock? Soft? Bark? All valid.",
+        "This is where you make the app chirp, thud, bark, or stay blissfully silent.",
     ],
     "alpha_file_count_lbl": [
         "Shows how many files are in the list and the keyboard shortcuts to run or stop.",
@@ -735,7 +980,7 @@ _NORMAL: dict[str, list[str]] = {
         "Each file processed moves it a little. Many files, many little moves.",
     ],
     "alpha_status_lbl": [
-        "Shows the current status of the Alpha & RGBA Adjuster — Ready, processing, or a done summary.",
+        "Shows the current status of Alpha Fixer — Ready, processing, or a done summary.",
         "After a batch finishes this shows the count of successes and failures.",
         "Reads 'Ready.' when no batch is running and files can be added or settings changed.",
         "Shows '✔ N succeeded, ✘ M failed' after each completed batch.",
@@ -759,6 +1004,105 @@ _NORMAL: dict[str, list[str]] = {
         "Converter status. Same idea as the alpha one but for converting.",
         "Congratulations on reading the converter status. Very informative decision.",
         "'Ready.' = nothing happening. Numbers = something happened. Interpret accordingly.",
+    ],
+    "conv_output_format_group": [
+        "Configure what format the output files will be saved as.",
+        "Pick a target format from the dropdown and set quality if applicable.",
+        "PNG is lossless — ideal for preserving alpha channels.",
+        "JPEG/WEBP quality affects file size vs. quality trade-off.",
+        "DDS is useful for game assets; TGA preserves alpha without compression.",
+        "The output format group — where you tell the converter what to make.",
+    ],
+    "conv_output_group": [
+        "Set the output folder and filename suffix for converted files.",
+        "Leave the output folder blank to save converted files next to their source.",
+        "A filename suffix like '_converted' avoids overwriting source files.",
+        "Empty suffix means files are saved with the same name (overwriting source).",
+        "Output folder + suffix control exactly where and how new files land.",
+        "The output settings — where converted files end up and what they're called.",
+    ],
+    "conv_resize_group": [
+        "Optionally resize images during conversion.",
+        "Enable the checkbox then set width and height to resize output files.",
+        "Lock Aspect Ratio keeps the image proportional; change one dimension to auto-calculate the other.",
+        "Resize is applied after format conversion so it works with any output type.",
+        "Leave resize disabled to convert without changing image dimensions.",
+        "The resize group — optional scaling applied after format conversion.",
+    ],
+    "conv_recipe_group": [
+        "Save ordered pixel operations as named recipes, then preview them before conversion.",
+        "Recipes can resize, transfer alpha, copy or swap channels, clean transparent edges, and choose a final format.",
+        "Use Edit JSON to change operation order; import and export recipes as JSON files.",
+        "A recipe's final Convert step can override the format dropdown; otherwise the dropdown stays in charge.",
+    ],
+    "conv_recipe_controls": [
+        "Choose a saved recipe, edit its ordered steps, or import and export a reusable recipe file.",
+        "Recipe presets are remembered locally. Editing the JSON array changes operation order.",
+        "Alpha transfer needs a readable reference image; missing inputs are reported as conversion failures.",
+        "Recipes preview in the existing Before/After pane and run through the regular conversion queue.",
+    ],
+    "conv_recipe_source_root": [
+        "Choose the source folder used to match folder alpha references for preview and batch conversion.",
+        "The chosen source root is remembered. Batch reference matches still require review.",
+    ],
+    "conv_recipe_source_root_browse": [
+        "Browse for the source root used to match folder alpha references.",
+        "Choose the folder containing the selected sources; preview does not approve the batch matches.",
+    ],
+    "conv_collision_policy": [
+        "Choose what happens when the output path already exists: replace it, skip it, or keep both.",
+        "Identical generated bytes are detected and the existing file is left untouched.",
+        "Keep both writes a numbered copy; source and other queued input collisions remain protected.",
+    ],
+    "conv_files_lbl": [
+        "The list below shows files and folders queued for conversion.",
+        "Drag and drop files or folders directly onto the list to add them.",
+        "Use the Add Files / Add Folder buttons above to browse for files.",
+        "Files heading — shows how you can feed files into the converter.",
+    ],
+    "conv_out_dir_lbl": [
+        "The folder where converted files will be saved.",
+        "Leave blank to save next to the source file.",
+        "Click Browse to pick a specific output folder.",
+        "Output folder label — where converted files land.",
+    ],
+    "conv_suffix_lbl": [
+        "A suffix appended to the filename before the extension.",
+        "For example '_converted' turns 'image.png' into 'image_converted.png'.",
+        "Leave blank to overwrite the source file (same name, new extension).",
+        "Filename suffix label — controls how output files are named.",
+    ],
+    "conv_format_lbl": [
+        "The output format dropdown is to the right — pick the target file type.",
+        "Supports PNG, JPEG, WEBP, DDS, BMP, TIFF, TGA, ICO, and more.",
+        "Hover over the dropdown itself for details on each format.",
+        "Convert to label — the format selection combo is just to the right.",
+    ],
+    "conv_quality_lbl": [
+        "JPEG and WEBP are lossy formats — quality controls compression level.",
+        "Higher quality = larger file size but better image fidelity.",
+        "PNG, BMP, and TIFF are lossless — quality setting is ignored for them.",
+        "JPEG/WEBP quality label — the spinner to the right sets the value.",
+    ],
+    "conv_preview_lbl": [
+        "The preview pane shows the source and converted output side by side.",
+        "Drag the ◀▶ handle to reveal more of the before or after image.",
+        "Ctrl+Scroll to zoom in; middle-drag to pan when zoomed.",
+        "Pop-out button (top-left of preview) opens a larger floating comparison window.",
+        "Preview label — the comparison pane below shows before and after.",
+    ],
+    "alpha_output_group": [
+        "Set the output folder and filename suffix for processed files.",
+        "Leave the output folder blank to save processed files next to their source.",
+        "A filename suffix like '_alpha' avoids overwriting source files.",
+        "The output settings group — controls where and how processed files are saved.",
+    ],
+    "alpha_tune_group": [
+        "Fine-tune the alpha channel removal settings.",
+        "Threshold controls how aggressively near-white pixels are made transparent.",
+        "Clamp Min/Max constrain the output alpha values to a specific range.",
+        "These settings let you dial in exactly how alpha is applied to each image.",
+        "Alpha channel settings group — threshold, clamp, and other fine-tuning controls.",
     ],
     "theme_search": [
         "Type part of a theme name here to instantly filter the theme dropdown.",
@@ -823,6 +1167,12 @@ _NORMAL: dict[str, list[str]] = {
         "Some styles look better at faster speeds. Experiment until one looks right.",
         "Congratulations on finding the Trail Style dropdown. There are a surprising number of options.",
         "You can override this with Use Theme Trail if you want fully automatic styling.",
+        "Fire 🔥 trail: glowing embers drift upward — hot yellow fading to deep red. Pairs great with Gore or Volcano themes.",
+        "Lightning ⚡ trail: brief bright bolt flashes that crackle along the path and vanish almost instantly.",
+        "Noodle 🍜 style: a physics-simulated dangling chain that wobbles and swings as you move the mouse.",
+        "Plasma 🔵 trail: electric arc sparks crackle in purple and cyan — they flash and vanish like static discharge.",
+        "Sakura 🌸 trail: soft pink petals drift, spin, and fall gently behind the cursor.",
+        "Smoke 💨 trail: soft gray puffs expand and rise behind the cursor as they fade away.",
     ],
     "use_theme_trail": [
         "When enabled, the trail color is chosen automatically to match the active theme.",
@@ -883,7 +1233,7 @@ _NORMAL: dict[str, list[str]] = {
         "Open Hand is great for a relaxed, browsing feel.",
         "Cursor changes apply immediately when you click Apply & Close.",
         "Emoji cursors (🐼, 🦈, 🔥, etc.) are available when specific themes are active or unlocked.",
-        "Precision crosshair is useful for pixel-perfect work in the Selective Alpha canvas.",
+        "Precision crosshair is useful for pixel-perfect work in the Alpha Painter canvas.",
         "Custom cursor setting is remembered across sessions — no need to set it each time.",
         "Wild concept: you can change your cursor shape. From a dropdown. Right here.",
         "Congratulations on exploring cursor options. Many pointy arrow choices await.",
@@ -903,31 +1253,31 @@ _NORMAL: dict[str, list[str]] = {
         "Different themes get different cursors. Otter Cove gets a special one, others get sensible ones.",
     ],
     "cursor_anim": [
-        "When enabled, emoji cursors play a short looping animation (≈ 2.5 fps).",
-        "For example: 🦈 snaps its jaw, 🔥 flickers, ✨ sparkles, ⚡ crackles.",
-        "Animation only activates for cursors that have defined frame sequences.",
+        "When enabled, emoji cursors play a looping animation — spin, wobble, or symbol-cycling depending on the cursor.",
+        "Round/symmetric emoji (✨ 🌸 ❄) spin continuously at ~12 fps. Directional emoji (🦈 🔥 🐉) wobble ±20° like a pendulum at ~17 fps.",
+        "Animation only activates for cursors that have a defined animation type (spin, wobble, or cycling frames).",
         "Disable if you prefer a static emoji cursor or want to save CPU.",
         "Animation cycles seamlessly — no jarring jumps or resets.",
         "Works with both manual Cursor Style and Use Theme Cursor mode.",
         "Static cursors are slightly more accurate for click targeting — animation adds a 1 px offset effect.",
         "Cursor animation restarts its cycle each time the cursor stops and starts moving.",
         "Works with both 'Use Theme Cursor' and manual cursor selection from the combo box.",
-        "It cycles between a few related emoji every few frames. Novelty factor: high.",
+        "Spin/wobble animations are pre-rendered frames — they use no extra CPU during playback.",
         "Congratulations on enabling cursor animation. Your cursor now has opinions.",
         "Turn it off if the wiggling is distracting. Not every cursor needs to be alive.",
     ],
     "font_size": [
-        "Adjust the global font size (in points) for all text in the app.",
+        "Adjust tooltip text size in points; other app text is controlled by UI Scale.",
         "Range is 8–24 pt. Default is 10 pt for a clean, compact look.",
         "Increase if you're squinting at the screen. We don't judge.",
         "Decrease if you want to cram more information on screen.",
         "Changes take effect immediately after clicking Apply & Close.",
-        "All text elements scale proportionally — labels, buttons, tabs, tooltips all update together.",
-        "Sizes below 9 pt may make some labels clip; sizes above 16 pt may cause layout overflow.",
+        "Only tooltip text changes; labels, buttons, and tabs keep their app font size.",
+        "Tooltip size is independent of UI Scale and applies to tooltip popups throughout the app.",
         "Changes apply immediately in the preview but take full effect after Apply & Close.",
-        "Smaller number = harder to read. Bigger number = easier but chunkier layout.",
+        "Smaller number = more compact tooltips. Bigger number = easier-to-read tooltips.",
         "Congratulations on finding the font size control. 10-12 is the sweet spot for most.",
-        "Changes apply across the whole app. Immediately. Wild, right?",
+        "Changes apply to tooltip text throughout the app. Immediately. Wild, right?",
     ],
     "click_effects_check": [
         "Enable or disable the per-theme click particle effects.",
@@ -980,6 +1330,8 @@ _NORMAL: dict[str, list[str]] = {
         "Try each option. The banner updates live. Very easy to experiment.",
         "Congratulations on finding the banner animation style dropdown. Many options exist.",
         "Flock is the fancy one with floating particles around the header. Very extra.",
+        "Orbit mode: the banner emoji circles around its centre point like a satellite. Great for space/alien themes.",
+        "Glitch mode: the emoji stutters and jitters in random positions each frame. Perfect for gore, cyber, or alien vibes.",
     ],
     "banner_use_theme_anim_check": [
         "When enabled, the banner animation style is chosen automatically by the active theme.",
@@ -1105,10 +1457,10 @@ _NORMAL: dict[str, list[str]] = {
         "WAV files work best; other formats may not be supported on all platforms.",
         "Click Browse… to navigate to a file rather than typing the path manually.",
         "The path is resolved relative to the application directory if a relative path is entered.",
-        "WAV format is most reliably supported; MP3 and OGG may work but depend on system codecs.",
-        "Leave this blank to always use the built-in default click sound bundled with the app.",
-        "WAV files only. Not MP3, not OGG. WAV. Very specific requirement.",
-        "Congratulations on finding the custom sound path field. Browse or type. Either works.",
+        "WAV format is the most reliable choice for consistent custom click playback.",
+        "Leave this blank to keep using the built-in default click sound bundled with the app.",
+        "Use this field when you want a specific custom click sound instead of the bundled one.",
+        "If the file cannot be found, the app falls back to silence or the built-in click until you correct the path.",
         "Leave it blank for the built-in default blip. It's honestly quite pleasant.",
     ],
     "sound_browse": [
@@ -1120,8 +1472,8 @@ _NORMAL: dict[str, list[str]] = {
         "The file browser filters to .wav files by default — other formats shown if you change the filter.",
         "After selecting a file, the sound plays immediately on the next click so you can audition it.",
         "Clear the path field manually or leave it blank to revert to the built-in default sound.",
-        "Congratulations on finding Browse. Now click it and find your WAV file.",
-        "It opens a file picker. You pick a WAV. Very advanced two-step process.",
+        "Use this when you want to pick a file visually instead of typing a path.",
+        "After you choose a file, the path field is filled in automatically.",
         "The path fills in automatically after you pick a file. That's what Browse does.",
     ],
     "sound_volume_slider": [
@@ -1133,8 +1485,8 @@ _NORMAL: dict[str, list[str]] = {
         "Volume 0 mutes all sounds instantly without disabling the sound toggle.",
         "Changing volume takes effect immediately — no need to click Apply & Close.",
         "Each sound event (click, success, error) uses this master volume as a scale factor.",
-        "Wild concept: you control how loud the app sounds are. Right here.",
-        "Congratulations on finding volume control. Now make the noises the right volume.",
+        "Use this instead of disabling individual sound events when you just want everything quieter.",
+        "The numeric percentage next to the slider reflects the current master level.",
         "Drag it left to get quieter. Drag it right to get louder. That's how volume works.",
     ],
     "sound_success_check": [
@@ -1147,7 +1499,7 @@ _NORMAL: dict[str, list[str]] = {
         "Tone is two ascending notes (C5 → E5) — pleasant and recognisable as a 'win' sound.",
         "Disable to keep a silent workflow while still getting the visual status update.",
         "Check this and hear a pleasant sound when everything works. It's satisfying.",
-        "Congratulations on finding the success sound option. Enable it. You earned that chime.",
+        "Enable this when you want a clear audible success cue at the end of clean batches.",
         "Fires when ALL files in a batch complete without errors. The good outcome.",
     ],
     "sound_error_check": [
@@ -1160,7 +1512,7 @@ _NORMAL: dict[str, list[str]] = {
         "The descending E3→C3 tone is distinct from the success chime so you can tell them apart.",
         "Even with sound off, error counts are shown in the status label and log panel.",
         "Check this and hear a distinct sound when something fails. Audio debugging.",
-        "Congratulations on finding the error sound setting. It's a sad little buzzer.",
+        "Enable this when you want failures to stand out without watching the log constantly.",
         "Pairs well with the success sound so you can tell outcomes without looking.",
     ],
     "sound_unlock_check": [
@@ -1173,7 +1525,7 @@ _NORMAL: dict[str, list[str]] = {
         "Fires the first time a new theme is unlocked; does not repeat for already-unlocked themes.",
         "Visual unlock banner appears regardless — the sound is purely an additional celebration.",
         "Check this for an ascending fanfare every time you unlock a secret theme.",
-        "Congratulations on finding the unlock sound toggle. Enable it. You want this.",
+        "Enable this when you want hidden-theme progress to be easier to notice.",
         "Fires once per unlock. That's it. You don't have to earn it twice.",
     ],
     "sound_file_add_check": [
@@ -1186,7 +1538,7 @@ _NORMAL: dict[str, list[str]] = {
         "The sound is a soft thunk, quiet enough to not be annoying during rapid file-adding.",
         "Disable if you prefer silent drag-and-drop workflows.",
         "Check for a thump when files enter the queue. Nice tactile audio feedback.",
-        "Congratulations on finding the file-add sound option. Enable for satisfying thumps.",
+        "Enable this when you want quick confirmation that drops and file picks were accepted.",
         "Soft landing sound when files enter the list. Reassuring click-confirmation.",
     ],
     "sound_preview_check": [
@@ -1199,7 +1551,7 @@ _NORMAL: dict[str, list[str]] = {
         "Fires only when the preview actually refreshes, not on every mouse move over the widget.",
         "Useful for confirming the preview updated when you have the window partially obscured.",
         "It pings on every preview refresh. Off by default to avoid constant pinging.",
-        "Congratulations on finding the preview sound. Enable if you enjoy constant soft pings.",
+        "Enable this only if you want audio feedback while scrubbing or adjusting previews.",
         "Useful as an audio confirmation that the preview updated. Very niche.",
     ],
     "sound_process_start_check": [
@@ -1212,7 +1564,7 @@ _NORMAL: dict[str, list[str]] = {
         "Two quick ascending beeps (440 Hz then 660 Hz) give an unambiguous 'work started' cue.",
         "Pair with the success/error sounds for full audio feedback from start to finish.",
         "Two quick ascending beeps when a batch begins. Good audio GO signal.",
-        "Congratulations on finding the start-of-batch sound. Enable for audio confirmation.",
+        "Enable this when you want an immediate audible cue that processing has started.",
         "Fires once when batch begins. Pairs with the success sound for start-to-end audio.",
     ],
     "sound_file_remove_check": [
@@ -1225,7 +1577,7 @@ _NORMAL: dict[str, list[str]] = {
         "The downward pitch sweep is distinct from the file-add sound so you can tell them apart.",
         "Useful in hands-free workflows where you delete files while looking at something else.",
         "Check this for a soft swoosh when files are removed from the queue. Satisfying.",
-        "Congratulations on finding the file-remove sound. It confirms deletion audibly.",
+        "Enable this when you want deletes and removals to have a distinct audio cue.",
         "Short descending tone when files leave. Distinct from the add sound.",
     ],
     "sound_theme_change_check": [
@@ -1238,20 +1590,20 @@ _NORMAL: dict[str, list[str]] = {
         "The rising whoosh is smooth and brief — won't annoy during rapid theme browsing.",
         "Disable if you browse themes frequently and find the repeated whoosh distracting.",
         "Check for a whoosh every time you switch themes. Very satisfying transition noise.",
-        "Congratulations on finding the theme change sound. Enable for theme-switching audio.",
+        "Enable this when you want theme changes to feel more noticeable without watching the whole window.",
         "Fires every time the theme dropdown changes. Very feedback-friendly.",
     ],
     "sound_tab_switch_check": [
         "Play a quick soft tick sound whenever you switch between the main tabs.",
         "Off by default — provides subtle audio confirmation of tab navigation.",
         "The sound is a short high-frequency click, very brief and unobtrusive.",
-        "Fires when you switch between Alpha & RGBA Adjuster, File Converter, etc.",
+        "Fires when you switch between Alpha Fixer, File Converter, etc.",
         "Useful for eyes-free workflows where audio confirms your tab is correct.",
         "Fires on every main-tab switch: Alpha Fixer, Converter, History, and Settings tabs.",
         "The tick is very brief (~50 ms) and quiet — barely noticeable but confirms tab change.",
         "Disable during heavy batch work when tab-switching sounds might break your focus.",
         "Check for a click sound when hopping between the main tabs. Navigation audio.",
-        "Congratulations on finding the tab-switch sound option. Enable for clicky tabs.",
+        "Enable this when you want lightweight navigation feedback while moving around the app.",
         "Very quiet. Won't startle you. Just a small confirmation sound.",
     ],
     "sound_drag_enter_check": [
@@ -1267,44 +1619,57 @@ _NORMAL: dict[str, list[str]] = {
         "Congratulations on finding the drag-enter sound. It fires when drag enters the zone.",
         "Very subtle. Just a soft tone to confirm you're in the right place.",
     ],
+    "sound_mute_all_btn": [
+        "Quickly uncheck all three event-sound checkboxes at once.",
+        "Does not touch the master 'Enable sounds' toggle — only affects event-specific checkboxes.",
+        "Unchecks theme-change, tab-switch, and drag-enter sounds in one click.",
+        "Handy when you want silence for a focused session without disabling sounds entirely.",
+        "Leaves the master sound toggle and volume slider unchanged.",
+        "Think of it as a 'quiet mode' for app events — music and beeps still work normally.",
+        "Re-enable any event sound individually with its own checkbox after muting all.",
+        "One click to silence all three event checkboxes. For when you need the calm.",
+        "Mutes theme-change, tab-switch, and drag-enter event sounds in one action.",
+        "The master Enable sounds toggle is not affected — only the three event checkboxes.",
+        "Quick way to hush event sounds before a long batch run without changing other settings.",
+    ],
     "sound_zone_paint_check": [
         "Play a soft brush-stroke sound each time you paint a new zone pixel.",
-        "Off by default — gives tactile audio feedback while drawing zone masks.",
+        "Off by default — gives tactile audio feedback while drawing zone overlays.",
         "Throttled to avoid rapid-fire clicks during continuous brush strokes.",
-        "Fires when the Selective Alpha canvas detects new painted pixels.",
-        "Pairs well with mask-copy and mask-paste sounds for full SA audio feedback.",
+        "Fires when the Alpha Painter canvas detects new painted pixels.",
+        "Pairs well with zone-copy and zone-paste sounds for full Alpha Painter audio feedback.",
         "Fires when new zone pixels are detected — throttled to one sound per ~100 ms to avoid rapid-fire.",
         "The brush-stroke sound is soft and brief — won't interrupt focus during long painting sessions.",
-        "Pairs well with sa_mask_copy and sa_mask_paste sounds for complete SA audio feedback.",
-        "Check for brush sounds while painting on the selective alpha canvas. Art noises.",
+        "Pairs well with the zone copy and zone paste controls for complete Alpha Painter audio feedback.",
+        "Check for brush sounds while painting on the Alpha Painter canvas. Art noises.",
         "Congratulations on finding the zone paint sound. Enable for satisfying canvas audio.",
         "Throttled so it doesn't rapid-fire. Just occasional confirmation clicks.",
     ],
     "sound_mask_copy_check": [
-        "Play a clipboard click when you copy a zone mask to the clipboard.",
-        "Off by default — confirms the mask has been copied successfully.",
+        "Play a zone clipboard click when you copy a zone to the zone clipboard.",
+        "Off by default — confirms the zone has been copied successfully.",
         "Short, crisp sound that distinguishes copy from paste.",
-        "Fires when you press the 'Copy Mask' button on any zone row.",
-        "Use with Mask Paste sound for full copy-paste audio feedback.",
-        "Fires when the Copy Mask button is pressed on any zone row in the Selective Alpha panel.",
-        "The clipboard click is short and crisp — clearly different from the mask-paste sound.",
-        "Only one mask can be in the clipboard at a time; copying again replaces the previous.",
-        "Check for a click when you copy a zone mask. Audio confirmation it worked.",
-        "Congratulations on finding the mask-copy sound toggle. Very specific, very useful.",
+        "Fires when you press the 'Copy Zone' button on any zone row.",
+        "Use with Zone Paste sound for full copy-paste audio feedback.",
+        "Fires when the Copy Zone button is pressed on any zone row in the Alpha Painter panel.",
+        "The zone clipboard click is short and crisp — clearly different from the zone-paste sound.",
+        "Only one zone can be in the zone clipboard at a time; copying again replaces the previous.",
+        "Check for a click when you copy a zone. Audio confirmation it worked.",
+        "Congratulations on finding the zone-copy sound toggle. Very specific, very useful.",
         "Short distinct click. Different from Paste sound so you know which happened.",
     ],
     "sound_mask_paste_check": [
-        "Play a pop sound when you paste a copied mask onto a zone.",
-        "Off by default — confirms the mask paste has been applied.",
+        "Play a pop sound when you paste a copied zone into the active zone.",
+        "Off by default — confirms the zone paste has been applied.",
         "Distinct from the copy sound so you can distinguish the two actions.",
-        "Fires when you press the 'Paste Mask' button on any zone row.",
-        "Only plays when there is actually a mask in the clipboard to paste.",
-        "Fires only when a valid mask is in the clipboard — no sound if the clipboard is empty.",
+        "Fires when you press the 'Paste Zone' button on any zone row.",
+        "Only plays when there is actually a zone in the zone clipboard to paste.",
+        "Fires only when a valid zone is in the zone clipboard — no sound if the clipboard is empty.",
         "The pop sound is distinct from the copy sound so you can distinguish the two actions.",
-        "Paste replaces the entire zone mask — the sound confirms the operation completed.",
-        "Check for a pop when you paste a mask. Confirmation the paste actually worked.",
-        "Congratulations on finding the mask-paste sound option. Enable for paste confirmation.",
-        "Only plays if there's a mask to paste. Silent if clipboard is empty.",
+        "Paste uses the selected single-zone mode — the sound confirms the operation completed.",
+        "Check for a pop when you paste a zone. Confirmation the paste actually worked.",
+        "Congratulations on finding the zone-paste sound option. Enable for paste confirmation.",
+        "Only plays if there's a zone in the zone clipboard to paste. Silent if the clipboard is empty.",
     ],
     "sound_bat_screech_check": [
         "Play a bat screech when the Bat Cave theme is selected.",
@@ -1402,7 +1767,7 @@ _NORMAL: dict[str, list[str]] = {
         "Shows remap range, threshold, invert, and binary-cut status at a glance.",
         "Updates instantly as you change any control — no guessing what will happen.",
         "Example: 'remap → [0–128]  ·  thresh=64' means remap to 0–128, threshold 64.",
-        "All alpha values in the image are remapped into the shown [Min–Max] range.",
+        "Eligible alpha values map into the shown [Min–Max] range. With a selective threshold, values at or above it are protected from the alpha fix.",
         "The label turns orange/yellow when non-default settings are active — a quick visual warning.",
         "Presets override this display with their own label when 'Use preset' is checked.",
         "This summary is the source of truth — what you see here is exactly what gets applied.",
@@ -1578,6 +1943,7 @@ _NORMAL: dict[str, list[str]] = {
         "Check to preserve EXIF data. Uncheck to strip it for cleaner files.",
         "Congratulations on finding the metadata toggle. Important for photo workflows.",
         "EXIF = camera model, date, GPS. ICC = color profile. Both controlled by this.",
+        "Copies supported EXIF, ICC, and DPI metadata to JPEG, PNG, WEBP, TIFF, and AVIF outputs. TIFF-to-TIFF preserves decodable pages and supported per-page metadata; other outputs and previews use page 1. Private TIFF tags and original compression or layout are not guaranteed.",
     ],
     "before_stats_panel": [
         "Alpha channel statistics for the BEFORE (original) image.",
@@ -1618,22 +1984,22 @@ _NORMAL: dict[str, list[str]] = {
         "The console icon and disc ID appear automatically. No manual input needed.",
         "If the detection is wrong, ignore the banner. It's just a suggestion, not a verdict.",
     ],
-    # ---------------------------------------------------------------- Selective Alpha tab
+    # ---------------------------------------------------------------- Alpha Painter tab
     "selective_alpha_tab": [
-        "Paint coloured zones on your image and assign a distinct alpha value to each zone.",
-        "Up to 7 independent zones — each with its own colour overlay and alpha level.",
-        "Freehand, line, rectangle, ellipse, polygon, fill, and eraser tools are available.",
-        "Paint regions, set alpha values per zone, then click Apply Alpha Zones.",
-        "Full undo/redo for both drawing strokes and Apply operations.",
-        "Keyboard shortcut Ctrl+4 jumps directly to the Selective Alpha tab.",
-        "All zone masks are preserved if you switch tabs and return — nothing is lost.",
-        "Apply can be run multiple times; each result is tracked separately and undoable.",
-        "Ctrl+4 to jump here. If clicking the tab seems like too much effort.",
-        "Congratulations on finding the Selective Alpha tab. Zone painting awaits.",
-        "Each zone gets its own alpha level. More control than the main fixer tab.",
+        "Alpha Painter lets you paint colour-coded zones on one image and give each zone its own alpha value.",
+        "Each visible zone has its own overlay colour and alpha level.",
+        "Brush, line, rectangle, ellipse, polygon, fill, and erase tools are available.",
+        "Paint regions, adjust their alpha values, and save the result when it looks right. Shared-zone imports and the zone clipboard help reuse layouts.",
+        "Undo and redo work across both paint strokes and zone edits.",
+        "Keyboard shortcut Ctrl+4 jumps directly to the Alpha Painter tab.",
+        "Zone masks stay loaded when you switch tabs and come back.",
+        "You can keep refining the same image and save updated results whenever you need to.",
+        "Ctrl+4 jumps here if you prefer the keyboard.",
+        "This tab is for precise alpha-zone painting, cleanup, and layout reuse.",
+        "Each zone gets its own alpha level, so you can target specific areas without changing the whole image.",
     ],
     "sa_open_btn": [
-        "Open an image file to load it onto the canvas for zone painting.",
+        "Open an image file to load it onto the canvas for zone painting and shared-zone imports.",
         "Supports PNG, JPG, BMP, TIFF, WEBP, TGA, GIF, and ICO formats.",
         "Opening a new image clears all existing zone masks and prior results.",
         "The image is always treated internally as RGBA — the alpha channel is preserved.",
@@ -1644,19 +2010,21 @@ _NORMAL: dict[str, list[str]] = {
         "Click, find your image, open it. That's the three-step process explained in full.",
         "Congratulations on finding Open. Now click it and choose an image to work on.",
         "The image loads to the canvas. Zone painting can then begin. One step at a time.",
+        "No image? No painting. Pick a file first, then start carving up the canvas.",
     ],
     "sa_save_btn": [
-        "Save the processed result image after clicking Apply Alpha Zones.",
-        "Only available after at least one Apply operation has been performed.",
-        "Output is saved as PNG to preserve the alpha channel in full quality.",
-        "The default filename appends '_selective_alpha' to the original name.",
-        "Use this to export the processed image for your project or game.",
-        "The Save dialog pre-fills the suggested filename with the '_selective_alpha' suffix.",
-        "Output is always PNG — the alpha channel is preserved at full 8-bit depth.",
-        "Save is only active after at least one Apply Alpha Zones operation has been performed.",
-        "Grey until you Apply. Then it turns active and you can save your result.",
-        "Congratulations on being ready to save. That means you clicked Apply. Well done.",
-        "Saves as PNG with '_selective_alpha' appended. Good naming convention built right in.",
+        "Save applies the painted zone alpha values and opens the export dialog; no separate Apply or preview step is needed.",
+        "Paint at least one zone first. Save applies the current masks and alpha values before writing the result.",
+        "PNG is the default output and preserves alpha; the dialog also offers WebP, TIFF, and TGA.",
+        "The suggested filename appends '_alpha_painter' to the source name.",
+        "Saving applies the current zone edits, then lets you choose where and in which supported format to export.",
+        "The Save dialog pre-fills the suggested filename with the '_alpha_painter' suffix.",
+        "The result is applied at save time; it does not overwrite the loaded image unless you choose that path.",
+        "No separate Apply action is required: Save applies the painted zones before export.",
+        "If Save does nothing, check that an image is loaded and at least one zone has paint.",
+        "Choose the destination and supported format after Save applies the current zone values.",
+        "The default is PNG with '_alpha_painter' appended; the export dialog offers other alpha-capable formats too.",
+        "This is the save button, not a preview gate: it applies your painted zones and opens the export dialog.",
     ],
     "sa_show_highlights": [
         "Toggle the coloured alpha-zone highlight overlays on the canvas.",
@@ -1666,27 +2034,47 @@ _NORMAL: dict[str, list[str]] = {
         "Alpha-value text labels (if enabled) are also hidden when this toggle is off.",
         "Click once to show all highlights; click again to hide them without losing any zone data.",
         "Highlight visibility is purely cosmetic — all zone masks and painted data are preserved.",
-        "Use this to quickly switch between the annotated and clean views of your image.",
+        "Use this to quickly switch between the annotated and clean views of your image while you refine a shared layout or a copied zone.",
         "Shows or hides the coloured zones. Off = plain image. On = rainbow zone overlay.",
         "Congratulations on toggling highlights. Now you can see (or not see) your zones.",
         "One button, full overview control. Highlights on for zone editing, off for image inspection.",
+        "If the overlays are cluttering things up, flip this and stop pretending the chaos is invisible.",
+    ],
+    "sa_tool_labels": [
+        "Show or hide the drawing-tool names beside their scalable icons.",
+        "The palette starts icon-only; enable Labels when you want names on the buttons.",
+        "This changes only the palette presentation, not the active tool or its shortcut.",
+        "Your Labels choice is saved and included in Alpha Painter settings backups.",
+        "When the palette is too narrow, icons take priority over optional names.",
+    ],
+    "sa_tool_settings": [
+        "Open the active tool's size, edge-snap, and label controls in the contextual toolbar.",
+        "Brush and eraser size, edge snapping, and palette labels are grouped here to keep the canvas controls compact.",
+        "These settings affect the selected tool or workspace presentation; they do not change existing masks.",
+    ],
+    "sa_canvas_only": [
+        "Hide the tool palette and inspector to give the canvas more room.",
+        "Toggle again to restore the panels, their previous visibility, splitter sizes, and focus.",
+        "Canvas-only mode changes the workspace view, not the image or painted masks.",
+        "The canvas stays active so existing drawing shortcuts continue to work.",
+        "Use this reversible view when you want more space for the image.",
     ],
     "sa_tool_freehand": [
-        "Freehand: hold and drag to paint zone colour freely over the image.",
-        "Brush size (set below) controls the stroke width in image pixels.",
+        "Brush: hold and drag to paint zone colour freely over the image.",
+        "The Brush size in Tool Size controls the stroke width in image pixels.",
         "Release to auto-correct the stroke toward nearby image edges when enabled.",
         "Great for quickly covering large or irregular regions.",
         "The most flexible painting tool — just drag anywhere you want to mark.",
-        "Freehand strokes are added to the undo stack as a single step when the mouse button is released.",
+        "Brush strokes are added to the undo stack as a single step when the mouse button is released.",
         "Autocorrect snaps the stroke to nearby image edges after you release — great for jagged boundaries.",
         "Hold Shift while dragging to constrain the stroke to horizontal or vertical directions.",
         "Hold mouse, drag, zone appears. Classic freehand approach. Very artsy.",
-        "Congratulations on choosing Freehand. The most intuitive tool in the box.",
+        "Congratulations on choosing Brush. The most intuitive tool in the box.",
         "Great for irregular shapes. Terrible for precise rectangles. Use the shape tools for those.",
     ],
     "sa_tool_line": [
         "Line: click and drag to draw a straight filled stroke from start to end.",
-        "Stroke width is controlled by the Highlighter brush size spinbox.",
+        "Stroke width is controlled by the Brush size spinbox.",
         "A rubber-band preview shows where the line will appear before you release.",
         "Auto-correct snaps line endpoints to nearby image edges when enabled.",
         "Good for marking straight boundaries along edges of objects.",
@@ -1702,7 +2090,7 @@ _NORMAL: dict[str, list[str]] = {
         "A dashed rubber-band preview shows the rectangle shape while dragging.",
         "The entire filled rectangle is added to the active zone's mask.",
         "Ideal for covering large flat rectangular areas quickly.",
-        "Combine with Eraser to refine the selection after placing the rectangle.",
+        "Combine with Erase to refine the selection after placing the rectangle.",
         "Rectangles are committed as a single undo step on mouse release.",
         "Hold Shift while dragging to constrain the rectangle to a perfect square.",
         "Great for quickly blocking out rectangular UI elements, health bars, or panel backgrounds.",
@@ -1715,10 +2103,10 @@ _NORMAL: dict[str, list[str]] = {
         "A dashed rubber-band preview shows the ellipse shape while dragging.",
         "The filled ellipse is added to the active zone's mask on release.",
         "Great for round or oval objects such as coins, wheels, or eye highlights.",
-        "Combine with Eraser to clean up the edges after placing the ellipse.",
+        "Combine with Erase to clean up the edges after placing the ellipse.",
         "Ellipses are committed as a single undo step on mouse release.",
         "Hold Shift while dragging to constrain the ellipse to a perfect circle.",
-        "Use with the Eraser tool to clean up the edges after placing a rough ellipse.",
+        "Use with the Erase tool to clean up the edges after placing a rough ellipse.",
         "Drag to define the bounding box. Oval fills inside. Curves handled.",
         "Congratulations on choosing Ellipse. Round regions are now within your skill set.",
         "Great for eyes, halos, round objects. Saves you from drawing ovals freehand.",
@@ -1750,17 +2138,252 @@ _NORMAL: dict[str, list[str]] = {
         "Esc cancels. Close Polygon button also works. Multiple ways out if it goes wrong.",
     ],
     "sa_tool_eraser": [
-        "Eraser: hold and drag to remove painted zone colour from ALL zones simultaneously.",
-        "The eraser clears every zone mask under the cursor regardless of which zone is active.",
-        "Eraser size (set below) controls the cleared area in image pixels.",
+        "Erase: hold and drag to remove painted coverage from the active zone only.",
+        "The eraser clears the active zone's mask under the cursor; other zones are unchanged.",
+        "The Eraser size in Tool Size controls the cleared area in image pixels.",
         "Great for cleaning up overlapping zones or correcting overpainting mistakes.",
-        "After erasing, those pixels return to using their original alpha channel when applied.",
-        "Eraser strokes are recorded as a single undo step when the mouse button is released.",
+        "After erasing, those pixels in the active zone return to their original alpha when saved.",
+        "Erase strokes are recorded as a single undo step when the mouse button is released.",
         "The dashed circle on the canvas shows the exact eraser radius as you drag.",
-        "Erasing all zones simultaneously means you don't need to switch zones to clean up overlaps.",
-        "Drag to erase paint from the canvas. Works on ALL zones. All of them.",
-        "Congratulations on finding the Eraser. Zone corrections are now possible.",
-        "Erased areas return to original alpha after Apply. Clean slate pixels.",
+        "Switch zones to erase coverage from a different zone.",
+        "Drag to erase paint from the active zone on the canvas.",
+        "Congratulations on finding Erase. Zone corrections are now possible.",
+        "Erased areas return to original alpha in the saved result. Clean slate pixels.",
+    ],
+    "sa_tool_transform": [
+        "Move: drag a painted zone mask to move it across the canvas.",
+        "Hold Shift while dragging to rotate the mask around its centroid.",
+        "Hold Ctrl while dragging to scale the mask up or down.",
+        "Plain drag = move.  Shift+drag = rotate.  Ctrl+drag = scale.",
+        "A single undo entry is pushed at drag-start — release to commit.",
+        "The mask directly under the click point is selected automatically.",
+        "If no painted zone is under the cursor, the active zone is moved instead.",
+        "Horizontal drag distance determines rotation angle (1 px ≈ 0.5°).",
+        "Drag right to scale up, drag left to scale down when Ctrl is held.",
+        "The transform is computed from the original mask each frame — no drift.",
+        "Release the mouse to finalise. Ctrl+Z undoes the entire drag in one step.",
+    ],
+    "sa_tool_linear_gradient": [
+        "Drag from the full-coverage endpoint toward the zero-coverage endpoint.",
+        "The live preview shows the exact coverage ramp; release commits one undoable gradient.",
+        "Opacity and flow scale the gradient while zone alpha remains the output target.",
+        "The start handle is full coverage and the end handle fades to zero.",
+        "A gradient paints mask coverage; the target output alpha is still set per zone.",
+    ],
+    "sa_tool_radial_gradient": [
+        "Drag from the gradient center outward to set the radial fade radius.",
+        "The live preview shows the radial coverage ramp; release commits one undoable gradient.",
+        "Opacity and flow scale the gradient while zone alpha remains the output target.",
+        "The first point is the center; the second sets the radius.",
+        "A gradient paints mask coverage; the target output alpha is still set per zone.",
+    ],
+    "sa_tool_restore": [
+        "Drag to remove coverage from all unlocked zones and reveal the source alpha.",
+        "Restoration leaves locked masks untouched and is recorded as one undoable stroke.",
+        "This removes painted coverage; it does not set a target alpha of zero.",
+        "Unlocked source pixels keep their original alpha after coverage is removed.",
+        "Undo restores every unlocked zone mask changed by the stroke.",
+    ],
+    "sa_brush_symmetry": [
+        "Mirror brush and restoration strokes horizontally, vertically, or across both axes.",
+        "Symmetry mirrors dabs around the canvas center; Off keeps the original stroke.",
+        "Symmetry changes future strokes only, not masks already painted.",
+        "Choose one axis or both; overlapping mirrored dabs are applied only once.",
+        "Symmetry does not change zone alpha values or output priority.",
+    ],
+    "sa_refine_radius": [
+        "Set how far the edge-refinement search can extend from the drawn boundary.",
+        "Larger radii can capture farther edges but may include nearby unrelated contours.",
+        "The radius is measured in image pixels and applies when Snap to edges runs.",
+        "The radius is adjustable in the active tool settings.",
+        "Smaller searches are more conservative around nearby shapes.",
+    ],
+    "sa_refine_threshold": [
+        "Set the minimum detected edge strength accepted by selection refinement.",
+        "Higher thresholds favor stronger contours and reduce weak-edge additions.",
+        "This percentage applies when Snap to edges runs.",
+        "Set the threshold in the active tool settings.",
+        "The threshold changes edge matching, not mask opacity.",
+    ],
+    "sa_copy_all_zones": [
+        "Save all canvas masks and alpha values to the selected full-layout slot.",
+        "The all-zones clipboard persists across image opens so you can reuse masks on different files.",
+        "All zone masks are captured simultaneously — even empty ones record as empty.",
+        "Combine with Paste All Zones to duplicate a complete zone layout onto a new image.",
+        "Masks are stored as raw uint8 arrays and are automatically resized on paste.",
+        "The all-zones clipboard is separate from the zone clipboard and the 150 save slots.",
+        "Useful for duplicating work across very similar images with the same composition.",
+        "Copies every zone mask to the all-zones clipboard. Paste later with Paste All Zones.",
+        "All zones copied in one shot. Even the empty ones.",
+        "Congratulations on clicking Copy All Zones. All your masks are now in the all-zones clipboard.",
+        "One click captures every painted zone. Paste it on another image whenever you like.",
+    ],
+    "sa_paste_all_zones": [
+        "Paste all zone masks from the all-zones clipboard onto the current image.",
+        "Masks are automatically resized to match the current image dimensions.",
+        "A single undo entry covers the entire paste so you can Ctrl+Z to revert.",
+        "Empty zones in the all-zones clipboard will clear the corresponding zones on the canvas.",
+        "Best used after Copy All Zones — pastes all masks at once.",
+        "Great for re-applying a zone layout to a different image of the same scene.",
+        "The button is greyed out until you have copied at least once this session.",
+        "Pastes every zone from the all-zones clipboard. Overwrites all current zones.",
+        "All zones replaced in one shot. Undo if you didn't mean it.",
+        "Congratulations on clicking Paste All Zones. Your entire zone layout is now restored.",
+        "Resizes masks to fit if the image dimensions differ from the source. Magic.",
+    ],
+    "sa_az_slot_combo": [
+        "Select which all-zones clipboard slot to copy into or paste from.",
+        "Each slot stores an independent snapshot of all zone masks.",
+        "Use multiple slots to maintain several different zone layouts at once.",
+        "Slots persist across image opens — switch images and paste a layout from a previous session.",
+        "The slot label shows the timestamp and image name of the last save to that slot.",
+        "Switch between slots to compare different zone arrangements without repainting.",
+        "Slots are numbered and can be renamed by saving new content into them.",
+        "Select a slot then use Copy All or Paste All to interact with it.",
+        "Pick the all-zones slot to work with. Each slot holds a complete zone layout.",
+        "Congratulations on using multiple all-zones slots. Very organised.",
+        "Select a slot, copy all zones into it, switch images, select the slot, paste. Simple.",
+    ],
+    "sa_az_slot_add": [
+        "Add a new empty all-zones clipboard slot to the list.",
+        "Useful when all existing slots are in use and you need more storage.",
+        "The new slot starts empty and is ready to receive a Copy All Zones action.",
+        "Slots are added to the end of the dropdown list.",
+        "There is no hard limit on the number of slots you can create.",
+        "Add a slot for each image or scene you want to store a zone layout for.",
+        "New slots are created empty. Use Copy All Zones to fill them.",
+        "Use this when you run out of space in the existing slots.",
+        "Adds a fresh all-zones slot. Fill it with Copy All Zones.",
+        "Congratulations on needing more than five all-zones slots. Ambitious.",
+        "Click plus, pick the new slot, click Copy All Zones. Done.",
+    ],
+    "sa_az_slot_clear": [
+        "Clear the selected full-layout slot's masks and saved alpha values.",
+        "The slot itself is kept in the dropdown; only its stored data is removed.",
+        "No undo — clearing a slot is permanent until you copy new data into it.",
+        "Greyed out when the selected slot is already empty.",
+        "Use this to free a slot so it can be reused for a different image's zone layout.",
+        "Clears the all-zones snapshot from the selected slot. Slot remains in the list.",
+        "Wipe the stored snapshot without removing the slot. Re-fill it with Copy All Zones.",
+        "Congratulations on finding the clear button. It clears. Accurate naming.",
+    ],
+    "sa_az_slot_del": [
+        "Delete the selected full-layout slot and its contents.",
+        "Any zone snapshot stored in the slot will be permanently lost.",
+        "The remaining slots are renumbered automatically after deletion.",
+        "At least one slot must remain — this button is disabled when only one slot exists.",
+        "Use this to remove an all-zones slot you no longer need.",
+        "Deletes the selected all-zones slot and its stored snapshot.",
+        "Irreversible — once deleted the slot and its data are gone.",
+        "Remove unused all-zones slots to keep the dropdown tidy.",
+    ],
+    "sa_import_to_az_slot": [
+        "Save shared zones and alpha values to the selected full-layout slot.",
+        "Store the shared zone layout for later pasting without changing the canvas now.",
+        "This stores the imported shared layout in the selected slot; it does not import it onto the canvas.",
+    ],
+    "sa_slot_combo": [
+        "Select which single-zone slot to save into or paste from.",
+        "Each slot stores one painted zone that can be applied to any zone on any image.",
+        "Use multiple slots to maintain zones for different shapes or regions.",
+        "Slots persist across image opens — save a zone and reuse it on different images.",
+        "The slot label shows the timestamp and zone name of the last save to that slot.",
+        "Switch slots to choose which saved zone to paste into the active zone.",
+        "Slots are numbered and labelled with info about their last saved content.",
+        "Select a slot then use Save or Paste to interact with it.",
+        "Pick the zone slot to work with. Each slot holds one zone's painted area.",
+        "Congratulations on using the zone slot system. Very methodical.",
+        "Select a slot, click Save to store. Later, select the slot and click Paste to restore.",
+        "Choose the slot before you save or paste, unless you enjoy making a glorious mess.",
+    ],
+    "sa_slot_save": [
+        "Save the active zone's painted area into the selected slot.",
+        "Overwrites any previously saved zone in this slot.",
+        "The saved zone can be pasted into any zone on any image later.",
+        "Useful for reusing a complex painted shape across multiple images or zones.",
+        "Saved zones persist until you clear the slot or close the application.",
+        "After saving, the slot label updates to show the zone name and save time.",
+        "The saved zone is a pixel-exact copy of the zone's current painted area.",
+        "Save before switching images if you want to reuse the zone layout.",
+        "Saves the painted zone for the current zone into this slot for later reuse.",
+        "Congratulations on saving a zone slot. It will be there when you need it.",
+        "Save now, paste on any zone or any image later. Time-saving habit.",
+    ],
+    "sa_slot_paste": [
+        "Paste the zone stored in the selected slot into the currently active zone.",
+        "Replace overwrites existing paint; Add coverage retains it and adds the stored zone.",
+        "Zones are automatically resized if the image dimensions differ from the source.",
+        "A single undo entry covers the paste so you can Ctrl+Z to revert.",
+        "The slot's stored zone is unchanged after pasting — you can paste multiple times.",
+        "Greyed out when the selected slot is empty.",
+        "Paste a saved zone to quickly reproduce a complex painted shape without repainting.",
+        "After pasting you can continue painting over or erasing from the pasted zone.",
+        "Pastes the stored zone into the active zone. Undo immediately if it's not right.",
+        "Congratulations on pasting a saved zone. Saved you a lot of repainting.",
+        "Select the right zone first, then click Paste. The slot zone goes into that zone.",
+    ],
+    "sa_slot_add": [
+        "Add a new empty zone slot to the list.",
+        "Useful when all existing slots are in use and you need more storage.",
+        "The new slot starts empty and is ready to receive a Save action.",
+        "Slots are added to the end of the dropdown list.",
+        "There is no hard limit on the number of slots you can create.",
+        "Add a slot for each zone shape or texture region you frequently reuse.",
+        "New slots are created empty. Use Save to fill them with a zone's painted area.",
+        "Use this when you run out of space in the existing single-zone slots.",
+        "Adds a fresh zone slot. Fill it with the Save button.",
+        "Congratulations on needing more than five zone slots. Prolific painter.",
+        "Click plus, pick the new slot, paint a zone, save it. Done.",
+    ],
+    "sa_slot_del": [
+        "Delete the currently selected zone slot from the dropdown list.",
+        "Any zone stored in the slot will be permanently lost.",
+        "The remaining slots are renumbered automatically after deletion.",
+        "At least one slot must remain — this button is disabled when only one slot exists.",
+        "Use this to remove a zone slot you no longer need.",
+        "Deletes the selected slot and its stored zone.",
+        "Irreversible — once deleted the slot and its data are gone.",
+        "Remove unused zone slots to keep the dropdown tidy.",
+    ],
+    "sa_slot_clear": [
+        "Erase the zone stored in the selected slot.",
+        "The slot itself is kept in the dropdown; only its stored data is removed.",
+        "No undo — clearing is permanent until you save a new zone into the slot.",
+        "An empty slot can be cleared without confirmation.",
+        "Use this to free a slot so it can be reused for a different zone or shape.",
+        "Clears the saved zone from the selected slot. Slot remains in the list.",
+        "Wipe the stored zone without removing the slot. Re-fill it with the Save button.",
+        "Congratulations on finding the clear button. It clears. Accurate naming.",
+    ],
+    "sa_slot_rename": [
+        "Give the selected zone slot a custom name so you can identify it later.",
+        "Enter any short label — the slot dropdown updates immediately.",
+        "Useful when you have many slots and need to tell them apart at a glance.",
+        "The name is separate from the saved-content info; renaming does not erase the zone.",
+        "Leave the name blank to revert to the default 'Slot N' label.",
+        "Rename slots to meaningful names like 'Face' or 'Background' for clarity.",
+        "Click Rename, type a short label, press OK — the dropdown reflects it immediately.",
+        "Congratulations on naming your slot. Very organised.",
+    ],
+    "sa_az_slot_rename": [
+        "Give the selected all-zones slot a custom name so you can identify it later.",
+        "Enter any short label — the all-zones slot dropdown updates immediately.",
+        "Useful when you have many all-zones slots and need to tell them apart.",
+        "Renaming does not erase the stored zone snapshot.",
+        "Leave the name blank to revert to the default 'Slot N' label.",
+        "Name it after the image or session it belongs to for easy recall.",
+        "Click Rename, enter a label, press OK — the dropdown updates at once.",
+        "Congratulations on naming your all-zones slot. Very tidy.",
+    ],
+    "sa_active_zone_combo": [
+        "Select the zone to paint into — all drawing tools will target this zone.",
+        "Choose from all available zones by name and colour.",
+        "The selected zone becomes the active paint target immediately.",
+        "Zone rows below show settings (alpha, visibility, colour) for all zones.",
+        "Change this dropdown to switch which zone your brush strokes belong to.",
+        "Zone 1 is selected by default. Pick a different zone to paint a new region.",
+        "Select a zone here, then paint on the canvas — marks go into that zone.",
+        "Congratulations on selecting a zone. Now paint something.",
     ],
     "sa_close_poly": [
         "Close and fill the current in-progress polygon.",
@@ -1780,7 +2403,7 @@ _NORMAL: dict[str, list[str]] = {
         "Larger values cover more area with each stroke.",
         "1 px = hair-thin line;  20 px = a wide brush stroke.",
         "The cursor circle on the canvas reflects the current brush size in real time.",
-        "Eraser size is controlled by the separate Eraser spinbox below.",
+        "Erase size is controlled by the separate Eraser spinbox in Tool Size.",
         "The cursor circle on the canvas reflects brush size in real time as you drag the spinbox.",
         "Larger brush sizes are faster for rough coverage; smaller sizes give precise edge control.",
         "Brush size is saved per session — it restores to your last used value on next launch.",
@@ -1791,21 +2414,77 @@ _NORMAL: dict[str, list[str]] = {
     "sa_eraser_spin": [
         "Set the eraser radius in image pixels.",
         "Larger values erase a bigger area at once.",
-        "A dashed white circle on the canvas shows the eraser size when Eraser is active.",
+        "A dashed white circle on the canvas shows the erase size when Erase is active.",
         "Independent from the highlighter brush size — adjust them separately.",
         "Use a large eraser to quickly wipe a zone area, small for fine corrections.",
-        "The eraser cursor circle on the canvas shows the radius in real time when the Eraser tool is active.",
+        "The erase cursor circle on the canvas shows the radius in real time when the Erase tool is active.",
         "Larger eraser sizes can quickly clear a whole zone in a few strokes.",
-        "Eraser size is independent from brush size — set both to different values for efficient workflows.",
+        "Erase size is independent from brush size — set both to different values for efficient workflows.",
         "Adjust eraser radius. Same idea as brush size but for erasing. Independent.",
         "Congratulations on finding the eraser size control. Now erase things at the right scale.",
         "Big eraser = erase large areas fast. Small eraser = surgical precision removal.",
     ],
+    "sa_brush_stabilization": [
+        "Smooth freehand and eraser paths; higher values add more cursor lag.",
+        "Set to zero for direct pointer tracking. Stabilization does not change brush size.",
+        "A little smoothing steadies hand-drawn mask edges; strong smoothing responds more slowly.",
+        "This affects freehand brush and eraser strokes, not geometric shapes.",
+        "Stabilization smooths the path while preserving ordinary binary mask coverage.",
+    ],
+    "sa_brush_hardness": [
+        "Sets the firm inner part of each dab; softer edges taper toward zero coverage.",
+        "Lower hardness creates a broader soft edge. Feather adds more falloff outside it.",
+        "Hardness shapes brush coverage, not the zone's target output alpha.",
+        "Use a hard edge for crisp masks or a soft edge for gradual transitions.",
+        "The canvas highlight reflects brush coverage without changing zone alpha.",
+    ],
+    "sa_brush_opacity": [
+        "Sets the maximum coverage deposited by each brush dab.",
+        "Lower opacity builds partial mask coverage; full coverage still applies the exact zone alpha.",
+        "Opacity affects coverage, not highlight overlay opacity or zone target alpha.",
+        "Repeated strokes build coverage gradually while preserving the saved mask.",
+        "Set to 100% for a fully covered brush center.",
+    ],
+    "sa_brush_flow": [
+        "Controls how quickly repeated brush dabs build mask coverage.",
+        "Lower flow layers coverage gradually; higher flow fills it faster.",
+        "Flow compounds with opacity and does not change the zone's target alpha.",
+        "Spacing and pointer movement determine how often brush dabs overlap.",
+        "Use full flow for a firm stroke or reduce it for gradual build-up.",
+    ],
+    "sa_brush_spacing": [
+        "Controls the distance between interpolated dabs along each stroke.",
+        "Lower spacing makes smoother, more overlapping strokes; higher spacing separates dabs.",
+        "Dabs are interpolated between pointer events to avoid gaps.",
+        "Spacing is a percentage of brush radius.",
+        "Use a small value for continuous paint and a larger one for a dotted mark.",
+    ],
+    "sa_brush_feather": [
+        "Adds a soft falloff outside the hardness radius, in image pixels.",
+        "Feathering broadens the brush edge without changing the zone alpha.",
+        "Set to zero to use hardness alone.",
+        "Coverage fades through the feathered edge and is reflected in preview and output.",
+        "Use a few pixels of feather for a gentler boundary.",
+    ],
+    "sa_brush_preset": [
+        "Choose a reusable built-in or saved profile for size and brush dynamics.",
+        "Soft Airbrush and Feathered Edge are ready-made coverage profiles.",
+        "Selecting a preset updates the brush settings immediately.",
+        "Saved presets are stored with your preferences and included in backups.",
+        "Presets configure brush dynamics; the active zone alpha remains separate.",
+    ],
+    "sa_brush_preset_save": [
+        "Save the current size, stabilization, hardness, opacity, flow, spacing and feather.",
+        "Name a brush profile to reuse its settings later.",
+        "Saved profiles do not alter current masks or target alpha values.",
+        "Up to 24 named brush profiles can be saved.",
+        "Brush presets are included in preference export and restore.",
+    ],
     "sa_autocorrect": [
         "Auto-correct: after releasing the mouse, strokes snap toward nearby strong image edges.",
-        "Works with Freehand, Line, and Polygon tools.",
-        "Helps rough strokes align to object boundaries without precise drawing.",
-        "If no strong edges are found nearby, the stroke is left unchanged.",
+        "Works with Brush, Line, and Fill; it does not change Rectangle, Ellipse, or Polygon shapes.",
+        "Helps brush and line marks, or a filled region, align to nearby image boundaries.",
+        "If no strong edges are found nearby, the painted mask is left unchanged.",
         "Edge detection is precomputed once when you load the image for fast snapping.",
         "Autocorrect is most effective on high-contrast images with clear object boundaries.",
         "Low-contrast images may not snap well — turn off autocorrect and paint manually instead.",
@@ -1856,7 +2535,7 @@ _NORMAL: dict[str, list[str]] = {
     "sa_show_all_zones": [
         "Make all zone overlays visible on the canvas at once.",
         "Use after hiding zones to restore the full colour-coded display.",
-        "Does not affect the painted mask data — visibility only.",
+        "Does not affect the painted zone data — visibility only.",
         "Each zone's individual eye toggle also updates to match.",
         "Useful when you need to review all zone boundaries together.",
         "Zone data is never lost when hidden — only the display overlay is toggled.",
@@ -1990,17 +2669,10 @@ _NORMAL: dict[str, list[str]] = {
         "Combine with Enlarge to fine-tune zone coverage.",
     ],
     "sa_zone_alpha_spin": [
-        "Alpha value (0–255) applied to all pixels painted in this zone when you Apply.",
-        "0 = fully transparent, 128 = half-transparent (PS2 sweet spot), 255 = fully opaque.",
-        "Each zone can have a completely independent alpha value.",
-        "The value is applied when you click Apply Alpha Zones — not at paint time.",
-        "Change this any time before applying; it does not alter the painted mask.",
-        "Common game values: 0 = invisible, 64 = ghost/glass, 128 = PS2 full opaque, 255 = PC full opaque.",
-        "The spinner only affects the Apply output — change it freely between Apply runs.",
-        "Each zone can have a different alpha; you can create multi-layer transparency effects in one Apply.",
-        "This sets the alpha level for this zone's pixels when Apply is clicked.",
-        "Congratulations on finding the zone alpha value. This is the core of the tool.",
-        "Change it any time before Apply. No need to repaint anything.",
+        "Set this zone's alpha from 0 (transparent) to 255 (opaque); Save applies the current values to painted zones.",
+        "Each zone has its own alpha value. Change it without repainting; Save applies the current values.",
+        "128 is approximately half opacity in the output; 0 is transparent and 255 opaque. Save applies the current value.",
+        "Where zones overlap, the layer priority decides which alpha Save applies; the default order gives lower-numbered zones priority.",
     ],
     "sa_zone_select": [
         "Select this zone as the active painting target.",
@@ -2016,13 +2688,13 @@ _NORMAL: dict[str, list[str]] = {
         "Active zone has a pressed-in button appearance. Confirmation you're in the right one.",
     ],
     "sa_zone_clear": [
-        "Erase all paint from this zone's mask only.",
+        "Erase all paint from this zone only.",
         "Other zones are completely unaffected.",
         "This action is undoable with the Undo drawing button.",
-        "The zone's alpha value setting is preserved after clearing the mask.",
+        "The zone's alpha value setting is preserved after clearing it.",
         "Use this to repaint a zone from scratch without touching the others.",
-        "Clear Zone is undoable — press Undo drawing immediately after to restore the mask.",
-        "Clearing the mask does not reset the zone's alpha value — it remains for the next paint.",
+        "Clear Zone is undoable — press Undo drawing immediately after to restore the zone.",
+        "Clearing the zone does not reset the zone's alpha value — it remains for the next paint.",
         "Use Clear Zone to repaint a zone from scratch when autocorrect didn't snap correctly.",
         "Erases all paint from this zone only. Other zones are completely unaffected.",
         "Congratulations on clearing a zone. Fresh canvas for this zone. Repaint away.",
@@ -2030,42 +2702,65 @@ _NORMAL: dict[str, list[str]] = {
     ],
     "sa_zone_visibility": [
         "Toggle this zone's colour overlay on or off.",
-        "Hiding a zone does not erase its paint — the mask is preserved.",
+        "Hiding a zone does not erase its paint — the zone is preserved.",
         "Use to see the source image clearly in areas covered by this zone.",
-        "The eye icon appears filled when visible and empty when hidden.",
+        "The eye icon appears filled when visible and hollow when hidden.",
         "Re-enabling restores the overlay without any data loss.",
         "Hide a zone to see neighbouring zones more clearly without deleting any painted data.",
         "The eye icon turns hollow when the zone is hidden and filled when visible.",
         "Visibility state does not affect Apply output — hidden zones still contribute their alpha.",
-        "Eye icon: on = zone colour shown. Off = zone colour invisible. Classic eye toggle.",
-        "Congratulations on toggling zone visibility. The mask is still there either way.",
+        "Eye icon: on = zone colour shown. Off = zone colour hidden. Classic eye toggle.",
+        "Congratulations on toggling zone visibility. The zone is still there either way.",
         "Use to preview the image under a zone without deleting the zone. Very handy.",
     ],
+    "sa_zone_layers": [
+        "Each row is one alpha mask. Select it to paint that zone; the thumbnail shows painted coverage, not output alpha.",
+        "Visibility hides only the canvas overlay. Locked masks cannot be edited, and hidden masks still contribute when you apply.",
+        "Groups are labels for organizing layers; they do not change the fixed zone-number overlap order.",
+        "When painted masks overlap, the lower-numbered zone wins when Apply writes alpha.",
+        "Masks keep their existing zone order regardless of visibility or group assignment.",
+    ],
+    "sa_zone_add": [
+        "Add an editable zone with its own stable identity; the original seven keep their existing positions.",
+        "Create another mask layer without changing the legacy seven-zone setup.",
+    ],
+    "sa_zone_group": [
+        "Assign this mask to a named organizational group; this does not change paint order or Apply behavior.",
+        "Use groups to keep related masks organized. Grouping does not merge masks.",
+        "Group labels are organizational only; each zone remains an independent editable mask.",
+        "Rename or regroup the masks in your head; this menu changes labels, not overlap priority.",
+        "Group related masks without changing which zone wins where they overlap.",
+    ],
+    "sa_zone_duplicate": [
+        "Copy the active mask and alpha into the next empty unlocked zone; occupied masks are never replaced.",
+        "Duplicates are undoable and retain the established zone-number overlap order.",
+        "Use this to start another layer from the same mask while leaving the source unchanged.",
+        "If no empty unlocked zone exists, nothing is overwritten.",
+        "Duplicate a mask safely; you get a separate zone with its own visibility and lock state.",
+    ],
     "sa_zone_copy_mask": [
-        "Copy this zone's painted mask to the internal clipboard.",
-        "After copying, Paste Mask becomes available on all zones.",
-        "The copied mask stores the exact pixel pattern painted in this zone.",
-        "Use to duplicate a mask from one zone to another in one step.",
-        "Clipboard holds one mask at a time; copying again replaces it.",
-        "Use Copy + Paste to duplicate the exact painted area from one zone into another zone.",
-        "Clipboard holds one mask image at a time; the next Copy replaces it.",
-        "Paste Mask becomes enabled on all other zone rows as soon as you copy.",
+        "One painted zone at a time: copy this zone's painted area into the zone clipboard for another zone. The clipboard holds one zone; copying again replaces it.",
+        "Once copied, Paste Zone becomes available on the other zones.",
+        "The zone clipboard stores the exact pixels painted in this zone.",
+        "Use Copy + Paste to duplicate the painted area from one zone into another zone without repainting it.",
+        "The zone clipboard holds one zone at a time; copying again replaces it.",
+        "Paste Zone becomes enabled on all other zone rows as soon as you copy.",
         "Copies this zone's painted shape for pasting into any other zone.",
-        "Congratulations on copying a zone mask. Paste it into any zone with the Paste button.",
-        "One clipboard. One copied mask. Use it wisely.",
+        "One zone clipboard. One copied zone. Use it wisely.",
+        "Copy now, paste later. The zone clipboard keeps the last zone you copied.",
+        "Shared-zone tip: copy one painted zone, then reuse it elsewhere without redrawing the whole layout.",
     ],
     "sa_zone_paste_mask": [
-        "Paste the clipboard mask into this zone, replacing its current mask.",
-        "Copy a mask from another zone first to enable this button.",
-        "The paste is undoable with the Undo drawing button.",
-        "Pasting replaces all existing paint in this zone with the clipboard mask.",
-        "The source zone's mask is unaffected by pasting.",
-        "Paste is undoable — press Undo drawing immediately to restore the previous zone mask.",
-        "The pasted mask is a copy; modifying it after paste does not affect the source zone.",
-        "Paste only becomes active after at least one Copy Mask operation has been performed.",
-        "Pastes the copied mask into this zone, replacing whatever was painted here.",
-        "Congratulations on finding Paste Mask. Zone-to-zone shape transfer, complete.",
-        "Original zone is unchanged. You're copying, not moving. The source stays intact.",
+        "Copy a zone first to enable Paste. Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. The source clipboard is unchanged.",
+        "Copy a zone or import a shared zone to the clipboard first. Paste uses the selected sizing and optional preview settings.",
+        "Pasting changes the destination zone's painted area, not its alpha value. Undo restores the previous painted area.",
+        "The copied layout is pasted into the active zone using the selected sizing mode.",
+        "Replace swaps the destination paint; Add coverage combines it with the copied layout.",
+        "The source zone stays untouched when you paste its copied layout elsewhere.",
+        "Paste previews the copied layout before changing the destination zone.",
+        "Undo reverses a paste without changing the source zone or its clipboard data.",
+        "Choose Replace or Add coverage to decide how the copied layout fits the destination.",
+        "A copied layout can be reused across zones without redrawing its mask.",
     ],
     "sa_undo": [
         "Undo the last drawing or erase action on the canvas.",
@@ -2120,17 +2815,18 @@ _NORMAL: dict[str, list[str]] = {
         "Separate from drawing undo. Two undo systems. Both useful.",
     ],
     "sa_clear_all": [
-        "Erase all paint from every zone's mask simultaneously.",
+        "Erase all paint from every zone simultaneously.",
         "This action is undoable with the Undo drawing button.",
-        "Clears all zone masks; alpha value settings for each zone are preserved.",
+        "Clears all zones; alpha value settings for each zone are preserved.",
         "Use this to start fresh with zone painting without opening a new image.",
         "All 7 zones are wiped in a single click.",
-        "Clear All is undoable with the Undo drawing button — press immediately to restore all masks.",
+        "Clear All is undoable with the Undo drawing button — press immediately to restore all zones.",
         "Useful when you want to repaint from scratch without reloading the image.",
         "All 7 zone alpha values and zone names are preserved after a Clear All.",
         "Clears paint from every single zone simultaneously. Clean canvas.",
         "Congratulations on clearing all zones. Blank canvas achieved.",
         "All seven zones reset. Image is untouched. Only the painted zones are cleared.",
+        "Nukes every painted zone at once so you can start over without opening a new file.",
     ],
     "sa_canvas": [
         "Paint zone masks directly on the image using the selected drawing tool.",
@@ -2158,10 +2854,353 @@ _NORMAL: dict[str, list[str]] = {
         "Congratulations on reading the status bar. It has genuinely useful information.",
         "Tool, zone, brush size, zoom level. Four pieces of info in one small line.",
     ],
+    "video_media_add": [
+        "Add video clips, animated GIFs, or still images to the Video Builder timeline.",
+        "Still images now stay on screen for a configurable duration instead of flashing by for one frame.",
+        "Use Split at Playhead on a video clip, then insert an image between the two halves.",
+        "Drag media files into the timeline too — you do not have to use the file picker.",
+        "If a video reports weak metadata, the loader now probes frames directly before giving up.",
+    ],
+    "video_timeline": [
+        "This is the clip timeline for the Video Builder.",
+        "Drag clips to reorder them; playback and export follow the order shown here.",
+        "Use the insert-position menu to decide whether new media lands before, after, or at the end of the timeline.",
+        "Split at Playhead lets you cut one loaded video clip into two parts so an image can sit in the middle.",
+        "Clip rows now show more useful timing details, including still-image duration and speed changes.",
+        "Select a clip to adjust its trim and timing controls below.",
+    ],
+    "video_timeline_clear": [
+        "Clear Timeline removes clips from this edit; it does not delete source media or exported files.",
+        "Clearing is an undoable timeline edit, so Undo can restore the cleared clips.",
+        "Use this when you want to start a new edit without reopening Video Builder.",
+    ],
+    "video_import_diagnostics": [
+        "Show or hide the current import diagnostics; Copy details puts the summary and diagnostics on the clipboard.",
+        "These controls appear only when import details are available.",
+        "Copy details includes the import summary and its diagnostic text; it does not copy media files.",
+    ],
+    "video_trim": [
+        "Trim the selected clip's in and out points without touching the source file.",
+        "In marks the first frame used; Out marks the last frame used.",
+        "Only the selected clip is affected — other timeline clips keep their own trim and timing.",
+        "Video and animated GIF clips can have their playback speed adjusted here.",
+        "Still images have a dedicated duration control so you can keep them on screen longer.",
+        "The clip info line updates to show the selected media details and effective timeline length.",
+    ],
+    "video_preview": [
+        "Preview the edited timeline here before exporting.",
+        "Use the scrubber and transport controls to inspect exact frames.",
+        "Preview FPS controls overall timeline timing, while per-clip timing controls change selected clips individually.",
+        "Split a clip at the current playhead frame if you need to insert media in the middle of a video.",
+        "Current visual adjustments and filters are reflected in the live preview.",
+        "Rewind jumps back to the first frame of the assembled timeline.",
+    ],
+    "video_preview_audio": [
+        "Preview audio is optional and separate from export audio; these controls affect playback only.",
+        "Enable Preview audio to hear source audio during video preview. GIF and still-image clips remain silent.",
+        "Mute and volume here change preview playback only, not the MP4 export audio settings.",
+    ],
+    "video_stream_selection": [
+        "Choose the detected video and audio streams for the selected clip.",
+        "Auto keeps the probe-preferred stream; use Reload Streams to apply explicit choices.",
+        "GIF sections remain silent; selected audio streams are used only for MP4 export.",
+        "Use the stream selectors to override which tracks a clip uses.",
+        "Reload Streams applies the selected video and audio choices.",
+        "Stream choices apply to the selected source clip, not every clip.",
+    ],
+    "video_adjustment": [
+        "Adjust brightness, contrast, saturation, sharpness, and black/white levels.",
+        "These changes affect the assembled timeline and are reflected in preview and export.",
+        "Use Reset All to restore the default visual adjustment values.",
+        "Visual adjustments apply across the assembled timeline.",
+        "The original source media remains unchanged.",
+        "Reset All restores the default slider values.",
+    ],
+    "video_filter": [
+        "Choose a visual filter for the whole Video Builder timeline.",
+        "Filters are previewed live before export so you can compare them quickly.",
+        "Use None to keep only the manual brightness/contrast/levels adjustments.",
+        "Filters apply on top of the clip frames after they are decoded.",
+        "Pair this with the sliders above for stronger grading effects.",
+    ],
+    "video_export": [
+        "Choose whether to export the current timeline as MP4 or animated GIF.",
+        "MP4 export needs ffmpeg; GIF export works without audio/video containers and is always silent.",
+        "Export uses the current clip order, split points, trim ranges, timing controls, filter, and adjustment sliders.",
+        "MP4 export can keep source audio from video clips, mute it completely, or change the output volume.",
+        "Playback FPS also drives output timing for the exported result.",
+        "Audio is time-matched per video clip, while still-image and GIF sections contribute silence.",
+        "Mixed-size clips are resized to a shared canvas automatically before export.",
+        "Use Ctrl+S as a shortcut for the export button.",
+        "Preview audio controls are separate; these settings affect the exported MP4, not preview playback.",
+    ],
+    "video_export_presets": [
+        "Choose a saved export preset and Apply it to set the output format, FPS, and MP4 audio options.",
+        "Save new stores the current export settings under the name you enter; Delete removes the selected preset.",
+        "Presets save export choices, not clips or the editable project.",
+    ],
+    "video_transform": [
+        "Center crop, rotate, or flip frames for preview, video export, and extracted PNGs; source files stay unchanged.",
+        "Choose a crop ratio and orientation. Alpha is retained by PNG and GIF processing where supported.",
+    ],
+    "video_frame_extract": [
+        "Extract the playhead frame or the selected clip's trimmed source frames as numbered PNGs.",
+        "PNG extraction runs in the background, refuses to overwrite existing files, and leaves source media unchanged.",
+    ],
+    "timeline_move_earlier": [
+        "Move the selected frame or clip one position earlier in the timeline.",
+        "Use this button for precise reordering without dragging.",
+        "The selected item moves up one place in playback order.",
+        "The button is unavailable when the item is already first.",
+        "Other items keep their relative order.",
+        "Use the paired later button to move in the opposite direction.",
+    ],
+    "timeline_move_later": [
+        "Move the selected frame or clip one position later in the timeline.",
+        "Use this button for precise reordering without dragging.",
+        "The selected item moves down one place in playback order.",
+        "The button is unavailable when the item is already last.",
+        "Other items keep their relative order.",
+        "Use the paired earlier button to move in the opposite direction.",
+    ],
+    "video_undo": [
+        "Undo the latest Video Builder timeline or control edit.",
+        "Undo restores the previous clip order, timing, adjustments, or other edit.",
+        "The Undo button becomes available when an edit can be reversed.",
+        "The current undo action is also described for assistive technology.",
+        "Undo moves the latest change to the redo history.",
+        "If Undo is disabled, there is no available edit to reverse.",
+    ],
+    "video_redo": [
+        "Redo the most recently undone Video Builder edit.",
+        "Redo reapplies the edit you just reversed, if no new edit replaced it.",
+        "The Redo button becomes available after an edit is undone.",
+        "The current redo action is also described for assistive technology.",
+        "Redo moves the restored change back to the undo history.",
+        "A new edit clears redo history because it changes the current branch.",
+    ],
+    "project_save": [
+        "Save this builder's editable project; this does not export media.",
+        "Project files preserve editable entries and controls for later work.",
+        "Use the export controls separately to render a GIF or video file.",
+        "The project save shortcut is Alt+S.",
+        "Saving a project stores its editable state in a project file.",
+        "Keep project files if you want to resume editing later.",
+    ],
+    "project_open": [
+        "Open an editable project and replace this builder's current contents.",
+        "Unsaved edits are checked before the project is replaced.",
+        "The open shortcut is Alt+O.",
+        "Opening a project restores its saved entries and controls.",
+        "Choose a project file to load it into this builder.",
+        "Review the unsaved-changes prompt before replacing current work.",
+    ],
+    "project_recover": [
+        "Choose a retained autosave from a closed or crashed builder session.",
+        "Active sessions are excluded; recovery copies remain until removed manually.",
+        "The recovery picker lists autosaves that are safe to restore.",
+        "Recovery copies are not removed automatically after loading.",
+        "Use Recover when you need work from an earlier builder session.",
+        "The recovery dialog shows available saved sessions.",
+    ],
+    "gif_media_add": [
+        "Add image files or video files to the GIF Builder.",
+        "Animated GIF, WebP, and APNG (.png or .apng) sources contribute frames; videos are decoded when supported.",
+        "You can mix PNGs, GIFs, MP4s, WEBMs, and other supported media in one build.",
+        "Drag files straight onto the frame grid if that is faster than the picker.",
+        "Loaded video frames inherit a sensible delay from the source video fps.",
+    ],
+    "gif_frame_list": [
+        "This is the GIF Builder frame list.",
+        "Drag frames to reorder them; the final GIF follows the order shown here.",
+        "Remove or clear frames here without touching the original source files.",
+        "Selecting a frame also updates the preview and per-frame delay controls.",
+        "GIF and video sources are expanded into individual frame entries in this list.",
+    ],
+    "gif_frame_delay": [
+        "Control how long frames stay on screen in the GIF.",
+        "The global slider affects frames without a per-frame delay; enable or clear the selected frame's override to change which delay it uses.",
+        "Video frames start with an fps-based override; GIF and WebP frames can retain source delays. Clear an override to use the global delay.",
+        "Lower values make the GIF faster; higher values keep each frame visible longer.",
+        "The preview updates so you can judge animation timing before export.",
+    ],
+    "gif_export_settings": [
+        "These settings control looping and optional resize before animation export.",
+        "The leftmost setting, Once, plays once without repeats. Repeat count 0 loops forever; N repeats N additional times after the first play.",
+        "Width and height are maximum bounds; 0 leaves that dimension unbounded. Frames keep aspect ratio and are not enlarged.",
+        "Resize happens during export, not to your original source files.",
+        "Use these together to balance playback size and file size.",
+        "Optimize palette can reduce GIF file size at the cost of a slower export; it does not affect WebP or APNG.",
+    ],
+    "gif_stream_selection": [
+        "Choose which detected video stream to expand into GIF frames.",
+        "Auto keeps ffprobe's preferred stream; explicit choices select a particular stream.",
+        "The audio choice is informational for source selection; GIF output is always silent.",
+        "Choose streams and confirm with Use Selected Streams to import this source; Cancel skips it.",
+        "Audio selection cannot add sound to a GIF.",
+        "Stream selection affects the selected source being decoded.",
+    ],
+    "gif_import_status": [
+        "Import summary for media and frames added to this GIF project.",
+        "This status summarizes import results; expand details for file-specific diagnostics.",
+        "Skipped and failed sources are described in the diagnostic details.",
+        "Warnings explain which media could not be decoded or added.",
+        "The summary updates after each import batch.",
+    ],
+    "gif_import_details_toggle": [
+        "Show or hide grouped import diagnostics without opening a popup.",
+        "Expand the report to inspect per-file results; collapse it to save workspace.",
+        "Toggle the detailed import report without changing the frame list.",
+        "Open this when a source was skipped or only partly loaded.",
+        "Hide the report when you're done reading the import results.",
+    ],
+    "gif_import_details_copy": [
+        "Copy the current import summary and diagnostics to the clipboard.",
+        "Copy the report to share import failures or include it in a bug report.",
+        "Copies the latest summary and per-file details, not the media.",
+        "Preserve the diagnostics before starting another import.",
+        "The clipboard receives the visible summary plus the diagnostic text.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame and its source media.",
+        "Review source, frame timing, dimensions, and alpha details shown for this frame.",
+        "This report describes the current preview frame; it does not predict export success.",
+    ],
+    "gif_preview": [
+        "Preview the assembled GIF animation here.",
+        "Use the scrubber to jump to a specific frame or Play to animate the result.",
+        "Rewind jumps to the first frame in the current order.",
+        "The frame counter shows where you are in the assembled sequence.",
+        "Preview timing respects the current delay settings.",
+        "Resize bounds apply during export; this preview shows the source frames.",
+    ],
+    "gif_export": [
+        "Build and save the current GIF animation.",
+        "Export uses the current frame order, delays, loop count, and resize settings.",
+        "Ctrl+S is the default shortcut for GIF export; shortcuts can be customized.",
+        "Optimized palette can reduce file size at the cost of slightly slower export.",
+        "GIF transparency is binary: pixels with alpha below 128 become transparent.",
+        "Always preview first if you changed frame timing or added video sources.",
+    ],
 }
 
-# Dumbed Down – mocking the user for needing tooltips, but still informative
+# Beginner – simplified, snarky help that remains informative
 _DUMBED: dict[str, list[str]] = {
+    "runtime_capability": [
+        "This tells you which features this build can use. Some depend on installed libraries.",
+        "Hover details list supported formats and anything unavailable in this setup.",
+        "The app can only offer features provided by the current installation.",
+    ],
+    "alpha_profile": [
+        "Pick a documented alpha profile that matches your game or format.",
+        "Manual keeps your own settings. Profiles change processing in both preview and output.",
+        "Read the profile description first; platform alpha rules can vary by title.",
+    ],
+    "alpha_quick_range": [
+        "Choose a preset minimum and maximum for output alpha.",
+        "Editing Min or Max switches this back to Custom; other advanced settings stay put.",
+        "This selects a range, not a complete game-specific processing profile.",
+    ],
+    "alpha_edge_cleanup": [
+        "Spread visible RGB into transparent pixels to reduce colored edge halos.",
+        "This changes hidden RGB only; alpha and visible colors stay the same.",
+        "Turn it on if filtered transparent edges look dark or colored.",
+    ],
+    "alpha_edge_radius": [
+        "Choose how far edge colors can spread, in pixels.",
+        "A larger radius reaches farther into transparent areas; it does not change alpha.",
+        "This controls color cleanup distance, not image size.",
+    ],
+    "alpha_advanced_status": [
+        "A quick summary of advanced alpha and RGBA options that are active.",
+        "Check which hidden advanced settings still affect processing.",
+        "Collapsing Advanced hides its controls; it does not turn their settings off.",
+    ],
+    "alpha_open_atlas": [
+        "Send the adjusted preview and shown atlas regions to Texture Atlas Builder.",
+        "If there is no preview yet, the selected source image opens there instead.",
+        "This opens the image in another tool; it does not change processing settings.",
+    ],
+    "alpha_compare_redock": [
+        "Move the floating comparison preview back into Alpha Fixer.",
+        "The embedded before-and-after panel returns to its usual place.",
+        "Close the pop-out and put the comparison back in the main layout.",
+    ],
+    "alpha_batch_undo": [
+        "Restore the originals from the most recent in-place batch.",
+        "That backup lasts until another batch replaces it.",
+        "This only restores the latest in-place batch, not every file you've processed.",
+    ],
+    "conv_resume_batch": [
+        "Continue the newest interrupted batch after checking its files.",
+        "Ctrl+Shift+R resumes a saved batch when one is available.",
+        "Review the verification prompt before continuing with the saved journal.",
+    ],
+    "conv_advanced_status": [
+        "Summary of advanced conversion settings and their current values.",
+        "Hidden advanced settings can still apply; this status shows what is enabled.",
+        "Collapsing this section hides the controls but keeps their settings active.",
+    ],
+    "gif_frame_diagnostics": [
+        "Details about the selected GIF preview frame and its source.",
+        "Check the frame's source, timing, dimensions, and alpha information here.",
+        "This describes the current frame; it cannot guarantee the export will succeed.",
+    ],
+    "sa_alpha_values": [
+        "Show each painted zone's alpha number on the preview canvas.",
+        "These labels are only for viewing; they are not exported.",
+        "Use the Labels section to change their size or show only the active zone.",
+    ],
+    "sa_overlay_opacity": [
+        "Make the colored zone overlays more or less transparent.",
+        "This is only a preview setting; mask coverage and output alpha do not change.",
+        "Lower the value to see more of the image under the overlays.",
+    ],
+    "sa_zone_coverage": [
+        "Shows how many pixels have mask coverage in the active zone.",
+        "Painted pixels count even when the zone's output alpha is zero.",
+        "This is a mask-pixel count, not opacity or the final combined output.",
+    ],
+    "sa_alpha_label_size": [
+        "Change the base size of alpha numbers shown on the canvas.",
+        "Zoom can resize labels within limits; the application font is the minimum.",
+        "This affects preview text only, not the image or export size.",
+    ],
+    "sa_alpha_label_background": [
+        "Put a black background behind the white alpha numbers.",
+        "This can make labels easier to read over the picture.",
+        "It changes only the preview labels, not the image pixels.",
+    ],
+    "sa_alpha_label_active_only": [
+        "Show labels only for the active zone when it is visible.",
+        "Show α values must also be turned on.",
+        "This hides other zone labels without changing their masks.",
+    ],
+    "sa_zone_color": [
+        "Choose the color used to display this zone on the canvas.",
+        "The swatch changes the overlay appearance, not the painted mask.",
+        "Pick a color that is easy to tell apart from other zones.",
+    ],
+    "sa_zone_name": [
+        "Give the active zone a custom name without changing its mask.",
+        "Leave this empty to use the name based on its color.",
+        "Press Enter or Tab to save the name.",
+    ],
+    "sa_paste_sizing": [
+        "Choose whether pasted zones stretch, fit, fill, or keep their original size.",
+        "Fit adds space, Fill crops, and Center keeps the source size.",
+        "This applies to single and full layouts; stored alpha values remain intact.",
+    ],
+    "sa_paste_mode": [
+        "Replace overwrites the destination; Add coverage fills only empty pixels.",
+        "This setting is for single-zone pastes, not full layouts.",
+        "Choose whether to replace the mask or add coverage to it.",
+    ],
+    "sa_paste_preview": [
+        "Preview supported single-zone pastes before applying them.",
+        "Full and shared layouts are pasted immediately without this preview.",
+        "This session-only option starts off and does not change a mask by itself.",
+    ],
     "add_files": [
         "You click this button. Files appear. It's amazing, really.",
         "It says 'Add Files'. That means… it adds files. You're doing great.",
@@ -2193,8 +3232,8 @@ _DUMBED: dict[str, list[str]] = {
         "Yes, you can add files after clearing. That's how lists work. Mind = blown.",
     ],
     "process_btn": [
-        "Green means go! Click it and things will HAPPEN.",
         "This is the 'do the thing' button. Click it. Do the thing.",
+        "Processing will start immediately. Click with confidence.",
         "Pressing this button starts processing. Shocking, I know.",
         "F5 also works. You know, if clicking is too much effort.",
         "The progress bar will fill up. Exciting. Wait for it. Waaait.",
@@ -2223,13 +3262,13 @@ _DUMBED: dict[str, list[str]] = {
         "Congratulations on finding the preset dropdown. Pick one and let it do the thinking.",
     ],
     "threshold_spin": [
-        "Higher number = more pixels get processed. Lower = fewer. Simple math.",
-        "Set to 0 to process ALL pixels. Set to 255 to skip only fully opaque pixels.",
-        "Threshold means 'the line you draw'. Pixels at or above it are left alone.",
-        "If you're confused, just leave it at 0. It works fine.",
+        "Binary off: higher number selects more source alpha values for the alpha fix; 0 selects ALL pixels.",
+        "Binary off: 0 processes ALL pixels; 255 skips fully opaque pixels only for the alpha fix.",
+        "Binary off: alpha at or above the line skips the alpha fix, but enabled RGBA deltas still apply.",
+        "Binary on: the line is tested after inversion and range normalization, then the result clamps to Min/Max.",
         "Yes, you can type a number in there. No, it won't break anything.",
-        "Think of it as a cutoff. Below = process. At or above = skip. That's how thresholds work.",
-        "If unsure, 0 processes everything. Starting point for the confused.",
+        "Binary off: below = process; at or above = skip the alpha fix. RGBA deltas run afterwards.",
+        "At 0, Binary off processes everything; Binary on makes everything opaque before the range clamp.",
         "Adjust. See the preview change. That's the whole workflow. You've got this.",
     ],
     "clamp_min_spin": [
@@ -2263,9 +3302,9 @@ _DUMBED: dict[str, list[str]] = {
         "Works best with threshold set. Just leave it unchecked if you don't know why you'd need this.",
     ],
     "binary_cut_check": [
-        "Binary cut: pixels above the threshold get set to 255 (solid). Below get set to 0 (invisible).",
-        "Check this when you need hard edges with no soft transparent bits in between.",
-        "The Threshold value (under Advanced Options below) determines who lives (255) and who dies (0).",
+        "Binary cut: after inversion and range normalization, at or above cutoff → 255, below → 0, then clamp to Min/Max.",
+        "Check this for a hard split. Min/Max clamps it afterwards, then enabled RGBA deltas apply.",
+        "The cutoff in Advanced splits the normalized alpha, not the original source values.",
         "Great for retro sprites and game textures that need clean crisp edges.",
         "On = binary mode. Off = soft gradients allowed. Pick based on your texture needs.",
         "On = hard edges. Off = gradients. That's literally the entire feature.",
@@ -2308,7 +3347,7 @@ _DUMBED: dict[str, list[str]] = {
         "It's just a preview helper. Your actual files are not changed. Promise.",
         "Red bits = transparent. Yellow bits = kind of transparent. Green bits = solid.",
         "Useful when your alpha values look the same but are actually different. Science.",
-        "Colour-coded = easier to see. Red = invisible, green = solid. Simple visualization.",
+        "The colors show alpha values in the displayed previews; they do not predict which pixels your processing settings will change.",
         "Toggle it. See the colour map. Toggle off. Normal again. That's how checkboxes work.",
         "Congratulations, you discovered the alpha visualizer. It does not change your files.",
     ],
@@ -2402,22 +3441,123 @@ _DUMBED: dict[str, list[str]] = {
         "Clear All removes every emoji you added. Re-add from the dropdown. Simple.",
         "Yes, up to about 70 choices exist in the dropdown. Someone had a lot of time.",
     ],
+    "emoji_add_btn": [
+        "The Add button. It adds things. Revolutionary.",
+        "Pick emoji, press Add, emoji goes into the list. You're doing amazing.",
+        "One button. One job. Adding. You've totally got this.",
+        "Click. Emoji. Added. Three steps even a toddler could manage. You're basically a pro.",
+        "The emoji you picked is now officially in your click-effect team. Congratulations, coach.",
+        "Every time you press Add, a little emoji joins your army of particles. Wave goodbye to productivity.",
+        "You found the Add button! Click it to recruit your chosen emoji into the particle squad.",
+        "It adds. That's the whole thing. You're a wizard at using buttons.",
+    ],
+    "emoji_clear_btn": [
+        "This clears ALL your emoji. Every single one. Poof. Starting over apparently.",
+        "Big red metaphorical button. All the emoji you added? Gone. Bye. Fresh start!",
+        "Oh no, the entire list is empty now. Good job, champ. That's... certainly a choice.",
+        "Why would you add 20 emoji just to clear them? Nobody knows. You might.",
+        "Clears everything. Not just one. ALL of it. Just so we're on the same page.",
+        "The 'I regret my entire emoji selection' button. Use wisely or, you know, not.",
+        "One click clears the entire roster. It's like firing your entire emoji workforce at once.",
+        "No undo button exists for this. Just wanted you to know that before you click.",
+    ],
+    "bg_drip_check": [
+        "It makes stuff drip in the background. Blood or water. That's it. That's the feature.",
+        "Check this if you want your app to look like it has a leak. A decorative leak. On purpose.",
+        "Background drip: because normal apps don't have enough dripping. This one does.",
+        "Little drops fall down the window all the time when this is checked. Very cozy, if you're into that.",
+        "Blood drip = spooky/gory vibe. Water drip = ocean vibe. Unchecked = just a normal app. Your call.",
+        "It's very cool. Also kind of weird. Mostly cool. Check it.",
+        "Drip drip drip. Continuous. Forever. That's what enabling this does to your background.",
+        "On = liquid falls in background. Off = no liquid. Big concept. You can handle it.",
+    ],
+    "use_theme_drip": [
+        "Makes the drip type automatically match your theme. Big brain move.",
+        "Check this and the app figures out blood vs water drip for you. So you don't have to think.",
+        "Auto-drip: for people who want their background to bleed correctly without manual labor.",
+        "The theme picks the drip. You pick the theme. The app handles the logic. Teamwork!",
+        "Gore theme = blood. Ocean theme = water. Makes sense right? The app already knows this.",
+        "Let the theme decide. It genuinely knows whether you need blood or water drip. Trust it.",
+        "Check it and stop worrying about drip type. The theme's got opinions. Let them cook.",
+        "Automation! The drip matches your theme automatically. Modern problems, automated solutions.",
+    ],
+    "bg_drip_combo": [
+        "Blood or water. Two choices. Very profound. Pick one.",
+        "Blood Drip = red scary drops. Water Drip = blue calm drops. That's literally it.",
+        "Only works when Use Theme Drip is off. Otherwise the theme already picked for you.",
+        "Two flavors: horrifying or peaceful. Your choice says a lot about you as a person.",
+        "Picking blood drip doesn't make the app hurt anyone. It's just a visual. Relax.",
+        "Pick blood for scary vibes, water for chill vibes. The other option being 'turn drip off'.",
+        "It's in the name. Blood Drip drips blood. Water Drip drips water. Very clear labeling.",
+        "Blood is red, water is blue. Both drop from the top. Which one speaks to your soul today?",
+    ],
+    "bg_flock_check": [
+        "Emoji fly across the top of your window when this is checked. It's not subtle. It's lovely.",
+        "Turn on the flying emoji feature. Bats, fairies, fish — all available for window flyover duty.",
+        "Flock mode: little guys fly across the screen periodically. Harmless. Delightful. Check it.",
+        "Background flock is on. Things fly across the top of your app now. Congratulations.",
+        "It's like having pets in your app. Very low maintenance pets. That fly.",
+        "Check this for gentle ambient emoji activity in your background. Very peaceful. Also chaotic.",
+        "Emoji go brrrr across the screen. Enable for maximum whimsy. Disable for less whimsy.",
+        "Flying emoji background: because your app should reflect your inner world of frolicking creatures.",
+    ],
+    "bg_flock_combo": [
+        "Pick what flies across your window. Bats, fish, fairies, butterflies. Very important life choice.",
+        "Eight flock types to choose from. Take your time. This decision will define you.",
+        "Match Theme means the app picks one that fits. Otherwise you pick. Democracy.",
+        "Bats fly in Bat Cave theme anyway. Fairies match Fairy Garden. Etc. Or mix it up.",
+        "Butterflies. Stars. Petals. Fairies. Fish. Bats. Birds. All available. All flying. All yours.",
+        "The dropdown of things that will now perpetually fly across your app window. Choose wisely.",
+        "Your flying emoji crew is selected here. Who's in the squad? You decide.",
+        "Match Theme = automatic. Specific style = you overruled the theme and added your own flying chaos.",
+    ],
+    "use_theme_ambient": [
+        "Makes the ambient particles match your theme automatically. Smart particles.",
+        "Check this and the app picks the ambient vibe that goes with your theme. Very thoughtful.",
+        "Bat Cave gets Ghost Wisps. Galaxy gets Stars. Panda gets Bamboo Leaves. The bear gets themed leaf confetti.",
+        "Use Theme Ambient: so you don't accidentally put confetti on your Goth theme.",
+        "Automated ambient mood matching. The app decides what floats around you. Trust it.",
+        "Themed ambient = automatic atmospheric coordination. Like having a personal interior decorator.",
+        "No themed ambient for your theme? It just turns off. No random snow on a fire theme.",
+        "This checkbox knows your theme better than you do. Probably.",
+    ],
+    "bg_ambient_check": [
+        "Turns on floating particles in your background. Very ambient. Very nice. Check it.",
+        "Background ambient = soft floating things in the background all the time. Very zen. Or spooky.",
+        "Particles just drift around behind your app looking pretty. Enable this for that experience.",
+        "Snow, fire, stars, ghosts... pick one and let it drift forever in your background. Calming?",
+        "It's ambient because it just... sits there looking nice. Not clicking. Not dripping. Just drifting.",
+        "Check this for a meditative particle background that makes your app 50% more atmospheric.",
+        "Ambient particles: the screensaver of the tooltip world. Peaceful background floating things.",
+        "Toggle: ON = beautiful ambient particles. OFF = just a normal background like a normal person.",
+    ],
+    "bg_ambient_combo": [
+        "Seven choices. All of them float in the background. Pick your floaty thing.",
+        "Snow = cold and peaceful. Embers = hot and dramatic. Ghosts = spooky and quiet.",
+        "Shooting stars are in here. Your background can have shooting stars. That's a choice you can make.",
+        "Bubbles float upward. Sakura petals drift downward. Neon flickers. Each one is a vibe.",
+        "Seven ambient styles. One floats down, one floats up, one crackles, one drifts. Explore them.",
+        "Pick one and it runs forever behind your app. Very atmospheric. Very low-key.",
+        "Ghost Wisps 👻 = tiny ghostly wisps drift mysteriously. Good for goth and spooky themes.",
+        "Neon Flicker 🌈 makes things blink and glow in the background like a tiny club night. Very extra.",
+    ],
     "tooltip_mode_combo": [
         "This changes how tooltips work. You're reading one right now. Meta.",
-        "Pick 'Off' to stop being told things. We won't take it personally.",
-        "Dumbed Down mode is this mode. How's it going? Feeling talked down to?",
-        "No Filter 🤬 mode is the BEST mode. Trust us on this one.",
-        "Normal mode has 5 helpful tips per widget. Very sensible. Boring.",
+        "Normal keeps the guidance straightforward and matched to the control.",
+        "Off shuts tooltips down completely.",
+        "Beginner keeps the hints shorter and snarkier.",
+        "No Filter 🤬 keeps the guidance fully unfiltered while still matching the control.",
+        "Mode changes the wording; Tooltip Style below changes the shell.",
         "Changing this affects all tooltips immediately. Like this one. Meta as ever.",
-        "Quiet mode shows only one tip. No cycling. One and done.",
+        "Off mode shows nothing at all. Quiet enough for anyone.",
         "Congratulations on finding the Tooltip Mode setting. Very recursive.",
     ],
     "tooltip_style_combo": [
         "Tooltip Style. Separate from the mode — this one changes how the box looks.",
-        "Auto = follows the theme. Gore gets pointy corners. Fairy gets big round ones.",
+        "Auto follows the theme. Gore gets pointy corners. Fairy gets big round ones.",
         "Pick Angular if you like sharp things. Bubbly if you like round things.",
         "Neon makes tooltips look like hacker terminal output. Very cool.",
-        "Classic is the boring normal box. You probably already know what it looks like.",
+        "Classic is the plain normal box.",
         "The shape of the box that tells you things. Very important decision, truly.",
         "Congratulations, you found the style settings for the boxes that explain things.",
         "Change it. Look at tooltips around the app. See if you like it. Very experimental.",
@@ -2443,7 +3583,7 @@ _DUMBED: dict[str, list[str]] = {
         "Gone is gone. Make a new one if you need it back.",
     ],
     "patreon_btn": [
-        "Click this to give the dev money. Very simple concept.",
+        "Want more stuff? Toss a few bucks at Patreon.",
         "Patreon. Money. Developer. Creates more stuff. You can help.",
         "Think of it as a tip jar. For software. For a panda.",
         "Your dollar could fund the next hidden theme. Worth it.",
@@ -2453,13 +3593,14 @@ _DUMBED: dict[str, list[str]] = {
         "Congratulations on considering supporting the developer. The panda appreciates it.",
     ],
     "help_btn": [
-        "Click here to open the Help menu. Shocking, I know.",
-        "Shortcuts, About, Export/Import settings. All in here. It's a whole menu.",
+        "Help menu with shortcuts, About, and export/import options.",
+        "The dropdown has shortcuts, About, and export/import settings. Everything is in one place.",
         "Press F1 and skip this button entirely for keyboard shortcuts. You're welcome.",
-        "Export and Import settings are in here too, buried under Help like nature intended.",
-        "It's a dropdown menu. Click it. Read the options. Pick one. Complicated stuff.",
+        "Export and Import settings are in here too, under Help where people expect them.",
+        "It's a dropdown menu with shortcuts, About, and export/import options. Pick one.",
         "The Help menu. Wild concept: press F1 instead and skip this button entirely.",
         "Keyboard shortcuts are listed in here. You'll use them eventually.",
+        "Reset buttons live in Settings if you need to roll everything back.",
         "Congratulations on finding the Help menu. The irony of getting a tooltip for Help is not lost.",
     ],
     "use_theme_sound": [
@@ -2493,11 +3634,11 @@ _DUMBED: dict[str, list[str]] = {
         "It's a sound dropdown. It changes the click sound. That's it.",
     ],
     "alpha_fixer_tab": [
-        "This is the Alpha & RGBA Adjuster tab. You click on it. You were already on it. Ctrl+1 also works.",
-        "Alpha & RGBA Adjuster: fixing transparency since whenever this app was made.",
+        "This is the Alpha Fixer tab. You click on it. You were already on it. Ctrl+1 also works.",
+        "Alpha Fixer: fixing transparency since whenever this app was made.",
         "The tab with the picture frame icon. Pretty self-explanatory, no?",
         "Presets, sliders, batch processing — all the exciting alpha-fixing action lives here.",
-        "If you needed a tooltip to find the Alpha & RGBA Adjuster tab you might be in trouble.",
+        "If you needed a tooltip to find the Alpha Fixer tab you might be in trouble.",
         "Alpha. Fixer. Tab. You're on it. Press Ctrl+1 if you ever end up somewhere else.",
         "Congratulations, you found the main tab. This is where most of the action happens.",
         "Batch fix transparency on entire folders. That's this tab's superpower.",
@@ -2505,7 +3646,7 @@ _DUMBED: dict[str, list[str]] = {
     "converter_tab": [
         "The Converter tab converts files. Mind-blowing, I know. Press Ctrl+2 to jump here.",
         "You put files in, you pick a format, and… it converts them. Shocker.",
-        "For when Alpha & RGBA Adjuster is too exciting and you just want boring format changes.",
+        "For when Alpha Fixer is too exciting and you just want boring format changes.",
         "Supports like a dozen formats. PNG, JPEG, WEBP, etc. Click it already.",
         "Converter. Con-vert-er. Files go in one format, come out another. There you go.",
         "Ctrl+2 to jump here. If clicking is still somehow too hard.",
@@ -2520,7 +3661,7 @@ _DUMBED: dict[str, list[str]] = {
         "History tab: for when you can't remember what you broke.",
         "Ctrl+3 gets you here. In case clicking is still a challenge.",
         "Congratulations on finding History. Your past batches are all recorded here.",
-        "Three sub-tabs: Converter, Alpha, and Selective Alpha. Very organized.",
+        "Three sub-tabs: Converter, Alpha, and Alpha Painter. Very organized.",
     ],
     "history_refresh_btn": [
         "Refresh. Click it. History updates. Not hard.",
@@ -2534,7 +3675,7 @@ _DUMBED: dict[str, list[str]] = {
     ],
     "history_export_btn": [
         "Export the current history to a CSV file. Opens a save dialog. Very intuitive.",
-        "Saves the visible sub-tab (Converter or Alpha & RGBA Adjuster) as a spreadsheet-friendly CSV.",
+        "Saves the visible sub-tab (Converter or Alpha Fixer) as a spreadsheet-friendly CSV.",
         "Open in Excel. Google Sheets. Notepad. Whatever. It's just a CSV.",
         "Exports only the currently active sub-tab. Switch tabs to export the other one.",
         "Good for auditing big batches or sending logs to someone who doesn't have this app.",
@@ -2543,7 +3684,7 @@ _DUMBED: dict[str, list[str]] = {
         "Switch between sub-tabs first if you want to export a different type of history.",
     ],
     "history_clear_btn": [
-        "This erases all history. Gone. Forever. No takebacks.",
+        "Clear all history. Starts over from zero.",
         "Clear All History = delete everything in this list. Simple.",
         "Clears your processing history. Doesn't delete actual files, just the records.",
         "Warning: this permanently wipes the log. Or don't, up to you.",
@@ -2563,7 +3704,7 @@ _DUMBED: dict[str, list[str]] = {
         "Click a row to expand it and see the individual file names. Hidden details!",
     ],
     "history_alpha_sub": [
-        "Alpha & RGBA Adjuster history sub-tab. Lists your alpha-fixing sessions. Very niche, very useful.",
+        "Alpha Fixer history sub-tab. Lists your alpha-fixing sessions. Very niche, very useful.",
         "Shows what preset was used, how many files, how many errors. Pretty handy.",
         "If it's yellow, there were errors. Click Refresh to make sure it's up to date.",
         "Up to 50 sessions are logged. After 50, the oldest ones are removed.",
@@ -2573,13 +3714,13 @@ _DUMBED: dict[str, list[str]] = {
         "Click a row to expand it and see per-file results. The details are there if you want them.",
     ],
     "history_sel_sub": [
-        "Selective Alpha history sub-tab. Shows each time you ran the selective alpha tool.",
+        "Alpha Painter history sub-tab. Shows each time you ran the Alpha Painter tool.",
         "Each row shows when you ran it, what mode/zone, file count, and error count.",
         "Yellow rows had errors. Something didn't go perfectly. Probably fine.",
         "Up to 50 sessions are logged here. After 50 the oldest ones fall off.",
-        "Selective alpha logs. For the times you went in with a scalpel instead of a sledgehammer.",
-        "Selective Alpha history. Each row = one selective alpha session you ran.",
-        "Congratulations, you found the Selective Alpha history. Very specific records await.",
+        "Alpha Painter logs help you review the precise edits you saved.",
+        "Alpha Painter history. Each row = one Alpha Painter session you ran.",
+        "Congratulations, you found the Alpha Painter history. Very specific records await.",
         "Click a row to see the file names. The table is expandable. Fancy.",
     ],
     "history_conv_tree": [
@@ -2603,13 +3744,13 @@ _DUMBED: dict[str, list[str]] = {
         "50 rows max. After that, ancient history disappears. Sad but necessary.",
     ],
     "history_sel_tree": [
-        "Selective alpha session log. Each row = one time you ran selective alpha. Simple.",
+        "Alpha Painter session log. Each row = one time you ran Alpha Painter. Simple.",
         "Yellow rows = errors. Something went wrong. Zone config or file format probably.",
         "Columns: time, mode/zone, total files, successes, failures, file names.",
         "50 rows max. After that the oldest ones fall off the list.",
         "Good for tracking which zone modes you've been using and whether they worked.",
-        "Click a row to expand it and see per-file details from that selective alpha run.",
-        "Congratulations, you found the selective alpha log. Very specific records in here.",
+        "Click a row to expand it and see per-file details from that Alpha Painter run.",
+        "Congratulations, you found the Alpha Painter log. Very specific records in here.",
         "50 sessions max. After that, the oldest ones quietly vanish.",
     ],
     "history_conv_summary": [
@@ -2633,44 +3774,54 @@ _DUMBED: dict[str, list[str]] = {
         "Refreshes when you hit Refresh. Same as everything else in this tab.",
     ],
     "history_sel_summary": [
-        "Summary line below the selective alpha tree. Totals for all logged selective sessions.",
+        "Summary line below the Alpha Painter tree. Totals for all logged Alpha Painter sessions.",
         "Total sessions, total files, successes, errors. The overview for the scalpel work.",
         "High error count = zone mode config probably needs adjusting.",
         "Resets when you clear history.",
-        "Aggregate view. Big picture. For the selective alpha completionists.",
-        "Summary of all selective alpha sessions. Aggregate view.",
+        "Aggregate view. Big picture. For the Alpha Painter completionists.",
+        "Summary of all Alpha Painter sessions. Aggregate view.",
         "Congratulations on finding the summary at the bottom. Very thorough of you.",
-        "Grand total of all the selective alpha work you've done. Impressive or alarming.",
+        "Grand total of all the Alpha Painter work you've done. Impressive or alarming.",
     ],
     "history_search": [
-        "Type something here to filter the history list. It searches all columns.",
-        "Works in real time. As you type, rows that don't match disappear.",
-        "Clear the box to get all entries back.",
+        "Type here to filter the history list in real time. The search checks every column.",
+        "As you type, rows that do not match disappear.",
+        "Clear the box or use the × button to bring every entry back.",
         "Try typing a format like 'webp' or a date like '2026' to narrow it down.",
-        "The little × button clears the filter so everything shows again.",
-        "Type here to find specific sessions. Format, date, file name - it searches all of it.",
-        "Works in real time. The list shrinks as you type. Very satisfying.",
-        "Congratulations, you found the search box. It works exactly like you'd expect.",
+        "The search box helps you jump straight to matching sessions.",
+        "Type here to find specific sessions. Format, date, file name — it searches all of it.",
+        "Works in real time. The list shrinks as you type.",
+        "Partial matches work, so a short fragment can still find the right row.",
     ],
     "settings_theme_tab": [
-        "Theme tab. Pick colors. Make the app look like you want. Very self-explanatory.",
-        "Click color swatches to change them. They update immediately. Magic.",
-        "Unlocked themes show up here. Keep clicking stuff and they'll appear.",
-        "Export = save your theme to a file. Import = steal someone else's. Fair game.",
-        "Search box filters the theme list. Very useful when you've made 40 custom themes.",
+        "Theme tab: choose presets, edit colors, and keep a JSON recovery backup of your look.",
+        "Click any color swatch to update that part of the palette. Changes apply live.",
+        "Export your theme as a recovery backup file or import one to restore a saved look.",
+        "Unlocked themes appear here once you earn them.",
+        "Use the search box to filter theme presets and custom themes quickly.",
         "15 customizable color slots. Click any swatch to change it. Instant preview.",
-        "Congratulations on arriving at the Theme tab. Make it look exactly how you want.",
-        "Locked themes show a lock icon. Keep using the app and they unlock. Patience rewarded.",
+        "This tab keeps theme presets, palette editing, and import/export tools together.",
+        "Locked themes show a lock icon until they are unlocked by normal use.",
     ],
     "settings_general_tab": [
-        "General tab. Effects, sounds, trails, cursor, fonts. All the fun stuff.",
-        "Everything applies immediately. No save button needed. Just change it and it happens.",
-        "Trail, effect, and cursor combos have theme-matched options that auto-update.",
-        "Tooltip Mode is here. Dumbed Down is honestly the funniest one.",
-        "Font size, reset button, sound file — all buried in here. Explore.",
-        "Sounds, effects, trails, fonts, resets - it's all here in one glorious tab.",
-        "Congratulations on finding General Settings. You'll probably spend a while in here.",
-        "Every cosmetic tweak lives in here. None of it affects file processing. Just vibes.",
+        "General tab: click effects, trails, cursor, font, tooltip wording, and live-preview helpers.",
+        "Most settings apply immediately. No save button needed.",
+        "Theme-matched trail, effect, and cursor options automatically match the active theme when it changes.",
+        "Tooltip Mode controls how tips are written, including the fully unfiltered No Filter 🤬 mode.",
+        "Font size, reset controls, and live preview helpers are here too.",
+        "This tab holds the interaction and appearance toggles that shape the UI feel.",
+        "Theme colors live in Theme, sound lives in Sound, and general UI behavior lives here.",
+        "Use this tab when you want to tune the app's personality without changing file handling.",
+    ],
+    "settings_sound_tab": [
+        "Sound tab. Sounds, profiles, and volume live here.",
+        "All sound settings apply immediately. No restart needed. Just toggle and hear.",
+        "Use theme sound: active theme picks the click sound. Panda = soft chime. Gore = thud.",
+        "Sound profile: manual selection. 20 profiles. Rock, Bark, Meow, Purr. Your call.",
+        "Volume slider. Move it. Hear the difference. Basic concept.",
+        "Event sounds for theme changes, tab switches, and file drops. All off by default.",
+        "Congratulations on finding the Sound tab. Your ears will thank you.",
+        "Enable sounds and pick a profile that matches your mood. Bark? Valid life choice.",
     ],
     "alpha_file_count_lbl": [
         "File count. How many files are in the list. Not rocket science.",
@@ -2713,7 +3864,7 @@ _DUMBED: dict[str, list[str]] = {
         "Each file processed moves it a little. Many files, many little moves.",
     ],
     "alpha_status_lbl": [
-        "Status label. Tells you what the Alpha & RGBA Adjuster is currently doing.",
+        "Status label. Tells you what Alpha Fixer is currently doing.",
         "'Ready.' means nothing is running. Congratulations on your free time.",
         "Shows ✔ and ✘ counts after each batch. Green numbers are good. Red are bad.",
         "Check the log below if errors appear here. The log has the details.",
@@ -2723,7 +3874,7 @@ _DUMBED: dict[str, list[str]] = {
         "Idle = nothing happening. Anything else = something is happening. Simple.",
     ],
     "conv_status_lbl": [
-        "Status label for the Converter. Like the one in Alpha & RGBA Adjuster but for converting.",
+        "Status label for the Converter. Like the one in Alpha Fixer but for converting.",
         "'Ready.' = idle. Numbers after = batch results.",
         "Shows how many converted successfully vs how many exploded.",
         "Log panel below has the per-file breakdown if anything went wrong.",
@@ -2731,6 +3882,87 @@ _DUMBED: dict[str, list[str]] = {
         "Converter status. Same idea as the alpha one but for converting.",
         "Congratulations on reading the converter status. Very informative decision.",
         "'Ready.' = nothing happening. Numbers = something happened. Interpret accordingly.",
+    ],
+    "conv_output_format_group": [
+        "Output format settings. What the files become after conversion.",
+        "Pick a format, set quality if it matters. Done.",
+        "PNG = lossless. JPEG = smaller files but squishier quality.",
+        "The output format section. Your files will emerge as whatever you pick here.",
+    ],
+    "conv_output_group": [
+        "Where the converted files end up. Folder and name settings.",
+        "Blank folder = saves next to source. Folder set = saves there.",
+        "Suffix = renamed output. No suffix = overwrites source. Choose carefully.",
+        "Output folder and suffix settings. Where converted files go and what they're called.",
+    ],
+    "conv_resize_group": [
+        "Optional resize. Your images can come out a different size if you want.",
+        "Check 'Enable resize' and set dimensions. That's the whole thing.",
+        "Lock aspect ratio = one dimension changes, the other follows. Proportional.",
+        "Leave disabled if you want the same image dimensions, just a different format.",
+    ],
+    "conv_recipe_group": [
+        "Use named, ordered recipes for resize, alpha, channels, edge cleanup, and format selection.",
+        "Edit the JSON steps to configure order, then save that preset for later.",
+        "Import or export a preset as JSON and inspect the Before/After preview.",
+    ],
+    "conv_recipe_controls": [
+        "Choose a recipe, edit its JSON, import one, export one, or remove the saved preset.",
+        "The recipe list and selected preset are remembered in app settings.",
+        "The queue still uses the regular worker, per-file failures, and safe output staging.",
+    ],
+    "conv_recipe_source_root": [
+        "Set the source folder for matching folder alpha references in previews and batches.",
+        "This folder is remembered; you still review the matches before conversion.",
+    ],
+    "conv_recipe_source_root_browse": [
+        "Pick the folder containing the source images to match with alpha references.",
+        "Previewing a match does not approve the batch; review happens when conversion starts.",
+    ],
+    "conv_collision_policy": [
+        "Pick Overwrite, Skip existing, or Keep both for destination conflicts.",
+        "If conversion produces the same bytes as an existing output, it is left unchanged.",
+        "Keep both uses a numbered filename instead of replacing the prior output.",
+    ],
+    "conv_files_lbl": [
+        "This is the list of files and folders queued for conversion.",
+        "Drag stuff here. Or use the buttons. Or both.",
+        "Input files section. Drag things in here. Or use the buttons above.",
+    ],
+    "conv_out_dir_lbl": [
+        "Output folder. Leave blank for 'same place as the input'.",
+        "Blank = saves next to input. Path set = saves in that folder.",
+        "Output folder label. The input box beside it is where you put the path.",
+    ],
+    "conv_suffix_lbl": [
+        "Suffix added to output filenames. Like '_converted' or '_new'.",
+        "Blank suffix = overwrites source file. Careful with that.",
+        "Filename suffix label. Type a suffix in the box to the right.",
+    ],
+    "conv_format_lbl": [
+        "Output format. The thing to the right lets you pick it.",
+        "Format dropdown is right there. Click it. Pick a format.",
+        "Convert to label. The dropdown is to the right, pick the format there.",
+    ],
+    "conv_quality_lbl": [
+        "JPEG/WEBP quality setting. Higher = better but bigger.",
+        "Lossy formats only. PNG doesn't care. Set it and forget it.",
+        "Quality label. The spinner beside it controls the value.",
+    ],
+    "conv_preview_lbl": [
+        "The preview pane below shows source and output side by side.",
+        "Drag the divider to compare. Ctrl+Scroll to zoom. Middle-drag to pan.",
+        "Preview label. The comparison widget is right below it.",
+    ],
+    "alpha_output_group": [
+        "Output folder and suffix settings for processed alpha files.",
+        "Blank folder = saves next to source. Add a suffix to avoid overwriting.",
+        "Alpha tool output group — where fixed files get saved.",
+    ],
+    "alpha_tune_group": [
+        "Threshold and clamp settings for alpha channel processing.",
+        "Threshold controls aggressiveness of transparency. Clamp constrains output alpha range.",
+        "Alpha channel settings group — fine-tune how alpha is applied.",
     ],
     "theme_search": [
         "Type a theme name here to filter the dropdown. Like searching but for themes.",
@@ -2781,6 +4013,12 @@ _DUMBED: dict[str, list[str]] = {
         "Some styles look better at faster speeds. Experiment until one looks right.",
         "Congratulations on finding the Trail Style dropdown. There are a surprising number of options.",
         "You can override this with Use Theme Trail if you want fully automatic styling.",
+        "Fire trail: warm embers drift upward — yellow at the mouse, red further back. Looks great on Gore.",
+        "Lightning trail: flash-bang bolt segments appear and disappear super fast. Very electric.",
+        "Noodle style: physics chain dangling behind cursor. It wobbles. It's great.",
+        "Plasma trail: purple-cyan electric arcs crackle and vanish. Static discharge energy.",
+        "Sakura trail: pink spinning petals drift and fall. Pairs great with floral themes.",
+        "Smoke trail: expanding gray puffs rise and fade. Subtle and satisfying.",
     ],
     "use_theme_trail": [
         "Check this and the trail changes color automatically for each theme. Smart.",
@@ -2843,12 +4081,12 @@ _DUMBED: dict[str, list[str]] = {
         "Different themes get different cursors. Otter Cove gets a special one, others get sensible ones.",
     ],
     "cursor_anim": [
-        "Makes your cursor wiggle/cycle between related emoji. It's fun.",
-        "🦈 snaps. 🔥 flickers. ✨ sparkles. Your cursor is now alive. Sort of.",
-        "Only works if your cursor has animation frames defined. Not all do.",
+        "Makes your cursor animate — spin for round emoji, wobble for directional ones. It's fun.",
+        "🦈 wobbles side-to-side. 🔥 rocks back and forth. ✨ spins. Your cursor is now alive. Sort of.",
+        "Only works if your cursor has an animation type (spin/wobble). Static emoji just sit there.",
         "Turn it off if you want your cursor to stop doing things. Valid choice.",
-        "It's 2.5 frames per second. Very cinematic.",
-        "It cycles between a few related emoji every few frames. Novelty factor: high.",
+        "Spin runs at ~12 fps, wobble at ~17 fps. Very cinematic.",
+        "Pre-rendered frames mean no extra CPU hit during playback. Just vibes.",
         "Congratulations on enabling cursor animation. Your cursor now has opinions.",
         "Turn it off if the wiggling is distracting. Not every cursor needs to be alive.",
     ],
@@ -2901,6 +4139,8 @@ _DUMBED: dict[str, list[str]] = {
         "Try each option. The banner updates live. Very easy to experiment.",
         "Congratulations on finding the banner animation style dropdown. Many options exist.",
         "Flock is the fancy one with floating particles around the header. Very extra.",
+        "Orbit mode: the banner emoji circles around its centre point like a satellite. Great for space/alien themes.",
+        "Glitch mode: the emoji stutters and jitters in random positions each frame. Perfect for gore, cyber, or alien vibes.",
     ],
     "banner_use_theme_anim_check": [
         "Tick this and the banner animation style is picked automatically by the active theme.",
@@ -2995,31 +4235,30 @@ _DUMBED: dict[str, list[str]] = {
     "sound_path": [
         "Path to your custom click sound. WAV file. Put the path here or browse.",
         "Leave it blank for the default 'blip' sound. Totally fine.",
-        "Custom WAV path. For when the default sound isn't aggressive enough.",
-        "Type the path or use Browse. Both work. Pick your adventure.",
-        "If the path is wrong, the sound won't play. It'll just be silent. Sad.",
-        "WAV files only. Not MP3, not OGG. WAV. Very specific requirement.",
-        "Congratulations on finding the custom sound path field. Browse or type. Either works.",
+        "Use this when you want a specific sound file instead of the built-in synthesized click.",
+        "Type the path or use Browse — both update the same setting.",
+        "If the path is wrong, the custom click sound is skipped until the file can be found.",
+        "WAV files are the supported custom-click format here.",
+        "This field is optional; leaving it blank keeps the built-in click sound.",
         "Leave it blank for the built-in default blip. It's honestly quite pleasant.",
     ],
     "sound_browse": [
-        "Opens a file browser. For finding WAV files. You know what a file browser is.",
-        "Click this if typing the path seems like too much work. It is too much work.",
-        "Navigate. Find WAV. Click Open. Done. Very advanced stuff.",
+        "Open a file picker to choose a custom WAV click sound.",
+        "Use this instead of typing the full path by hand.",
+        "After you pick a file, the path field is filled in automatically.",
         "Find your custom click sound file here. WAV format.",
-        "Browse = look through folders for a file. That's literally what it means.",
-        "Congratulations on finding Browse. Now click it and find your WAV file.",
-        "It opens a file picker. You pick a WAV. Very advanced two-step process.",
+        "This is the quickest way to point the click-sound field at a valid file.",
+        "It opens a standard file picker and filters for supported sound files.",
         "The path fills in automatically after you pick a file. That's what Browse does.",
     ],
     "sound_volume_slider": [
-        "How loud the sounds are. Left = quiet. Right = loud. Slider. You understand sliders.",
-        "0 = no sound at all. 100 = full volume. Pick a number. Any number. It works.",
+        "Master volume for application sounds. Left = quieter, right = louder.",
+        "0 = silent. 100 = full volume.",
         "Master volume for all the sounds in the app. Drag it. See what happens.",
-        "Quieter = less annoying. Louder = more satisfying. It's a volume slider. Classic.",
+        "This affects the sound profiles, theme sounds, and enabled feedback sounds together.",
         "Set to 0 as a quick mute. Works with sounds still enabled. Sneaky.",
-        "Wild concept: you control how loud the app sounds are. Right here.",
-        "Congratulations on finding volume control. Now make the noises the right volume.",
+        "Use this instead of disabling individual sounds when you just want everything softer.",
+        "The percentage label next to the slider reflects the current master level.",
         "Drag it left to get quieter. Drag it right to get louder. That's how volume works.",
     ],
     "sound_success_check": [
@@ -3122,35 +4361,45 @@ _DUMBED: dict[str, list[str]] = {
         "Congratulations on finding the drag-enter sound. It fires when drag enters the zone.",
         "Very subtle. Just a soft tone to confirm you're in the right place.",
     ],
+    "sound_mute_all_btn": [
+        "Uncheck all three event-sound checkboxes in one click. Quick silence.",
+        "Turns off theme-change, tab-switch, and drag-enter sounds at once.",
+        "Doesn't touch the master Enable sounds toggle. Just the three event boxes.",
+        "Handy before a long session when you want event-sound silence.",
+        "Re-enable any sound individually after using Mute all.",
+        "One button. Three checkboxes off. Done.",
+        "Mute all event sounds without turning off the master sound toggle.",
+        "Silence the three event checkboxes fast. Volume and master toggle stay put.",
+    ],
     "sound_zone_paint_check": [
         "Little brush sound when you paint a zone. Off by default.",
-        "Fires while you draw on the Selective Alpha canvas. Satisfying clicks.",
+        "Fires while you draw on the Alpha Painter canvas. Satisfying clicks.",
         "Throttled so it doesn't rapid-fire like a machine gun while brushing.",
         "Tells you the canvas is actually responding. Reassuring.",
         "Turn it on. Turn it off. Totally optional. But kind of fun.",
-        "Check for brush sounds while painting on the selective alpha canvas. Art noises.",
+        "Check for brush sounds while painting on the Alpha Painter canvas. Art noises.",
         "Congratulations on finding the zone paint sound. Enable for satisfying canvas audio.",
         "Throttled so it doesn't rapid-fire. Just occasional confirmation clicks.",
     ],
     "sound_mask_copy_check": [
-        "Click sound when you copy a zone mask. Off by default.",
-        "Short click = the mask is in the clipboard. Simple.",
+        "Click sound when you copy a zone. Off by default.",
+        "Short click = the zone is in the zone clipboard. Simple.",
         "Different sound from Paste so you know which one happened.",
-        "Fires when you press the Copy Mask button on a zone row.",
-        "Useful if you copy and paste a lot of masks across zones.",
-        "Check for a click when you copy a zone mask. Audio confirmation it worked.",
-        "Congratulations on finding the mask-copy sound toggle. Very specific, very useful.",
+        "Fires when you press the Copy Zone button on a zone row.",
+        "Useful if you copy and paste a lot of zones across rows.",
+        "Check for a click when you copy a zone. Audio confirmation it worked.",
+        "Congratulations on finding the zone-copy sound toggle. Very specific, very useful.",
         "Short distinct click. Different from Paste sound so you know which happened.",
     ],
     "sound_mask_paste_check": [
-        "Pop sound when you paste a mask onto a zone. Off by default.",
-        "Short pop = the pasted mask is now applied. You did it.",
+        "Pop sound when you paste a zone onto a zone. Off by default.",
+        "Short pop = the pasted zone is now applied. You did it.",
         "Different from Copy so you know the paste actually went through.",
-        "Only fires when there is a copied mask to paste. Obviously.",
-        "Good for confirming zone-to-zone mask transfers worked.",
-        "Check for a pop when you paste a mask. Confirmation the paste actually worked.",
-        "Congratulations on finding the mask-paste sound option. Enable for paste confirmation.",
-        "Only plays if there's a mask to paste. Silent if clipboard is empty.",
+        "Only fires when there is a copied zone in the zone clipboard to paste. Obviously.",
+        "Good for confirming zone-to-zone transfers worked.",
+        "Check for a pop when you paste a zone. Confirmation the paste actually worked.",
+        "Congratulations on finding the zone-paste sound option. Enable for paste confirmation.",
+        "Only plays if there's a zone in the zone clipboard to paste. Silent if the clipboard is empty.",
     ],
     "sound_bat_screech_check": [
         "Bat screech plays when you switch to Bat Cave theme. Off by default.",
@@ -3361,6 +4610,7 @@ _DUMBED: dict[str, list[str]] = {
         "Check to preserve EXIF data. Uncheck to strip it for cleaner files.",
         "Congratulations on finding the metadata toggle. Important for photo workflows.",
         "EXIF = camera model, date, GPS. ICC = color profile. Both controlled by this.",
+        "Keep supported photo information and DPI in JPEG, PNG, WEBP, TIFF, or AVIF output. TIFF-to-TIFF can keep multiple pages; other outputs and previews show page 1. Some TIFF details may not survive.",
     ],
     "before_stats_panel": [
         "This shows the alpha stats BEFORE you did anything. Original image. Untouched.",
@@ -3392,19 +4642,19 @@ _DUMBED: dict[str, list[str]] = {
         "The console icon and disc ID appear automatically. No manual input needed.",
         "If the detection is wrong, ignore the banner. It's just a suggestion, not a verdict.",
     ],
-    # ---------------------------------------------------------------- Selective Alpha tab
+    # ---------------------------------------------------------------- Alpha Painter tab
     "selective_alpha_tab": [
-        "This is the paint-on-it tab. Draw zones on the image, each zone gets its own see-through level.",
-        "Up to 7 coloured zones. Paint them. Give each an alpha value. Click Apply.",
-        "Draw, set numbers, click Apply. That's the whole workflow. You've totally got this.",
-        "The coloured blobs are just previews. Don't panic. They show up as transparency after Apply.",
-        "Paint by numbers but for transparency. More artistic than it sounds.",
-        "Ctrl+4 to jump here. If clicking the tab seems like too much effort.",
-        "Congratulations on finding the Selective Alpha tab. Zone painting awaits.",
-        "Each zone gets its own alpha level. More control than the main fixer tab.",
+        "This is Alpha Painter. Draw colour-coded zones on the image and give each zone its own transparency level.",
+        "The visible coloured zones can be painted and adjusted independently.",
+        "Open an image, paint the zones you want, then save the result when it looks right. Shared-zone imports and the zone clipboard can help when you reuse the same layout.",
+        "The coloured overlays are previews so you can see where each zone will affect transparency.",
+        "Alpha Painter is meant for more targeted edits than the main Alpha tool, especially when you want to reuse shared zones or clipboard copies.",
+        "Ctrl+4 jumps straight to Alpha Painter.",
+        "Zone painting and cleanup tools live here.",
+        "Each zone gets its own alpha level for precise control.",
     ],
     "sa_open_btn": [
-        "Click to open an image. You know what Open means, right?",
+        "Click to open an image so Alpha Painter has something to work on and shared zones have somewhere to go.",
         "Opens a file. The image appears on the canvas. Revolutionary.",
         "Supported: PNG, JPG, BMP, TIFF, WEBP, TGA, GIF, ICO. Basically everything.",
         "Opening a new image clears all your zones. Just a heads-up before you click.",
@@ -3414,17 +4664,17 @@ _DUMBED: dict[str, list[str]] = {
         "The image loads to the canvas. Zone painting can then begin. One step at a time.",
     ],
     "sa_save_btn": [
-        "Saves the result. Grey until you click Apply. Then it wakes up.",
-        "Apply first, then Save. Two steps. You can do it.",
-        "Output is PNG because PNG keeps alpha. We're not amateurs.",
-        "File gets '_selective_alpha' added to the name. Very descriptive.",
-        "Grey = nothing to save yet. Click Apply first, then this button.",
-        "Grey until you Apply. Then it turns active and you can save your result.",
-        "Congratulations on being ready to save. That means you clicked Apply. Well done.",
-        "Saves as PNG with '_selective_alpha' appended. Good naming convention built right in.",
+        "Save applies the painted zones and opens the export dialog. You do not need a separate Apply or preview step.",
+        "Paint at least one zone first; Save applies the current masks and alpha values before exporting.",
+        "PNG is the default and preserves alpha. The dialog also offers WebP, TIFF, and TGA.",
+        "The suggested filename adds '_alpha_painter' to the original name.",
+        "Use Save when your zones are ready; it applies the current edits and asks where to export.",
+        "The loaded image stays unchanged; Save writes the applied result to the path you choose.",
+        "The default PNG output keeps the edited transparency intact.",
+        "Save applies the painted zone values before opening the export dialog.",
     ],
     "sa_show_highlights": [
-        "Shows or hides the coloured zone overlays. Basically a 'see the highlights' button.",
+        "Shows or hides the coloured zone overlays. Basically a 'see the highlights' button when you are comparing the painted layout with the original image.",
         "On = you can see the painted zones. Off = just the plain image. Simple.",
         "Auto turns on when the image has multiple alpha zones in it.",
         "Off by default. Toggle it on to see all the coloured blob overlays.",
@@ -3436,21 +4686,40 @@ _DUMBED: dict[str, list[str]] = {
         "Congratulations on toggling highlights. You now control zone visibility like a boss.",
         "Highlights visible = editing mode. Highlights off = review mode. Use both.",
     ],
+    "sa_tool_labels": [
+        "Keep the palette icon-only, or show each tool's name beside its icon.",
+        "Turn Labels on when you want the full tool names visible.",
+        "This is only a display choice; your active tool and keyboard shortcuts stay the same.",
+        "Your label preference is saved and travels with Alpha Painter settings exports.",
+        "If space gets tight, the palette keeps its icons visible before adding names.",
+    ],
+    "sa_tool_settings": [
+        "Open the contextual tool controls for brush and eraser size, edge snapping, and palette labels.",
+        "These controls live in the top toolbar so the left tool rail can stay narrow.",
+        "Changing a tool setting does not alter masks that are already painted.",
+    ],
+    "sa_canvas_only": [
+        "Hide the palette and inspector for a bigger canvas. Press it again to get them back.",
+        "The panels return with their earlier visibility, splitter proportions, and focused control.",
+        "This changes the layout, not your picture or painted zones.",
+        "The canvas stays ready for drawing, and your usual shortcuts keep working.",
+        "Need more image room? Canvas-only is reversible, so go ahead and try it.",
+    ],
     "sa_tool_freehand": [
-        "Hold mouse, drag, paint zone colour everywhere you drag. Like MS Paint but for alpha.",
+        "Brush: hold mouse, drag, paint zone colour everywhere you drag. Like MS Paint but for alpha.",
         "Drag over the stuff you want to mark. Simple as that.",
-        "Bigger brush = wider stroke. Use the brush size spinbox below.",
+        "Bigger brush = wider stroke. Adjust it in the Tool Size controls.",
         "Auto-correct will tidy up wobbly strokes if you check the checkbox.",
         "The classic 'just drag it' tool. Perfect for when you have no idea what else to try.",
         "Hold mouse, drag, zone appears. Classic freehand approach. Very artsy.",
-        "Congratulations on choosing Freehand. The most intuitive tool in the box.",
+        "Congratulations on choosing Brush. The most intuitive tool in the box.",
         "Great for irregular shapes. Terrible for precise rectangles. Use the shape tools for those.",
     ],
     "sa_tool_line": [
         "Click, drag, release. Straight line appears. Very impressive.",
         "Drag from start to end. A straight line fills the zone mask. Shocking.",
         "A dashed preview shows where the line will go before you release.",
-        "Brush size controls how wide the line is.",
+        "The Brush size control sets how wide the line is.",
         "For when your freehand looks like a toddler drew it. Straight line to the rescue.",
         "Drag from point A to point B. Straight line painted. Very efficient.",
         "Congratulations on finding the Line tool. Straight lines are now your power.",
@@ -3497,14 +4766,224 @@ _DUMBED: dict[str, list[str]] = {
         "Esc cancels. Close Polygon button also works. Multiple ways out if it goes wrong.",
     ],
     "sa_tool_eraser": [
-        "Drag to erase. Removes paint from ALL zones, not just the active one. All of them.",
-        "The eraser does not discriminate between zones. Complete and total erasure.",
-        "Eraser size below controls how wide the erased area is.",
+        "Erase: drag to remove paint from the active zone only.",
+        "The eraser works on the selected zone; switch zones to erase another one.",
+        "The Eraser size in Tool Size controls how wide the erased area is.",
         "Great for fixing the overlaps you definitely didn't intend to make.",
-        "After erasing, those pixels go back to original alpha when you click Apply.",
-        "Drag to erase paint from the canvas. Works on ALL zones. All of them.",
-        "Congratulations on finding the Eraser. Zone corrections are now possible.",
-        "Erased areas return to original alpha after Apply. Clean slate pixels.",
+        "After erasing, those pixels go back to original alpha in the saved result.",
+        "Drag to erase paint from the active zone on the canvas.",
+        "Congratulations on finding Erase. Zone corrections are now possible.",
+        "Erased areas return to original alpha in the saved result. Clean slate pixels.",
+    ],
+    "sa_tool_transform": [
+        "Move: drag to move a zone mask. No painting involved.",
+        "Shift+drag to rotate around the zone centroid. Ctrl+drag to scale.",
+        "Plain drag moves it. Shift+drag spins it. Ctrl+drag resizes it.",
+        "One undo step for the whole drag. Release to commit. Ctrl+Z to undo.",
+        "Clicks on a painted zone pixel — that zone gets moved.",
+        "If you click on empty canvas, the active zone gets transformed.",
+        "Rotation is controlled by horizontal drag distance. Right = clockwise.",
+        "Scale up by dragging right with Ctrl. Drag left to shrink.",
+        "No drift — every frame recalculates from the original mask. Clean.",
+        "Release mouse to lock the transform in. Then Ctrl+Z if you regret it.",
+        "Moves zone masks around without painting. Drag, rotate, or scale them.",
+    ],
+    "sa_tool_linear_gradient": [
+        "Drag from the full-coverage end toward the end that fades away.",
+        "Watch the preview, then release to add the gradient as one undo step.",
+        "Opacity and flow change coverage; the zone alpha stays the output value.",
+        "The first point is solid; the second is transparent coverage.",
+        "The gradient changes mask coverage, not the zone's target alpha.",
+    ],
+    "sa_tool_radial_gradient": [
+        "Start in the middle and drag outward to choose how far the fade reaches.",
+        "The preview shows the soft circle before release commits it.",
+        "Opacity and flow change coverage; the zone alpha stays the output value.",
+        "Start at the center and end at the outer radius.",
+        "The gradient changes mask coverage, not the zone's target alpha.",
+    ],
+    "sa_tool_restore": [
+        "Drag to clear coverage from every unlocked zone and show the source alpha again.",
+        "Locked zones are left alone, and one drag is one undo step.",
+        "Restore removes zone coverage; it is different from painting alpha zero.",
+        "Pixels without zone coverage keep the loaded image's source alpha.",
+        "Undo brings back every unlocked zone affected by the restore stroke.",
+    ],
+    "sa_brush_symmetry": [
+        "Choose whether brush and restore strokes are mirrored across the canvas.",
+        "Horizontal mirrors left/right; Vertical mirrors top/bottom; Both uses both.",
+        "Changing symmetry affects new strokes, not earlier paint.",
+        "Mirrored dabs that land on the same pixel are not applied twice.",
+        "This setting does not alter output priority or zone alpha.",
+    ],
+    "sa_refine_radius": [
+        "Choose how far the edge snap searches from your selection boundary.",
+        "The radius uses image pixels. Larger searches can reach more distant edges.",
+        "Use a smaller radius when nearby objects might be confused with your selection.",
+        "This controls the reach of Snap to edges after drawing.",
+        "Try a small radius to avoid pulling in neighboring contours.",
+    ],
+    "sa_refine_threshold": [
+        "Choose the minimum edge strength that selection refinement will include.",
+        "A higher percentage keeps only stronger image boundaries.",
+        "The threshold is used when Snap to edges runs.",
+        "Only contours at or above this strength are added.",
+        "This affects edge matching, not brush opacity or coverage.",
+    ],
+    "sa_copy_all_zones": [
+        "Save canvas masks and alpha values to the selected full-layout slot.",
+        "Saves the current state of all zones to the all-zones clipboard.",
+        "The all-zones clipboard survives opening a new image. Paste later.",
+        "Combine with Paste All Zones to clone a layout across images.",
+        "Each mask is stored as a separate array. All of them.",
+        "Not the same as the zone clipboard. Separate thing.",
+        "Good for when you want to reuse zone work on a similar image.",
+        "Copies everything. All zones. Even the empty ones.",
+    ],
+    "sa_paste_all_zones": [
+        "Paste all zone masks from clipboard. All of them at once.",
+        "Masks resize automatically if the image is a different size.",
+        "One big undo step. Ctrl+Z takes it all back.",
+        "Empty all-zones clipboard slots clear those zones. Intentional.",
+        "Use after Copy All Zones. That's the workflow.",
+        "Greyed out until you've done a Copy All Zones first.",
+        "Replaces all current zone masks in one go.",
+        "Pasting zones from clipboard. All of them. Simultaneously.",
+    ],
+    "sa_az_slot_combo": [
+        "Pick which all-zones clipboard slot to copy into or paste from.",
+        "Each slot holds a complete snapshot of all zone masks.",
+        "Multiple slots let you keep several layouts at once without repainting.",
+        "Slots survive image switches. Copy, switch images, paste.",
+        "The slot label shows what was last saved there.",
+        "Swap between slots to compare different zone arrangements.",
+        "Select a slot then hit Copy All or Paste All.",
+        "It's a dropdown. Pick a slot. Use Copy All or Paste All on it.",
+    ],
+    "sa_az_slot_add": [
+        "Add a new empty all-zones clipboard slot to the dropdown.",
+        "Use this when you've filled all existing slots and need another.",
+        "New slot starts empty. Fill it with Copy All Zones.",
+        "Slots are added at the end of the list.",
+        "No hard limit on the number of slots.",
+        "Click plus, select new slot, use Copy All Zones to fill it.",
+        "Adds another slot. Because five wasn't enough apparently.",
+        "More slots for more zone layouts. Tap this to get more.",
+    ],
+    "sa_az_slot_clear": [
+        "Clear saved masks and alpha values from this full-layout slot.",
+        "The slot stays in the dropdown. Just the data inside gets wiped.",
+        "No undo. Once cleared, it's gone until you refill it.",
+        "Greyed out if the slot is already empty.",
+        "Use it to reclaim a slot for a different image's zone layout.",
+        "Wipe the snapshot. Slot stays. Refill with Copy All Zones.",
+        "Clears it. The slot remains. Simple.",
+        "Confirm before clearing an occupied slot. The slot lives on.",
+    ],
+    "sa_az_slot_del": [
+        "Delete this full-layout slot and its contents.",
+        "The stored zone snapshot is permanently removed along with the slot.",
+        "Remaining slots are renumbered after deletion.",
+        "Disabled when only one slot remains — at least one is required.",
+        "Use this to clean up all-zones slots you no longer need.",
+        "Deletes the slot and its snapshot. No undo.",
+        "Removes the slot entirely. Different from Clear, which keeps the slot.",
+        "Tidy up the dropdown by removing all-zones slots you're done with.",
+    ],
+    "sa_import_to_az_slot": [
+        "Save shared masks and alpha values to the selected full-layout slot.",
+        "Keep the shared layout in this slot for later. The canvas stays as it is.",
+        "This stores the shared layout for later; it does not import it onto the canvas.",
+    ],
+    "sa_slot_combo": [
+        "Pick which zone slot to save into or paste from.",
+        "Each slot holds one painted zone reusable on any zone or image.",
+        "Multiple slots let you keep multiple shapes or regions handy.",
+        "Slots survive image switches. Save a zone, switch images, paste it.",
+        "Slot label shows zone name and time of last save.",
+        "Pick a slot, then use Save or Paste to interact with it.",
+        "It's a dropdown. Pick a slot. Save into it or paste from it.",
+        "Select here, then use the Save/Paste buttons below.",
+    ],
+    "sa_slot_save": [
+        "Saves the active zone's painted area into the selected slot. Overwrites it.",
+        "Save before switching images if you want the zone later.",
+        "The slot updates its label after saving so you know what's in it.",
+        "Any zone, any time. Save it now, paste it anywhere later.",
+        "Overwrites whatever was there before once you confirm.",
+        "Click Save to store the current zone into the selected slot.",
+        "Simple. Paint zone, pick slot, click Save.",
+        "Saves the zone. Permanently (until you clear or overwrite it).",
+    ],
+    "sa_slot_paste": [
+        "Pastes the selected slot's zone into the active zone using the selected mode.",
+        "Resizes automatically if the image is a different size from when you saved.",
+        "One undo step. Ctrl+Z to take it back immediately.",
+        "Greyed out when the selected slot is empty.",
+        "Select the right zone first, then paste. Zone matters.",
+        "The slot still has its zone after pasting. Paste again if you need to.",
+        "Pastes stored zone into active zone. Undo if wrong.",
+        "Select zone, select slot, click Paste. Done.",
+    ],
+    "sa_slot_add": [
+        "Add a new empty zone slot to the dropdown.",
+        "Use this when all existing slots are full and you need another.",
+        "New slot starts empty. Fill it with the Save button.",
+        "Slots are added at the end of the list.",
+        "No hard limit on the number of slots.",
+        "Click plus, select new slot, paint a zone, save it.",
+        "Adds another slot. Because five wasn't enough apparently.",
+        "More slots for more saved zones. Click plus to get more.",
+    ],
+    "sa_slot_del": [
+        "Delete the selected zone slot from the dropdown.",
+        "The stored zone is permanently removed along with the slot.",
+        "Remaining slots are renumbered after deletion.",
+        "Disabled when only one slot remains — at least one is required.",
+        "Use this to clean up zone slots you no longer need.",
+        "Deletes the slot and its zone. No undo.",
+        "Removes the slot entirely. Different from Clear, which keeps the slot.",
+        "Tidy up the dropdown by removing zone slots you're done with.",
+    ],
+    "sa_slot_clear": [
+        "Clears the zone stored in the selected slot.",
+        "The slot stays in the dropdown. Just the zone inside gets wiped.",
+        "No undo. Once cleared, refill it with the Save button.",
+        "An empty slot can be cleared without confirmation.",
+        "Reclaim a slot for a different zone shape or region.",
+        "Wipe the zone. Slot stays. Refill with Save.",
+        "Clears it. Slot remains. Simple.",
+        "Clear the saved zone; the slot lives on.",
+    ],
+    "sa_slot_rename": [
+        "Give the slot a custom name. Makes it easier to find later.",
+        "Type a short label. The dropdown updates straight away.",
+        "Useful when you have many slots and can't tell them apart.",
+        "Renaming does not affect the stored zone at all.",
+        "Leave blank to go back to the default Slot N label.",
+        "Rename → type → OK. Dropdown now has a sensible label.",
+        "Name it something memorable. 'Slot 7' tells you nothing. 'Arm zone' does.",
+        "Click, type, confirm. Slot gets a name. Mystery solved.",
+    ],
+    "sa_az_slot_rename": [
+        "Give the all-zones slot a custom name. Makes it identifiable.",
+        "Type a short label. The all-zones dropdown updates straight away.",
+        "Helpful when you have several all-zones saves and can't tell them apart.",
+        "Renaming keeps the stored zone snapshot intact.",
+        "Leave blank to reset to the default Slot N label.",
+        "Name it after the image or session so you remember what's in it.",
+        "Rename → type → OK. Done. Slot has a name now.",
+        "Click, type, confirm. All-zones slot labelled. Very organised.",
+    ],
+    "sa_active_zone_combo": [
+        "Pick which zone to paint into. All tools will target this one.",
+        "Zone names and colours are listed here. Pick the one you want to paint.",
+        "Change this to switch zones without hunting through the list below.",
+        "Dropdown at the top — quicker than scrolling down to find the right row.",
+        "Select Zone 1 for red, Zone 2 for green, etc.",
+        "Pick a zone here, start painting. That zone gets the marks.",
+        "Active zone = where your brush strokes go. Choose carefully.",
+        "The zone selector. It selects zones. Click one. It becomes active.",
     ],
     "sa_close_poly": [
         "Closes the polygon you're drawing. Finishes and fills it.",
@@ -3521,7 +5000,7 @@ _DUMBED: dict[str, list[str]] = {
         "Radius in image pixels. 10 radius = 20 px wide stroke.",
         "The circle on the canvas shows exactly how big the brush is right now.",
         "1 = tiny. 200 = enormous. Somewhere in between is probably right.",
-        "Eraser uses its own separate spinbox below. These are different sizes.",
+        "Erase uses its own separate spinbox in Tool Size; the two sizes are independent.",
         "Adjust brush radius. Watch the cursor circle on canvas change size in real time.",
         "Congratulations on adjusting brush size. Your painting stroke is now wider or narrower.",
         "Big brush covers more area quickly. Small brush gives precision. Balance accordingly.",
@@ -3536,11 +5015,66 @@ _DUMBED: dict[str, list[str]] = {
         "Congratulations on finding the eraser size control. Now erase things at the right scale.",
         "Big eraser = erase large areas fast. Small eraser = surgical precision removal.",
     ],
+    "sa_brush_stabilization": [
+        "Keep it at zero for direct tracking; raise it to smooth shaky freehand paths.",
+        "More stabilization steadies both brush and eraser strokes but follows the cursor later.",
+        "This setting affects freehand strokes only; line and shape tools remain exact.",
+        "Choose a low setting for light cleanup or a higher one for deliberate smooth curves.",
+    ],
+    "sa_brush_hardness": [
+        "How firm is the center of the brush? Lower hardness gives it a softer edge.",
+        "Hardness changes the painted coverage shape, not the chosen zone alpha.",
+        "Use 100 for a crisp mark, or turn it down for a gradual boundary.",
+        "Feathering adds an extra soft band outside the hardness radius.",
+        "The preview shows softened coverage; the zone's alpha number stays unchanged.",
+    ],
+    "sa_brush_opacity": [
+        "Controls how much mask coverage one dab adds. Less opacity builds more slowly.",
+        "Opacity changes coverage, not the active zone's output-alpha setting.",
+        "Repeated dabs add up, so slow strokes gradually get more solid.",
+        "Choose full opacity for solid coverage or lower it for gentler edits.",
+        "The highlight may look lighter because coverage is partial—not because zone alpha changed.",
+    ],
+    "sa_brush_flow": [
+        "Flow sets how much each overlapping dab adds to the mask.",
+        "Lower flow builds coverage slowly; higher flow fills it quickly.",
+        "Flow and opacity work together. Neither changes the zone's target alpha.",
+        "Try low flow for gradual buildup and high flow for quick coverage.",
+        "Dabs overlap along your stroke; spacing affects how often they land.",
+    ],
+    "sa_brush_spacing": [
+        "Sets how far apart brush dabs are compared with the brush radius.",
+        "Small spacing overlaps dabs for a smooth continuous stroke.",
+        "Large spacing can create separated stamps along the path.",
+        "The app fills in between pointer events so ordinary strokes do not gap.",
+        "Try 10–25% for smooth marks; increase it for visible stamps.",
+    ],
+    "sa_brush_feather": [
+        "Adds a gentle fade outside the firm part of the brush.",
+        "Feather is measured in image pixels. Zero disables the extra fade.",
+        "More feather softens the edge while leaving the active zone alpha alone.",
+        "Partial edge coverage blends toward the original alpha on output.",
+        "Use a small feather for a soft but controlled boundary.",
+    ],
+    "sa_brush_preset": [
+        "Select a ready-made or saved brush profile.",
+        "A preset changes brush settings, not the active zone's target alpha.",
+        "Built-in profiles include soft, feathered and fine-detail brushes.",
+        "Your saved profiles return when you reopen the app.",
+        "Choose a profile, then adjust any setting to suit the image.",
+    ],
+    "sa_brush_preset_save": [
+        "Save your current brush settings under a name.",
+        "Saved profiles are reusable and included in settings backup.",
+        "Saving a preset does not modify painted masks.",
+        "Give the profile a short name you will recognize later.",
+        "You can keep up to 24 custom brush profiles.",
+    ],
     "sa_autocorrect": [
-        "Auto-correct fixes your wobbly strokes by snapping to nearby image edges.",
-        "Check this if your freehand looks terrible. It'll try to help.",
-        "Happens after you release the mouse, not while drawing.",
-        "No nearby edge? Stroke left alone. Fair.",
+        "Auto-correct snaps Brush and Line marks, and Fill results, toward nearby image edges.",
+        "Check this to tidy Brush or Line marks, or to snap a Fill result toward edges.",
+        "It runs after the mark is made, not while you draw.",
+        "No nearby edge? The painted mask stays as it was. Fair.",
         "Not magic, just edge detection. It does its best.",
         "Snaps strokes to nearby image edges automatically. On = tidier. Off = what you drew.",
         "Congratulations on finding Auto-correct. Enable for self-cleaning freehand strokes.",
@@ -3707,14 +5241,10 @@ _DUMBED: dict[str, list[str]] = {
         "Opposite of Enlarge. Same scale factor, inverse direction.",
     ],
     "sa_zone_alpha_spin": [
-        "How see-through this zone's pixels will be. 0=invisible, 255=solid.",
-        "Set it before Apply. The value is applied then, not when you paint.",
-        "Can be changed any time before Apply. Painting and value are separate.",
-        "0 = fully transparent. 128 = half. 255 = fully solid. You've got this.",
-        "Each zone gets its own value. That's the point of having zones.",
-        "This sets the alpha level for this zone's pixels when Apply is clicked.",
-        "Congratulations on finding the zone alpha value. This is the core of the tool.",
-        "Change it any time before Apply. No need to repaint anything.",
+        "Set the active zone's alpha: 0 is transparent, 255 is opaque. Save applies the current values.",
+        "Each zone gets its own alpha. Change it without repainting; Save uses the current values. You've got this.",
+        "128 is about half opacity, 0 is transparent, and 255 is opaque. Save applies the current values.",
+        "Zones overlap? The higher layer priority wins when Save applies alpha; defaults favor lower-numbered zones.",
     ],
     "sa_zone_select": [
         "Click Select to make this zone the active painting target.",
@@ -3729,7 +5259,7 @@ _DUMBED: dict[str, list[str]] = {
     "sa_zone_clear": [
         "Wipes out all paint in this zone. Just this one. Others are fine.",
         "It's undoable. The Undo drawing button covers this.",
-        "Alpha value setting stays after clearing. Only the mask goes.",
+        "Alpha value setting stays after clearing. Only the zone paint goes.",
         "Use this when a zone is a disaster and needs a fresh start.",
         "Targeted destruction. Other zones unaffected.",
         "Erases all paint from this zone only. Other zones are completely unaffected.",
@@ -3737,34 +5267,55 @@ _DUMBED: dict[str, list[str]] = {
         "Undoable! The Undo drawing button covers zone clear actions too.",
     ],
     "sa_zone_visibility": [
-        "The eye button. It hides this zone's colour blob. The mask is still there.",
+        "The eye button. It hides this zone's colour overlay. The zone is still there.",
         "Hiding = invisible. Not hiding = visible. That's how eyes work.",
         "Turn it off to see the image under this zone. Turn it on to see the zone.",
         "It does not delete anything. Just hides it.",
         "Toggle it off, look at image, toggle it on. Very useful for checking your work.",
-        "Eye icon: on = zone colour shown. Off = zone colour invisible. Classic eye toggle.",
-        "Congratulations on toggling zone visibility. The mask is still there either way.",
-        "Use to preview the image under a zone without deleting the zone. Very handy.",
+        "Eye icon: on = zone colour shown. Off = zone colour hidden. Classic eye toggle.",
+        "Congratulations on toggling zone visibility. The zone is still there either way.",
+    ],
+    "sa_zone_layers": [
+        "Pick a row to make that zone active. The little preview shows mask coverage: white is painted, black is empty.",
+        "The eye hides the preview only; a hidden zone still affects Apply. The lock blocks edits.",
+        "Group labels organize masks without merging them or changing their layer order.",
+        "If masks overlap, the lower-numbered zone still wins when alpha is applied.",
+        "Switch layers here, then paint. Visibility and group labels never erase zone data.",
+    ],
+    "sa_zone_add": [
+        "Add another editable zone; the first seven stay where you expect them.",
+        "Make a new mask layer with its own saved identity. The old zones are not rearranged.",
+    ],
+    "sa_zone_group": [
+        "Choose a group label to organize this zone. Its mask and overlap order stay the same.",
+        "Groups are folders in spirit: they help organize, but do not combine or alter masks.",
+        "Put related zones in a group label; they remain separately editable.",
+        "This group picker sorts out your layer labels, not their paint priority.",
+        "Group it for tidiness; it will not change how overlapping zones apply.",
+    ],
+    "sa_zone_duplicate": [
+        "Duplicate this mask into the next empty unlocked zone; no painted zone gets overwritten.",
+        "The copy includes the source alpha value and can be undone.",
+        "Start a new zone from this mask without changing the original.",
+        "If there is no empty unlocked zone, the app leaves everything alone.",
+        "Clone the mask into a free layer. Same pixels, separate zone, no surprise overwrite.",
     ],
     "sa_zone_copy_mask": [
-        "Copies this zone's painted shape into a clipboard. Like Ctrl+C but for paint zones.",
+        "Copy this zone. Its painted area goes to the zone clipboard, which holds one zone; copying again replaces it.",
         "After copying, every zone's Paste button becomes available.",
         "Copy once, paste anywhere. Efficient.",
-        "One clipboard. If you copy again you lose the first copy.",
-        "Use this to copy a zone mask and paste it into a different zone.",
+        "One zone clipboard. If you copy again you replace the first copy.",
+        "Use this to copy a zone and paste it into a different zone without tracing it again.",
         "Copies this zone's painted shape for pasting into any other zone.",
-        "Congratulations on copying a zone mask. Paste it into any zone with the Paste button.",
-        "One clipboard. One copied mask. Use it wisely.",
+        "Congratulations on copying a zone. Paste it into any zone with the Paste button.",
+        "One zone clipboard. One copied zone. Use it wisely.",
+        "Copy one painted zone, then reuse it elsewhere instead of redrawing the whole thing.",
     ],
     "sa_zone_paste_mask": [
-        "Pastes the copied mask into this zone. Replaces whatever was here.",
-        "Need to copy first. Copy button. Same zone row. You've got this.",
-        "It's undoable. Undo drawing button covers it.",
-        "Replaces the whole mask. Doesn't merge. Replaces.",
-        "Source zone is untouched. Pasting doesn't steal the original.",
-        "Pastes the copied mask into this zone, replacing whatever was painted here.",
-        "Congratulations on finding Paste Mask. Zone-to-zone shape transfer, complete.",
-        "Original zone is unchanged. You're copying, not moving. The source stays intact.",
+        "Paste the zone clipboard into the active zone. Replace replaces what was here; Add coverage keeps existing paint and adds the copy. The source clipboard stays unchanged.",
+        "Copy a zone or import a shared zone to the clipboard first. Your selected sizing and optional preview settings apply.",
+        "Paste changes the painted area, not the destination's alpha value. Undo can bring the old area back. Phew.",
+        "A shared layout can be pasted into another zone without drawing it again.",
     ],
     "sa_undo": [
         "Undo! Takes back the last drawing action.",
@@ -3828,7 +5379,7 @@ _DUMBED: dict[str, list[str]] = {
     ],
     "sa_status_lbl": [
         "Info bar. Shows tool, zone, brush size, and zoom. Very informative. Read it.",
-        "If it says Freehand, you're in freehand mode. Reading comprehension verified.",
+        "If it says Brush, you're in brush mode. Reading comprehension verified.",
         "Zoom % shows current magnification. 100% = normal size.",
         "Nothing to click. It's just text. Watches you work quietly.",
         "Updates when you switch tools, zones, or sizes. Real-time status.",
@@ -3836,10 +5387,354 @@ _DUMBED: dict[str, list[str]] = {
         "Congratulations on reading the status bar. It has genuinely useful information.",
         "Tool, zone, brush size, zoom level. Four pieces of info in one small line.",
     ],
+    "video_media_add": [
+        "This is where you feed the Video Builder its precious clips.",
+        "Yes, it takes actual video files now. MP4s too. Also GIFs and still images.",
+        "Still images can hang around for a custom duration now instead of blinking past like a bad joke.",
+        "Split a clip at the playhead first if you want to jam an image into the middle of a video.",
+        "If the file has weird metadata the loader now checks the frames before panicking.",
+    ],
+    "video_timeline": [
+        "These are your clips. Drag them around until the order stops offending you.",
+        "Top to bottom = playback order. Revolutionary list behavior.",
+        "Use the insert-position menu so new clips go before, after, or at the end instead of wherever fate dumps them.",
+        "Split at Playhead cuts a clip into two pieces so you can wedge an image between them.",
+        "Select one to trim it or mess with its timing. Remove one if you regret your choices.",
+        "The timeline keeps videos and image clips together in one place like a tiny editor should.",
+        "Yes, reordering matters. That's why drag-and-drop exists here.",
+    ],
+    "video_timeline_clear": [
+        "Clear Timeline empties this edit, not your source files or old exports.",
+        "You can Undo a clear to bring those clips back. Use it if you want a clean start.",
+        "This clears the clip lineup; it does not erase the media from your computer.",
+    ],
+    "video_import_diagnostics": [
+        "Show or hide the import details; Copy details copies the summary and diagnostics to your clipboard.",
+        "These buttons only appear when the import has details worth showing.",
+        "Copying details copies text, not the imported media.",
+    ],
+    "video_trim": [
+        "Trim the selected clip so you don't export the boring bits.",
+        "In = where it starts. Out = where it stops. You can handle this.",
+        "Only the selected clip changes; the source file stays untouched.",
+        "Moving clips also get a speed slider now, while still images get a stay-on-screen duration box.",
+        "The info label below tells you what clip you're messing with and how long it lasts on the timeline.",
+        "Use these controls after selecting a clip, not before. Time still moves forward.",
+    ],
+    "video_preview": [
+        "This is the live preview for your little movie masterpiece.",
+        "Scrub around, hit play, rewind, stare intensely at single frames — all valid.",
+        "Preview FPS affects the whole timeline, while clip timing controls only affect the selected clip.",
+        "What you see here includes your current filter and slider adjustments.",
+        "Split a clip right where the playhead sits if you need a hole in the middle for an image insert.",
+        "Rewind goes back to frame one because that's what rewind has done for decades.",
+    ],
+    "video_preview_audio": [
+        "Preview audio is separate from export audio. These controls change what you hear while previewing.",
+        "Turn Preview audio on for source sound during video playback; GIFs and still images stay silent.",
+        "Mute and volume change preview playback only, not exported MP4 audio.",
+    ],
+    "video_stream_selection": [
+        "Choose the video and audio streams for the selected clip.",
+        "Auto sticks with the probe's preferred streams; click Reload Streams to apply your picks.",
+        "GIF parts stay silent; audio selection matters only for MP4 export.",
+        "Pick this clip's tracks, then reload to apply them.",
+        "Auto uses the tracks the probe preferred.",
+        "Audio selection won't give GIF parts sound.",
+    ],
+    "video_adjustment": [
+        "These sliders change brightness, contrast, saturation, sharpness, and levels.",
+        "The changes show up in the preview and in the exported timeline.",
+        "Reset All puts the adjustment sliders back to their defaults.",
+        "These changes apply to the timeline, not the originals.",
+        "Reset All puts the sliders back to normal.",
+        "The preview shows your current adjustment choices.",
+    ],
+    "video_filter": [
+        "Pick a filter for the whole timeline if plain footage is too emotionally stable.",
+        "None = just your manual slider tweaks. Everything else adds extra sauce.",
+        "The preview updates live so you can judge whether you've improved it or ruined it.",
+        "Filters stack on decoded frames, not on the original file on disk.",
+        "Use this with brightness/contrast if you want to really commit to the bit.",
+    ],
+    "video_export": [
+        "Choose whether to export the current timeline as MP4 or animated GIF.",
+        "MP4 needs ffmpeg. GIF export uses the current rendered frames and stays silent.",
+        "Export uses the current order, splits, trims, timing changes, filters, and all the sliders you've touched.",
+        "MP4 can keep the source clip audio, mute it, or turn the volume up and down.",
+        "The tool lines audio up with each video clip while image and GIF sections stay silent.",
+        "Mixed-size clips are resized to a shared canvas before export so MP4 can survive the experience.",
+        "Ctrl+S still saves you from moving the mouse all the way over here.",
+        "If the preview looks wrong, exporting it wrong will not magically fix it.",
+        "Preview audio is separate; these choices affect the exported MP4, not what you hear in preview.",
+    ],
+    "video_export_presets": [
+        "Pick a saved preset and Apply it for its format, FPS, and MP4 audio choices.",
+        "Save new stores the export settings you have now; Delete removes the selected preset.",
+        "Presets keep export choices, not clips or the editable project.",
+    ],
+    "video_transform": [
+        "Set a centered crop, rotation, or mirror for preview, export, and extracted PNG frames.",
+        "These edits affect rendered copies only; the original files remain untouched.",
+    ],
+    "video_frame_extract": [
+        "Save the playhead image or the selected trimmed clip as a numbered PNG sequence.",
+        "Extraction works in the background and refuses to replace existing files.",
+    ],
+    "timeline_move_earlier": [
+        "Move the selected frame or clip one place earlier. No dragging required.",
+        "One click moves your selection towards the start of the timeline.",
+        "Move the selection one spot towards the start.",
+        "This button can't move the first item earlier.",
+        "The other items keep their order.",
+        "Use the later button to move the item back.",
+    ],
+    "timeline_move_later": [
+        "Move the selected frame or clip one place later. No dragging required.",
+        "One click moves your selection towards the end of the timeline.",
+        "Move the selection one spot towards the end.",
+        "This button can't move the last item later.",
+        "The other items keep their order.",
+        "Use the earlier button to move the item back.",
+    ],
+    "video_undo": [
+        "Undo the last timeline or settings change. One step back.",
+        "Restore the previous clip order, timing, or adjustments.",
+        "Undo is enabled only when the edit history has an earlier state.",
+        "The current undo action is also described for assistive technology.",
+        "Undo moves the latest change to the redo history.",
+        "No available change means the Undo button stays disabled.",
+    ],
+    "video_redo": [
+        "Redo the edit you just undid, if nothing new replaced it.",
+        "Put that last reversed change back.",
+        "Redo becomes available after you undo an edit.",
+        "The current redo action is also described for assistive technology.",
+        "Redo restores the last reversed change.",
+        "A new edit clears redo history.",
+    ],
+    "project_save": [
+        "Save your editable project, not the finished media file.",
+        "Keep the clips and settings so you can continue later.",
+        "Use Export separately to render a GIF or video.",
+        "Alt+S saves the editable project.",
+        "The project file keeps the current builder state.",
+        "Save now so you can continue editing later.",
+    ],
+    "project_open": [
+        "Open a project. It replaces what's in this builder after checking unsaved edits.",
+        "Load an editable project here; unsaved work gets a warning first.",
+        "Alt+O opens an editable project.",
+        "Pick a project file to restore its saved clips and settings.",
+        "Check the unsaved-edits prompt before replacing your work.",
+        "Open loads a project into this builder.",
+    ],
+    "project_recover": [
+        "Pick an autosave from a builder session that already closed or crashed.",
+        "Open a saved recovery copy; active sessions won't appear here.",
+        "Recover lists saved sessions available to restore.",
+        "Active builder sessions are not included.",
+        "Loaded recovery copies remain on disk until you remove them.",
+        "Use Recover to restore an earlier autosave.",
+    ],
+    "gif_media_add": [
+        "Add images or videos to the GIF Builder. Yes, videos too now.",
+        "Drop in a video and it gets cracked open into frames for your looping nonsense.",
+        "You can mix GIFs, APNGs (.png or .apng), MP4s, and other supported media in one pile.",
+        "Drag files straight onto the frame grid if using the button feels beneath you.",
+        "Video frames get a starting delay based on fps so the timing isn't complete garbage by default.",
+    ],
+    "gif_frame_list": [
+        "This is the pile of frames your GIF is made from.",
+        "Drag them around to change the order because sequence matters, shockingly.",
+        "Remove selected frames or clear the lot when the animation goes off the rails.",
+        "Selecting a frame updates the preview and the per-frame delay controls.",
+        "Videos and animated GIFs both explode into multiple frame entries here.",
+    ],
+    "gif_frame_delay": [
+        "This controls how fast your GIF flickers past the viewer's eyeballs.",
+        "Global delay applies only to frames without an override. Enable or clear the selected frame's override to choose which delay it uses.",
+        "Video frames start with an fps-based override; GIF and WebP frames can keep source delays. Clear an override to use global delay.",
+        "Smaller number = faster animation. Bigger number = slower. Stunning mathematics.",
+        "Watch the preview after changing this unless you enjoy guessing.",
+    ],
+    "gif_export_settings": [
+        "These sliders decide looping and resize behavior for export.",
+        "The leftmost setting, Once, plays once without repeats. 0 loops forever; N repeats N additional times after the first play.",
+        "Resize here changes the exported animation, not your original source files.",
+        "Width and height are maximum bounds; 0 means unbounded. Frames keep their shape and aren't enlarged.",
+        "This section is basically your anti-regret panel before export.",
+        "Optimize palette may shrink the GIF but takes longer; it does not affect WebP or APNG.",
+    ],
+    "gif_stream_selection": [
+        "Pick which detected video stream gets turned into GIF frames.",
+        "Auto uses the stream ffprobe thinks is best; explicit picks choose one yourself.",
+        "Audio selection doesn't put sound in a GIF. GIFs are silent. That's the format.",
+        "Choose streams and press Use Selected Streams to import; Cancel skips this source.",
+        "Audio selection stays silent because the output is a GIF.",
+        "This applies to the source you are decoding now.",
+    ],
+    "gif_import_status": [
+        "Import report for the media and frames added to this GIF project.",
+        "This summary describes what loaded; open details for file-by-file results.",
+        "Skipped and failed sources are explained in the detail panel.",
+        "Warnings describe media that could not be decoded or added.",
+        "The summary refreshes after each import batch.",
+    ],
+    "gif_import_details_toggle": [
+        "Show or hide the grouped import report without a popup.",
+        "Open details to see which files loaded, failed, or were skipped.",
+        "Collapse the diagnostic text when you need more room for frames.",
+        "Toggle the report for troubleshooting, then close it when finished.",
+        "This changes visibility only; it does not undo an import.",
+    ],
+    "gif_import_details_copy": [
+        "Copy the current import report to the clipboard.",
+        "Copies the summary and per-file results for sharing or troubleshooting.",
+        "The copied text includes diagnostics, not the imported images.",
+        "Copy the report before another import replaces it.",
+        "Keep a copy of the details if you need them elsewhere.",
+    ],
+    "gif_frame_diagnostics": [
+        "Details about the selected GIF preview frame and its source.",
+        "Check the frame's source, timing, dimensions, and alpha information here.",
+        "This describes the current frame; it cannot guarantee the export will succeed.",
+    ],
+    "gif_preview": [
+        "Preview your GIF here instead of exporting blind like a maniac.",
+        "Scrub, rewind, play, repeat until the timing stops looking cursed.",
+        "Frame counter tells you where you are in the animation because memory is imperfect.",
+        "Preview timing follows your current delay settings, not your hopes and dreams.",
+        "Preview timing follows frame delays; GIF export uses centisecond timing, so exact playback can differ.",
+        "Resize happens on export, not in this preview. No crystal ball here.",
+    ],
+    "gif_export": [
+        "This builds the damn GIF and writes it to disk.",
+        "Current frame order, delay tweaks, looping, and resize all get baked into the export.",
+        "Ctrl+S is the default export shortcut; you can customize it.",
+        "Palette optimization can shrink the file a bit while taking longer to process.",
+        "GIF transparency is all-or-nothing: alpha below 128 becomes transparent.",
+        "Preview first, export second, regret less. Solid workflow.",
+    ],
 }
 
 # No Filter 🤬 – vulgar, funny, profanity, but actually still helpful
 _VULGAR: dict[str, list[str]] = {
+    "runtime_capability": [
+        "This tells you what this build can actually do before the missing-library gremlins get blamed for everything.",
+        "Feature support depends on installed libraries. Hover here for the current build's receipts.",
+        "It reports available formats and environment limits; no magical features, just the ones this install has.",
+    ],
+    "alpha_profile": [
+        "Pick a documented alpha profile that actually matches your target game or format. Guessing is how pixels get fucked.",
+        "Manual leaves your settings alone; profiles change both preview and output. Read the damn description first.",
+        "Platform alpha rules vary, so don't slap on a random profile and blame the app when the texture looks like shit.",
+    ],
+    "alpha_quick_range": [
+        "Set a common output-alpha range without changing every other advanced option.",
+        "Edit Min or Max and this flips back to Custom. Your other settings stay put, unlike your patience.",
+        "This picks a range, not a complete game-specific fix. One dropdown isn't a wizard.",
+    ],
+    "alpha_edge_cleanup": [
+        "Spread visible RGB into fully transparent pixels to reduce filtered edge halos. Alpha stays the hell put.",
+        "Fix dark or colored fringes by extending hidden edge colors; visible pixels remain untouched.",
+        "This is color bleed cleanup, not an excuse to let alpha mysteriously wander off.",
+    ],
+    "alpha_edge_radius": [
+        "Set how many pixels edge RGB may spread into transparent areas.",
+        "Bigger radius reaches farther. It still does not resize the image, because that's a different damn control.",
+        "Choose the cleanup distance; alpha and visible-pixel colors remain unchanged.",
+    ],
+    "alpha_advanced_status": [
+        "The current advanced alpha/RGBA settings, so you can see what is actually active before processing.",
+        "Hidden controls can still change output. This summary shows which ones are doing the work.",
+        "Collapsing Advanced hides controls; it does not disable them. The settings remain active, sneaky little bastards.",
+    ],
+    "alpha_open_atlas": [
+        "Send the adjusted preview and visible atlas regions to Texture Atlas Builder.",
+        "No preview yet? It opens the selected source instead. At least something gets opened.",
+        "This hands the image to another tool; it does not change your processing settings behind your back.",
+    ],
+    "alpha_compare_redock": [
+        "Put the floating comparison back inside Alpha Fixer. Home sweet viewport.",
+        "Close the pop-out and restore the embedded before/after panel.",
+        "Dock the comparison again; no image data gets changed in this little furniture move.",
+    ],
+    "alpha_batch_undo": [
+        "Restore originals from the last batch processed in-place. The backup is not immortal.",
+        "This undo covers the newest in-place batch only; the next batch replaces its backup.",
+        "Get the previous originals back before the next batch stomps the backup. Yes, that detail matters.",
+    ],
+    "conv_resume_batch": [
+        "Resume the newest interrupted conversion batch after checking its files. Ctrl+Shift+R; verify first, cowboy.",
+        "Uses the saved batch journal and checks current inputs and outputs before continuing.",
+        "A saved batch is not a time machine. Review the verification prompt before restarting the work.",
+    ],
+    "conv_advanced_status": [
+        "Current advanced conversion settings, including hidden options that still affect output.",
+        "Check what is enabled before exporting; collapsed does not mean disabled.",
+        "This summary keeps the advanced settings from quietly pulling a fast one on your output.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame: source, timing, dimensions, and alpha. Receipts, not prophecy.",
+        "This report describes the current preview frame; it cannot promise the export won't shit the bed.",
+        "Check the selected frame's source and properties here before blaming the encoder for your choices.",
+    ],
+    "sa_alpha_values": [
+        "Put alpha numbers on painted zones in the preview. They are not baked into the exported pixels.",
+        "These labels are visual aids only; they do not sneak into the final image.",
+        "Use the Labels section to resize them or show only the active zone. No, the numbers aren't paint.",
+    ],
+    "sa_overlay_opacity": [
+        "Change overlay transparency, not mask coverage or output alpha. Keep the three damn things straight.",
+        "Lower this to see more image beneath the color blobs; the actual mask stays unchanged.",
+        "Preview appearance only. This slider cannot rewrite your zone data, thank goodness.",
+    ],
+    "sa_zone_coverage": [
+        "Counts nonzero mask pixels in the active zone, including painted pixels with zero output alpha.",
+        "This is geometric coverage, not opacity or final overlap output. Different math, different headache.",
+        "Mask coverage count only; hidden overlays don't change it and zero-alpha paint still counts.",
+    ],
+    "sa_alpha_label_size": [
+        "Set the base font size for canvas alpha labels. Zoom scales them within bounds.",
+        "Preview text only; this won't upscale the image or magically sharpen the export.",
+        "The app font is the minimum label size. The labels are not getting bullied into illegibility.",
+    ],
+    "sa_alpha_label_background": [
+        "Put white alpha text on a solid black background so it stops disappearing over busy pixels.",
+        "Preview readability setting only. It does not paint black rectangles onto your image.",
+        "Black backing, white numbers, readable labels. No impact on the exported pixels.",
+    ],
+    "sa_alpha_label_active_only": [
+        "Show labels only for the active visible zone; Show α values must also be on.",
+        "Hide the other numbers, not the other masks. The zones are still there, minding their business.",
+        "This filters preview labels only. It does not delete or edit any zone data.",
+    ],
+    "sa_zone_color": [
+        "Choose this zone's overlay color. It's a display swatch, not a mask-erasing nuke.",
+        "Change the color blob without changing painted pixels or output alpha.",
+        "Pick a distinct overlay color so the zones stop looking like one big colorful mess.",
+    ],
+    "sa_zone_name": [
+        "Rename the active zone; the painted mask and alpha value don't give a shit about the label.",
+        "Blank means use the color-derived name. Press Enter or Tab to confirm.",
+        "Custom label only—no mask edits, no alpha changes, no hidden nonsense.",
+    ],
+    "sa_paste_sizing": [
+        "Stretch, Fit, Fill, or Center the pasted zone. Fit pads, Fill crops, Center keeps source size.",
+        "Sizing applies across single and layout pastes; the stored alpha values stay intact.",
+        "Choose the fit behavior before pasting, unless you enjoy discovering crop decisions afterward.",
+    ],
+    "sa_paste_mode": [
+        "Replace overwrites the destination mask; Add coverage fills only where it is empty.",
+        "Single-zone pastes only. Full-layout pastes ignore this mode, so don't blame the wrong damn dropdown.",
+        "Choose overwrite or add-empty-coverage. Existing paint is safe only in Add mode.",
+    ],
+    "sa_paste_preview": [
+        "Preview eligible single-zone pastes before committing. Full layouts skip this preview and just go.",
+        "Session-only and off by default; full/shared layouts are still applied immediately.",
+        "See the paste before you commit it. Revolutionary, apparently.",
+    ],
     "add_files": [
         "Click this damn button and add your freaking images already. PNG, DDS, all that crap.",
         "Oh for fuck's sake, just click it. It adds files. What the hell were you waiting for?",
@@ -3874,7 +5769,7 @@ _VULGAR: dict[str, list[str]] = {
         "Clear the list, start fresh, add the right files this time. We believe in you. Sort of.",
     ],
     "process_btn": [
-        "Hit this big-ass green button and make the magic happen. F5 also works, lazy.",
+        "Hit this process button and make the magic happen. F5 also works, lazy.",
         "CLICK THE DAMN PROCESS BUTTON. This is literally what we've been building toward.",
         "Every file in that list is about to get its alpha fixed. Hell yeah. Let's GO.",
         "Every single file in that queue is about to get alpha-fixed into glorious, beautiful submission. Watch the progress bar. Feel absolutely god-like.",
@@ -3882,6 +5777,7 @@ _VULGAR: dict[str, list[str]] = {
         "You've added the files, set the settings, and now you're HOVERING instead of clicking. Just press it!",
         "This is the big moment. All that setup. One click to become a legend. DO IT.",
         "Every file sitting in that list is waiting, judging you for not clicking yet. One goddamn click. That's the whole task.",
+        "The process button is RIGHT THERE. Your files are RIGHT THERE. The settings are ALREADY SET. There is LITERALLY NOTHING LEFT TO DO BUT CLICK THIS.",
     ],
     "stop_btn": [
         "Changed your mind, chickenshit? Click Stop. The current file finishes first.",
@@ -3926,14 +5822,14 @@ _VULGAR: dict[str, list[str]] = {
         "Built-in presets are immortal. Your custom ones are mortal. Choose who dies wisely.",
     ],
     "threshold_spin": [
-        "Threshold: only process pixels with alpha BELOW this number. 0 = process all the shit.",
-        "Set to 255 and only fully opaque pixels (alpha=255) get skipped. Everything else gets the treatment.",
-        "Leave this at 0 to process every single fucking pixel in the image. That's almost always what you want. 0. Done.",
-        "It's a filter. Below the threshold: processed. At or above: left the fuck alone.",
-        "128 = only touch the semi-transparent half. Advanced stuff for fancy people.",
-        "Think of threshold as a bouncer. Only alphas BELOW this value get processed.",
-        "0 = everyone gets in, every pixel processed. 255 = only fully opaque pixels skip. You decide.",
-        "Useful when you need surgical precision — fix only the semi-transparent parts and leave the fully opaque pixels the hell alone.",
+        "Binary off: only source alpha BELOW this number gets the alpha fix. 0 = process all the shit.",
+        "Binary off: 255 skips alpha=255 for the alpha fix. Enabled RGBA deltas still hit every pixel.",
+        "At 0, Binary off processes every fucking pixel; Binary on makes them opaque before the range clamp.",
+        "Binary off: below = alpha fix; at or above = protected from that fix, not from RGBA deltas.",
+        "Binary off: 128 selects source alpha below 128. Enabled RGBA deltas still apply everywhere.",
+        "Binary on: test the cutoff AFTER inversion and range normalization, then clamp to Min/Max.",
+        "Binary on: normalized alpha at or above cutoff becomes 255, below becomes 0, before the final range clamp.",
+        "The alpha fix runs first; enabled RGBA deltas run afterwards on ALL pixels. Order matters.",
     ],
     "clamp_min_spin": [
         "Min: for normal images the darkest alpha maps here; for uniform images the single value is clamped to [Min, Max]. 0 = transparent minimum.",
@@ -3966,13 +5862,13 @@ _VULGAR: dict[str, list[str]] = {
         "255 becomes 0. 0 becomes 255. 128 stays 128. Everything flips. It's art.",
     ],
     "binary_cut_check": [
-        "Binary cut: pixels above threshold go to 255 (solid). Below go to 0 (invisible). No in-between.",
-        "Check this for hard-edge transparency. Every pixel is either fully opaque or completely gone.",
-        "Threshold (in Advanced Options below) determines the cut point. Binary cut enforces it with extreme prejudice.",
+        "Binary cut: AFTER inversion and normalization, at or above cutoff → 255, below → 0, then clamp to Min/Max.",
+        "Check this for a hard split. Min/Max clamps it afterwards; enabled RGBA deltas still apply.",
+        "The cutoff in Advanced splits normalized alpha, not the original source values. Order fucking matters.",
         "Great for sprites that need crisp, no-aliasing alpha edges. Retro game shit.",
-        "The nuclear option for alpha values. No soft edges. Pure binary. Pixels choose a side.",
+        "Pixels choose a side after normalization. Min/Max and RGBA deltas still have the final say.",
         "This turns your smooth alpha gradient into hard yes/no transparency. Old-school game vibes.",
-        "Above threshold = 255, fully solid. Below = 0, completely invisible. Nothing in between. Brutal.",
+        "Normalized alpha at or above cutoff = 255, below = 0. Then Min/Max clamps the result. Brutal.",
         "Use binary cut for crisp sprite edges. Discard the soft fuzzy gradient. Choose violence.",
     ],
     "out_dir": [
@@ -4010,8 +5906,8 @@ _VULGAR: dict[str, list[str]] = {
         "Red = your pixel is invisible. Green = solid as a rock. Yellow = somewhere in between, you wishy-washy bastard.",
         "It's a visualization only. NOT changing your files. The files are safe. Calm the fuck down.",
         "Turn this on to find those sneaky near-zero alpha pixels hiding in plain sight like little transparent cowards.",
-        "The heat-map blends at 70% so you can still see the actual image underneath. Best of both worlds, you demanding genius.",
-        "See exactly which parts of your image are transparent before you obliterate them with the alpha settings. Smart fucking move.",
+        "The heat-map uses a 58% color blend and keeps the original image visible underneath, you demanding genius.",
+        "This shows current preview alpha values; it won't predict which pixels your processing settings will change. Flashlight, not fortune-teller, damn it.",
         "Alpha heat-map: because sometimes you need to see what you're actually doing instead of guessing like an idiot.",
         "Your image has secret invisible pixels and this checkbox is the fucking flashlight. Turn it on and see what's been hiding from you this whole time.",
     ],
@@ -4059,13 +5955,13 @@ _VULGAR: dict[str, list[str]] = {
     ],
     "settings_btn": [
         "Open settings and make this app look less like a corporate hellscape.",
-        "Themes! Gore! Bats! Rainbows! It's all in here. Go nuts.",
-        "Ctrl+, also works. Settings: where you waste 20 minutes choosing a theme.",
-        "Mouse trail is in here. Turn it on. It looks rad as hell.",
+        "Themes! Gore! Bats! Rainbows! It's all in here. Go absolutely nuts.",
+        "Ctrl+, also works. Settings: where you waste 20 minutes choosing a theme and emerge a changed person.",
+        "Mouse trail, click effects, cursor styles, animated banner — this app has more cosmetics than a Sephora. All in here.",
         "You can break nothing in here. Except maybe your color taste.",
-        "Settings button. Gateway to the most unhinged over-engineered cosmetics in any image utility app. Themes, effects, cursors, trails — all in here.",
-        "Hidden themes unlock when you do certain things. Settings shows what's unlocked.",
-        "Themes, click effects, cursor styles, mouse trails — all in settings. Enjoy.",
+        "Settings button: gateway to the most unhinged, over-engineered cosmetics panel in any image utility app on this planet. Every. Single. Feature. In here.",
+        "Hidden themes unlock when you do certain things. Settings is where you watch those secrets get revealed.",
+        "Twenty tabs worth of customization crammed into two tabs. Your themes, your trails, your click explosions — all here. Buckle up.",
     ],
     "theme_combo": [
         "Choose a theme. Gore has blood splatter. Bat Cave has literal fucking bats. You're welcome.",
@@ -4081,6 +5977,7 @@ _VULGAR: dict[str, list[str]] = {
         "There are over 50 themes. You will spend at least 20 minutes in this dropdown. We accept this.",
         "Some themes have matching cursors, sounds, click effects, and trail styles. It's a whole vibe.",
         "Snake Pit 🐍 at 11 500 clicks. Ghost 👻 at 12 000. Slime 🟢 at 12 500. Or 2 500 alpha fixes / conversions respectively. Now you fucking know.",
+        "The unlock system is real. It tracks your clicks. Every process run. Every conversion. The app is WATCHING and REWARDING you. Stay loyal.",
     ],
     "theme_color_btn": [
         "Color swatch button. You click it, a color picker opens, you pick a color, the app changes. Simple fucking concept.",
@@ -4113,13 +6010,115 @@ _VULGAR: dict[str, list[str]] = {
         "Someone added 💀💀💀 and now skulls fly every time they click. You can do that.",
         "It's a dropdown. It has options. You pick one. You click Add. Magic happens.",
     ],
+    "emoji_add_btn": [
+        "CLICK THE FUCKING ADD BUTTON. The emoji is selected. The list is waiting. One goddamn click.",
+        "You picked the emoji. You're hovering over Add like you need permission. YOU DON'T. CLICK IT.",
+        "This button adds the chosen emoji to your particle roster. It does exactly one job and it's waiting.",
+        "One emoji. One click. That's the whole mathematical formula. Add = emoji gets added. DO THE MATH.",
+        "Congrats, you enrolled another degenerate emoji into your personal click-effect militia. Welcome aboard.",
+        "The Add button is not decorative. It's not a suggestion. Click it and make the emoji happen.",
+        "Your cursor is hovering 2 pixels away from victory. The emoji wants to be added. The button wants to be clicked. This is destiny.",
+        "You have ONE emoji selected and ONE Add button visible and you are HOVERING instead of clicking. There are no words.",
+    ],
+    "emoji_clear_btn": [
+        "OBLITERATES your entire emoji list in one devastating click. No takebacks. No undo. No mercy.",
+        "You added 30 emoji with love and care and this button kills all of them instantly. Beautiful.",
+        "Clear All: the scorched earth policy for your custom particle collection. Everything burns.",
+        "You spent 20 minutes adding the perfect mix of 💀🔥✨ and this button erases your entire legacy.",
+        "There is no confirmation dialog. It just fucking DELETES everything. Right now. Click and weep.",
+        "The nuclear option for your emoji roster. Press it and those particles are GONE. Every last one.",
+        "Fun fact: this button does not give a single solitary shit about how long you spent curating those emoji.",
+        "All those carefully chosen emoji? VAPORIZED. Your particle army: disbanded. The button: satisfied.",
+    ],
+    "bg_drip_check": [
+        "Enable this and your app starts fucking BLEEDING. Or dripping water. Either way, it's dripping.",
+        "Background drip: because apparently a perfectly functional image processor wasn't unhinged enough.",
+        "Blood falls from the top of your window continuously. FOREVER. This is a real feature. We made it.",
+        "Your app is now leaking. Intentionally. That's not a bug, that's fucking ART.",
+        "Check this box and watch blood or water start raining down your background 24/7. Normal app.",
+        "Gore theme + blood drip enabled = the most psychologically unhinged image utility in existence. You're welcome.",
+        "It drips. The background. With blood or water. At all times. Because we could. And now you can too.",
+        "Congratulations, you now have a self-weeping application. The drip never stops. It never rests. It just drips.",
+    ],
+    "use_theme_drip": [
+        "Enable this and the app auto-decides whether to bleed or drip water based on your current theme. Genius.",
+        "Gore theme = blood pouring down forever. Mermaid theme = water cascading eternally. This toggle handles it.",
+        "Check this and the drip type follows your theme automatically. One less blood/water decision to make.",
+        "The theme knows whether you're a gore person or a water person. Let it make your dripping decisions.",
+        "With this ON, every theme switch also changes what fluid stains your background. Very thematic.",
+        "Automation: your background's fluid type now updates automatically with theme changes. Very civilized.",
+        "ON = the app decides if it's bleeding or leaking. OFF = you pick manually like a goddamn adult.",
+        "Let the algorithm choose your drip type. You've already made so many decisions today. Rest.",
+    ],
+    "bg_drip_combo": [
+        "Blood or water. That's it. Two options. Your entire drip destiny in one fucking dropdown.",
+        "Blood Drip: crimson tear-shaped horror falling from your ceiling forever. Water Drip: calming cyan sadness.",
+        "Only relevant when Use Theme Drip is OFF. Otherwise the theme already made this choice for you.",
+        "Pick Blood if you want your app to look like a crime scene. Pick Water if you prefer a bathroom leak.",
+        "Two options. Blood = 🩸. Water = 💧. One of them falls from the top of your window. Choose.",
+        "This dropdown controls WHAT drips down your screen. Both options are absurd in an image utility. Pick the better absurdity.",
+        "Blood Drip for the goth/horror aesthetic. Water Drip for the aquatic/calm aesthetic. Zero Drip for the 'I have meetings today' aesthetic.",
+        "Making this decision is genuinely easy: pick the one that matches your current emotional state. Bleeding or flowing?",
+    ],
+    "bg_flock_check": [
+        "Check this and a herd of tiny emoji motherfuckers starts periodically flying across your screen.",
+        "Background flock: because having particles on click AND drip in the background wasn't enough chaos.",
+        "Enable this and bats/fairies/fish start yoloing across the top of your app window. Constantly.",
+        "Little emoji bastards will now periodically MIGRATE across your screen. Like birds. But made of pixels.",
+        "Your app has now become a goddamn wildlife documentary. Tiny creatures fly past. The software watches.",
+        "Check it. Emoji fly. It's that simple and that unhinged simultaneously. Enable the flock.",
+        "FLOCK MODE: the feature that turns your serious image processing utility into a nature reserve.",
+        "Little flying emoji will now HARASS the top of your window at regular intervals. It's incredible. Enable it.",
+    ],
+    "bg_flock_combo": [
+        "Pick which tiny flying creatures will perpetually haunt your background. This is a real decision.",
+        "Eight options. Bats, fairies, fish, butterflies, birds, stars, petals, or 'whatever the theme wants'.",
+        "Match Theme means the app decides what migrates across your screen. Bat Cave gets bats. Obviously.",
+        "You could have fairies flying through your gore theme. This dropdown makes that an option. Freedom.",
+        "Choose your background flying minions. They will cross your screen forever, judging no one, vibing hard.",
+        "Bats = spooky chaos. Fairies = whimsical nonsense. Fish = aquatic derangement. Stars = cosmic bullshit.",
+        "The dropdown of 'what tiny shit flies across my screen today' — an important life choice. Make it count.",
+        "Stars flying in the background of your image processor. STARS. Someone thought this was worth coding. It was.",
+    ],
+    "use_theme_ambient": [
+        "Makes the background particles automatically match your theme. Because chaos needs coordination.",
+        "Check this and your ambient reflects the theme. Bat Cave gets ghosts. Galaxy gets stars. Panda gets bamboo leaves because apparently the bear has branding.",
+        "Smart ambient theme sync: Gore gets embers, Goth gets wisps, Candy Land gets confetti. The system works.",
+        "This checkbox prevents you from accidentally having fucking confetti on your Abyssal Void theme.",
+        "Themes without ambient = effect disabled. No random snow on your Lava Cave. The app has standards.",
+        "Theme ambient automation: so you don't have to manually match your floating particles to your goth aesthetic.",
+        "It just knows. Switch theme and the ambient updates automatically. Little automated bastard. Very helpful.",
+        "The app handling ambient particles based on your theme so you don't fucking have to. You're welcome.",
+    ],
+    "bg_ambient_check": [
+        "Enable this and shit starts floating in your background forever. Snow, fire, stars, ghosts. Just... floating.",
+        "Background ambient: because your image editor needed to be MORE atmospheric, apparently.",
+        "Check this box and particles will gently drift in the background of your app for all eternity.",
+        "Ambient mode on = your app has become a snow globe / lava lamp / haunted house. All at once if you want.",
+        "Seven ambient styles, zero practical purpose, maximum aesthetic impact. Enable it. You know you want to.",
+        "Your background will now permanently drift and glow and sparkle. Just... in the back. Watching. Floating.",
+        "Ghost Wisps drift behind your app. Neon Flickers pulse. Sakura falls. All options. All beautiful. All completely unnecessary.",
+        "The ambient effect runs constantly behind your content. Like a screensaver that lives inside your working app. Beautiful disaster.",
+    ],
+    "bg_ambient_combo": [
+        "Seven ambient styles. Snow, embers, sakura, stars, bubbles, neon, ghosts. All of them drift forever.",
+        "Ember Drift 🔥: glowing particles float upward like your app is on fire internally. Which, symbolically, it is.",
+        "Snow Drift ❄️: for when you want your image utility to feel like a gentle Christmas card. In July.",
+        "Ghost Wisps 👻 = tiny spooky floating bastards drift mysteriously. Perfect for goth. Perfect for chaos.",
+        "Shooting Stars ✨: because your file conversion software ABSOLUTELY needed a meteor shower in the background.",
+        "Neon Flicker 🌈: electric particles pulse and crackle behind your app like a tiny club that processes images.",
+        "Bubbles 🫧: peaceful upward-floating orbs. The only calm option in this entire unhinged section.",
+        "Pick your background vibe. Is today a sakura-petals day or a ghost-wisps day? Only you know. Choose accordingly.",
+    ],
     "tooltip_mode_combo": [
-        "You're using No Filter 🤬 mode. Outstanding fucking choice. This is the way.",
-        "Pick 'Off' to turn all this off. Boring, but we get it.",
-        "Normal mode is helpful but lacks the spice. You're clearly above that.",
-        "Dumbed Down is for when you want to be gently insulted. You're above that too.",
-        "This right here? This mode? Best mode. You chose correctly. 🤬",
-        "No Filter mode: helpful tips, real profanity, actual jokes. The default for a reason.",
+        "You're using No Filter 🤬 mode — the fully unfiltered mode — nothing gets sugar-coated.",
+        "Off turns all this off. Boring, but fair.",
+        "Normal is the polite version with clean, useful text that still matches the control.",
+        "Beginner is for shorter snarky hints.",
+        "No Filter 🤬 gives you helpful tips with profanity, jokes, and attitude.",
+        "This selector decides whether the app talks like a librarian, a smartass, or a fully unfiltered goblin.",
+        "Normal is the polite version, Beginner is the snarkier one, and No Filter 🤬 is the glorious fully unfiltered mode.",
+        "Mode changes the wording; Tooltip Style changes the shell.",
         "Switching to Normal would be a step backwards. You've tasted the forbidden fruit. Stay.",
         "The tooltip mode selector. Currently set to the objectively correct option. Don't touch it.",
     ],
@@ -4132,6 +6131,8 @@ _VULGAR: dict[str, list[str]] = {
         "Classic = boring plain box. Grandma-safe. Works fine. Not impressive.",
         "Icy style has alternating corners that look like a crystal. Fancy as absolute fuck.",
         "Wavy style uses organic wide/narrow alternating corners — like a tooltip took a yoga class.",
+        "This only changes the shell. The text stays the same; the box just gets a different haircut.",
+        "Pick a style that matches your level of chaos: neat, bubbly, icy, wavy, neon, or old-school plain.",
         "This dropdown does not affect what the tips *say*. Just how the box looks. Different thing entirely.",
     ],
     "sound_check": [
@@ -4156,6 +6157,7 @@ _VULGAR: dict[str, list[str]] = {
         "FIRST ENABLE UNLOCKS MIDNIGHT FOREST 🌲. Turn the trail on ONCE and you get a free theme. Do it.",
         "Checking this box once — just once! — gives you Midnight Forest for free. It's not a scam. It's a gift.",
         "One checkbox. One free theme. The math is not complicated.",
+        "Enable the trail, pick a violent neon color, crank the intensity to 100%, slow the fade to 1 — then slide your mouse slowly and stare at the screen for 40 seconds. You're welcome. Life is beautiful.",
     ],
     "trail_color": [
         "Pick the damn color for your trail. Click the button. Color picker appears. Simple.",
@@ -4177,6 +6179,12 @@ _VULGAR: dict[str, list[str]] = {
         "Wave trail: ocean-themed emoji floating behind your cursor. 🫧💧🌊🐠 Perfection.",
         "Sparkle trail: ✦❄✧💎 trailing behind you. Ice cave theme + sparkle = aesthetic af.",
         "Fairy trail: ✨💫⭐ following your cursor. Fairy Garden theme + fairy trail = magical bullshit.",
+        "Fire trail 🔥: your cursor becomes a goddamn flamethrower. Embers drift upward, yellow to red. Use with Gore or Volcano.",
+        "Lightning trail ⚡: crackling bolt flashes appear and vanish instantly. It's over-the-top. It's perfect.",
+        "Noodle trail 🍜: physics noodle drags behind cursor. It jiggles. This is the one.",
+        "Plasma trail 🔵: electric arc sparks in purple and cyan. Like your cursor is a Tesla coil.",
+        "Sakura trail 🌸: pink petals spin and drift behind cursor. Pair with a floral theme. You know you want to.",
+        "Smoke trail 💨: expanding gray puffs rise and dissolve. Understated. Classy. Different.",
     ],
     "use_theme_trail": [
         "Check this and your trail auto-matches the theme. Fairy Garden gets fairy fucking dust. ✨",
@@ -4239,19 +6247,19 @@ _VULGAR: dict[str, list[str]] = {
         "Auto-cursor is the move. Match cursor to theme automatically. One less decision.",
     ],
     "cursor_anim": [
-        "Enable this and your cursor starts cycling through frames like a tiny animation. Yes, your cursor is animated now.",
-        "🦈 snaps its jaw at you. 🔥 flickers like it has feelings. ✨ sparkles constantly. Your cursor is now more alive than you are.",
-        "2.5 frames per second. Cinematic. Groundbreaking. Your cursor deserves this.",
+        "Enable this and your cursor physically animates. Round emoji spin. Directional emoji wobble. Your cursor is alive now.",
+        "🦈 wobbles side-to-side like a real shark. 🔥 rocks back and forth. ✨ spins continuously. Your cursor is now more alive than you are.",
+        "~12–17 fps depending on animation type. Cinematic. Groundbreaking. Your cursor deserves this.",
         "Turn it off if you find it distracting. But you won't. Because it's amazing.",
-        "Only cursors with defined animation frames animate. Not every emoji has a dramatic transformation sequence. Yet.",
-        "Your shark cursor opens its mouth every 400ms. Deal with it. You love it.",
+        "Spin/wobble are pre-rendered so there's no CPU penalty during playback. The frames are already cooked.",
+        "Pre-rendered frames. No CPU hit. No jaw-snapping. Just physics-based wobble and smooth rotation.",
         "Animated cursor. On by default. You're welcome. If you don't like it, there's a checkbox right there. We're not stopping you.",
-        "The fire cursor actually flickers. The snow cursor snows. The star cursor sparkles. This is what technology is for.",
+        "The 🦈 cursor physically wobbles like a swimming shark. The 🌀 cursor spins. This is what technology is for.",
     ],
     "font_size": [
         "Crank the font size up if you're squinting at this screen like a damn mole.",
         "8pt is tiny as hell. 24pt is enormous. 10pt is what normal humans use.",
-        "Changes UI font size throughout the entire app. Your OS font settings remain completely untouched. Just this app. Just your eyes.",
+        "Changes tooltip font size throughout the app. UI Scale controls other app text.",
         "Go big. Go small. Find your font size soulmate. We'll wait.",
         "If you need it bigger, no one's judging. Make it readable.",
         "Font too small for your tired eyes? Crank it up. Too big and overwhelming? Roll it back. This is, objectively, the easiest decision you'll make today.",
@@ -4297,6 +6305,8 @@ _VULGAR: dict[str, list[str]] = {
         "Each theme has a default that suits its vibe. Override it here if you disagree with the theme's taste.",
         "None of these options are wrong. Some are more chaotic than others. Choose accordingly.",
         "Pendulum is the most unhinged option. If you pick Pendulum you are a specific kind of person. Embrace it.",
+        "Orbit: the emoji circles its own centre point like a moon. Best for space, alien, or mermaid themes. Highly stylish.",
+        "Glitch: the banner emoji stutters and jumps all over the place. Looks like a corrupted file. Perfect for gore or alien vibes.",
     ],
     "banner_use_theme_anim_check": [
         "Lets the active theme pick the banner animation automatically. Delegation in action.",
@@ -4530,9 +6540,19 @@ _VULGAR: dict[str, list[str]] = {
         "Turn it on if you do a lot of drag-and-drop. Turn it off if you do not. That's it.",
         "The rising ping = 'yes, right here, drop them here, this is the zone'. Audio GPS for your file drags. Enable it.",
     ],
+    "sound_mute_all_btn": [
+        "One click. Three checkboxes off. All event sounds silenced. Done.",
+        "Kills theme-change, tab-switch, and drag-enter sounds simultaneously. Master toggle untouched.",
+        "Silence the event sounds without nuking the entire sound system. Surgical mute.",
+        "For when you need to focus and the app sounds are doing your head in.",
+        "Doesn't touch volume or master toggle. Just murders the three event checkboxes.",
+        "Mute all three at once. Re-enable them one by one when you're done with your bullshit.",
+        "Three checkboxes, one button. Basic fucking math.",
+        "Press it. Done. No more event beeps. Thank yourself later.",
+    ],
     "sound_zone_paint_check": [
         "Little brush click when you paint a zone. Off by default. Yes, every brush stroke.",
-        "Fires while you're drawing on the Selective Alpha canvas. Tactile as hell.",
+        "Fires while you're drawing on the Alpha Painter canvas. Tactile as hell.",
         "Throttled so it doesn't turn into a percussion instrument while you brush.",
         "If the canvas isn't responding, you won't hear it. Built-in feedback loop.",
         "Turn on for the full 'I am a professional zone painter' experience.",
@@ -4541,24 +6561,24 @@ _VULGAR: dict[str, list[str]] = {
         "Throttled brush sounds while painting = you become a paint-clicking rhythm machine. Weirdly meditative. Weird flex but the zones look great.",
     ],
     "sound_mask_copy_check": [
-        "Click when you copy a zone mask. Off by default. The clipboard heard you.",
-        "Short crisp click = mask copied. It's in the clipboard. Congratulations.",
-        "Different from the paste sound so you know what the fuck just happened.",
-        "Fires on the Copy Mask button. One press, one click. Simple.",
+        "Click when you copy a zone. Off by default. The zone clipboard heard you.",
+        "Short crisp click = zone copied. It's in the zone clipboard. Congratulations.",
+        "Different from the paste sound so you know exactly what happened.",
+        "Fires on the Copy Zone button. One press, one click. Simple.",
         "Useful when juggling multiple zones and you want audio confirmation of copies.",
         "Won't play if you haven't painted anything. The app is not deceptive.",
         "Combine with paste sound for the full copy-paste audio symphony.",
-        "The clipboard click is crisp and immediate. 'Got it. Copied. In memory. Ready for paste.' One little sound, zero ambiguity.",
+        "The zone clipboard click is crisp and immediate. 'Got it. Copied. In memory. Ready for paste.' One little sound, zero ambiguity.",
     ],
     "sound_mask_paste_check": [
-        "Pop sound when you paste a mask onto a zone. Off by default.",
-        "Pop = mask pasted. Done. Applied. Not theoretical. Actually pasted.",
+        "Pop sound when you paste a zone onto a zone. Off by default.",
+        "Pop = zone pasted. Done. Applied. Not theoretical. Actually pasted.",
         "Distinct from the copy click so you know paste actually went through.",
-        "Only fires when there's a mask in the clipboard. Not a charity sound.",
+        "Only fires when there's a zone in the zone clipboard. Not a charity sound.",
         "Good for confirming zone transfers. Did it paste? You'll hear it.",
         "Combine with copy sound for maximum paste feedback satisfaction.",
         "Very short. Very pop. Very 'yes that worked' energy.",
-        "The pop means it worked. No pop means nothing was in the clipboard. Copy first. Then paste. Then pop. Life in three steps.",
+        "The pop means it worked. No pop means nothing was in the zone clipboard. Copy first. Then paste. Then pop. Life in three steps.",
     ],
     "sound_bat_screech_check": [
         "Bat screech when you switch to Bat Cave theme. Off by default. SCREECH.",
@@ -4763,14 +6783,14 @@ _VULGAR: dict[str, list[str]] = {
         "The browse button exists so you don't have to type long paths. Use it.",
     ],
     "alpha_fixer_tab": [
-        "Alpha & RGBA Adjuster tab: where broken-ass alpha channels go to get fixed. Click it. Or press Ctrl+1.",
+        "Alpha Fixer tab: where broken-ass alpha channels go to get fixed. Click it. Or press Ctrl+1.",
         "This is the tab that actually does the real work, unlike you apparently.",
         "Alpha channels, presets, batch processing — stop reading tooltips and use it.",
         "If your textures look like shit, THIS is where you fix that. You're welcome.",
         "The image frame icon. The main tab. The whole damn point of the app.",
-        "Alpha & RGBA Adjuster: the reason this app exists. The main event. The big kahuna.",
+        "Alpha Fixer: the reason this app exists. The main event. The big kahuna.",
         "Broken transparency in your game textures? This tab fixes it. That's the whole thing.",
-        "Hovering on the Alpha & RGBA Adjuster tab instead of being IN the Alpha & RGBA Adjuster tab. Interesting life choice.",
+        "Hovering on the Alpha Fixer tab instead of being IN the Alpha Fixer tab. Interesting life choice.",
     ],
     "converter_tab": [
         "Converter tab: turn your PNG into a WEBP or whatever the fuck you need. Ctrl+2 to jump here.",
@@ -4806,14 +6826,14 @@ _VULGAR: dict[str, list[str]] = {
         "Export to CSV. Because sometimes you need to prove to yourself that you actually worked.",
         "Saves the history as a spreadsheet CSV. Excel will open it. Google Sheets will open it.",
         "Click it, save a file, send it to someone, look professional. Three easy steps.",
-        "Exports only the current sub-tab. Converter or Alpha & RGBA Adjuster. Your choice. Your file.",
+        "Exports only the current sub-tab. Converter or Alpha Fixer. Your choice. Your file.",
         "A CSV file of everything you've ever processed. For auditing purposes, archiving obsessively, or flexing on people who don't batch process.",
         "It makes a CSV. You can open it in anything. It has all your session data in it.",
         "100 conversions and want a receipt? Export CSV. There's your receipt.",
         "Exports what you see in the active sub-tab. Switch tabs first if you want the other one.",
     ],
     "history_clear_btn": [
-        "Nuke the entire history. No backup. No recovery. No regrets.",
+        "Clear all history. Nukes the receipts. No regrets.",
         "Clear All History: scorched earth mode for your processing log. You sure?",
         "One click, your entire session history is gone forever. Fun! 🔥",
         "Your past work, erased. Doesn't touch actual files. Just the receipts.",
@@ -4821,6 +6841,7 @@ _VULGAR: dict[str, list[str]] = {
         "Gone. All of it. Every entry. Vanished. Your files are fine. The history is gone.",
         "Clearing history is a fresh start vibe. No records. Clean slate. Very liberating.",
         "Once you click this, the entire processing log is gone. No recovery, no undo, no backup. Be absolutely fucking certain before you commit to this scorched-earth move.",
+        "If you want the log deleted, this is the button that commits the fucking act.",
     ],
     "history_conv_sub": [
         "Converter history. Every single batch conversion you ran, logged here like a digital crime scene.",
@@ -4833,7 +6854,7 @@ _VULGAR: dict[str, list[str]] = {
         "Converter history. For when you need receipts on your format crimes.",
     ],
     "history_alpha_sub": [
-        "Alpha & RGBA Adjuster history. Every session where you attempted to unfuck your alpha channels. Logged.",
+        "Alpha Fixer history. Every session where you attempted to unfuck your alpha channels. Logged.",
         "Preset name, file count, errors — all here so you know exactly what broke and when.",
         "Yellow rows have errors. The universe is telling you something. Listen to it.",
         "Up to 50 sessions logged. Like your own personal hall of alpha-fixing shame and glory.",
@@ -4843,14 +6864,14 @@ _VULGAR: dict[str, list[str]] = {
         "Your alpha-processing receipts. Organized. Merciless. Completely honest.",
     ],
     "history_sel_sub": [
-        "Selective Alpha history. Every time you went in with a scalpel and fucked around with specific zones. Logged.",
-        "Yellow rows = errors. Even your precision work can blow up spectacularly. Very human.",
-        "Mode, file count, errors — all timestamped. The receipts of your surgical alpha crimes.",
-        "Up to 50 sessions. After that the oldest entries get unceremoniously deleted. Survival of the most recent.",
-        "You used selective alpha on something. It worked or it didn't. This table tells you which.",
-        "Every selective alpha session you've ever run is in this table. Every single one. That's a lot of zones.",
-        "The evidence. Right here. Zone mode, file count, error count. You did this. We just wrote it down.",
-        "Your selective alpha legacy. Preserved in this table. Judged by no one. Logged by everyone.",
+        "Alpha Painter history shows each saved Alpha Painter session.",
+        "Yellow rows mean that session had errors.",
+        "Mode, file count, and error totals are all timestamped here.",
+        "Up to 50 sessions are stored before the oldest entries roll off.",
+        "Use this table to confirm whether an Alpha Painter run completed the way you expected.",
+        "Every saved Alpha Painter session appears here.",
+        "Zone mode, file count, and error count are listed for quick review.",
+        "This table preserves your recent Alpha Painter history.",
     ],
     "history_conv_tree": [
         "Conversion history table. Every batch you've ever run. All of them. Your entire legacy.",
@@ -4875,15 +6896,15 @@ _VULGAR: dict[str, list[str]] = {
         "That one yellow row is haunting you. Find it. Read the error count. Investigate. Heal.",
     ],
     "history_sel_tree": [
-        "Selective alpha history table. Zone by zone. Session by session. All of your precision fuckery documented.",
-        "Yellow = errors. Your scalpel slipped. It happens. The logs don't forgive though.",
+        "Alpha Painter history table. Zone by zone, session by session.",
+        "Yellow rows mean that session had errors.",
         "Columns: timestamp, mode/zone, total files, successes, failures, first 10 file names.",
-        "Hover the column headers. There are tooltips there. Tooltips within the tooltips. Inception bullshit.",
-        "50 row cap. After that old entries die and are replaced. The circle of log life.",
-        "Click a row. Select it. Feel the power. Do absolutely nothing useful with it.",
-        "The mode column shows what zone or configuration you used. 'manual' means you were improvising.",
-        "Your selective alpha crime scene. Documented, timestamped, and here for your reflection.",
-        "That yellow row with 4 errors is staring at you. It knows what you did. You know what you did.",
+        "Hover the column headers if you need details about each field.",
+        "50 rows are stored here before the oldest entries are replaced.",
+        "Click a row to inspect that session's details.",
+        "The mode column shows what zone or configuration you used.",
+        "This table documents each saved Alpha Painter run.",
+        "Yellow rows are a good place to start when reviewing errors.",
     ],
     "history_conv_summary": [
         "Aggregate converter stats. Total sessions + total files converted + failures. The big picture.",
@@ -4908,48 +6929,62 @@ _VULGAR: dict[str, list[str]] = {
         "The summary doesn't judge you. It just counts. Silently. Without mercy. Like taxes.",
     ],
     "history_sel_summary": [
-        "Selective alpha totals. All your precision zone-editing work smashed into a single summary line.",
-        "High error count means your zone setup is consistently broken. Fix the fucking zone, not just re-run it.",
-        "Total sessions × files = how deep you've gone into selective alpha territory. Respect or concern.",
-        "Resets on 'Clear All History'. Poof. Gone. Fresh start for your selective alpha legacy.",
-        "Cold hard aggregate numbers. Zero emotion. Just totals. Like your heart after years of debugging alpha channels.",
-        "Zero errors across all selective sessions? You're a goddamn surgical artist. Take a bow.",
-        "These numbers represent real precision work. You didn't just blast the whole image — you targeted specific zones. That's effort.",
-        "High session count, low error count? That's mastery. High session count, high error count? That's stubbornness.",
+        "Alpha Painter totals. All of your saved zone-editing work in one summary line.",
+        "A high error count usually means the source image or zone setup needs another look.",
+        "Total sessions × files gives you the big-picture workload for Alpha Painter.",
+        "Resets on 'Clear All History' for a fresh start.",
+        "These are aggregate totals across the logged Alpha Painter sessions.",
+        "Zero errors across all saved sessions means your recent runs completed cleanly.",
+        "These numbers represent the precise zone-editing work you saved.",
+        "High session count with low error count is a good sign of stable results.",
         "Summary for the obsessive. You know who you are. You're reading the summary tooltip. That's evidence.",
     ],
     "history_search": [
-        "Oh look, a search box! Type in it to filter history. I know, revolutionary fucking concept.",
-        "It searches ALL the columns. Time, format, file names — the whole fucking row. Just type.",
-        "Real-time filtering. Every character you type nukes the rows that don't match. Immediate feedback.",
-        "Type 'error' to see every session that fucked up. Useful if you enjoy suffering.",
-        "Clear this box and ALL your history comes shambling back from the shadow realm. Everything returns.",
-        "Type a date like '2026' or a format like 'PNG' and watch the irrelevant bullshit vanish.",
-        "This exists because scrolling through 50 history entries looking for one specific run is a special kind of hell.",
-        "The × button clears it. One click. It's fine. Your history is still there, just un-filtered.",
-        "Partial matches work. 'we' finds 'webp'. 'ps2' finds anything with PS2 in the preset name.",
+        "Type here to filter history in real time. The search checks every column.",
+        "As you type, rows that do not match disappear.",
+        "Clear the box or use the × button to bring every entry back.",
+        "Type 'error' to jump straight to sessions that failed.",
+        "Use a date like '2026' or a format like 'PNG' to narrow the list.",
+        "This search is there so you do not have to scroll through every history entry by hand.",
+        "The × button clears it. Your history stays put, just unfiltered.",
+        "Partial matches work, so short fragments can still find the right row.",
     ],
     "settings_theme_tab": [
-        "Theme tab. Colors. Presets. Custom schemes. Where the aesthetic decisions get made.",
-        "Click any color button to change that aspect of the app. Changes are live and immediate.",
+        "Theme tab: colors, presets, custom schemes, and JSON recovery backup palette tweaks.",
+        "Click any color button to change that aspect of the app. Changes apply immediately in the preview.",
         "Unlocked themes show up here with a little 🔓. Everything else stays hidden until earned.",
-        "Export = save your theme color JSON to a file. Import = load someone else's colors. Both valid.",
-        "The search box filters themes. If you've made 40 custom themes you need this. We don't judge.",
+        "Export saves your theme color JSON as a recovery backup. Import restores a saved look.",
+        "The search box filters themes. Handy when you have a lot of custom themes.",
         "Spend 45 minutes picking colors for a custom theme. Save it. Immediately want to change it. Repeat forever.",
-        "Hidden themes exist and unlock at certain click counts. Keep clicking the logo. That's the hint.",
+        "Hidden themes unlock at certain click counts. Keep clicking the logo if you want to find them.",
         "The color picker has a hex input for precision work. Type your cursed hex codes. Own your palette.",
         "15 color roles. All editable. Change all of them. Make it yours. Make it hideous. Make it beautiful.",
+        "This tab keeps presets, palette editing, custom backgrounds, and recovery backups in one place.",
     ],
     "settings_general_tab": [
-        "General tab. Effects, sounds, trails, cursors, fonts, tooltip mode. The good stuff.",
-        "Everything in here applies instantly. No Apply button. No Save. Just pure real-time chaos.",
-        "Use-theme checkboxes auto-pick the right trail/effect/cursor for whatever theme is active.",
-        "Tooltip Mode: Normal = helpful. Dumbed Down = snarky. No Filter = this mode. Very meta.",
-        "Font size, reset button, sound path — all lurking in this tab. Check every corner.",
-        "This is where you transform this boring utility into a glowing, clicking, trail-leaving circus. Enable everything.",
-        "Tooltip mode selector lives here. Change it to No Filter if you haven't yet. Do it now. DO IT.",
+        "General tab: effects, trails, cursors, fonts, tooltip mode, and the live preview.",
+        "Everything in here applies instantly. No Apply button. No Save. Just real-time changes.",
+        "Use-theme checkboxes automatically match the active theme's trail, effect, or cursor.",
+        "Tooltip Mode: Normal is helpful. Beginner is snarky. No Filter 🤬 is the fully unfiltered mode.",
+        "Font size, reset controls, and live preview helpers all live in this tab.",
+        "This is where you turn the UI from utility into a glowing, clicking, trail-leaving circus.",
+        "Tooltip mode selector lives here. Flip it when you want the app to be more polite or less polite.",
         "All changes apply immediately. Most have no undo. Live recklessly. This is just app cosmetics.",
-        "Mouse trail? Enable. Click effects? Enable. Sound? Enable. Font size 24? Bold choice but enable.",
+        "Mouse trail? Enable. Click effects? Enable. Font size 24? Bold choice but enable.",
+        "Theme colors stay in Theme, sound stays in Sound, and the general UI toggles live here where they belong.",
+        "If the app is being too polite, this tab is where you tell it to stop that nonsense.",
+    ],
+    "settings_sound_tab": [
+        "Sound tab. Pick a profile, set volume, and make the app howl.",
+        "Everything applies instantly. Toggle sounds on, spin the volume knob, listen to regrets. Or joy.",
+        "Use theme sound = active theme decides what you hear. Gore = thud. Panda = gentle chime.",
+        "20 sound profiles. Bark, Meow, Roar, Rock, Purr. The whole spectrum of chaos.",
+        "Volume slider controls everything. Zero = silent. 100 = full. The exact number is negotiable.",
+        "Event sounds for theme changes, tab switches, file drops. All off by default. Enable them. Go feral.",
+        "This tab is the difference between a silent utility and a noisy little gremlin.",
+        "Sound tab. Where your ears finally get a vote in the app's personality.",
+        "Enable sounds and then argue with yourself about whether Bark or Meow fits your workflow better.",
+        "The sound tab. Finally an app that lets you make it bark. This is peak software design.",
     ],
     "alpha_file_count_lbl": [
         "File count. Currently how many files are in the list. That's it.",
@@ -4996,7 +7031,7 @@ _VULGAR: dict[str, list[str]] = {
         "Full progress bar. Job done. You did that. You processing legend.",
     ],
     "alpha_status_lbl": [
-        "Status label for the Alpha & RGBA Adjuster. Tells you what the hell is happening.",
+        "Status label for Alpha Fixer. Tells you what the hell is happening.",
         "'Ready.' = idle and ready to destroy some alpha channels. Click run.",
         "Batch results appear here: ✔ N succeeded, ✘ M failed. Pretty self-explanatory.",
         "If errors appear, scroll the log. The log knows what went wrong. It was there.",
@@ -5007,7 +7042,7 @@ _VULGAR: dict[str, list[str]] = {
         "It says 'Done.' and you feel... something. Pride? Relief? Existential uncertainty? All valid.",
     ],
     "conv_status_lbl": [
-        "Status label for the Converter. Like the Alpha & RGBA Adjuster one but for converting formats.",
+        "Status label for the Converter. Like the Alpha Fixer one but for converting formats.",
         "'Ready.' = nothing happening. Could be worse. Could be crashing.",
         "Shows success/error counts after each batch. Numbers don't lie. Files don't care.",
         "Errors? Check the log below. It has the full story. All the gory details.",
@@ -5016,6 +7051,117 @@ _VULGAR: dict[str, list[str]] = {
         "'Processing...' = the app is busting its ass converting your files. Do not disturb.",
         "Error count climbing? Something is consistently wrong. Check the log before you blame the app.",
         "It says 'Ready.' and you're still hovering here. The app is patient. Convert something already.",
+    ],
+    "conv_output_format_group": [
+        "Output format. This is where you tell the app what the hell to make.",
+        "Pick a format. Set quality if it's lossy. That's literally all you do here.",
+        "PNG = no quality loss. JPEG = smaller but squishier. Pick wisely.",
+        "The output format group. You configure it once and forget about it. That's the dream.",
+        "Choose the format before you mash Convert, you magnificent goblin.",
+        "Wrong format in, wrong format out. This box decides the whole fucking outcome.",
+    ],
+    "conv_output_group": [
+        "Where converted files land and what they're named. Groundbreaking UI.",
+        "Blank folder = next to source. Folder set = in that folder. Very advanced.",
+        "No suffix = overwrites source. Suffix = new file. Choose carefully or suffer.",
+        "Output folder and suffix. The two settings that determine if you accidentally delete everything.",
+        "This section answers two questions: where the files go and how badly you want to overwrite shit.",
+        "Use a suffix if you enjoy safety. Leave it blank if you enjoy living dangerously.",
+    ],
+    "conv_resize_group": [
+        "Resize settings. For when you want a different sized output.",
+        "Enable it. Set width/height. Done. Extremely optional.",
+        "Lock aspect ratio keeps proportions. Because stretched images look stupid.",
+        "Leave it disabled if you don't need resizing. Nobody forces you to use every feature.",
+        "Only turn this on if you actually want smaller or bigger files, not because checkboxes tempt you.",
+        "Resize controls: the place where good images go to get weird if you type reckless numbers.",
+    ],
+    "conv_recipe_group": [
+        "Named recipes run ordered resize, alpha transfer, channel, edge-cleanup, and format steps.",
+        "Edit the JSON array to reorder steps, then keep that recipe around for the next batch.",
+        "Preview the result, or import/export a recipe file to share the settings.",
+    ],
+    "conv_recipe_controls": [
+        "Pick a saved recipe, edit its steps, import/export JSON, or delete the preset.",
+        "The selected recipe is remembered, so it sticks around after you close the app.",
+        "A bad reference path will fail that file; it won't silently wreck the batch.",
+    ],
+    "conv_recipe_source_root": [
+        "Set the source root for folder alpha matches in previews and batches.",
+        "This path sticks around, but batch matches still need your review.",
+    ],
+    "conv_recipe_source_root_browse": [
+        "Pick the source folder used to match alpha references.",
+        "A preview isn't approval; check the batch matches before converting.",
+    ],
+    "conv_collision_policy": [
+        "Choose what to do with an existing output: overwrite, skip, or save a numbered copy.",
+        "Identical output is recognized so the existing file doesn't get rewritten.",
+        "Keep both avoids clobbering files; existing sources and queued inputs are still protected.",
+    ],
+    "conv_files_lbl": [
+        "Files and folders queued for conversion. Nothing revolutionary.",
+        "Drag shit here or use the buttons. Your call.",
+        "Input files section. Drag things in. Convert them. Feel accomplished.",
+        "This label is attached to the pile of files you're about to bully into another format.",
+        "No files here means the converter has jack shit to do.",
+        "Put your source files in this list or keep staring at an empty queue, champion.",
+    ],
+    "conv_out_dir_lbl": [
+        "Output folder label. The box beside it is where the path goes.",
+        "Blank = saves next to source. Set a path = saves there. That's it.",
+        "Output folder. Where your converted files will end up. Not that complicated.",
+        "This is the 'where does my converted crap go' label.",
+        "If the folder box is empty, the app dumps results beside the originals. Lazy but effective.",
+        "Set a folder if you want order. Leave it blank if you want chaos in every directory.",
+    ],
+    "conv_suffix_lbl": [
+        "Filename suffix label. The box beside it takes the suffix text.",
+        "Add '_new' or '_converted' to avoid overwriting source files. Or don't.",
+        "Blank suffix = overwrites source. You've been warned. Many times.",
+        "A suffix is the tiny bit of text that saves you from nuking your originals, dumbass.",
+        "Type something like _fixed and future-you won't hate present-you as much.",
+        "Leave this blank only if you're absolutely sure you want replacement-city.",
+    ],
+    "conv_format_lbl": [
+        "Convert to — the dropdown is right there. Click it. Pick something.",
+        "Format selector is to the right. This label is just pointing you at it.",
+        "Convert to label. The format dropdown is right beside it. Use it.",
+        "This label exists because apparently the dropdown needed a little fucking signpost.",
+        "Pick the target format next to this before you start wondering why nothing changed.",
+        "Yes, the important dropdown is the one beside this label. Incredible detective work.",
+    ],
+    "conv_quality_lbl": [
+        "Quality for JPEG/WEBP. Higher = better-looking but bigger. Math.",
+        "PNG doesn't give a shit about this setting. Only lossy formats care.",
+        "Quality label. The spinner to the right is where you actually set it.",
+        "Higher quality means bigger files and fewer regrets. Usually.",
+        "If you're exporting PNG, this setting can sit there looking pretty and doing fuck-all.",
+        "The number beside this controls how hard JPEG/WebP mangles your pixels.",
+    ],
+    "conv_preview_lbl": [
+        "Preview shows source and output side by side. Drag the handle to compare.",
+        "Ctrl+Scroll to zoom. Middle-drag to pan. Pop-out button for a bigger view.",
+        "Preview label. The comparison widget below it is where the magic happens.",
+        "Look here before batch-converting 400 files into accidental garbage.",
+        "The preview is your last chance to notice something looks cursed before committing.",
+        "Source on one side, result on the other, regret in the middle if you chose badly.",
+    ],
+    "alpha_output_group": [
+        "Output folder and suffix for fixed alpha files. Same deal as the converter.",
+        "Blank folder = saves next to source. Add a suffix to not destroy your originals.",
+        "Alpha tool output group. Configure it before running a batch.",
+        "This decides where alpha-fixed files go and whether they clobber the originals.",
+        "Use a suffix unless you enjoy irreversible decisions made at high speed.",
+        "Same concept as the converter output section, just with more transparency and more opportunities to fuck up.",
+    ],
+    "alpha_tune_group": [
+        "Threshold and clamp. The controls that make the alpha magic happen.",
+        "Threshold = how aggressively near-white gets axed. Clamp = alpha output limits.",
+        "Alpha channel settings group. These are the knobs. Turn them appropriately.",
+        "These sliders are where you decide how brutal the alpha cleanup should be.",
+        "Bad values here can make edges look like absolute shit, so maybe preview first.",
+        "Threshold and clamp: two innocent-looking controls with serious pixel-destroying potential.",
     ],
     "theme_search": [
         "Search for a theme. Type letters, list shrinks. Delete letters, list grows. Profound.",
@@ -5028,7 +7174,7 @@ _VULGAR: dict[str, list[str]] = {
         "Hit the × button to clear the filter and bring back all themes in their chaotic glory.",
     ],
     "patreon_btn": [
-        "Give the dev your money! They made this beautiful shit and they deserve it.",
+        "Throw the dev a few bucks on Patreon if you want more themes and chaos.",
         "Patreon: because software doesn't write itself and developers need to eat.",
         "Even a dollar helps! That's less than your daily coffee, you caffeinated maniac.",
         "Your support funds new themes, more effects, and better pandas. Worth it.",
@@ -5040,9 +7186,10 @@ _VULGAR: dict[str, list[str]] = {
         "Clicking this button once gives you the Rose Gold theme for free. That's a better deal than your streaming subscription.",
         "The dev is a human person who built this for you. Click. Once. Free theme. No excuses.",
         "One click, free theme, happy developer. That's a three-for-one deal. What are you waiting for.",
+        "Supporting the Patreon is how you keep the tooltip goblin employed.",
     ],
     "help_btn": [
-        "Opens the Help menu. Shortcuts, About, Export/Import settings are all in there.",
+        "Help menu. Shortcuts, About, export/import. Click the damn thing.",
         "A dropdown. With options. Groundbreaking UI concept. Click it and find out.",
         "Keyboard shortcuts: F1. About: explains what the fuck this app even is. Export/Import: backup your shit.",
         "Press F1 instead of hunting for this button like an animal. Just F1. It's one key.",
@@ -5050,6 +7197,8 @@ _VULGAR: dict[str, list[str]] = {
         "Click → menu appears → read options → click one. Somehow we needed a tooltip for this.",
         "Export/Import settings = backup and restore everything. Custom themes, presets, all of it. One JSON file. Do it before you nuke your settings.",
         "About dialog tells you the app version, credits, and what this whole clusterfuck actually does. Worth reading once. Probably.",
+        "Reset buttons live in Settings if you need to roll everything back.",
+        "Shortcuts, About, backups. This button is basically the app's instruction manual with better swearing.",
     ],
     "use_theme_sound": [
         "Enable this and your click sounds will be as themed as the rest of this shit.",
@@ -5091,6 +7240,7 @@ _VULGAR: dict[str, list[str]] = {
         "Checked = metadata preserved. Unchecked = stripped out. Simple binary choice. Make it.",
         "Your EXIF data contains your life story (camera model, date, GPS). Check this to keep that story intact.",
         "Photographers: always check this. Game devs working with textures: don't bother, game engines don't give a single shit about EXIF. Two different worlds. Pick yours.",
+        "Keep supported EXIF, ICC, and DPI in JPEG, PNG, WEBP, TIFF, or AVIF. TIFF-to-TIFF can keep multiple pages; other outputs and previews use page 1. Private TIFF tags and the original layout aren't fucking guaranteed.",
     ],
     "before_stats_panel": [
         "BEFORE stats. Min, max, mean alpha. The raw untouched shit before you fucked with it.",
@@ -5125,19 +7275,19 @@ _VULGAR: dict[str, list[str]] = {
         "False positive? Wrong console detected? Ignore the banner and pick your own preset. You're the boss.",
         "Console auto-detect. Game detected. Now go fix those textures like the modding legend you are.",
     ],
-    # ---------------------------------------------------------------- Selective Alpha tab
+    # ---------------------------------------------------------------- Alpha Painter tab
     "selective_alpha_tab": [
-        "Welcome to the paint-on-transparency tab. Zone your image like a goddamn professional.",
-        "Up to 7 zones of selective alpha power. Paint, set the alpha, click Apply. Surgical transparency.",
-        "This tab lets you assign different alpha values to different parts of your image. Pretty advanced stuff.",
-        "Seven zones, each with its own colour and opacity level. More flexibility than you'll ever actually need.",
-        "Draw regions, assign see-through levels, click Apply. Undo exists if you screw it up. Use it.",
-        "Holy shit, you can make DIFFERENT parts of your image have DIFFERENT transparency levels. Mind-blowing. I know.",
-        "This is the advanced tab. If you're scared, go back to the baby tools. No judgment. Okay, a little judgment.",
-        "Zone 1 for the background, Zone 2 for the foreground, Zones 3-7 for whatever unholy mess you're making.",
+        "Welcome to Alpha Painter.",
+        "Each visible zone can have its own alpha value.",
+        "Use this tab when you want different transparency levels in different parts of one image, and a quick way to reuse them later.",
+        "Each zone has its own colour and opacity level for precise editing.",
+        "Draw regions, adjust their transparency, and use Undo if you want to refine the result.",
+        "Alpha Painter gives you more detailed control than the basic alpha tools.",
+        "This is the advanced precision-editing tab, with shared-zone imports and clipboard reuse built in.",
+        "You can use different zones for background, foreground, and any other areas you want to separate.",
     ],
     "sa_open_btn": [
-        "Open an image. Load the damn thing onto the canvas so you can start painting zones.",
+        "Open an image. Give Alpha Painter something to chew on before you start painting zones or importing shared layouts.",
         "PNG, JPG, BMP, TGA, WEBP, GIF, ICO — basically any format you have lying around.",
         "Opening a new image nukes all your existing zones. Just so you know before you click.",
         "RGBA internal treatment. Alpha channel handled whether or not the source image had one.",
@@ -5147,14 +7297,14 @@ _VULGAR: dict[str, list[str]] = {
         "It opens a file. Into the canvas. For painting zones onto. This shouldn't need explaining.",
     ],
     "sa_save_btn": [
-        "Save the processed image. Grey until you actually click Apply, you impatient person.",
-        "Apply first. Then Save. Two buttons. Two steps. This is not difficult.",
-        "PNG output. Because PNG keeps alpha. We respect alpha here.",
-        "Default name has '_selective_alpha' appended. Rename it if you hate it.",
-        "Grey = you haven't Applied yet. Click Apply. Then this. In that order.",
-        "Still grey? You skipped Apply, didn't you? Classic. Go click Apply and come back.",
-        "It saves your shit to disk. Which is where shit needs to be to be useful. Two steps: Apply, Save.",
-        "Congratulations on making it to Save. Most people give up at Apply. You're doing great.",
+        "Save applies the painted zones and opens the export dialog. No separate Apply or preview step, you impatient genius.",
+        "Paint a zone, then hit Save. It applies the current masks and alpha values before exporting.",
+        "PNG is the default because it keeps alpha; WebP, TIFF, and TGA are also in the dialog.",
+        "The suggested filename gets '_alpha_painter' appended. Rename it if you hate it.",
+        "Save applies your edits and asks where to write them. One button, one export dialog. Easy.",
+        "No Apply button to hunt for: Save applies the painted zones and opens the export dialog.",
+        "It writes the applied result to the path you choose; the loaded source image stays as it is.",
+        "Save applies your zone values and opens the export dialog. You made it to the correct button.",
     ],
     "sa_show_highlights": [
         "Toggle that shows or hides the goddamn coloured highlight blobs on the canvas.",
@@ -5169,8 +7319,32 @@ _VULGAR: dict[str, list[str]] = {
         "Congratulations on finding the highlight toggle. Now you control zone visibility.",
         "Show Highlights = see all the painted blobs. Hide Highlights = see the actual image.",
     ],
+    "sa_tool_labels": [
+        "The palette starts with icons; switch Labels on if those shapes aren't doing the damn explaining for you.",
+        "Labels only change the button display. Your selected tool and its shortcut don't give a shit.",
+        "Your label choice is saved and included in settings exports, because apparently even labels need paperwork.",
+        "When space gets tight, tool names vanish before the icons do. The palette has priorities.",
+        "Scalable vector icons stay put whether labels are on or off. No emoji roulette.",
+        "Choose the display that makes the palette easiest to scan in your workspace.",
+    ],
+    "sa_tool_settings": [
+        "Top-toolbar menu for brush size, eraser size, edge snapping, and tool labels. The controls aren't gone; they're just not hogging the rail.",
+        "Open this to change the active tool's settings without turning the left palette into a damn control panel.",
+        "These are edit preferences, not a destructive action. Your existing masks stay put.",
+        "Adjust a setting here, then return to painting without opening another panel.",
+        "Keep frequent brush choices in the toolbar instead of digging through popups.",
+        "Open it when the active tool needs a different profile.",
+    ],
+    "sa_canvas_only": [
+        "Hide the palette and inspector; give that canvas room to breathe, you space-hungry menace.",
+        "Toggle back and the prior panel visibility, splitter sizes, and focused control come back. No damn scavenger hunt.",
+        "This is a layout trick, not a destructive operation; your painted masks don't get nuked.",
+        "The canvas stays focused and your usual shortcuts keep working. The panels are hiding, not the hotkeys.",
+        "Need a bigger drawing view? Try it; the whole thing is reversible, so no panic required.",
+        "Toggle again to restore your panels after the focused canvas session.",
+    ],
     "sa_tool_freehand": [
-        "Hold mouse, drag, paint zone colour wherever the hell you drag. Freehand. Classic chaos.",
+        "Brush: hold mouse, drag, paint zone colour wherever the hell you drag. Brush. Classic chaos.",
         "The most intuitive tool. Just drag over the shit you want to mark and it gets marked.",
         "Brush size controls stroke width. Big brush = fast coverage. Small = detail work.",
         "Auto-correct will clean up your wobbly-ass strokes if you enable the checkbox.",
@@ -5230,14 +7404,234 @@ _VULGAR: dict[str, list[str]] = {
         "Esc to bail at any time. No commitment until you double-click. Unlike your other life choices.",
     ],
     "sa_tool_eraser": [
-        "Drag to erase zone paint. Removes from ALL zones simultaneously. No discrimination.",
-        "The eraser does not give a shit which zone is active. It erases every painted zone under it.",
-        "Eraser size below controls the affected radius. Big = fast wipe. Small = precise removal.",
-        "Use it to fix overlaps, clean up sloppy boundaries, or just nuke an entire region.",
-        "After erasing, those pixels fall back to original alpha when you click Apply. Confirmed safe.",
-        "Cleans up your garbage painting. No zone preference — it erases all of them under the cursor. A true equal-opportunity destroyer.",
-        "Made a mistake? Drag the eraser over it. All zones under the cursor get wiped. Instantly. Beautifully.",
-        "The eraser is the great equaliser. Doesn't care which zone you painted it in. It just erases. Like consequences.",
+        "Erase: drag to remove paint from the active zone only. No cross-zone collateral.",
+        "The eraser works on the selected zone; switch zones to erase another one.",
+        "The Eraser size in Tool Size controls the affected radius. Big = fast wipe; small = precise removal.",
+        "Use it to fix boundaries in the active zone; switch zones to clean up another one.",
+        "After erasing, those pixels fall back to original alpha in the saved result.",
+        "Cleans up your rough painting, but only in the active zone. Targeted destruction.",
+        "Made a mistake? Drag over it to wipe coverage from the active zone.",
+        "The eraser respects zone selection. Pick a zone, erase its paint, and leave the others alone.",
+    ],
+    "sa_tool_transform": [
+        "Move tool: stop painting, start shoving masks around like furniture.",
+        "Drag a zone to move it. Shift+drag to spin it. Ctrl+drag to resize it. Three modes, one tool.",
+        "It picks whichever zone has a painted pixel under your cursor. Smart.",
+        "No zone under the cursor? Active zone gets moved. It defaults gracefully.",
+        "Horizontal drag distance = rotation angle. Right is clockwise. Math.",
+        "Ctrl+drag right = scale up. Ctrl+drag left = shrink. Simple proportion.",
+        "One undo step covers the whole drag. Don't like it? Ctrl+Z. Gone.",
+        "Recalculates from the original mask every frame. No weird drift. Clean transforms.",
+        "Move tool: drag zone masks around the canvas like a control freak. Beautifully.",
+        "Lets you move, rotate, or scale a zone mask without painting a single stroke. Revolutionary.",
+        "The mask moves, rotates, or scales. Your cursor determines the mode. Your patience determines the result.",
+    ],
+    "sa_tool_linear_gradient": [
+        "Drag to lay down a linear ramp: full coverage at the start, zero at the end.",
+        "Preview the exact soft coverage before you release and commit it.",
+        "Brush opacity and flow still apply. Zone alpha remains a separate target value.",
+        "First point is the solid end; last point fades out. Drag to adjust both.",
+        "The gradient changes mask coverage, not the target output alpha.",
+        "Longer drags spread the same coverage fade over more image pixels.",
+    ],
+    "sa_tool_radial_gradient": [
+        "Drag from the center to the radius. Coverage fades from full to zero.",
+        "The on-canvas preview shows the radial ramp before it becomes mask coverage.",
+        "Brush opacity and flow still apply. Zone alpha remains a separate target value.",
+        "Start at the center and end at the outer radius.",
+        "The gradient changes mask coverage, not the target output alpha.",
+        "Drag farther from the center for a wider falloff.",
+    ],
+    "sa_tool_restore": [
+        "Drag to punch coverage out of every unlocked zone and restore the loaded image alpha.",
+        "Locked zones are protected. One stroke, one undo step.",
+        "It does not paint alpha zero; it removes the masks that would change alpha.",
+        "Uncovered pixels retain the source alpha from the loaded image.",
+        "Undo restores the coverage removed from every unlocked zone.",
+        "Restore reveals the loaded source alpha rather than forcing pixels opaque.",
+    ],
+    "sa_brush_symmetry": [
+        "Mirror brush and restoration dabs around the canvas center. Pick an axis or both.",
+        "Off means the stroke follows only the pointer. Existing masks stay as they are.",
+        "Both reflects across horizontal and vertical axes. The center doesn't double-stamp.",
+        "Mirrored dabs landing on the same pixel are only applied once.",
+        "Symmetry changes new strokes without changing target alpha or priority.",
+        "Choose symmetry before a stroke; prior painted pixels are not moved.",
+    ],
+    "sa_refine_radius": [
+        "Set the maximum distance the edge snap searches. Pixels, not vague vibes.",
+        "A large radius may grab some other nearby edge. Tune it for the image.",
+        "Used only when Snap to edges runs; it doesn't continuously change the mask.",
+        "The radius is in image pixels and can be changed in Tool settings.",
+        "Smaller searches help keep neighboring contours out of the selection.",
+        "Start small near touching regions, then increase only if gaps remain.",
+    ],
+    "sa_refine_threshold": [
+        "Minimum edge strength accepted during selection refinement.",
+        "Higher values demand stronger edges and reject faint texture.",
+        "This setting applies after freehand/line strokes when edge snapping is enabled.",
+        "Only edge responses at or above this percentage are included.",
+        "The threshold changes edge matching, not brush coverage or target alpha.",
+        "Lower the threshold when a weak but useful boundary is being missed.",
+    ],
+    "sa_copy_all_zones": [
+        "Save canvas masks and alpha values to the selected full-layout slot.",
+        "The all-zones clipboard persists when you load a different image. Intentional and useful.",
+        "All zone masks. Even the empty ones. Especially the empty ones.",
+        "Pair with Paste All Zones to clone your entire zone layout onto a new canvas.",
+        "Separate from the zone clipboard and the 150 slots. More is more.",
+        "Stored as raw uint8 arrays. Efficient and cold and correct.",
+        "For when you painted a masterpiece of zone work and want to reuse it. Smart.",
+        "Copies all zones. Every last one. The clipboard doesn't discriminate.",
+    ],
+    "sa_paste_all_zones": [
+        "Paste every zone from the all-zones clipboard. All of them. Simultaneously. Chaos managed.",
+        "Masks resize automatically if your current image is a different resolution. You're welcome.",
+        "One undo step for all zones. Ctrl+Z undoes everything if you immediately regret it.",
+        "Empty all-zones clipboard zones clear the corresponding zones on canvas. As expected. No surprises.",
+        "Greyed out until you Copy All Zones first. Earn it.",
+        "Replaces your current zone work entirely. Make sure you want this.",
+        "Best used after Copy All Zones. That's literally what this pair of buttons is for.",
+        "All zones replaced in one atomic paste. Beautiful. Terrifying. Both.",
+    ],
+    "sa_az_slot_combo": [
+        "Pick which all-zones clipboard slot to dump your mask snapshot into or pull one out of.",
+        "Multiple slots so you can hoard zone layouts like a digital pack rat. Very on-brand.",
+        "Slots survive image switches. Copy, open a new image, paste, profit.",
+        "Slot label shows what's in there from last time. If it's empty it says empty.",
+        "Select a slot and then hit Copy All or Paste All. That's the whole thing.",
+        "It's a dropdown. It contains slots. Pick one. Use the buttons. Wow.",
+        "Each slot holds a full zone snapshot. As many slots as you can stomach.",
+        "Select here before using Copy All or Paste All. Order of operations matters.",
+    ],
+    "sa_az_slot_add": [
+        "Add another all-zones clipboard slot because apparently the existing ones weren't enough for you.",
+        "New slot is empty. Fill it with Copy All Zones or leave it sitting there judging you.",
+        "There's no limit on slots. Go nuts. Add fifty. We won't stop you.",
+        "Slots append to the bottom of the dropdown. Scroll if you've added a stupid number of them.",
+        "Use when every slot has something in it and you need fresh storage space.",
+        "Click plus, select the new slot, Copy All Zones into it. Simple three-step process.",
+        "Adds a blank all-zones slot to the list. One click. Very straightforward.",
+        "More slots for more zone hoarding. You absolute collector.",
+    ],
+    "sa_az_slot_clear": [
+        "Clear saved masks and alpha values from the full-layout slot.",
+        "Permanent. No undo. You wanted it gone, now it's gone. Congratulations.",
+        "Greyed out when the slot is already empty. Can't clear nothing.",
+        "Use this when you've hoarded too many zone layouts and need to reclaim one.",
+        "Wipe the snapshot, keep the slot. Refill later with Copy All Zones.",
+        "Confirm clearing an occupied slot. The slot stays.",
+        "Clears the all-zones snapshot. Slot number stays, data dies. Circle of life.",
+        "You clicked Clear. It cleared. That's the whole feature. Enjoy.",
+    ],
+    "sa_az_slot_del": [
+        "Delete the full-layout slot and its contents.",
+        "Permanent. No undo. You wanted it gone, now it's really gone. The slot too.",
+        "Disabled when only one slot remains. Can't delete the last one. Rules.",
+        "Different from Clear — Clear wipes the data but keeps the slot. This removes both.",
+        "Use this when your all-zones dropdown is full of slots you'll never use again.",
+        "Remaining slots renumber themselves after you murder this one.",
+        "Confirm deleting an occupied slot and its snapshot. Very tidy.",
+        "You're not clearing it. You're deleting it. There's a difference. This is the deletion one.",
+    ],
+    "sa_import_to_az_slot": [
+        "Save shared masks and alpha values to the selected full-layout slot.",
+        "Store the shared zones for later without touching the canvas yet.",
+        "Keep the shared layout and its alpha values together in the selected slot.",
+        "Save the shared zones now; paste the full layout when you're damn well ready.",
+        "Pick a full-layout slot and save the shared zones there for reuse.",
+        "Keep the current shared masks and alpha settings ready to paste later.",
+        "This stores the shared layout for later; it does not import it onto the canvas, damn it.",
+    ],
+    "sa_slot_del": [
+        "Deletes the selected zone slot entirely. Slot and zone both go. Poof. Gone.",
+        "Permanent. No undo. You wanted it gone, now it's really gone. The slot too.",
+        "Disabled when only one slot remains. Can't delete the last one. Rules.",
+        "Different from Clear — Clear wipes the mask but keeps the slot. This removes both.",
+        "Use this when your mask dropdown is full of slots you'll never use again.",
+        "Remaining slots renumber themselves after deletion.",
+        "Delete the slot and its saved zone. Very tidy.",
+        "You're not clearing it. You're deleting it. There's a difference. This is the deletion one.",
+    ],
+    "sa_slot_combo": [
+        "Pick which zone slot to save into or paste from.",
+        "Each slot holds exactly one painted zone. Small but useful.",
+        "Multiple slots let you stockpile different shapes or regions for reuse.",
+        "Slot survives image switches. Save it here, paste it on your next image.",
+        "Label shows the zone name and timestamp of last save. Or empty. One of the two.",
+        "Pick a slot, then use the Save or Paste buttons. The dropdown just chooses which one.",
+        "It's a dropdown of zone slots. Pick one and do something with it.",
+        "Select here first. Then Save to fill it or Paste to use it.",
+    ],
+    "sa_slot_save": [
+        "Saves the active zone's painted area into the selected slot. Overwrites whatever was there.",
+        "Replacing a saved zone asks for confirmation. No take-backs after that.",
+        "Slot label updates after saving so you can see what's in there now.",
+        "Save before switching images if you give a damn about reusing this zone.",
+        "Any zone, any time, any image. Save here, paste anywhere. That's the feature.",
+        "Click it. It saves. Active zone goes into the selected slot. Done.",
+        "Overwrites old content. If that bothers you maybe don't click Save.",
+        "Paint zone. Select slot. Click Save. Revolutionary three-step workflow.",
+    ],
+    "sa_slot_paste": [
+        "Pastes the stored zone from the selected slot into the currently active zone.",
+        "Replace overwrites the zone; Add coverage retains existing paint.",
+        "One undo step. Ctrl+Z if you pasted into the wrong zone like a genius.",
+        "Auto-resizes if the image dimensions differ from when you saved. Magic.",
+        "Greyed out when the selected slot is empty. Fill it first with Save.",
+        "Select your target zone FIRST. Then paste. The zone matters. It goes there.",
+        "Slot keeps its zone after pasting. Paste again any time. Non-destructive retrieval.",
+        "Select zone. Select slot. Paste. If it looks wrong, Ctrl+Z. Simple.",
+    ],
+    "sa_slot_add": [
+        "Adds another zone slot because five wasn't enough for your collection.",
+        "New slot is empty. Fill it with Save or leave it vacant and sad.",
+        "No slot limit. Add as many as you want. We've given up caring.",
+        "Slots go to the bottom of the dropdown. Scroll if you've added an obscene number.",
+        "Use when every slot is occupied and you need somewhere fresh to save a zone.",
+        "Click plus, select new slot, paint zone, Save it. Four steps. Very doable.",
+        "Blank slot added to the list. Name it by saving something into it.",
+        "More slots for more zone hoarding. You absolute packrat.",
+    ],
+    "sa_slot_clear": [
+        "Nukes the zone in the selected slot. The slot itself lives on. Just the zone dies.",
+        "Permanent. No undo. You wanted it gone, now it's gone. Congratulations.",
+        "An empty slot can be cleared without confirmation.",
+        "Use this when your saved zones are piling up and you need fresh storage.",
+        "Wipe the zone, keep the slot. Refill later with the Save button.",
+        "Clear the data; the slot stays. Very decisive.",
+        "Clears the zone. Slot number stays, data dies. Circle of life.",
+        "You clicked Clear. It cleared. That's the whole feature. Enjoy.",
+    ],
+    "sa_slot_rename": [
+        "Give the slot an actual name instead of 'Slot 7' which tells you absolutely nothing.",
+        "Type whatever you want. The dropdown shows it immediately. No judgment.",
+        "Useful when you've got 150 slots and they're all called 'Slot N'. Nightmare scenario.",
+        "Renaming doesn't touch the stored zone. Just cosmetic. Don't panic.",
+        "Leave it blank to go back to the useless default name.",
+        "Finally, names that mean something. 'Face zone' beats 'Slot 4' every time.",
+        "Click, type, OK. Slot now has a label that isn't completely generic.",
+        "You renamed a slot. Congratulations on basic organisational hygiene.",
+    ],
+    "sa_az_slot_rename": [
+        "Give this all-zones slot a name that actually means something.",
+        "Type a label. The dropdown updates. Revolutionary UI feature.",
+        "Because 'Slot 2' and 'Slot 3' are completely useless when you've forgotten what's in them.",
+        "Stored zone snapshot is untouched. Just the name changes. Calm down.",
+        "Leave blank to reset to the thoroughly unhelpful default Slot N.",
+        "Name it after the image. Or the session. Or the apocalyptic scenario you were editing.",
+        "Click, type, OK. It has a name. You're a hero.",
+        "Rename your all-zones slot. A small act of organisation in a chaotic editing workflow.",
+    ],
+    "sa_active_zone_combo": [
+        "The zone selector dropdown. Pick a zone. That zone gets painted. That's it.",
+        "All visible zones are listed here. Pick your paint target. You did this.",
+        "Change this and your next brush stroke goes into a completely different zone.",
+        "Faster than scrolling through zone rows to find the Paint button that no longer exists.",
+        "Zone names and colours are listed. Red = Zone 1. Green = Zone 2. You get the idea.",
+        "The active zone determines where your paint strokes land. This dropdown controls that.",
+        "Select a zone from this dropdown, then paint. The marks go exactly where you expect.",
+        "You want Zone 5? Select Zone 5 here. Then paint Zone 5. Basic but necessary.",
     ],
     "sa_close_poly": [
         "Close the polygon you're halfway through drawing. Commits and fills the shape.",
@@ -5253,25 +7647,89 @@ _VULGAR: dict[str, list[str]] = {
         "Brush radius in image pixels. Bigger = fatter stroke. Smaller = precision line work.",
         "Radius 10 = 20 px wide stroke. The canvas circle shows exactly what you're getting.",
         "1 = hair-thin. 200 = paint roller. Most people want somewhere sensibly in between.",
-        "Does NOT affect the eraser. Eraser has its own goddamn size spinbox right below.",
+        "Does NOT affect the erase tool. Its own damn size spinbox is in Tool Size.",
         "The preview circle updates live on the canvas as you change the value. No surprises.",
         "Crank it up for large regions, dial it down for edges. It's called brush SIZE for a reason.",
         "The little circle on the canvas shows exactly how big your brush is before you paint. Use that information.",
         "Radius 1 for surgical precision. Radius 100 for 'I'll just roughly cover this whole area'. Pick appropriately.",
     ],
     "sa_eraser_spin": [
-        "Eraser radius. Bigger = erase more area at once. Smaller = surgical precision.",
+        "Erase radius. Bigger = erase more area at once. Smaller = surgical precision.",
         "Completely independent from brush size. Two tools, two sizes, two spinboxes. Deal with it.",
-        "A dashed white circle on the canvas shows the eraser radius when Eraser is active.",
+        "A dashed white circle on the canvas shows the erase radius when Erase is active.",
         "1 = tiny correction eraser. 200 = scorched-earth zone wipe. Both valid.",
-        "Eraser size spinbox. It controls the eraser. The eraser erases. The size controls how much.",
+        "Erase size spinbox. It controls the erase tool. The erase tool erases. The size controls how much.",
         "Big eraser for big mistakes. Small eraser for small mistakes. Some of us need the big one.",
         "Separate from the brush size because erasing and painting are not the same fucking operation.",
         "Crank this to 200 and you can wipe an entire zone's worth of paint in three angry drag strokes.",
     ],
+    "sa_brush_stabilization": [
+        "Stabilization filters freehand brush and eraser motion; zero keeps the raw pointer path.",
+        "Higher settings steady the stroke more but increase cursor lag. The choice is yours.",
+        "It does not alter hardness, alpha, mask coverage, or exact-output values.",
+        "Use low values for detailed edges and higher values for smooth, deliberate curves.",
+        "Set zero for direct pointer tracking when every small movement matters.",
+        "Stroke smoothing is separate from brush hardness, opacity, and flow.",
+    ],
+    "sa_brush_hardness": [
+        "Hard center or soft edge? Set hardness. This is coverage geometry, not zone alpha.",
+        "Turn it down for a soft fringe; crank it up for a crisp stamp.",
+        "Feathering adds a second fade band outside the hardness edge.",
+        "No alpha value is changed here. Just the mask coverage. You know the drill.",
+        "Preview color shows coverage strength, while the zone number remains target alpha.",
+        "Hardness affects new dabs only; existing zone coverage is left alone.",
+    ],
+    "sa_brush_opacity": [
+        "Opacity here means coverage added to the mask—not the highlight overlay. Different thing.",
+        "Low opacity adds a little coverage per dab; repeat to build it. Gradual. Fancy.",
+        "Full coverage writes your exact zone alpha. Partial coverage blends toward original alpha.",
+        "This does not change the active zone's target alpha. Leave that number alone.",
+        "Want a bold mask? Go high. Want gradual coverage? Turn it down.",
+        "Several low-opacity passes build coverage gradually.",
+    ],
+    "sa_brush_flow": [
+        "Flow is the coverage deposited per dab. Overlapping stamps accumulate. There, explained.",
+        "Low flow builds slowly. High flow builds fast. It is not zone alpha.",
+        "Opacity and flow multiply. Both control coverage, not preview highlight strength.",
+        "Slower buildup means repeated dabs gradually make the mask more solid.",
+        "This modifies the coverage mask; the chosen output alpha stays exact.",
+        "Flow accumulates with overlapping dabs along the stroke.",
+    ],
+    "sa_brush_spacing": [
+        "Spacing controls stamp intervals as a percent of brush radius.",
+        "Small spacing keeps the stamps overlapping for a smooth stroke.",
+        "Large spacing makes individual stamps more visible. Artistic.",
+        "Pointer gaps are interpolated. The app is not going to leave random holes.",
+        "Raise spacing for dotted stamps; lower it for a continuous line.",
+        "Use low spacing around tight curves to avoid visible stamp gaps.",
+    ],
+    "sa_brush_feather": [
+        "Feather adds a soft edge band, measured in pixels.",
+        "Zero means no extra feather. More pixels means a wider fade.",
+        "Soft edge coverage blends with the source alpha on Apply.",
+        "This does not rewrite the zone alpha. Different setting, different meaning.",
+        "Tweak it until the boundary looks right in the live preview.",
+        "Coverage feather and preview highlight opacity are separate controls.",
+    ],
+    "sa_brush_preset": [
+        "Reusable brush settings live here. Pick a built-in or one you saved.",
+        "Presets update the brush profile. They do not repaint anything.",
+        "Soft Airbrush, Feathered Edge, Fine Detail. Pick one and tweak away.",
+        "Target alpha belongs to the zone. Presets only set brush behavior.",
+        "Your custom profiles persist and ride along in settings backups.",
+        "Selecting a preset changes upcoming strokes, not saved masks.",
+    ],
+    "sa_brush_preset_save": [
+        "Save the current brush setup with a name. Reuse it later.",
+        "A preset stores size, stabilization and brush dynamics, not your mask.",
+        "Up to 24 custom profiles. Name them something useful.",
+        "Settings backup carries these presets to another install.",
+        "Save Current stores your setup without touching painted output.",
+        "Use a distinct name for each reusable brush profile.",
+    ],
     "sa_autocorrect": [
-        "Check this to have the app automatically fix your terrible freehand strokes. You're welcome.",
-        "After mouse release, strokes snap toward nearby image edges. Magic? No. Edge detection.",
+        "Check this to snap Brush and Line marks, or Fill results, toward nearby image edges. You're welcome.",
+        "After the mark is made, Brush/Line strokes and Fill masks snap toward nearby edges. Magic? No. Edge detection.",
         "No nearby edges? Nothing changes. The algorithm isn't psychic, just helpful.",
         "Edge map is precomputed when the image loads. Fast snapping, no waiting.",
         "Try it. Draw a rough stroke near an edge and watch it snap into shape. Pretty satisfying.",
@@ -5440,14 +7898,15 @@ _VULGAR: dict[str, list[str]] = {
         "Combine with Enlarge to precisely tune zone coverage without touching the brush.",
     ],
     "sa_zone_alpha_spin": [
-        "Alpha value for this zone. 0=fully transparent, 128=half-transparent, 255=solid.",
-        "Set this before clicking Apply. The value is used at Apply time, not when you paint.",
-        "Each zone has its own alpha. That's the whole fucking point of this tool.",
-        "Change it any time before Apply. Painting and alpha value are completely decoupled.",
-        "PS2 sweet spot is 128. Full opacity is 255. 0 makes pixels invisible. Choose wisely.",
-        "The whole reason you're even on this tab. Different zones, different alpha values. That's the entire deal.",
-        "0 = invisible, 128 = ghost, 255 = solid. Where the magic number lands is your artistic decision.",
-        "You can change this AFTER painting. The alpha value isn't burned in until you hit Apply. Total flexibility.",
+        "Set the active zone's alpha: 0 is transparent, 255 is opaque. Save applies the current values, damn it.",
+        "Every zone gets its own alpha. Change it without repainting; Save uses the current values. No fucking magic button needed.",
+        "128 is about half opacity, 0 is transparent, and 255 is opaque. Save applies the current values, so pick your damn number.",
+        "Pick the zone and set its alpha. Save uses the current values; you don't have to repaint the damn mask.",
+        "Zone alpha is a number from 0 to 255. Save applies it to this zone's painted pixels, subject to overlap priority.",
+        "Want another zone's opacity? Select that zone first. Save applies the current values, not your wishful thinking.",
+        "You can change a zone's alpha after painting. Save uses the current values, so there's no need to redo your damn strokes.",
+        "Zero is transparent and 255 opaque. Set the active zone's alpha, then hit Save to apply it; simple as hell.",
+        "Where zones overlap, the layer with higher priority wins. Save uses its alpha there; adjust Order in the layer list if needed.",
     ],
     "sa_zone_select": [
         "Select this zone to start painting into it. Activates the zone for all drawing tools.",
@@ -5460,10 +7919,10 @@ _VULGAR: dict[str, list[str]] = {
         "The active zone's select button stays pressed in. Visual indicator. Check it before every brushstroke.",
     ],
     "sa_zone_clear": [
-        "Wipes this zone's mask entirely. Just this one. Scorched earth for one zone.",
+        "Wipes this zone's painted area entirely. Just this one. Scorched earth for one zone.",
         "Other zones survive unharmed. Targeted destruction only.",
         "Undoable. The main Undo button handles it. No reason to panic.",
-        "Alpha value setting stays set after clearing. Only the mask gets nuked.",
+        "Alpha value setting stays set after clearing. Only the zone paint gets nuked.",
         "Use this when a zone is a disaster and needs a complete repaint from scratch.",
         "Completely wipes one zone's painting. Just this zone. The others keep their shit intact.",
         "It's like a zone-specific 'undo everything' button. Your alpha value stays, your painting does not.",
@@ -5471,33 +7930,64 @@ _VULGAR: dict[str, list[str]] = {
     ],
     "sa_zone_visibility": [
         "The eye button. Hides or shows this zone's overlay. Simple.",
-        "Hidden = you can't see it. Visible = you can. The mask is always there either way.",
-        "Hiding a zone overlay doesn't delete shit. The mask is preserved.",
+        "Hidden = you can't see it. Visible = you can. The zone stays there either way.",
+        "Hiding a zone overlay doesn't delete shit. The zone is preserved.",
         "Toggle off to see what's under the blob. Toggle on to see the blob again.",
         "If you want to check the source image under a painted zone, this is what you use.",
-        "The eye icon. Click it to make one zone's overlay invisible. The mask still exists. It's just shy.",
-        "Hiding a zone visually doesn't remove the paint. The mask is still there, it's just invisible. Ghost zone.",
+        "The eye icon. Click it to make one zone's overlay invisible. The zone stays in place. It's just shy.",
+        "Hiding a zone visually doesn't remove the paint. The zone stays there, it's just invisible. Ghost zone.",
         "Toggle visibility per-zone. See exactly how each zone sits against the source image without the blob in the way.",
     ],
+    "sa_zone_layers": [
+        "Pick a row to paint that zone. The thumbnail shows mask coverage, not the final alpha.",
+        "The eye hides only the preview; Apply still uses hidden zones. Lock blocks edits.",
+        "Group labels keep masks organized. They don't merge anything or change overlap priority.",
+        "When masks collide, the lower-numbered zone still wins on Apply. Them's the rules.",
+        "Switch layers here; visibility and grouping don't delete or reorder the paint.",
+        "Output enablement and edit locking are separate from preview visibility.",
+    ],
+    "sa_zone_add": [
+        "Add a stable-ID zone up to the engine limit; the original seven don't get shuffled.",
+        "More mask layers, same old seven. No existing zone gets overwritten.",
+        "Give the canvas another mask to babysit; existing zones keep their IDs.",
+    ],
+    "sa_zone_group": [
+        "Set an organizational group. It won't merge masks or change which zone wins.",
+        "Group related zones for tidiness. Same independent masks, less chaos.",
+        "A label group, not a magical merge. Your masks stay separate.",
+        "Sort the layer label; don't expect it to rearrange zone priority.",
+        "Put the zone in a group. The overlap order is still the boring fixed one.",
+        "Use a shared group label to organize masks by material or purpose.",
+    ],
+    "sa_zone_duplicate": [
+        "Copy the active mask and alpha to the next empty unlocked zone. Existing paint stays untouched.",
+        "The clone is undoable; the original mask is left alone.",
+        "Make a separate zone from this mask, without overwriting somebody else's work.",
+        "No free unlocked zone? Nothing gets clobbered. Tough luck, but safe.",
+        "Clone into an empty layer. Same pixels, independent zone, zero collateral damage.",
+        "The next destination must be empty and unlocked for a safe duplicate.",
+    ],
     "sa_zone_copy_mask": [
-        "Copies this zone's mask to the clipboard. One zone's painted area, now duplicatable.",
-        "Enables Paste Mask on every other zone after copying.",
-        "One clipboard slot. Copy again and you lose the previous copy. Pay attention.",
+        "Copy this zone's painted area to the zone clipboard, which holds one zone—no fluff, just pixels. Copying again replaces it.",
+        "After copying, Paste Zone lights up on the other zones.",
+        "One zone clipboard slot. Copy again and you replace the previous copy.",
         "Use this to apply the same painted pattern to multiple zones without repainting.",
         "Source zone is unchanged. Copying doesn't destroy the original.",
-        "Copies the zone's entire mask to clipboard. One copy slot. If you copy again, the old one's gone forever.",
-        "After copying, Paste Mask lights up on every other zone. Replicate your painting pattern without repainting it.",
-        "Same painted area, different zone, different alpha value. That's the killer use case for Copy/Paste Mask.",
+        "The zone clipboard keeps one zone image at a time.",
+        "Replicate your painting pattern without repainting it.",
+        "Same painted area, different zone, different alpha value. That's the killer use case for Copy/Paste Zone.",
+        "Copy the shared zone once and reuse that damn thing anywhere else instead of tracing it again.",
     ],
     "sa_zone_paste_mask": [
-        "Pastes the clipboard mask into this zone. Replaces everything here.",
-        "Need to copy first. If Paste is greyed out, you haven't copied anything yet.",
-        "Paste is undoable with the Undo drawing button.",
-        "Full replacement. Not a merge. Everything in this zone gets replaced.",
-        "Pasting into a zone doesn't affect any other zone. Targeted operation.",
-        "Grey? You haven't copied anything yet. Go copy a zone mask first. Then come back to this button.",
-        "Replaces this zone's entire mask with the clipboard contents. Not a merge. A full replacement.",
-        "One zone's pattern, infinite zones worth of application potential. Copy once, paste everywhere.",
+        "Paste the zone clipboard into the active zone. Replace overwrites its existing paint; Add coverage keeps it and adds the copied area. No fluff: the source clipboard stays unchanged.",
+        "Copy a zone or import a shared zone to the clipboard first. The selected sizing and optional preview settings still fucking matter.",
+        "Paste changes the painted area, not the destination's alpha value. Undo brings the old area back if you screwed up.",
+        "Pick the destination zone before pasting: only that zone's paint is changed.",
+        "Replace swaps the destination paint for the copied mask. Add coverage keeps the existing paint too.",
+        "Sizing choices control how the copied mask fits. Check them before you slap it onto the destination.",
+        "The zone clipboard holds one copied or imported zone at a time, not an entire bloody layout.",
+        "Pasting is a drawing edit, so Undo can reverse the change without changing the zone's alpha setting.",
+        "Same copied mask, different alpha: change the destination's paint, not its alpha value.",
     ],
     "sa_undo": [
         "Undo the last drawing action. Ctrl+Z also works, you Ctrl+Z addict.",
@@ -5540,12 +8030,12 @@ _VULGAR: dict[str, list[str]] = {
         "Not the same as drawing Undo. Those are two separate systems and they don't talk to each other. At all.",
     ],
     "sa_clear_all": [
-        "NUKES all zone masks simultaneously. Every zone. All of it. Gone.",
+        "NUKES all zones simultaneously. Every zone. All of it. Gone.",
         "All that painting? Vaporized. Alpha values? Still set. Image? Completely untouched.",
         "UNDOABLE. Before you panic: undoable. Main Undo button saves you here.",
         "Use this when the zone situation is beyond saving and you need a fresh start.",
-        "All 7 zones cleared in one goddamn click. The nuclear option for zone masks.",
-        "Every zone. Every mask. Gone in one click. The alpha values stay. The painting does not. Scorched earth.",
+        "All 7 zones cleared in one goddamn click. The nuclear option for zone painting.",
+        "Every zone. Every painted area. Gone in one click. The alpha values stay. The painting does not. Scorched earth.",
         "The 'I've made a terrible mess and I accept that and I'm starting over' button. Completely valid choice.",
         "Clears ALL zones simultaneously. Not recoverable by zone-level undo. Use the main Undo button immediately if you panic.",
     ],
@@ -5569,11 +8059,263 @@ _VULGAR: dict[str, list[str]] = {
         "Active tool: right there. Zone name: right there. Brush size: right there. Zoom: right there. Read it.",
         "The only status bar that never judges you. Even when you've painted 7 zones over the same region twice.",
     ],
+    "video_media_add": [
+        "Add your goddamn clips already. Video files, GIFs, still images, whatever belongs in the timeline.",
+        "Still images can finally stick around for more than one pathetic frame if you set their duration.",
+        "Split a video at the playhead if you want to shove an image into the middle of it.",
+        "If the metadata lies, the loader now checks the actual frames before giving up. Imagine that.",
+        "Drag media straight into the timeline if clicking buttons is too much cardio for you.",
+        "If a file still refuses to load, it's probably corrupt or ffmpeg is missing — not personal, just annoying.",
+    ],
+    "video_timeline": [
+        "This is the fucking timeline. Order matters. Drag clips until they stop looking wrong.",
+        "Top to bottom = playback order. Same concept every editor on earth has used forever.",
+        "Use the insert-position menu so new media lands where you meant it to instead of somewhere stupid.",
+        "Split at Playhead chops the current moving clip in two so you can jam another item into the middle.",
+        "Select a clip, trim the useless bits, change its speed, or delete it entirely if it sucks.",
+        "Videos and stills can sit together here like one chaotic little production line.",
+        "If the final export order is wrong, it's because this list is wrong. Start there.",
+        "Every item here feeds the same preview and export pipeline, so fix the lineup before blaming the output.",
+    ],
+    "video_timeline_clear": [
+        "Clear Timeline wipes the edit list, not your source media or existing exports. Easy does it.",
+        "Clearing is undoable, so Undo can put the clips back before you panic.",
+        "This clears the timeline. It does not delete the files from your drive, for fuck's sake.",
+        "Want a fresh lineup? Clear the timeline without touching the original media.",
+        "Cleared the wrong edit? Undo restores the clips instead of making you import them all again.",
+        "Old exports stay on disk when you clear this timeline. They're not part of the edit list.",
+    ],
+    "video_import_diagnostics": [
+        "Show or hide import details; Copy details puts the summary and diagnostic text on your clipboard.",
+        "These buttons only show up when there are import details to expose. No mystery.",
+        "Copy details copies text, not your media files. Your clipboard can relax.",
+        "Open the diagnostics to see what happened during import instead of guessing blindly.",
+        "Copy details includes the summary and diagnostic text for sharing or troubleshooting.",
+        "Hide the diagnostics when you're done reading; it won't remove the imported clips.",
+    ],
+    "video_trim": [
+        "Use these sliders to chop off the boring shit at the start or end of the selected clip.",
+        "In = first frame kept. Out = last frame kept. Not complicated, just important.",
+        "Only the selected clip changes. The original file on disk stays untouched, obviously.",
+        "Moving clips get a speed slider. Still images get a duration control. Use the right damn one.",
+        "The info label helps you keep track of which clip you're trimming so you don't butcher the wrong one.",
+        "Trim first, set timing second, preview third, export fourth. That's the sane order of operations.",
+        "If nothing is selected, these controls are basically waiting for you to make a better decision.",
+    ],
+    "video_preview": [
+        "This is where you preview the whole edited timeline before committing to an export.",
+        "Scrub the frames, hit play, rewind, stare at mistakes, fix them, repeat.",
+        "Preview FPS affects the whole timeline, while each selected clip can also have its own timing tweaks.",
+        "Everything here reflects your current filters and slider tweaks. No secret second version exists.",
+        "If it looks fucked here, the export will look fucked too. Preview is not decorative.",
+        "Split a clip exactly where the playhead sits if you need space in the middle for another clip.",
+        "Use the preview to catch bad trims, weird timing, and ugly filters before you waste minutes exporting garbage.",
+    ],
+    "video_preview_audio": [
+        "Preview audio is its own thing; these controls change playback, not exported MP4 sound.",
+        "Enable it to hear source audio in video previews. GIF and still-image sections stay silent.",
+        "Mute and volume here only affect preview playback. Export has separate audio settings.",
+        "Quiet preview, loud export? These controls are separate, so check the export settings too.",
+        "The preview mute button doesn't silently rewrite your MP4 audio choices.",
+        "Turn preview audio on for video sound; stills and GIFs don't magically sprout audio.",
+    ],
+    "video_stream_selection": [
+        "Pick the video and audio streams for this clip, then use Reload Streams to apply them.",
+        "Auto uses the probe's preferred streams; manual choices override that preference.",
+        "GIF bits stay silent, so audio selection is for MP4 export only.",
+        "Pick this clip's tracks, then reload to apply them.",
+        "Auto keeps the probe's preferred tracks.",
+        "Audio selection will not add sound to a GIF.",
+    ],
+    "video_adjustment": [
+        "Drag these to change brightness, contrast, saturation, sharpness, and image levels.",
+        "Your tweaks affect the preview and exported timeline, not the original media.",
+        "Reset All clears the visual tweaking and puts the sliders back to normal.",
+        "These changes apply to the exported timeline, not the source files.",
+        "Reset All clears the slider adjustments.",
+        "The preview reflects your current settings.",
+    ],
+    "video_filter": [
+        "Pick a filter for the whole timeline if the footage needs extra flavor or extra damage.",
+        "None means only your manual slider adjustments apply. Everything else adds more processing on top.",
+        "The preview updates live so you can see whether you've improved the image or absolutely ruined it.",
+        "Filters apply to decoded frames during processing. Your original files stay pristine and innocent.",
+        "Pair this with brightness/contrast if you're going full mad scientist on the footage.",
+        "Filters are global here, so one dumb choice can lovingly ruin every clip at once.",
+    ],
+    "video_export": [
+        "Choose whether this mess becomes an MP4 or a GIF and then export the damn thing.",
+        "MP4 needs ffmpeg. GIF just wants frames and stays silent no matter what.",
+        "Export bakes in your order, splits, trims, timing tweaks, filters, and all the slider nonsense you've configured.",
+        "MP4 can keep source audio from video clips, mute the whole thing, or shove the volume up or down.",
+        "Audio follows each video clip's timing while still-image and GIF chunks stay silent.",
+        "Mixed-size clips get resized onto one shared canvas so MP4 doesn't throw a tantrum.",
+        "Ctrl+S works because moving the mouse every time is bullshit.",
+        "Preview it first unless you enjoy wasting time rendering something obviously wrong.",
+        "If you picked GIF, expect big files fast when you dump in a full video and refuse to resize it.",
+        "These audio choices affect exported MP4s; preview audio has separate controls. Different knobs, same damn project.",
+    ],
+    "video_export_presets": [
+        "Apply a saved preset for its format, FPS, and MP4 audio options. It does not edit your clip lineup.",
+        "Save new stores the current export settings; Delete removes the selected preset. No project gets deleted.",
+        "Presets save export choices, not the clips or editable project. Keep the distinction straight.",
+        "Select a preset and hit Apply to use its saved export choices.",
+        "Save new remembers the current export controls under a name you choose. Your timeline stays put.",
+        "Delete removes the selected preset, not your clips or source files. Breathe.",
+    ],
+    "video_transform": [
+        "Center-crop, rotate, or flip rendered frames. Source media stays untouched.",
+        "These settings apply to preview, export, and extracted PNGs; PNG retains transparency.",
+    ],
+    "video_frame_extract": [
+        "Pull the playhead frame or the selected clip's trimmed frames into PNG files.",
+        "The background extraction refuses overwrites and leaves your source files alone.",
+    ],
+    "timeline_move_earlier": [
+        "Move the selected frame or clip one damn position earlier.",
+        "One click moves the selection towards the start of the timeline.",
+        "Reorder precisely without dragging the frame or clip.",
+        "Move the selected item earlier; the other items keep their order.",
+        "The button is unavailable when the selection is already first.",
+        "Move the selected item one place towards the start.",
+    ],
+    "timeline_move_later": [
+        "Move the selected frame or clip one damn position later.",
+        "One click moves the selection towards the end of the timeline.",
+        "Reorder precisely without dragging the frame or clip.",
+        "Move the selected item later; the other items keep their order.",
+        "The button is unavailable when the selection is already last.",
+        "Move the selected item one place towards the end.",
+    ],
+    "video_undo": [
+        "Undo the latest Video Builder edit. Yes, that one.",
+        "Put the previous clip order, timing, or adjustments back.",
+        "Undo only works when an earlier state exists. History, remember?",
+        "The current undo action is also described for assistive technology.",
+        "Undo moves the latest change to the redo history.",
+        "No available edit means the button stays disabled. Weird how that works.",
+    ],
+    "video_redo": [
+        "Redo the edit you just undid, unless a newer edit cleared that redo.",
+        "Reapply the last reversed change.",
+        "Redo appears after an undo. This is not a time machine, but close.",
+        "The current redo action is also described for assistive technology.",
+        "Redo moves a restored change back to the undo history.",
+        "A new edit clears redo history. That's how branches work.",
+    ],
+    "project_save": [
+        "Save the editable project—not the exported media. Different file, different job.",
+        "Keep the clips and settings for later. That's what project files are for.",
+        "Export renders the media; Save Project keeps the edit session.",
+        "Alt+S saves the project. Separate button, separate purpose.",
+        "The project file saves your current clips and settings.",
+        "Save now if you intend to resume this edit later.",
+    ],
+    "project_open": [
+        "Open an editable project and replace this builder's current contents.",
+        "Unsaved edits get checked before replacement. No surprise wipe.",
+        "Alt+O opens a project. Unsaved changes get a warning first.",
+        "Choose a project file to restore its saved clips and controls.",
+        "Open replaces the current contents after the unsaved-work prompt.",
+        "Loading a project does not export media. Keep the jobs straight.",
+    ],
+    "project_recover": [
+        "Choose a retained autosave from a closed or crashed builder session.",
+        "Active sessions are excluded; recovery copies stay until you remove them.",
+        "Recover loads a saved project copy from an earlier session.",
+        "The picker skips currently active builder sessions.",
+        "Restored recovery copies remain saved until manually removed.",
+        "Use this to recover work after the editor has already closed.",
+    ],
+    "gif_media_add": [
+        "Add images or videos to the GIF Builder. Yes, videos too. Finally.",
+        "Drop in an MP4 and this thing rips it into frames for your looping abomination.",
+        "Mix APNGs (.png or .apng), GIFs, WEBMs, whatever — if the format is supported, pile it in.",
+        "Drag files onto the frame grid if the button feels too ceremonial for you.",
+        "Video imports start with frame timing based on fps so the result isn't instantly cursed.",
+        "Long videos mean a shitload of frames, so maybe show a tiny bit of restraint before importing a whole movie.",
+    ],
+    "gif_stream_selection": [
+        "Choose which detected video stream gets ripped into GIF frames.",
+        "Auto uses the probe's preferred stream; manual picks force your choice.",
+        "Audio picks won't add sound. GIF is silent. Deal with it.",
+        "Choose streams and press Use Selected Streams to import; Cancel skips this source.",
+        "Audio choice won't make GIF output audible.",
+        "This applies to the source you are decoding now.",
+    ],
+    "gif_frame_list": [
+        "This is the stack of frames your GIF is built from. Every weird decision lives here.",
+        "Drag frames around to fix the order because animation without sequence is just visual garbage.",
+        "Remove a few frames or nuke the whole list if the build has gone to hell.",
+        "Selecting a frame updates the preview and per-frame timing controls like a competent UI should.",
+        "Videos and animated GIFs both explode into multiple frame entries in this list. Beautiful chaos.",
+        "If the output jitters or tells the wrong story, the screwup is usually somewhere in this frame pile.",
+    ],
+    "gif_import_status": [
+        "Import report: what loaded, what didn't, and which file shit the bed.",
+        "This is the summary; open details for the per-file evidence.",
+        "Skipped and failed sources are listed below. The decoder has receipts.",
+        "Partial imports get warnings here, not a mysterious shrug.",
+        "The summary refreshes after each import batch, because yesterday's failure isn't today's.",
+    ],
+    "gif_import_details_toggle": [
+        "Show or hide the import autopsy; no popup, no drama. Mostly. What the hell broke?",
+        "Expand the report to see which file face-planted, then collapse it for workspace.",
+        "Toggle the diagnostic wall of text. The frames deserve some screen too.",
+        "Open this when an import went sideways; close it before the report eats your timeline.",
+        "Visibility only. This button cannot resurrect a file the decoder punted.",
+    ],
+    "gif_import_details_copy": [
+        "Copy the import report so the bug report has evidence. Wild concept.",
+        "Copies the current summary and file-by-file diagnostics; media stays put.",
+        "Clipboard gets the report, not your source files. We have boundaries.",
+        "Save the diagnostic receipts before the next import replaces them.",
+        "Copy the full report for sharing; the decoder's excuses are included.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame: source, timing, dimensions, and alpha. Receipts, not prophecy.",
+        "This report describes the current preview frame; it cannot promise the export won't shit the bed.",
+        "Check the selected frame's source and properties here before blaming the encoder for your choices.",
+    ],
+    "gif_frame_delay": [
+        "This controls how fast the GIF blasts through its frames.",
+        "Global delay hits only frames without an override; enable or clear the selected frame's override to choose its delay.",
+        "Video frames start with an fps-based override; GIF and WebP frames can keep source delays. Clear an override for global delay.",
+        "Smaller number = faster as hell. Bigger number = slower and easier on human eyeballs.",
+        "Check the preview after changing this unless you enjoy debugging timing by pure guesswork.",
+        "Bad delay settings can make perfectly fine frames look broken, so don't blame the images first.",
+    ],
+    "gif_export_settings": [
+        "These settings control looping and resize before export, aka the shit that decides how huge and annoying the final animation is.",
+        "The leftmost setting, Once, plays once without repeats. 0 loops forever; N repeats N additional times after the first play.",
+        "Resize here changes only the exported animation, not your originals. The source files are innocent.",
+        "Width and height are maximum bounds; 0 means unbounded. Frames keep their shape and aren't enlarged, damn it.",
+        "This section is where you prevent a dumb export before it happens.",
+        "If the file size comes out monstrous, this panel is where you should have made better choices.",
+        "Optimize palette can shrink a GIF, but the export takes longer; it does not affect WebP or APNG.",
+    ],
+    "gif_preview": [
+        "Preview the GIF here before you commit this animated disaster to disk.",
+        "Scrub, rewind, play, loop it a dozen times, and make sure the timing isn't completely fucked.",
+        "The frame counter tells you exactly where you are because your brain should not have to do that manually.",
+        "Preview speed follows the current delay settings, not whatever tempo you imagined in your head.",
+        "If the animation looks wrong here, exporting it won't perform a miracle.",
+        "Use this box to catch busted order and timing crimes; resize happens on export, not in this preview.",
+    ],
+    "gif_export": [
+        "Press this and the app builds the fucking GIF.",
+        "Frame order, delays, looping, resize, optimization — all that shit gets baked in here.",
+        "Ctrl+S is the default export shortcut; customize it if your fingers demand something else.",
+        "Palette optimization can shrink the file, but it'll take a bit longer. That's the trade.",
+        "GIF transparency is binary: alpha below 128 becomes transparent, no fancy partial transparency.",
+        "Preview first. Export second. Swear less afterward.",
+        "If the result sucks, don't act shocked — this button only saves the choices you already made.",
+    ],
 }
 
 # Fallback tips when a key isn't in the specific mode dict
 _FALLBACK_NORMAL = ["Hover for more info.", "Check the docs for details.",
-                    "Click to interact.", "Part of the Alpha & RGBA Adjuster interface.",
+                    "Click to interact.", "Part of the application interface.",
                     "Contact support if you need help."]
 _FALLBACK_DUMBED = ["It does a thing. Click it.", "Hover longer next time.",
                     "Looks important. Probably is.", "Just try clicking it.",
@@ -5601,13 +8343,3008 @@ _FALLBACK_VULGAR = [
     "Genuinely have no idea how you found this one. Impressive. Still need you to click it.",
 ]
 
+for _tips in (_NORMAL, _DUMBED, _VULGAR):
+    for _slot_action in ("sa_slot_save", "sa_slot_del", "sa_slot_clear"):
+        _tips[_slot_action] = [
+            f"{tip}\nOccupied slots require confirmation; empty slots do not."
+            for tip in _tips[_slot_action]
+        ]
+    for _slot_action in ("sa_copy_all_zones", "sa_import_to_az_slot",
+                         "sa_az_slot_clear", "sa_az_slot_del"):
+        _tips[_slot_action] = [
+            f"{tip}\nOccupied slots require confirmation; empty slots do not. "
+            "Replacing, clearing, or deleting an occupied slot loses its saved masks "
+            "and alpha values; these changes cannot be undone."
+            for tip in _tips[_slot_action]
+        ]
+
+# Explicit wording for registered controls that previously relied on the
+# generic fallback.  Keep the Normal copy aligned with the useful native help.
+_REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
+    "texture_atlas_tab": (
+        "Edit regions in the current texture atlas without rearranging their source UV positions.",
+        "Open the atlas workspace to select, edit, and rebuild regions in place.",
+        "Edit atlas regions in place; this workspace won't repack your damn UV layout.",
+    ),
+    "atlas_contour_editing": (
+        "Enable dragging the yellow vertices of selected polygon and freehand regions. Detected mask-run regions keep their original masks, including holes.",
+        "Turn this on to drag contour points for polygon or freehand regions. Detected mask shapes stay intact.",
+        "Drag yellow points to reshape polygon/freehand regions. Detected mask-run shapes—including holes—stay the hell intact.",
+    ),
+    "atlas_detect_min_size": (
+        "Set the minimum width and height, in pixels, for detected regions; smaller candidates are ignored.",
+        "Choose the smallest width and height a detected region can have.",
+        "Set the minimum region width and height in pixels; anything smaller gets tossed from detection.",
+    ),
+    "atlas_detect_alpha_threshold": (
+        "Pixels with alpha greater than this value count as foreground; values at or below it can form transparent gutters.",
+        "Set the alpha cutoff: higher-alpha pixels are foreground, while lower or equal values can form gaps.",
+        "Set the alpha cutoff: above it counts as foreground; at or below it can form transparent gutters. Clear enough?",
+    ),
+    "atlas_detect_gutter_tolerance": (
+        "Set how consistently a candidate line must match a gutter to count as a region boundary. Higher percentages are stricter.",
+        "Choose how much of a candidate line must look like a gutter before detection accepts it; higher is stricter.",
+        "Set the percentage of a candidate line that must look like a gutter. Higher means pickier detection, damn it.",
+    ),
+    "atlas_detect_opaque_gutters": (
+        "Also use RGB color boundaries to detect gutters in opaque atlases; this is separate from alpha-based transparent-gutter detection.",
+        "Let detection look for color boundaries too, so it can find gaps in opaque atlases without relying only on transparency.",
+        "Also scan RGB color boundaries for gutters in opaque atlases. Transparent gutters aren't the only game in town.",
+    ),
+    "atlas_detect_color_tolerance": (
+        "Set the maximum per-channel RGB variation allowed along an opaque border; 0 requires an exact color match.",
+        "Choose how much RGB color can vary along an opaque gutter before it stops counting as a match.",
+        "Set the allowed per-channel RGB variation for opaque gutters; 0 means exact match, no wiggle room.",
+    ),
+    "atlas_detect_border_seeded": (
+        "Enable a bounded, conservative background flood from an opaque atlas border for textured or gradient backgrounds; ambiguous pixels are left for manual correction.",
+        "Try finding the background from the image border when it has a gentle gradient or texture.",
+        "Try border-seeded background detection for gentle gradients or texture; uncertain regions are not guessed.",
+    ),
+    "atlas_detect_background_tolerance": (
+        "Limit cumulative per-channel background drift from the median border color.",
+        "Set how far the background may gradually vary from its border color.",
+        "Limit how much the background color can drift from the border.",
+    ),
+    "atlas_detect_gradient_tolerance": (
+        "Limit per-channel color steps between neighboring pixels during the border-seeded background flood.",
+        "Set the largest local color step treated as background.",
+        "Set the maximum neighboring-pixel color step for the background flood.",
+    ),
+    "atlas_material_preset": (
+        "Choose saved material-mapping settings. Presets are stored independently of the current atlas, regions, and material image.",
+        "Pick reusable material settings saved separately from this atlas and its image.",
+        "Pick saved material-mapping settings; they're independent of this atlas and material image, thank goodness.",
+    ),
+    "atlas_material_bend": (
+        "Bend planar texture coordinates along this axis. The value is a percentage; it changes mapping, not the region's shape.",
+        "Add a planar texture-mapping bend along this axis. It changes how the material fits, not the selected region outline.",
+        "Bend planar texture coordinates along this axis. It warps the mapping, not the actual region shape—no mesh surgery.",
+    ),
+    "atlas_material_custom_points": (
+        "Enable custom perspective corners. Drag the yellow canvas handles or enter coordinates relative to the selected region.",
+        "Turn this on to set perspective corners by dragging yellow points or entering region-local coordinates.",
+        "Use custom perspective corners: drag the yellow handles or enter region-local coordinates. Your call.",
+    ),
+    "conv_advanced_toggle": (
+        "Show or hide advanced encoding, metadata, and resize controls. Collapsing them does not disable their settings.",
+        "Open or close the advanced settings. Closing them only hides the controls; enabled settings still apply.",
+        "Show or hide advanced settings. Closing the damn panel doesn't turn its settings off.",
+    ),
+    "conv_dds_variant": (
+        "Choose the DDS output variant. Auto uses RGB for opaque images and RGBA for transparent ones; BC1/DXT1, BC2/DXT3, and BC3/DXT5 compression requires ImageMagick/wand.",
+        "Pick how to save DDS files. Auto picks RGB or RGBA based on transparency; compressed BC1, BC2, and BC3 need ImageMagick/wand.",
+        "Pick a DDS output flavor. Auto chooses RGB or RGBA for transparency; BC1, BC2, and BC3 compression need ImageMagick/wand, damn it.",
+    ),
+    "conv_dds_layer_check": (
+        "Enable explicit zero-based layer selection for DX10 2D DDS arrays. Only BC1–BC5 UNORM and supported uncompressed DXGI formats are handled. Selected-layer DDS previews are disabled, queue thumbnails use Auto, and GIF Builder cannot open until this selection is disabled.",
+        "Choose one layer from a DX10 2D DDS array instead of Auto. Only BC1–BC5 UNORM and supported uncompressed DXGI formats work. DDS previews are disabled, thumbnails use Auto, and GIF Builder requires this option off.",
+        "Pick a damn DX10 2D DDS array layer explicitly. Only BC1–BC5 UNORM and supported uncompressed DXGI formats work; DDS previews are disabled, thumbnails use Auto, and GIF Builder needs this off.",
+    ),
+    "conv_dds_layer_index": (
+        "Set the zero-based DX10 2D DDS array layer index, from 0 to 2047, when explicit layer selection is enabled.",
+        "Enter the DDS array layer number starting at 0, up to 2047. Enable layer selection first.",
+        "Enter the zero-based DDS array layer index, 0 to 2047. Enable layer selection first, damn it.",
+    ),
+    "conv_tim_palette_check": (
+        "Enable one zero-based palette index for every TIM input in the batch; non-TIM files are unaffected. Direct-color TIMs and missing palettes fail individually. TIM previews and thumbnails do not show the selection; GIF Builder cannot open until it is disabled.",
+        "Choose the same palette for every TIM input, or leave this off for Auto. Non-TIM files are unaffected; direct-color TIMs and missing palettes fail individually. Previews and thumbnails won't show it, and GIF Builder requires this option off.",
+        "Pick one palette for every TIM input, or leave it on Auto. Non-TIM files are unaffected; direct-color TIMs and missing palettes fail individually. Previews and thumbnails won't show the damn selection, and GIF Builder needs this off.",
+    ),
+    "conv_tim_palette_index": (
+        "Set the zero-based TIM palette index in CLUT row-major order for every TIM input when explicit palette selection is enabled.",
+        "Enter the TIM palette number starting at 0, in CLUT row-major order. It applies to every TIM input when enabled.",
+        "Enter the zero-based TIM palette index in CLUT row-major order. It applies to every TIM input when enabled, damn it.",
+    ),
+    "conv_retry_failed": (
+        "Replace the queue with files that failed in the last batch and immediately retry conversion.",
+        "Keep only the last batch's failed files in the queue and run conversion again.",
+        "Replace the queue with the last batch's failed files and try the damn conversion again.",
+    ),
+    "conv_keep_failed": (
+        "Replace the queue with files that failed in the last batch for follow-up, without starting conversion.",
+        "Keep only the last batch's failed files in the queue so you can work on them without rerunning yet.",
+        "Replace the queue with the last batch's failed files for follow-up; this doesn't rerun the damn batch.",
+    ),
+    "conv_remove_failed": (
+        "Remove the last batch's failed files from the current queue, leaving the other queued files.",
+        "Remove the files that failed last time from the queue and keep the rest.",
+        "Remove the last batch's failed files from the queue; leave the rest the hell alone.",
+    ),
+    "conv_export_failures": (
+        "Save the most recent batch's failure details as a text or JSON report.",
+        "Save the latest batch's failure details to a text or JSON file.",
+        "Export the latest batch's failure details to a text or JSON report, damn it.",
+    ),
+    "conv_compare": (
+        "Drag the divider to compare the source on the left with the converted preview on the right.",
+        "Drag the divider to see the original on the left and the converted preview on the right.",
+        "Drag the divider: original on the left, converted preview on the right. Compare the damn images.",
+    ),
+    "conv_redock": (
+        "Close the floating preview window and return the preview to the Converter tab.",
+        "Bring the floating preview back into the Converter tab.",
+        "Close the floating preview and put it back in the Converter tab, damn it.",
+    ),
+    "conv_gif_speed": (
+        "Adjust animated GIF preview playback speed from 10% to 500%; 100% is normal. This changes preview playback only.",
+        "Change how fast the GIF preview plays. 100% is normal; this does not change the output.",
+        "Speed up or slow down the GIF preview. 100% is normal; this doesn't change the damn output.",
+    ),
+    "alpha_atlas_detect_check": (
+        "Detect atlas regions in the preview using transparent gutters and opaque RGB boundaries, then draw colored boxes. Detection is independent of the alpha heat-map and does not change processed files.",
+        "Find atlas regions from transparent gaps or opaque RGB color boundaries and draw boxes in the preview. This changes only the preview, not saved images.",
+        "Find atlas regions from transparent gutters or opaque RGB boundaries, then draw boxes in the preview. It's display-only; your output file stays untouched.",
+    ),
+    "notif_overlay_check": (
+        "When enabled, achievement and unlock notifications appear as a floating overlay above the main window. A short status-bar summary remains separate.",
+        "Show achievement and unlock messages in a small floating banner. A short message also stays in the status bar.",
+        "Show achievement and unlock messages in a floating banner. The status bar still gets its own short update—no tab-row pileup.",
+    ),
+    "use_theme_notif_check": (
+        "Automatically choose floating-notification colors and emoji to match the active theme. Uncheck to use the default style.",
+        "Match notification colors and emoji to the current theme. Turn this off to keep the default look.",
+        "Let the active theme pick notification colors and emoji. Uncheck it if you'd rather keep the default style.",
+    ),
+    "ui_scale_combo": (
+        "Scale the application's base font size for all UI elements. Changes apply immediately; no restart is needed.",
+        "Make the app text and controls larger or smaller. The change appears right away.",
+        "Scale the app's text and controls. It applies immediately, because apparently restarting just to resize text would be silly.",
+    ),
+    "history_max_spin": (
+        "Default maximum number of history entries kept per tool or builder. Non-zero per-tool limits override this value. Oldest entries are removed when the limit is reached. Default: 50; maximum: 5000.",
+        "Choose the usual history limit for each tool. A tool-specific number below can override it; older entries are removed first.",
+        "Set the default history limit for tools and builders. Specific limits below override it; the oldest entries get trimmed first.",
+    ),
+    "history_max_conv_spin": (
+        "Maximum history entries for the File Converter. 0 keeps the shared default limit.",
+        "Set the File Converter's history limit. 0 means use the shared default.",
+        "Limit saved File Converter history. Set it to 0 to use the shared default—zero does not mean zero thinking required.",
+    ),
+    "history_max_alpha_spin": (
+        "Maximum history entries for Alpha Fixer. 0 keeps the shared default limit.",
+        "Set Alpha Fixer's history limit. 0 means use the shared default.",
+        "Limit saved Alpha Fixer history. Set it to 0 for the shared default, not an empty history.",
+    ),
+    "history_max_sel_spin": (
+        "Maximum history entries for Alpha Painter. 0 keeps the shared default limit.",
+        "Set Alpha Painter's history limit. 0 means use the shared default.",
+        "Limit saved Alpha Painter history. Set it to 0 for the shared default; the paint still works either way.",
+    ),
+    "history_max_gif_spin": (
+        "Maximum history entries for the GIF Builder. 0 keeps the shared default limit.",
+        "Set the GIF Builder's history limit. 0 means use the shared default.",
+        "Limit saved GIF Builder history. Set it to 0 for the shared default—no need to make history disappear.",
+    ),
+    "history_max_video_spin": (
+        "Maximum history entries for the Video Builder. 0 keeps the shared default limit.",
+        "Set the Video Builder's history limit. 0 means use the shared default.",
+        "Limit saved Video Builder history. Set it to 0 for the shared default; it won't fix a bad export, but it keeps the log.",
+    ),
+    "history_track_converter": (
+        "Save File Converter batches to history when enabled.",
+        "Keep a history entry for each File Converter batch.",
+        "Save File Converter batches in history. Future-you may want to know what happened.",
+    ),
+    "history_track_alpha": (
+        "Save Alpha Fixer batches to history when enabled.",
+        "Keep a history entry for each Alpha Fixer batch.",
+        "Save Alpha Fixer batches in history. Pixels don't keep their own diary.",
+    ),
+    "history_track_sel_alpha": (
+        "Save Alpha Painter runs to history when enabled.",
+        "Keep a history entry for each Alpha Painter run.",
+        "Save Alpha Painter runs in history. Your brush strokes won't document themselves.",
+    ),
+    "history_track_gif": (
+        "Save GIF Builder exports to history when enabled.",
+        "Keep a history entry for each GIF Builder export.",
+        "Save GIF Builder exports in history. Yes, even the one with 400 frames.",
+    ),
+    "history_track_video": (
+        "Save Video Builder exports to history when enabled.",
+        "Keep a history entry for each Video Builder export.",
+        "Save Video Builder exports in history. Your clips are not going to file the paperwork.",
+    ),
+    "history_gif_tree": (
+        "Browse GIF Builder history. Search above to filter rows by text or field expressions; hover column headers for field details.",
+        "Browse past GIF exports. Search above to find entries, and hover a column heading to learn what it shows.",
+        "Browse GIF exports here. Search above; the column headings explain their fields if you hover instead of guessing.",
+    ),
+    "history_vid_tree": (
+        "Browse Video Builder history. Search above to filter rows by text or field expressions; hover column headers for field details.",
+        "Browse past video exports. Search above to find entries, and hover a column heading to learn what it shows.",
+        "Browse video exports here. Search above; hover a column heading for details rather than interrogating the table.",
+    ),
+    "history_gif_summary": (
+        "Summarizes the number of GIF Builder history entries and their status mix.",
+        "Shows how many GIF exports are saved and their overall status.",
+        "Counts the saved GIF exports and their status mix. Yes, that's what a summary does.",
+    ),
+    "history_vid_summary": (
+        "Summarizes the number of Video Builder history entries and their status mix.",
+        "Shows how many video exports are saved and their overall status.",
+        "Counts the saved video exports and their status mix. Numbers: still useful.",
+    ),
+    "rgba_mode_toggle": (
+        "Switch between separate RGBA delta spinboxes and the color picker. In picker mode, 128 is neutral; lower or higher channel values decrease or increase that channel, including alpha.",
+        "Choose separate RGBA spinboxes or the color picker. In picker mode, 128 means no change; lower and higher values adjust that channel.",
+        "Switch between RGBA number fields and the color picker. 128 is neutral; lower or higher values change that channel, including alpha. That's the whole deal.",
+    ),
+    "rgba_wheel_button": (
+        "Open the color-wheel picker for RGBA adjustments. In wheel mode, 128 is neutral; lower or higher channel values decrease or increase that channel, including alpha.",
+        "Choose a color for RGBA adjustments. A channel value of 128 is unchanged; lower or higher values adjust it.",
+        "Pick the RGBA adjustment color here. 128 means neutral; lower or higher values change the channel. The wheel is not a mysterious portal.",
+    ),
+    "sa_zoom_overlay": (
+        "Use the overlay buttons to zoom the Alpha Painter canvas out, fit it to the window, or zoom in. Ctrl+scroll also changes zoom.",
+        "Zoom the Alpha Painter canvas out or in, or fit it to the window. Ctrl+scroll works too.",
+        "Zoom the Alpha Painter canvas, or fit the whole thing in the window. Ctrl+scroll also works; no ceremonial button pressing required.",
+    ),
+    "sa_history_overlay": (
+        "Undo or redo canvas strokes, highlight transparent pixels, show zone alpha labels, or hide and show all zone overlays. Undo and redo shortcuts: Ctrl+Z and Ctrl+Y.",
+        "Undo or redo strokes, change canvas highlights and labels, or show and hide all zones. Ctrl+Z undoes; Ctrl+Y redoes.",
+        "Undo/redo strokes, toggle highlights and labels, or hide/show every zone overlay. Ctrl+Z and Ctrl+Y are right there if clicking is too much.",
+    ),
+    "sa_import_shared": (
+        "Import shared zones from Alpha Fixer into the Alpha Painter canvas. Each detected alpha value becomes an editable zone.",
+        "Bring shared zones from Alpha Fixer onto the Alpha Painter canvas as editable zones.",
+        "Bring the shared zones from Alpha Fixer into Alpha Painter as editable zones. No zone left behind.",
+    ),
+    "sa_import_zone_clipboard": (
+        "Copy one shared zone into the Alpha Painter zone clipboard. If several zones are ready, choose one; paste it into the active zone with Paste Zone.",
+        "Copy one shared zone to the Alpha Painter zone clipboard, then use Paste Zone on the active zone.",
+        "Copy one shared zone into the Painter clipboard, pick which one if needed, then paste it into the active zone. Clipboard: not just for text.",
+    ),
+}
+
+# Settings controls and recovery actions: keep all cycling variants accurate.
+_REGISTERED_CONTROL_TIPS.update({
+    "settings_search": (
+        "Search settings categories and controls; matching results are revealed across tabs.",
+        "Type here to find a setting across the tabs.",
+        "Find settings across the tabs without hunting through the damn dialog.",
+    ),
+    "settings_master_effects": (
+        "Suppress decorative visual effects immediately; uncheck to restore the saved individual effect choices.",
+        "Turn off visual effects together without losing their saved settings.",
+        "Stop all decorative visual effects without nuking their saved choices. Uncheck to bring them back.",
+    ),
+    "settings_custom_bg": (
+        "Enable a custom image, GIF, or video background; choose a file or follow the active theme.",
+        "Turn on a custom background and choose a picture, GIF, video, or theme background.",
+        "Enable a custom image, GIF, or video background, or follow the theme. Your window, your damn rules.",
+    ),
+    "settings_use_theme_bg": (
+        "Use the active theme's background instead of the selected custom file; uncheck to use the file again.",
+        "Follow the theme background instead of your chosen file. Uncheck to return to the file.",
+        "Let the theme override your background file; uncheck to use your own damn file again.",
+    ),
+    "settings_bg_path": (
+        "Enter or drop a local image, GIF, or video path for the custom background; clear it to remove the path.",
+        "Type or drag in a background file path, or clear it to remove the selection.",
+        "Enter or drop a background file path here; clear it if you change your damn mind.",
+    ),
+    "settings_bg_browse": (
+        "Browse for an image, GIF, or video file to use as the custom background.",
+        "Choose a background file from your computer.",
+        "Browse for a background image, GIF, or video instead of typing the damn path.",
+    ),
+    "settings_bg_recent": (
+        "Choose a recently used background file to fill the path field.",
+        "Pick a recent background to put its path in the file field.",
+        "Pick a recent background and its path goes in the file field. No typing the damn thing again.",
+    ),
+    "settings_hold_effects": (
+        "Enable hold-click effects: Bubble grows and pops, Blood drips, and Shake intensifies while held.",
+        "Turn on an effect for holding the mouse button: bubble, blood drip, or screen shake.",
+        "Enable hold-click effects: grow a bubble, drip blood, or shake the damn window.",
+    ),
+    "settings_use_theme_hold": (
+        "Choose the hold-click effect from the active theme; uncheck to select one manually.",
+        "Let the theme pick the hold effect, or uncheck to choose your own.",
+        "Let the theme pick the hold effect, or uncheck and pick your own damn effect.",
+    ),
+    "settings_hold_style": (
+        "Choose Bubble, Blood Drip, or Screen Shake for a held mouse button when theme selection is off.",
+        "Pick the effect for holding the mouse button; turn off theme selection first.",
+        "Pick Bubble, Blood Drip, or Screen Shake for a held click. Turn off theme selection first, damn it.",
+    ),
+    "settings_use_theme_flock": (
+        "Choose the flock from the active theme; themes without a flock show none. Uncheck to select a style manually.",
+        "Let the theme choose flying emoji; some themes have none. Uncheck to choose your own.",
+        "Let the theme choose the flock; some themes have no damn flock. Uncheck for manual choice.",
+    ),
+    "settings_sound_path": (
+        "Enter an optional custom click sound path instead of the profile sound; leave it blank for the built-in sound. Playback support depends on the system.",
+        "Enter a custom click sound file path, or leave it blank to use the built-in sound.",
+        "Enter a custom click sound path or leave it blank for the built-in sound. Format support depends on your damn system.",
+    ),
+    "settings_sound_browse": (
+        "Browse for a custom click sound file; playback format support depends on the system.",
+        "Choose a sound file for mouse clicks.",
+        "Browse for a custom click sound instead of typing the damn path; format support depends on your system.",
+    ),
+    "settings_sound_clear": (
+        "Clear the custom click sound path and return to the selected profile's built-in sound.",
+        "Remove the custom click sound and use the built-in sound again.",
+        "Clear the custom click sound path and bring back the profile's built-in sound. Done, damn it.",
+    ),
+    "settings_cursor_enable": (
+        "Enable the custom cursor; turn it off to use the normal cursor while retaining your choice.",
+        "Turn your custom cursor on or off without losing its selected style.",
+        "Enable your custom cursor, or turn it off without losing your damn choice.",
+    ),
+    "settings_button_height": (
+        "Set the minimum height of buttons and combo boxes; Compact fits more, Comfortable is easier to click.",
+        "Choose shorter or taller buttons and dropdowns.",
+        "Set minimum button and dropdown height: compact or easier to hit. Your damn call.",
+    ),
+    "settings_widget_spacing": (
+        "Set spacing between widgets in tool panels; Tight fits more, Relaxed adds breathing room.",
+        "Choose how much space appears between controls in tool panels.",
+        "Give tool panel controls more room or pack them in tighter. No damn redesign required.",
+    ),
+    "settings_border_radius": (
+        "Set corner rounding for buttons, panels, and input fields, from square to pill-shaped.",
+        "Choose how rounded buttons, panels, and input corners look.",
+        "Choose square or rounded corners for buttons, panels, and inputs. Round the damn things if you like.",
+    ),
+    "settings_panel_padding": (
+        "Set padding inside group boxes and panels; Minimal fits more, Spacious adds room.",
+        "Choose how much space surrounds content inside panels.",
+        "Set the space inside panels: cram it in or give it some damn room.",
+    ),
+    "settings_reset_category": (
+        "Choose which setting category to reset; selecting a category alone does not reset it.",
+        "Choose a category, then use Reset Selected Setting to reset it.",
+        "Pick the category to reset; this dropdown alone doesn't reset a damn thing.",
+    ),
+    "settings_reset_selected": (
+        "After confirmation, reset the selected setting category to its defaults while keeping other preferences.",
+        "Reset only the chosen setting category after confirming.",
+        "Reset the chosen category after confirmation; leave the other preferences the hell alone.",
+    ),
+    "settings_close": (
+        "Close Settings. Changes are saved automatically and remain in effect.",
+        "Close this window; your changes are already saved.",
+        "Close Settings. Your changes are already saved, so no damn Save button needed.",
+    ),
+    "settings_theme_tab": (
+        "Theme presets, palette colors, custom backgrounds, and preferences backup and recovery.",
+        "Choose themes and colors, set a background, or back up preferences here.",
+        "Themes, colors, backgrounds, and preference backups live in this damn tab.",
+    ),
+    "settings_general_tab": (
+        "Tooltip wording and style, UI scaling and layout, history controls, and individual setting resets.",
+        "Adjust tooltips, layout, history, and individual setting resets here.",
+        "Tooltips, layout, history, and individual resets: all in this damn tab.",
+    ),
+    "settings_sound_tab": (
+        "Control application sounds, the sound profile, custom click sound, volume, and event sounds.",
+        "Choose sounds, volume, and which events make sounds here.",
+        "Control profiles, click sounds, volume, and event sounds in this damn tab.",
+    ),
+    "settings_effects_tab": (
+        "Control optional click, hold, background, trail, cursor, and button effects, including the master disable.",
+        "Turn visual effects on or off and choose their styles here.",
+        "Click, hold, background, trail, cursor, and button effects live here. Master disable shuts the damn visuals off.",
+    ),
+    "export_custom_theme": (
+        "Export preferences to a JSON recovery backup. History and unlock progress stay in the app.",
+        "Save your preferences to a JSON backup; history and unlock progress stay here.",
+        "Back up preferences to JSON. History and unlock progress stay in the app, damn it.",
+    ),
+    "import_custom_theme": (
+        "Import a JSON preferences backup and apply it; restart to fully apply all changes. History and unlock progress stay in the app.",
+        "Restore a JSON preferences backup. Restart to apply everything; history and unlock progress stay here.",
+        "Restore preferences from JSON, then restart to apply everything. History and unlock progress stay in the damn app.",
+    ),
+    "delete_custom_theme": (
+        "Delete the selected saved theme after confirmation. Built-in themes cannot be deleted; export a preferences backup first if needed.",
+        "Delete a saved theme after confirming. Built-in themes are protected; back up preferences first if needed.",
+        "Delete the selected saved theme after confirmation. Built-ins are safe; back up preferences first if you want the damn theme back.",
+    ),
+    "reset_all_settings": (
+        "After confirmation, reset preferences, unlocks, history, and custom themes. Back up preferences first if needed; restart to fully apply.",
+        "Reset preferences, unlocks, history, and custom themes after confirming. Back up preferences first and restart afterward.",
+        "Reset preferences, unlocks, history, and custom themes after confirmation. Back up preferences first and restart afterward, damn it.",
+    ),
+    "reset_unlocks_btn": (
+        "After confirmation, reset unlock flags and click/file counters; other preferences and history remain.",
+        "Reset unlocks and click/file counters after confirming, keeping your other preferences and history.",
+        "Reset unlock flags and click/file counters after confirmation; leave your other preferences and history the hell alone.",
+    ),
+})
+
+_REGISTERED_CONTROL_TIPS.update({
+    "atlas_open": ("Open an atlas image; loading it clears the current regions and queued seam links.", "Open an image to start an atlas; the current region list and seam links are cleared.", "Open an atlas image; the current regions and queued links get cleared, damn it."),
+    "atlas_detect": ("Detect regions using the current detection settings, replacing the region list.", "Find regions using the settings below. This replaces the current list.", "Detect regions with the current settings; the old region list gets replaced."),
+    "atlas_select": ("Start a canvas selection using the chosen selection shape.", "Start drawing the selected shape on the atlas to add a region.", "Start drawing the chosen selection shape on the damn atlas."),
+    "atlas_undo": ("Undo the last atlas image or region edit.", "Go back one image or region edit.", "Undo the last image or region edit, damn it."),
+    "atlas_redo": ("Redo an atlas image or region edit that was undone.", "Bring back an edit you undid.", "Redo an undone image or region edit, damn it."),
+    "atlas_open_project": ("Open a saved atlas project or region template. A template needs a matching atlas or available source image.", "Open a project or template. Templates need a matching open atlas or source image.", "Open a project or template; templates need a matching atlas or available source image."),
+    "atlas_save_project": ("Save the working image, regions, queued seam links, and project settings to an atlas project.", "Save your working image, regions, seam links, and settings in a project.", "Save the working image, regions, queued links, and settings in a damn project."),
+    "atlas_recover": ("Open the last autosaved atlas session after confirmation, when a recovery file exists.", "Restore the last autosaved atlas session after confirming.", "Recover the last autosaved atlas session after confirmation, if the file exists."),
+    "atlas_canvas": ("View the atlas and its regions. Pan when not selecting; selection and editable handles use the canvas.", "See the atlas here. Pan it, draw selections, or drag enabled handles.", "View and pan the atlas, draw selections, or drag enabled handles here."),
+    "atlas_selection_mode": ("Choose rectangle, polygon, or freehand for the next canvas selection. Finish a polygon with a double-click or right-click.", "Pick a shape to draw. Double-click or right-click to finish a polygon.", "Pick rectangle, polygon, or freehand; double-click or right-click to finish a damn polygon."),
+    "atlas_region_list": ("Select a region to inspect and edit its metadata or apply operations.", "Pick a region to edit or work with.", "Pick a damn region to inspect or edit."),
+    "atlas_region_name": ("Set the selected region's name, used when extracting and matching batch replacements.", "Name the selected region for extraction and matching replacement files.", "Name the selected region for extraction and batch replacement matching."),
+    "atlas_region_group": ("Set a group label for the selected region.", "Give the selected region a group label.", "Give the selected region a damn group label."),
+    "atlas_region_locked": ("Lock the selected region to protect it from supported edits and replacement operations.", "Lock this region to prevent supported edits and replacements.", "Lock the region to protect it from supported edits and replacements."),
+    "atlas_region_geometry": ("Edit the selected region's position or size in atlas pixels.", "Change the selected region's position or size in pixels.", "Change the selected region's position or size in atlas pixels."),
+    "atlas_duplicate": ("Duplicate the selected region metadata at the same UV position; the copy is unlocked.", "Make an unlocked copy of the selected region in the same place.", "Copy the region metadata in place; the copy is unlocked."),
+    "atlas_delete": ("Delete the selected unlocked region's metadata without changing atlas pixels.", "Remove the selected unlocked region from the list; its pixels stay.", "Delete the unlocked region metadata, not its damn pixels."),
+    "atlas_extract_selected": ("Extract the selected region to a chosen folder using its shape mask.", "Save the selected region to a folder, keeping its shape.", "Extract the selected region with its shape mask to a folder."),
+    "atlas_extract_all": ("Extract all regions to a chosen folder using their shape masks.", "Save all regions to a folder, keeping their shapes.", "Extract all regions with their shape masks to a folder."),
+    "atlas_replace_selected": ("Replace the selected unlocked region in place using the chosen alpha mode; original alpha is the default.", "Choose an image to replace this unlocked region; its original alpha stays by default.", "Replace the unlocked region in place using the chosen alpha mode; original alpha is the default."),
+    "atlas_replace_batch": ("Match filenames to unlocked region names and replace them in place using the chosen alpha mode.", "Choose pictures named for unlocked regions; original alpha stays by default.", "Match filenames to unlocked region names and replace them in place with the selected alpha mode."),
+    "atlas_load_material": ("Load a material image for preview and application to atlas regions.", "Choose an image to use as a material.", "Load a damn material image for preview and application."),
+    "atlas_apply_preset": ("Apply the chosen saved material settings to the controls; this does not change atlas pixels.", "Load the chosen preset into the controls without changing the atlas.", "Load the preset settings into the controls; atlas pixels stay the hell alone."),
+    "atlas_save_preset": ("Save the current material-mapping settings as a named reusable preset.", "Save these material settings under a name for later.", "Save these material settings as a named preset for later."),
+    "atlas_delete_preset": ("Delete the chosen saved material preset after confirmation.", "Remove the selected saved preset after confirming.", "Delete the chosen saved preset after confirmation, damn it."),
+    "atlas_material_opacity": ("Set material blend strength as a percentage while retaining the region's original alpha.", "Choose how strongly the material blends into the region; original alpha stays.", "Set the material blend strength; the region's original alpha stays put."),
+    "atlas_material_scale": ("Set the scale of the material pattern.", "Make the material pattern larger or smaller.", "Make the damn material pattern larger or smaller."),
+    "atlas_material_rotation": ("Rotate the material pattern in degrees; rotation combines with direction.", "Turn the material pattern; this combines with direction.", "Rotate the material pattern in degrees; direction adds to it."),
+    "atlas_material_offset": ("Offset the material pattern along this axis.", "Move the material pattern along this axis.", "Shift the damn material pattern along this axis."),
+    "atlas_material_repeat": ("Repeat the material pattern across the mapped area.", "Tile the material across the region.", "Repeat the damn material pattern across the mapped area."),
+    "atlas_material_repeat_x": ("Multiply material repetition horizontally; 1 preserves the current horizontal pattern frequency.", "Repeat the material more or less often from left to right.", "Repeat the damn pattern left-to-right, independently of top-to-bottom."),
+    "atlas_material_repeat_y": ("Multiply material repetition vertically; 1 preserves the current vertical pattern frequency.", "Repeat the material more or less often from top to bottom.", "Repeat the damn pattern top-to-bottom, independently of left-to-right."),
+    "atlas_material_variation": ("Set deterministic brightness variation between repeated material tiles; repeat must be enabled.", "Vary the brightness of repeated tiles. Turn on repeat first.", "Vary repeated tile brightness; repeat must be on, damn it."),
+    "atlas_material_shading": ("Preserve original shading when blending the material.", "Keep the original shading visible in the material.", "Keep the original shading when blending the damn material."),
+    "atlas_material_mapping": ("Choose planar, radial, perspective, or four-point mesh mapping for the material.", "Choose how the material fits the region: planar, radial, perspective, or mesh.", "Choose planar, radial, perspective, or four-point mesh mapping for the material."),
+    "atlas_material_scope": ("Apply to the selected unlocked region or all unlocked regions; all-region mapping shares atlas coordinates in planar or radial mode.", "Choose one unlocked region or all unlocked regions. All-region mapping uses shared atlas coordinates in planar or radial mode.", "Choose one or all unlocked regions; all-region mapping shares atlas coordinates in planar or radial mode."),
+    "atlas_material_direction": ("Set material pattern direction in degrees; it combines with rotation.", "Turn the pattern direction; it combines with rotation.", "Set the pattern direction in degrees; rotation adds to it."),
+    "atlas_material_radial_center": ("Set the radial mapping center as a percentage of the selected region width or height.", "Move the center used by radial material mapping.", "Set the radial map's center within the selected region."),
+    "atlas_material_radial_radius": ("Set the radial mapping radius relative to half the selected region's shorter dimension.", "Adjust how quickly the radial pattern expands from its center.", "Set the radial map radius relative to the region size."),
+    "atlas_material_radial_aspect": ("Set the ellipse width-to-height ratio for radial material mapping; 100% is circular.", "Stretch radial mapping into an ellipse; 100% stays circular.", "Set the radial ellipse width/height ratio; 100% is a circle."),
+    "atlas_material_radial_seam": ("Blend the material's left/right edge band before angular wrapping; 0 disables seam correction.", "Blend the material edges so the circular wrap joins more smoothly.", "Set the circular texture seam blend width; 0 turns it off."),
+    "atlas_material_auto_align": ("Suggest a material angle from the region's dominant image-space axis; the result stays editable and does not infer 3D UVs.", "Suggest an angle from the region's long direction. You can adjust it; this does not guess 3D UVs.", "Suggest an editable angle from the region's long axis; this is not magic 3D UV reconstruction."),
+    "atlas_material_mirror": ("Mirror alternating repeated material tiles along this axis.", "Flip every other repeated material tile along this axis.", "Mirror alternate repeated material tiles along this axis."),
+    "atlas_material_perspective_point": ("Set a perspective corner coordinate relative to the selected region; enable custom perspective corners first.", "Enter a corner coordinate relative to the region after enabling custom perspective corners.", "Set a region-local perspective corner coordinate; enable custom corners first."),
+    "atlas_material_mesh_custom": ("Enable four custom interior mesh points using normalized coordinates. The fixed-boundary mesh warps texture coordinates, not the region shape.", "Turn on four custom points to adjust how the material fits inside the fixed region outline.", "Enable four custom interior mesh points; they warp the mapping, not the damn region shape."),
+    "atlas_material_mesh_point": ("Set a normalized mesh point coordinate from 0 to 1. Folded or collapsed triangles are invalid; the outer boundary stays fixed.", "Enter a mesh point coordinate between 0 and 1; points must not fold or collapse the mesh.", "Set a normalized mesh coordinate from 0 to 1; don't fold or collapse the damn triangles."),
+    "atlas_material_interior_handle": ("Add and edit free interior material handles. Drag handles to reshape mapping, pin fixed points, and adjust local influence; invalid or folded mappings are rejected.", "Click inside the selected silhouette to add a mapping handle, then drag, pin, adjust its local influence, or delete it. Invalid folds are rejected.", "Add or drag free mapping handles inside the selected silhouette, pin them, tune local influence, or delete them; folded mappings are rejected."),
+    "atlas_material_auto_curved_flow": ("Suggest a curved material flow from the selected silhouette. Review the preview and refine the editable handles before applying.", "Estimate a curved flow from the selected shape and preview it using editable mesh handles. Ambiguous shapes or invalid meshes leave the mapping unchanged.", "Fit a suggested curve to the selected shape, then inspect the preview and tweak the handles. The atlas itself stays unchanged until you apply."),
+    "atlas_material_preview": ("Show a live material preview on the Materials tab; previewing does not apply changes to the atlas.", "Preview the material without changing the atlas until you apply it.", "Show a live preview; it doesn't change the atlas until you apply the material."),
+    "atlas_apply_material": ("Apply the material to the chosen scope, preserving original alpha and UV placement.", "Apply the material to the chosen regions while keeping alpha and positions.", "Apply the material to the scope; original alpha and UV placement stay put."),
+    "atlas_link_region": ("Choose a region for the edge pair; both regions must be unlocked when linking or blending.", "Pick a region for the seam pair. Unlock both regions first.", "Pick a region for the edge pair; unlock both regions before linking or blending."),
+    "atlas_link_edge": ("Choose the edge of this region to pair with the other edge.", "Pick which edge of this region to match.", "Pick the damn region edge to pair."),
+    "atlas_link_reverse": ("Reverse the alignment of the second edge when pairing edges.", "Flip the direction used to line up the two edges.", "Reverse the second edge's alignment when pairing the edges."),
+    "atlas_blend_pair": ("Blend the chosen pair of unlocked region edges immediately using the seam distance and strength.", "Blend the selected pair of unlocked edges now using the seam settings.", "Blend the chosen unlocked edge pair now using the seam settings."),
+    "atlas_queue_link": ("Queue the chosen unlocked region edges and alignment for joint blending. Queued links are saved in projects and recovery.", "Add this edge pair to the queue for blending together; projects and recovery save the queue.", "Queue the unlocked edge pair for joint blending; projects and recovery save the damn queue."),
+    "atlas_seam_links": ("Select a queued edge link to remove. Valid links are saved with projects, templates, and recovery; region changes can clear them.", "See queued edge pairs here and select one to remove. Projects, templates, and recovery save valid links.", "Inspect queued edge links here; projects, templates, and recovery save valid links, but region changes can clear them."),
+    "atlas_remove_link": ("Remove the selected queued link without blending pixels.", "Remove the selected edge pair from the queue without changing pixels.", "Remove the selected queued link without touching pixels."),
+    "atlas_clear_links": ("Clear all queued edge links without blending pixels.", "Empty the edge-pair queue without changing pixels.", "Clear the damn queue without blending pixels."),
+    "atlas_blend_links": ("Blend queued links together from one source snapshot. Shared corners are averaged and locked-region pixels are protected.", "Blend all queued pairs together; shared corners are averaged and locked pixels stay unchanged.", "Blend the queued links together from one snapshot; shared corners are averaged and locked pixels stay untouched."),
+    "atlas_wrap": ("Include this pair of opposite atlas edges when correcting wrapping seams.", "Blend this pair of opposite atlas edges when correcting wrapping.", "Include these opposite atlas edges in wrapping correction."),
+    "atlas_seam_width": ("Set the seam blend distance in pixels for paired edges and wrapping correction.", "Choose how far the seam blend extends in pixels.", "Set how far the damn seam blend extends in pixels."),
+    "atlas_seam_strength": ("Set seam blending strength as a percentage for paired edges and wrapping correction.", "Choose how strongly seam edges are blended.", "Set the seam blend strength percentage, damn it."),
+    "atlas_correct_wrap": ("Blend enabled opposite atlas edge bands for wrapping; all locked region pixels are protected.", "Blend the selected opposite atlas edges. Locked region pixels are protected.", "Blend enabled opposite edge bands; all locked region pixels stay protected."),
+    "atlas_continuous_material": ("Open a separate two-image continuous-material preview and PNG-copy export; atlas pixels and undo history are unchanged.", "Preview a material across two separate images and export copies; this atlas is unchanged.", "Open a separate material preview for two images and export copies without changing this atlas."),
+    "atlas_linked_edge_dialog": ("Open a separate two-image edge correction preview and PNG-copy export; atlas pixels and undo history are unchanged.", "Preview linked edges on two separate images and export copies; this atlas is unchanged.", "Open a separate edge correction preview for two images and export copies without changing this atlas."),
+    "atlas_seed_region": ("Select a connected color region as an undoable mask; locked regions block selection.", "Click a color to add its connected area; locked regions stay out.", "Select a connected color area; locked regions block the selection."),
+    "atlas_tile_count": ("Set the number of copies along this axis in the repeated atlas preview.", "Choose how many atlas copies appear along this axis in the preview.", "Set the number of atlas copies along this axis in the preview."),
+    "atlas_tile_mirror": ("Mirror alternating atlas copies along this axis in the repeated preview only.", "Flip every other atlas copy along this axis in the preview.", "Mirror alternate atlas copies along this axis in the preview only."),
+    "atlas_tile_radial": ("Preview rotational symmetry around the atlas center. This changes no atlas pixels.", "Show the atlas repeated around its center without changing it.", "Preview radial copies around the atlas center; no atlas pixels are changed."),
+    "atlas_tile_radial_count": ("Set the number of rotational sectors in the radial preview (2–32).", "Choose how many slices repeat around the atlas center.", "Set the radial preview's sector count from 2 to 32."),
+    "atlas_tile_preview": ("Show the current atlas repeated as a preview; this does not change atlas pixels.", "Preview repeated copies of the atlas without changing it.", "Preview the repeated atlas without changing its damn pixels."),
+    "atlas_restore_atlas": ("Leave the preview and return to the editable atlas view.", "Return from the preview to the atlas.", "Return from the preview to the damn atlas."),
+    "atlas_upscale": ("Set the proportional integer upscale factor for the reconstructed PNG.", "Choose how many times larger to save the reconstructed PNG.", "Set the integer upscale factor for the reconstructed PNG."),
+    "atlas_save_reconstruction": ("Save the working atlas as a reconstructed PNG at the chosen upscale, keeping region placement proportional and without repacking.", "Save a PNG of the working atlas, optionally enlarged, without rearranging regions.", "Save a reconstructed PNG at the chosen scale; no damn repacking."),
+    "atlas_export_lod": ("Export globally scaled texture LOD PNGs with synchronized halving levels; alpha and normalized UV placement are retained, and source files are not overwritten.", "Export smaller PNG copies at matching LOD scales; alpha and UV layout stay put, and existing files are not overwritten.", "Export scaled LOD copies with matching levels; alpha and UV layout stay put, and existing files are not overwritten."),
+    "atlas_workspace_lod": ("Export synchronized LOD copies for every workspace atlas using per-atlas stable-ID filenames. Validate PNG/TGA alpha support, maximum dimensions, and optional power-of-two sizing; originals are never overwritten.", "Export all workspace atlas levels with distinct names. Choose PNG/TGA alpha support, maximum size, and optional power-of-two dimensions.", "Export workspace texture levels with stable, distinct filenames; check dimensions, alpha-safe PNG/TGA format, and optional power-of-two sizes."),
+    "atlas_save_template": ("Save regions, settings, and valid queued seam links as a template without embedding the working image.", "Save the regions, settings, and queued links as a template without the working image.", "Save regions, settings, and valid queued links as a template; no working image is embedded."),
+    "atlas_brush_mode": ("Choose clone, healing, seam-paint, or adaptive-stamp behavior. Alt-click the canvas to sample a source point.", "Pick how the brush uses its sampled source: copy it, adapt it, blend it, or stamp it.", "Choose clone, heal, seam paint, or adaptive stamp; Alt-click to grab a source."),
+    "atlas_brush_size": ("Set the brush diameter in atlas pixels.", "Make the brush larger or smaller in atlas pixels.", "Set the brush diameter in atlas pixels; size is measured on the texture."),
+    "atlas_brush_hardness": ("Set the solid center's proportion of the brush; lower values soften the radial edge.", "Choose how much of the brush stays solid before its edge fades.", "Set the hard center versus soft outer edge."),
+    "atlas_brush_opacity": ("Set the brush stroke's maximum blend strength; source alpha is never copied.", "Choose how strongly the sampled pixels paint; atlas alpha stays unchanged.", "Set brush strength without changing atlas transparency."),
+    "atlas_brush_feather": ("Apply additional Gaussian feathering to the brush mask, in atlas pixels.", "Soften the brush edge by this many pixels.", "Add extra pixel feathering around the stroke."),
+    "atlas_brush_source": ("Alt-click an unlocked canvas area to sample; the source remains fixed while painting and is cleared when a different atlas loads.", "Alt-click to pick the source. It stays put while you paint and clears when you load another atlas.", "Alt-click an unlocked pixel to sample; loading another atlas clears the source."),
+    "atlas_brush_adaptation": ("Tune local color, brightness, shading, contrast, and grain matching for healing, seam-paint, and stamp strokes.", "Adjust how adaptive strokes match nearby color, light, shading, contrast, and texture grain.", "Tune local color, light, shading, contrast, and grain matching for adaptive strokes."),
+    "atlas_skin_color": ("Choose an RGB base complexion tone. Source luminance and atlas alpha are preserved when shading preservation is enabled.", "Pick a base complexion color; source light and dark details can stay visible.", "Choose the base color; shading can remain while the atlas alpha stays untouched."),
+    "atlas_skin_scope": ("Apply complexion to the selected unlocked region or every unlocked region in the active atlas.", "Choose one unlocked region or all unlocked regions in this atlas.", "Pick the selected region or every unlocked region on this atlas."),
+    "atlas_skin_strength": ("Blend the new complexion tone over the source color; 0% leaves pixels unchanged.", "Lower strength keeps more of the original colors.", "Set tint strength; zero leaves the atlas alone."),
+    "atlas_skin_shading": ("Retain source luminance variation so folds, highlights, and shadows remain visible.", "Keep the original light/dark shading while changing complexion.", "Keep folds and highlights visible instead of flattening all those damn pixels."),
+    "atlas_skin_preview": ("Show a live, non-destructive complexion preview; Apply records the edit in atlas undo history.", "Preview the tone on the canvas first; nothing changes until Apply.", "Preview is temporary; Apply makes one undoable atlas edit."),
+    "atlas_skin_apply": ("Apply the selected complexion to editable region masks while preserving alpha, locked areas, UV placement, and unrelated pixels.", "Apply the tone only to unlocked selected shapes; alpha and unrelated pixels stay.", "Apply to unlocked region shapes; alpha, UVs, and unrelated pixels stay put."),
+    "atlas_skin_workspace_match": ("Reuse workspace reference-region transfer, checked/saved links, material mapping, destination protection, and shared durable undo to match body-region texture across atlases.", "Choose a workspace reference skin region and linked targets; the existing shared transaction protects alpha and locked regions.", "Reuse the workspace material transfer to match a reference body region across linked targets without inventing anatomy."),
+    "settings_click_effect_mode": ("Off stops click particles; Use Theme selects the active theme's effect; Custom keeps the saved particle style.", "Choose no click particles, the theme's particles, or your saved particle style.", "Off stops click particles; Use Theme matches the theme; Custom keeps your saved particle style."),
+    "settings_hold_effect_mode": ("Off stops hold-click effects; Use Theme selects the theme's hold style; Custom keeps the saved style.", "Choose no hold-click effect, the theme's style, or your saved style.", "Off stops hold-click effects; Use Theme picks the theme's style; Custom keeps your saved style."),
+    "settings_drip_effect_mode": ("Off clears background drips; Use Theme shows a drip only when the theme defines one; Custom keeps the saved drip type.", "Choose no drips, theme-provided drips, or your saved drip type.", "Off stops drips; Use Theme uses only a theme-defined drip; Custom keeps your saved drip type."),
+    "settings_flock_effect_mode": ("Off clears the background flock; Use Theme shows a flock only when defined; Custom keeps the saved flock style.", "Choose no flock, a theme-provided flock, or your saved flock style.", "Off stops the flock; Use Theme needs a theme-defined flock; Custom keeps your saved style."),
+    "settings_ambient_effect_mode": ("Off clears ambient particles; Use Theme shows them only when the theme defines an ambient effect; Custom keeps the saved type.", "Choose no ambient particles, theme-provided particles, or your saved type.", "Off stops ambient particles; Use Theme requires a theme definition; Custom keeps your saved type."),
+    "settings_notification_mode": ("Off hides floating achievement notifications; Use Theme applies theme styling; Custom uses the default notification styling.", "Choose hidden notifications, theme styling, or the default styling.", "Off hides the floating notifications; Use Theme styles them to match; Custom uses the standard look."),
+    "settings_trail_mode": ("Off stops the mouse trail; Use Theme selects the theme's trail color and style; Custom keeps your saved color and style.", "Choose no trail, the theme's trail, or your saved trail settings.", "Off stops the trail; Use Theme matches its color and style; Custom keeps your saved trail."),
+    "settings_cursor_mode": ("Off restores the system cursor; Use Theme selects the theme cursor; Custom keeps the saved cursor choice.", "Choose the system cursor, the theme cursor, or your saved cursor.", "Off uses the system cursor; Use Theme picks the theme cursor; Custom keeps your saved choice."),
+    "settings_sound_mode": ("Off mutes application sounds; Use Theme selects the theme sound profile; Custom keeps your saved profile and sound file.", "Choose no sounds, the theme's sound profile, or your saved profile and file.", "Off mutes app sounds; Use Theme matches the theme profile; Custom keeps your saved profile and file."),
+    "settings_button_animation_mode": ("Off stops button animations; Use Theme selects the theme's animation; Custom keeps the saved animation style.", "Choose still buttons, the theme animation, or your saved animation style.", "Off stops button animations; Use Theme picks the theme's style; Custom keeps yours."),
+    "settings_banner_animation_mode": ("Off keeps the banner and badge static; Use Theme selects the theme animation; Custom keeps the saved banner style.", "Choose a static banner, the theme animation, or your saved banner style.", "Off stops banner animation; Use Theme follows the theme; Custom keeps your saved style."),
+    "settings_background_mode": ("Off uses the theme's solid background; Use Theme shows its built-in background; Custom uses the selected media file.", "Choose the solid theme color, the theme background, or your selected file.", "Off uses the solid theme color; Use Theme shows built-in media; Custom uses your selected file."),
+})
+
+for _tip_key, (_normal_tip, _beginner_tip, _unfiltered_tip) in _REGISTERED_CONTROL_TIPS.items():
+    _NORMAL[_tip_key] = [
+        _normal_tip,
+        f"{_normal_tip}\nThe visible label and section heading show where this control applies.",
+    ]
+    _DUMBED[_tip_key] = [
+        _beginner_tip,
+        f"{_beginner_tip}\nThe label and nearby heading are there to help you spot it.",
+    ]
+    _VULGAR[_tip_key] = [
+        _unfiltered_tip,
+        f"{_unfiltered_tip}\nThe label says it too, but I can't read it for you, damn it.",
+        f"{_unfiltered_tip}\nNo magic here; it's the control's job, for fuck's sake.",
+        f"{_unfiltered_tip}\nStill unclear? Hover again before blaming the damned button.",
+        f"{_unfiltered_tip}\nCongratulations, the tooltip has done its damn job.",
+    ]
+
+_NORMAL["atlas_replacement_options"] = [
+    "Show or hide alpha options for region replacement.",
+    "The default preserves each original atlas alpha value.",
+    "These options apply to selected-region and batch replacements.",
+    "Changing the option does not change atlas pixels until replacement.",
+    "Expand this section to choose replacement or combined alpha instead.",
+]
+_DUMBED["atlas_replacement_options"] = [
+    "Open extra settings for the transparency used when replacing a region.",
+    "You can leave this closed to keep the original atlas transparency.",
+    "The setting affects both single and batch replacement.",
+    "Opening these settings does not edit your picture.",
+    "Choose another alpha mode only if you want to change the transparency.",
+]
+_VULGAR["atlas_replacement_options"] = [
+    "Open the replacement alpha options; the original stays intact by default.",
+    "Keep this section closed for the ordinary preserve-alpha workflow.",
+    "One selection controls both single and batch region replacements.",
+    "Opening the options changes no pixels. Replace does that.",
+    "Need replacement or combined alpha? Choose it here explicitly.",
+]
+_NORMAL["atlas_replacement_alpha_mode"] = [
+    "Choose original, replacement, or combined alpha for region replacement.",
+    "Original retains the atlas channel exactly, including intermediate values.",
+    "Replacement uses the fitted image's alpha instead of the atlas alpha.",
+    "Combined multiplies the atlas and fitted replacement alpha channels.",
+    "This applies to both single-region and batch replacement.",
+]
+_DUMBED["atlas_replacement_alpha_mode"] = [
+    "Pick which picture supplies transparency when replacing a region.",
+    "Original keeps the atlas transparency unchanged; this is the default.",
+    "Replacement takes transparency from the new picture.",
+    "Combined uses both transparencies, making the result no more opaque than either.",
+    "Your choice affects both one-region and batch replacements.",
+]
+_VULGAR["atlas_replacement_alpha_mode"] = [
+    "Pick the alpha source: original, replacement, or both multiplied.",
+    "Original keeps the atlas alpha values exactly as they were.",
+    "Replacement gives control to the incoming texture's alpha.",
+    "Combined multiplies both channels, so transparency can increase.",
+    "The same mode applies to single and batch replacements.",
+]
+_NORMAL["atlas_reference_alpha"] = [
+    "Choose a reference image whose alpha or grayscale channel supplies region transparency.",
+    "Fit, fill, stretch, or native placement and pixel offsets align it to the atlas.",
+    "A smaller reference is resized to atlas dimensions using the selected resampling mode.",
+    "Nearest resampling preserves the reference's original 8-bit values; smooth resampling interpolates them.",
+    "Reference alpha affects single and batch replacement only when that mode is selected.",
+]
+_DUMBED["atlas_reference_alpha"] = [
+    "Pick an image to provide the transparency for replacement regions.",
+    "Choose how it lines up with the atlas, then adjust its pixel offset.",
+    "Small images are enlarged to fit the atlas.",
+    "Nearest keeps the old alpha values; smooth can create new values between them.",
+    "This image is used only when Reference alpha is selected.",
+]
+_VULGAR["atlas_reference_alpha"] = [
+    "Choose the reference alpha and align it to the atlas before replacement.",
+    "Fit, fill, stretch, or native placement plus offsets; don't let it land wrong.",
+    "Smaller reference images get resized to the atlas.",
+    "Nearest keeps its exact values; smooth interpolation can invent in-between values.",
+    "This source does nothing unless you pick Reference alpha.",
+]
+_NORMAL["atlas_reference_alpha_resampling"] = [
+    "Choose how the reference alpha is resized to the atlas dimensions.",
+    "Nearest-neighbor resampling preserves source alpha values exactly.",
+    "Smooth resampling interpolates alpha and may create new values.",
+    "Matching-size images are copied without resampling.",
+    "Placement mode and alignment offsets are selected separately.",
+]
+_DUMBED["atlas_reference_alpha_resampling"] = [
+    "Choose how to resize reference transparency.",
+    "Nearest keeps the old numbers exactly.",
+    "Smooth blends nearby values and can make new numbers.",
+    "Images already the right size are not resized.",
+    "Placement mode and offsets control where the image lands.",
+]
+_VULGAR["atlas_reference_alpha_resampling"] = [
+    "Choose how reference alpha gets resized.",
+    "Nearest preserves its exact 8-bit values.",
+    "Smooth interpolates and can make fresh values.",
+    "A matching image skips resampling.",
+    "Placement and offsets control where the channel lands.",
+]
+_NORMAL["atlas_reference_alpha_placement"] = [
+    "Fit preserves aspect and centers; Fill crops to the atlas bounds.",
+    "Stretch maps the channel to the atlas dimensions.",
+    "Native uses unscaled reference pixels anchored at the upper-left.",
+    "Offsets move the selected placement before region replacement.",
+    "The same mapping is used by single and batch replacement.",
+]
+_DUMBED["atlas_reference_alpha_placement"] = [
+    "Fit keeps the shape and centers; Fill crops the edges.",
+    "Stretch resizes the channel to the atlas.",
+    "Native keeps pixel size and starts at the top-left.",
+    "Offsets move it before replacement.",
+    "One choice applies to both single and batch replacement.",
+]
+_VULGAR["atlas_reference_alpha_placement"] = [
+    "Fit keeps aspect and centers; Fill crops to bounds.",
+    "Stretch forces the channel to atlas size.",
+    "Native keeps pixels and anchors top-left.",
+    "Offsets nudge it before replacement.",
+    "Same mapping for single and batch jobs.",
+]
+_NORMAL["atlas_reference_alpha_offset"] = [
+    "Adjust reference-alpha placement in atlas pixels.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "Offsets are applied after the selected placement mode.",
+    "Off-atlas values are clipped; they do not wrap.",
+]
+_DUMBED["atlas_reference_alpha_offset"] = [
+    "Nudge the reference by pixel amounts.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "The nudge comes after fitting or resizing.",
+    "Pixels outside the atlas are clipped.",
+]
+_VULGAR["atlas_reference_alpha_offset"] = [
+    "Nudge the reference channel in atlas pixels.",
+    "Positive X right; negative X left.",
+    "Positive Y down; negative Y up.",
+    "Offsets come after the placement mode.",
+    "No wraparound; off-atlas alpha gets clipped.",
+]
+
+_NORMAL["atlas_resize"] = [
+    "Resize the atlas and remap its region bounds and local shapes in one undoable edit.",
+    "Keep aspect ratio for proportional resizing, or disable it for custom dimensions.",
+    "Alpha uses nearest-neighbor sampling so existing transparency values remain exact.",
+    "Smooth affects color channels; nearest-neighbor is available for pixel art.",
+    "Region placement, details, seams and material sampling handles are remapped together.",
+]
+_DUMBED["atlas_resize"] = [
+    "Change the atlas size and move its regions with it.",
+    "Keep the picture's shape or turn that option off for custom width and height.",
+    "Transparency keeps its original values.",
+    "Smooth makes colors softer; nearest keeps hard pixel edges.",
+    "The resize can be undone as one edit.",
+]
+_VULGAR["atlas_resize"] = [
+    "Resize the atlas without leaving its regions behind.",
+    "Keep the ratio, or turn it off and set both dimensions yourself.",
+    "Alpha values stay exact; smooth applies to color only.",
+    "Use nearest for pixel art, unless you want to soften it.",
+    "Regions, details, seams and handles move together; one undo backs it out.",
+]
+_NORMAL["atlas_resize_width"] = [
+    "Set the resized atlas width in pixels.",
+    "With Keep aspect ratio on, changing width derives the matching height.",
+    "Dimensions are bounded by the atlas working-pixel limit.",
+    "No image changes occur until you confirm the resize.",
+    "The same width remaps all region coordinates and detail positions.",
+]
+_DUMBED["atlas_resize_width"] = [
+    "Set the new width in pixels.",
+    "Keep aspect ratio on to update height automatically.",
+    "There is a maximum size for the atlas.",
+    "Nothing changes until you press OK.",
+    "Regions and details move with the image.",
+]
+_VULGAR["atlas_resize_width"] = [
+    "Set the new atlas width in pixels.",
+    "Ratio lock updates height when width changes.",
+    "The atlas has a maximum work size.",
+    "No pixels move until you hit OK.",
+    "Regions and details get scaled along with it.",
+]
+_NORMAL["atlas_resize_height"] = [
+    "Set the resized atlas height in pixels.",
+    "This field is derived from width while Keep aspect ratio is enabled.",
+    "Disable proportional sizing to enter an independent custom height.",
+    "Dimensions are bounded by the atlas working-pixel limit.",
+    "Confirm the dialog to apply one undoable resize.",
+]
+_DUMBED["atlas_resize_height"] = [
+    "Set the new height.",
+    "It follows width when Keep aspect ratio is on.",
+    "Turn that off to type a custom height.",
+    "The atlas has a maximum work size.",
+    "Press OK to resize; Undo can reverse it.",
+]
+_VULGAR["atlas_resize_height"] = [
+    "Set the atlas height.",
+    "Ratio lock drives this from width.",
+    "Unlock the ratio to type a different height.",
+    "The working pixel cap still applies.",
+    "OK resizes; Undo puts it back.",
+]
+_NORMAL["atlas_resize_proportional"] = [
+    "Keep the original width-to-height ratio during resizing.",
+    "When enabled, the height follows the width.",
+    "Disable this option to specify unrelated custom dimensions.",
+    "Proportional scaling avoids distorting atlas geometry.",
+    "Pixel and embedded-detail size limits still apply.",
+]
+_DUMBED["atlas_resize_proportional"] = [
+    "Keep the image's shape the same.",
+    "Height follows width while this is checked.",
+    "Uncheck it to choose both dimensions separately.",
+    "Keeping the ratio avoids stretching regions.",
+    "Very large images can still exceed the work limit.",
+]
+_VULGAR["atlas_resize_proportional"] = [
+    "Keep the atlas's aspect ratio.",
+    "Width drives height while this stays checked.",
+    "Uncheck it for custom, possibly stretched dimensions.",
+    "Proportional sizing avoids distortion.",
+    "The pixel and detail caps still apply.",
+]
+_NORMAL["atlas_resize_resampling"] = [
+    "Choose the color-channel resampling used during resize.",
+    "Smooth uses Lanczos filtering for enlarged color detail.",
+    "Nearest-neighbor keeps crisp pixel-art edges.",
+    "Alpha always uses nearest-neighbor to preserve exact channel values.",
+    "Invalid geometry or project size limits reject the entire resize.",
+]
+_DUMBED["atlas_resize_resampling"] = [
+    "Choose how image colors are enlarged.",
+    "Smooth blends colors.",
+    "Nearest keeps pixel edges sharp.",
+    "Transparency always keeps its original values.",
+    "If a region cannot be kept valid, the resize is cancelled.",
+]
+_VULGAR["atlas_resize_resampling"] = [
+    "Pick how to sample color pixels while resizing.",
+    "Smooth softens color transitions.",
+    "Nearest keeps pixel art sharp.",
+    "Alpha stays exact either way.",
+    "If the new size breaks a region, the operation bails without changing anything.",
+]
+_NORMAL["atlas_workspace_create"] = [
+    "Group existing Atlas Builder projects in a versioned multi-atlas manifest.",
+    "Projects must be stored inside the selected workspace folder; source files are not rewritten.",
+    "Atlas and region IDs are deterministic for legacy project migration.",
+    "The manifest verifies region definitions before resolving stable IDs.",
+    "Members still edit separately, except checked-region material application now has a shared in-session transaction.",
+]
+_DUMBED["atlas_workspace_create"] = [
+    "Make a workspace that lists several saved atlas projects.",
+    "Keep the project files inside the workspace folder.",
+    "Creating the list does not change those project files.",
+    "The list checks that each region still matches its saved definition.",
+    "Selected-region material edits share undo during this Builder session.",
+]
+_VULGAR["atlas_workspace_create"] = [
+    "Group saved atlas projects in one workspace list.",
+    "Keep those files under the workspace folder; no outside paths.",
+    "The projects stay untouched while their manifest gets made.",
+    "Region IDs are checked so edits don't get silently rebound.",
+    "Selected-region material edits share undo while this Builder stays open.",
+]
+_NORMAL["atlas_workspace_open"] = [
+    "Browse the atlas projects grouped by a workspace manifest.",
+    "Members with changed region definitions are shown as stale and cannot resolve old IDs.",
+    "Opening a member loads its saved image and settings in the existing Builder.",
+    "The manifest remains separate from legacy v1 atlas projects.",
+    "Material and seam operations use durable shared history; autosaved unsaved edits can be restored for the active member.",
+]
+_DUMBED["atlas_workspace_open"] = [
+    "Open a list of atlas projects in one workspace.",
+    "Changed region layouts are marked and their old IDs are not reused.",
+    "Choose a project to open it in the Builder.",
+    "The older project files stay compatible.",
+    "Workspace edits share durable undo; autosaved changes can be restored for the active atlas.",
+]
+_VULGAR["atlas_workspace_open"] = [
+    "Open the list of atlas projects.",
+    "Changed regions show stale; the app won't quietly reuse their old IDs.",
+    "Pick one atlas to load into the Builder.",
+    "Legacy atlas project files remain separate and readable.",
+    "Material and seam edits share saved undo; autosaved work can be recovered for the active member.",
+]
+_NORMAL["atlas_workspace_members"] = [
+    "Select a workspace atlas to validate its stable region IDs and open its project.",
+    "Unavailable or edited projects remain listed but fail closed when selected.",
+    "Project paths are resolved relative to the workspace and cannot escape its folder.",
+    "Opening a member replaces the current Builder image as with Open Project.",
+    "Material and seam edits share durable undo; use Recover to restore autosaved edits to this member.",
+]
+_DUMBED["atlas_workspace_members"] = [
+    "Choose an atlas from this workspace list.",
+    "Missing or changed projects stay visible but cannot open with old IDs.",
+    "Project files must stay inside the workspace folder.",
+    "The chosen atlas replaces the one currently open.",
+    "Workspace operations share saved undo; recover the active atlas's autosaved changes if needed.",
+]
+_VULGAR["atlas_workspace_members"] = [
+    "Pick a project from the workspace list.",
+    "Missing or changed members won't get old IDs slapped on them.",
+    "Projects can't escape the workspace folder.",
+    "Opening one replaces the current atlas in the Builder.",
+    "Shared material/seam undo persists; the active member's autosaved edits can be recovered.",
+]
+_NORMAL["atlas_workspace_member_save"] = [
+    "Publish the active workspace member's current unsaved edits to its project file.",
+    "Other member drafts remain checkpointed independently until you open and save them.",
+    "External project changes block saving rather than being overwritten.",
+]
+_DUMBED["atlas_workspace_member_save"] = [
+    "Save this atlas member; other unsaved members stay in recovery.",
+    "If its file changed elsewhere, saving is stopped to protect both versions.",
+    "Save members individually when you are ready to publish them.",
+]
+_VULGAR["atlas_workspace_member_save"] = [
+    "Write the current member's draft back to its project; other member drafts stay parked.",
+    "Changed-on-disk projects fail closed instead of getting stomped.",
+    "Use this when you actually want to publish this atlas member.",
+]
+_NORMAL["atlas_detail_tone"] = [
+    "Adjust the detail layer's brightness or warm/cool undertone without changing atlas alpha.",
+    "Tone adjustments are previewed live and remain clipped to unlocked regions.",
+    "Brightness and undertone are saved with the detail and included in undo history.",
+]
+_DUMBED["atlas_detail_tone"] = [
+    "Make the detail brighter, darker, warmer or cooler; atlas alpha stays unchanged.",
+    "See the result right away; locked parts remain protected.",
+    "Your detail's tone settings are saved and can be undone.",
+]
+_VULGAR["atlas_detail_tone"] = [
+    "Tune detail brightness and warmth without messing with the atlas alpha.",
+    "Watch the live result while locked areas stay out of it.",
+    "Tone settings travel with the saved layer and undo history.",
+]
+_NORMAL["atlas_brush_mode"] = [
+    "Choose clone, healing, seam-paint, or adaptive-stamp behavior; Alt-click the canvas to sample a source.",
+    "Clone copies sampled pixels directly; the other modes adapt the source to nearby texture.",
+    "Every stroke is undoable, preserves atlas alpha, and is clipped to unlocked regions.",
+]
+_NORMAL["atlas_brush_target"] = [
+    "Choose whether clone, healing, seam-paint, and adaptive-stamp strokes edit the base atlas or selected Details layer.",
+    "Details strokes update the embedded layer image, keep its alpha and mask, and leave the base atlas unchanged.",
+    "Conformed layers map brush strokes back through their stored mesh, preserving the deformation.",
+]
+_DUMBED["atlas_brush_mode"] = [
+    "Pick how the brush uses the Alt-clicked source: copy, adapt, blend, or stamp.",
+    "Clone copies; healing and stamps adjust to the nearby texture.",
+    "Paint strokes can be undone and do not change transparency or locked regions.",
+]
+_DUMBED["atlas_brush_target"] = [
+    "Pick the base atlas or the selected Details layer as the brush destination.",
+    "Painting Details changes that layer only; its transparency and mask stay put.",
+    "Brush strokes follow a Details layer's saved mesh conformation.",
+]
+_VULGAR["atlas_brush_mode"] = [
+    "Clone, heal, seam-paint, or adaptively stamp; Alt-click first to grab your source.",
+    "Clone copies pixels. The other modes try to make the sampled texture fit its new home.",
+    "Strokes are undoable and leave alpha and locked areas the hell alone.",
+]
+_VULGAR["atlas_brush_target"] = [
+    "Pick whether this brush edits the atlas or the selected Details layer.",
+    "Details edits stay in that layer and leave its alpha, mask, and base pixels alone.",
+    "Conformed-layer brush strokes follow the stored mesh deformation.",
+]
+_NORMAL["atlas_brush_size"] = [
+    "Set the circular brush diameter in atlas pixels.",
+    "Small sizes handle fine seams; larger sizes cover broader texture defects.",
+    "The brush size is measured in original atlas pixels.",
+]
+_DUMBED["atlas_brush_size"] = [
+    "Set how wide the brush is, in atlas pixels.",
+    "Use a small brush for tiny fixes and a bigger one for broad areas.",
+    "The number is pixels on the atlas.",
+]
+_VULGAR["atlas_brush_size"] = [
+    "Set the brush diameter in actual atlas pixels.",
+    "Small for detail; big for a wider damn repair.",
+    "This size is on the texture, not the scaled screen preview.",
+]
+_NORMAL["atlas_brush_hardness"] = [
+    "Hardness controls the solid center; lower values fade across more of the circular edge.",
+    "A softer brush blends farther toward its boundary, while a hard brush keeps a sharper edge.",
+    "Hardness and feather are combined to shape the stroke mask.",
+]
+_DUMBED["atlas_brush_hardness"] = [
+    "Lower hardness makes more of the brush edge fade.",
+    "Higher hardness keeps a bigger solid center.",
+    "Feather can soften the edge even more.",
+]
+_VULGAR["atlas_brush_hardness"] = [
+    "Lower hardness makes the edge fade; higher hardness keeps it crisp.",
+    "The center stays solid and the outside fades based on this setting.",
+    "Use feather too if that edge still looks too damn sharp.",
+]
+_NORMAL["atlas_brush_opacity"] = [
+    "Set maximum stroke strength without transferring source alpha.",
+    "Lower opacity lets more of the existing atlas color show through.",
+    "The original atlas alpha remains unchanged at every brush strength.",
+]
+_DUMBED["atlas_brush_opacity"] = [
+    "Lower opacity makes each brush stroke lighter.",
+    "The brush changes color, not transparency.",
+    "Original atlas alpha stays exactly as it was.",
+]
+_VULGAR["atlas_brush_opacity"] = [
+    "Lower opacity means less source texture per stroke.",
+    "Brush strength changes color only; alpha stays put.",
+    "No transparency surprises—the original alpha is preserved.",
+]
+_NORMAL["atlas_brush_feather"] = [
+    "Blur the circular brush mask by an additional pixel radius.",
+    "Feather softens the edge beyond the hardness profile.",
+    "A zero feather value keeps only the hardness-defined edge falloff.",
+]
+_DUMBED["atlas_brush_feather"] = [
+    "Add more softness to the brush edge in pixels.",
+    "Use zero for no extra blur.",
+    "Feather works together with hardness.",
+]
+_VULGAR["atlas_brush_feather"] = [
+    "Add extra pixel blur around the brush edge.",
+    "Zero means no added feather; hardness still shapes the edge.",
+    "Soften that edge more if the damn seam is showing.",
+]
+_NORMAL["atlas_brush_source"] = [
+    "Alt-click an unlocked point on the canvas to set the clone/heal source.",
+    "The sampled point stays fixed across strokes and clears when a different atlas loads.",
+    "Source coordinates and all strokes use original atlas pixels, not screen-scaled positions.",
+]
+_DUMBED["atlas_brush_source"] = [
+    "Hold Alt and click an unlocked spot to sample it.",
+    "Paint from that spot; it stays your source until you clear it or load another atlas.",
+    "The source uses atlas pixels, even when the canvas is zoomed.",
+]
+_VULGAR["atlas_brush_source"] = [
+    "Alt-click an unlocked pixel to set the damn source.",
+    "That source stays fixed while you paint; another atlas clears it.",
+    "Zoom doesn't change the source coordinates. The atlas stays in charge.",
+]
+_NORMAL["atlas_brush_adaptation"] = [
+    "Tune color, brightness, shading, contrast, and source-grain matching for adaptive modes.",
+    "Adaptive modes adjust the sampled patch toward the local texture's color and tonal profile.",
+    "Grain controls how much source fine texture is retained instead of borrowing target grain.",
+]
+_DUMBED["atlas_brush_adaptation"] = [
+    "Adjust how a sampled patch matches nearby color and lighting.",
+    "Shading and contrast help the patch fit the surrounding surface.",
+    "Grain decides how much tiny source texture stays in the stamp.",
+]
+_VULGAR["atlas_brush_adaptation"] = [
+    "Tune how the sampled patch matches nearby color, light, shading, and contrast.",
+    "Keep more source grain or borrow more of the target's local texture.",
+    "Make the stamp fit the material instead of looking pasted on, damn it.",
+]
+_NORMAL["atlas_skin_color"] = [
+    "Choose a solid base complexion RGB color; shading preservation scales it by each region's original luminance.",
+    "Tone edits are clipped to selected region masks and never modify the source image.",
+    "Set a skin, stylized-character, creature, or other surface tone without requiring a 3D model.",
+]
+_DUMBED["atlas_skin_color"] = [
+    "Pick the base color for your character surface.",
+    "The same color works for realistic, stylized, or nonhuman art.",
+    "The source image stays untouched; Apply edits the atlas copy.",
+]
+_VULGAR["atlas_skin_color"] = [
+    "Pick the base complexion color; the atlas source file stays the hell alone.",
+    "Human, stylized, creature—choose the color yourself. No anatomy guessing.",
+    "Shading can stay on top of the color instead of being painted flat.",
+]
+_NORMAL["atlas_body_layout"] = [
+    "Choose a realistic, stylized, or nonhuman starter layout; coordinates stay normalized to the selected region bounds.",
+    "Starter anatomy guides are editable points, not pose inference, rig data, or model detection.",
+    "Layout definitions persist in the project and can be exported as offline JSON templates.",
+    "Preview projected template points for the selected region and confirm before replacing its landmark list.",
+]
+_DUMBED["atlas_body_layout"] = [
+    "Pick a starter body layout, then edit its points for your character and region.",
+    "These are editable 2D guides; the app does not guess where body parts are.",
+    "Save a layout file to reuse it offline or reload it in another project.",
+    "Preview a region-relative template suggestion; accept it only if the points fit.",
+]
+_VULGAR["atlas_body_layout"] = [
+    "Choose a realistic, stylized, or nonhuman layout and tweak the damn landmarks.",
+    "These 2D guide points don't detect anatomy or need a 3D model.",
+    "Save/load the layout as an offline template; your project keeps its current copy too.",
+    "Check the projected points on the selected region before replacing its landmarks.",
+]
+_NORMAL["atlas_body_landmark"] = [
+    "Edit the selected named landmark within normalized 0–100% bounds of the active region.",
+    "Add or remove points and adjust their region-relative coordinates; coordinates do not repack UVs.",
+    "Select a Details layer and use a landmark to place its un-conformed bounds center.",
+]
+_DUMBED["atlas_body_landmark"] = [
+    "Pick a landmark, then edit its name and position inside the selected region.",
+    "Positions use percentages of the region; they do not move or repack atlas regions.",
+    "Add/remove landmarks as needed; use one to position a selected Details layer.",
+]
+_VULGAR["atlas_body_landmark"] = [
+    "Edit the selected anatomical point as a percentage inside the selected region.",
+    "Names and X/Y are yours to change; no pixels or UVs move until you place a detail.",
+    "Add, remove, and position the landmarks; the app doesn't invent anatomy for you.",
+]
+_NORMAL["atlas_body_template"] = [
+    "Save or load a bounded JSON body-layout template for offline reuse; no image pixels are embedded.",
+    "Templates retain named normalized coordinates and a broad style label.",
+    "Loading updates the editable layout and project/recovery state without changing atlas pixels.",
+]
+_DUMBED["atlas_body_template"] = [
+    "Save or load your named landmark layout as an offline JSON file.",
+    "The template has positions and names, not any texture images.",
+    "Loading changes the guide points, not the atlas pixels.",
+]
+_VULGAR["atlas_body_template"] = [
+    "Save/load the damn landmark layout as a small offline JSON template.",
+    "It's just names and normalized positions—no texture data gets copied.",
+    "Loading updates the guides and project settings, not your atlas pixels.",
+]
+_NORMAL["atlas_body_place"] = [
+    "Place an un-conformed Details layer by its transformed bounds center, or anchor a conformed layer through its saved mesh UV.",
+    "Placement is one undoable edit; conformed placement preserves the saved mesh and changes only its sampling offset.",
+    "The selected landmark must lie within the layer's associated region and mapped mesh; unsupported points fail closed.",
+]
+_DUMBED["atlas_body_place"] = [
+    "Place a regular Details layer at the landmark, or align conformed art through its saved mesh.",
+    "Undo reverses the move; source pixels and region UV layout stay put.",
+    "A conformed point must lie on its saved mesh, and the mesh itself is preserved.",
+]
+_VULGAR["atlas_body_place"] = [
+    "Put regular Details at the landmark, or anchor conformed details through their actual saved mesh.",
+    "One undoable offset; no source pixels or atlas UVs get shoved around.",
+    "If the point misses the stored mesh or region, placement is rejected instead of guessing.",
+]
+_NORMAL["atlas_asset_library"] = [
+    "Search offline assets by name, category, or type; list thumbnails and favorites are stored locally.",
+    "Import/export portable asset envelopes or image assets without modifying their source files.",
+    "Use an asset to configure the existing Material, Character & Skin, Brushes, or Details workflow.",
+]
+_DUMBED["atlas_asset_library"] = [
+    "Search saved materials, fabric, complexion, details, brushes, masks, and anatomy layouts.",
+    "Import copies into the local library; exporting creates a portable JSON asset file.",
+    "Use an item to load it into the existing Atlas controls; applying images remains undoable.",
+]
+_VULGAR["atlas_asset_library"] = [
+    "Search your offline library by name, category, or asset type.",
+    "Imports copy the asset into your local catalog; the original source file stays put.",
+    "Use the selected asset to feed the existing Atlas workflow—no duplicate editor nonsense.",
+]
+_NORMAL["atlas_detection_review"] = [
+    "Keep detector candidates pending so false positives can be unchecked before existing regions are replaced.",
+    "Accept commits one undoable region-set edit; discard leaves current regions and history untouched.",
+    "After review, use rectangle, polygon, freehand, or connected-color selection to add missed regions.",
+]
+_DUMBED["atlas_detection_review"] = [
+    "Review detected regions before they replace your current region list.",
+    "Uncheck false positives, accept the rest, or discard everything without changing the atlas.",
+    "Add missed regions afterward with the existing manual selection tools.",
+]
+_VULGAR["atlas_detection_review"] = [
+    "Keep detector guesses in review instead of instantly replacing your region list.",
+    "Uncheck junk, accept the rest as one undoable edit, or ditch the whole candidate set.",
+    "Add what it missed with the regular rectangle, polygon, freehand, or color tools.",
+]
+_NORMAL["atlas_skin_scope"] = [
+    "Use a selected unlocked region for localized complexion editing.",
+    "All unlocked regions applies one tone to each region mask; locked overlaps remain protected.",
+    "Scope stays in the active atlas; use the workspace action for cross-atlas targets.",
+]
+_DUMBED["atlas_skin_scope"] = [
+    "Choose the selected shape or all unlocked shapes in this atlas.",
+    "Locked regions are never included.",
+    "Cross-atlas matching uses the workspace action below.",
+]
+_VULGAR["atlas_skin_scope"] = [
+    "Pick one region or all unlocked regions in this atlas.",
+    "Locked shapes stay protected, no matter how much they overlap.",
+    "Need another atlas? Use the workspace reference action, not this local scope.",
+]
+_NORMAL["atlas_skin_strength"] = [
+    "Adjust how strongly the target tone replaces source color.",
+    "At full strength, the chosen complexion replaces color while retaining original luminance.",
+    "At 0%, output pixels are identical to the source.",
+]
+_DUMBED["atlas_skin_strength"] = [
+    "Lower the amount to keep more of the original color.",
+    "Full strength uses the new tone; light and dark values can stay.",
+    "Zero strength changes nothing.",
+]
+_VULGAR["atlas_skin_strength"] = [
+    "Set how much new tone blends into the original colors.",
+    "Full strength changes color; zero doesn't touch the damn pixels.",
+    "Shading preservation is a separate option right below.",
+]
+_NORMAL["atlas_skin_shading"] = [
+    "Scale the chosen RGB tone against each region's mean source luminance, retaining original light/dark folds.",
+    "The source luminance field controls highlights and shading; alpha remains unchanged.",
+    "Disable this to apply a more uniform flat color within the region mask.",
+]
+_DUMBED["atlas_skin_shading"] = [
+    "Keep folds and highlights by reusing each pixel's original brightness.",
+    "The atlas's transparency stays unchanged.",
+    "Turn it off for a flatter solid-color fill.",
+]
+_VULGAR["atlas_skin_shading"] = [
+    "Keep each pixel's light and dark detail under the chosen tone.",
+    "That helps preserve folds, highlights, and shadows.",
+    "Uncheck to flatten the surface color if that's what you want.",
+]
+_NORMAL["atlas_skin_preview"] = [
+    "Preview edits on the same canvas; disable this to return to the editable atlas.",
+    "Live preview recomputes from the current base atlas and does not add history.",
+    "Apply commits the operation as one normal atlas undo step.",
+]
+_DUMBED["atlas_skin_preview"] = [
+    "See the color before committing it.",
+    "Preview does not change the atlas.",
+    "Apply creates an undoable edit.",
+]
+_VULGAR["atlas_skin_preview"] = [
+    "Preview the damn tone before it touches the working atlas.",
+    "Changing controls updates the temporary canvas preview.",
+    "Apply commits one undoable change; preview alone changes nothing.",
+]
+_NORMAL["atlas_skin_apply"] = [
+    "Apply the previewed tone to selected editable masks and record one undo step.",
+    "Atlas source files, dimensions, alpha, UV positions, locked areas and outside pixels remain unchanged.",
+    "Saved project/recovery settings retain the selected complexion controls.",
+]
+_DUMBED["atlas_skin_apply"] = [
+    "Commit the tone to the chosen unlocked regions.",
+    "Undo reverses the edit; alpha and outside pixels stay the same.",
+    "Original image files and atlas size do not change.",
+]
+_VULGAR["atlas_skin_apply"] = [
+    "Apply the complexion as one undoable edit.",
+    "No repacking, no resizing, and no messing with alpha or locked pixels.",
+    "The original file stays untouched; you're editing the atlas project.",
+]
+_NORMAL["atlas_skin_workspace_match"] = [
+    "Choose a workspace region as the reference and select linked or explicit targets.",
+    "The current mapping and shading controls feed the existing multi-atlas preview/transaction path.",
+    "Shared workspace undo/redo and recovery handle the multi-project commit.",
+]
+_DUMBED["atlas_skin_workspace_match"] = [
+    "Pick a source region and the body regions that should match it.",
+    "The existing workspace flow applies the texture and protects target alpha.",
+    "One shared workspace undo can reverse the transfer.",
+]
+_VULGAR["atlas_skin_workspace_match"] = [
+    "Use a workspace body region as the texture reference, then pick linked targets.",
+    "The current mapping does the fitting; locked and unrelated pixels stay out.",
+    "It's the existing workspace transaction under the hood—no duplicate history system.",
+]
+_NORMAL["atlas_skin_sample_region"] = [
+    "Sample the alpha-weighted average color of the selected unlocked region's visible, unprotected pixels.",
+    "The region's shape and overlapping locked masks limit the sample; atlas pixels are not changed.",
+    "Sampling updates the complexion control and preview, not the underlying texture.",
+]
+_DUMBED["atlas_skin_sample_region"] = [
+    "Pick an unlocked region, then sample its visible colors.",
+    "Locked overlapping areas and transparent pixels are left out.",
+    "The sample changes your chosen tone, not your atlas pixels.",
+]
+_VULGAR["atlas_skin_sample_region"] = [
+    "Sample the selected region's visible colors; locked overlaps stay the hell out.",
+    "Transparent pixels don't contribute, and soft alpha weights the average.",
+    "This picks a tone, not a destructive paint operation.",
+]
+_NORMAL["atlas_skin_sample_image"] = [
+    "Choose an offline reference image and sample its alpha-weighted mean visible color.",
+    "The entire first image frame contributes; crop the reference beforehand if you need a specific area.",
+    "The reference file is read only and transparent pixels do not contribute.",
+]
+_DUMBED["atlas_skin_sample_image"] = [
+    "Choose an image to pick its average visible color.",
+    "The whole first frame is sampled, so crop it first to target a small area.",
+    "The source image stays unchanged.",
+]
+_VULGAR["atlas_skin_sample_image"] = [
+    "Grab an average color from an offline reference image; no file gets changed.",
+    "The whole first frame counts, so crop distracting stuff out first.",
+    "Transparent pixels contribute nothing to the damn sample.",
+]
+_NORMAL["atlas_skin_preset"] = [
+    "Choose a saved complexion preset containing color, strength and shading controls.",
+    "Use loads the selected controls without applying pixels; presets are stored locally.",
+    "Presets are independent of atlas dimensions, regions, and reference image paths.",
+]
+_DUMBED["atlas_skin_preset"] = [
+    "Choose a complexion preset saved on this computer.",
+    "Use loads its color and settings; Apply still edits the atlas.",
+    "The preset doesn't store or change your reference image.",
+]
+_VULGAR["atlas_skin_preset"] = [
+    "Choose a locally saved complexion preset.",
+    "Use loads the controls; it doesn't repaint a damn thing.",
+    "Colors and shading settings travel without saving reference image paths.",
+]
+_NORMAL["atlas_skin_save_preset"] = [
+    "Save the current complexion color, strength and shading choice as a named local preset.",
+    "Names must be unique ignoring case; the preset does not contain texture pixels or paths.",
+    "Saving a preset does not alter the current atlas.",
+]
+_DUMBED["atlas_skin_save_preset"] = [
+    "Give these complexion controls a name for later.",
+    "Choose a new name; duplicates aren't allowed.",
+    "Saving settings does not paint the image.",
+]
+_VULGAR["atlas_skin_save_preset"] = [
+    "Save the current color and shading settings under a unique name.",
+    "No atlas pixels or reference paths go into the damn preset.",
+    "This saves controls locally; it doesn't paint anything.",
+]
+_NORMAL["atlas_skin_apply_preset"] = [
+    "Load the selected preset's complexion controls without committing an atlas edit.",
+    "The live preview updates when enabled; Apply complexion remains the explicit commit.",
+    "Preset loading does not change atlas dimensions, alpha, or source files.",
+]
+_DUMBED["atlas_skin_apply_preset"] = [
+    "Load the selected saved color and controls.",
+    "Preview may update, but pixels stay unchanged until Apply.",
+    "Your atlas and reference files aren't overwritten.",
+]
+_VULGAR["atlas_skin_apply_preset"] = [
+    "Load the preset controls; it won't paint the damn atlas.",
+    "Preview updates if enabled; Apply is still your commit button.",
+    "No source files or alpha get touched by loading a preset.",
+]
+_NORMAL["atlas_skin_delete_preset"] = [
+    "Delete the selected local complexion preset after confirmation.",
+    "Removing a preset does not change atlas pixels or existing project settings.",
+    "The selected tone remains in the controls until you change it.",
+]
+_DUMBED["atlas_skin_delete_preset"] = [
+    "Remove the selected preset after you confirm.",
+    "Your atlas pixels are not changed.",
+    "The current color stays in the controls.",
+]
+_VULGAR["atlas_skin_delete_preset"] = [
+    "Delete the selected saved preset after confirmation.",
+    "The atlas and its pixels stay the hell alone.",
+    "Your current color doesn't vanish when the preset does.",
+]
+_NORMAL["atlas_detail_mirror_axis"] = [
+    "Set an optional vertical mirror axis in atlas pixels for Details Mirror Copy.",
+    "When disabled, Mirror Copy uses the atlas center; the custom axis can be placed between pixels.",
+    "Clear mesh conformation before using a custom axis, then reconform the new layer to its target region.",
+]
+_DUMBED["atlas_detail_mirror_axis"] = [
+    "Choose where the vertical mirror line sits across the atlas.",
+    "Turn this off to mirror around the atlas center.",
+    "Clear conformation first and fit the copy to its destination afterward.",
+]
+_VULGAR["atlas_detail_mirror_axis"] = [
+    "Put the vertical mirror line where you want it, in atlas pixels.",
+    "Turn it off and the atlas center becomes the damn axis again.",
+    "Clear mesh conformation first; fit the mirrored copy to its target afterward.",
+]
+_NORMAL["atlas_workspace_mirror"] = [
+    "Mirror the selected workspace source region horizontally before applying it to checked targets.",
+    "The source project is not mirrored; destination alpha and locked regions remain protected.",
+    "The resulting multi-atlas texture transfer uses one shared undo transaction.",
+]
+_DUMBED["atlas_workspace_mirror"] = [
+    "Flip the source texture left to right before copying it to the checked regions.",
+    "The source stays unchanged; target transparency and locked parts stay protected.",
+    "Undo reverses the shared texture transfer.",
+]
+_VULGAR["atlas_workspace_mirror"] = [
+    "Flip the source texture sideways before it goes to the checked targets.",
+    "The source stays put, and destination alpha and locked regions stay safe.",
+    "One workspace undo backs out the transfer.",
+]
+_NORMAL["atlas_workspace_correspondence"] = [
+    "Save or load an explicit source, checked targets, and mirror choice for this workspace.",
+    "Correspondences use stable region IDs and refuse missing or locked regions.",
+    "Loading selects regions only; apply the transfer to change pixels as one shared transaction.",
+]
+_DUMBED["atlas_workspace_correspondence"] = [
+    "Save your source and target selection to use in this workspace again.",
+    "Missing or locked regions cannot be loaded as transfer targets.",
+    "Loading picks the regions; click Apply when you are ready to transfer.",
+]
+_VULGAR["atlas_workspace_correspondence"] = [
+    "Save the source, checked targets and mirror choice for this workspace.",
+    "Stale IDs and locked regions won't get silently selected.",
+    "Loading doesn't edit pixels; Apply does the shared transfer.",
+]
+_NORMAL["atlas_workspace_linked_edit"] = [
+    "Persist directed source-to-target region links by stable workspace IDs; linked targets join the next coordinated apply.",
+    "Mirrored links flip the material horizontally only for their target regions.",
+    "Links stay outside the atlas files and are checked against workspace identity before use.",
+]
+_DUMBED["atlas_workspace_linked_edit"] = [
+    "Save these source and target regions as links for later edits.",
+    "Linked targets update with the selected source on Apply; mirrored links flip just that target.",
+    "Links use saved region IDs, so moved or missing regions are not guessed.",
+]
+_VULGAR["atlas_workspace_linked_edit"] = [
+    "Keep these regions linked across workspace edits; Apply updates the saved targets too.",
+    "Mirror is per target, not a surprise flip on the whole atlas.",
+    "Stale region IDs fail closed instead of linking the wrong patch.",
+]
+_NORMAL["atlas_workspace_linked_details"] = [
+    "Copy the selected Details layer's appearance settings to its saved linked targets in one workspace transaction.",
+    "Target pixels, masks, placement and conformation stay local; only matching layer appearance controls are synchronized.",
+    "Preview all affected linked regions before committing; shared undo restores every member.",
+]
+_DUMBED["atlas_workspace_linked_details"] = [
+    "Send this layer's look settings to its linked regions.",
+    "Each region keeps its own detail picture, mask and position.",
+    "Check the previews, then Apply; one undo reverses all linked changes.",
+]
+_VULGAR["atlas_workspace_linked_details"] = [
+    "Sync the selected layer's look controls to regions linked from the selected atlas region.",
+    "No target image or mask gets replaced; placement and mesh conformation stay put.",
+    "Preview first; shared undo backs the whole batch out.",
+]
+_NORMAL["atlas_workspace_linked_detail_pixels"] = [
+    "Fit the selected layer's pixels and mask to each outgoing linked region, then commit with synchronized preview and shared undo.",
+    "The target silhouette mask clips the transferred layer; base-atlas alpha and locked pixels remain protected.",
+    "Source crop, target fit, and settings are part of the same workspace transaction.",
+]
+_DUMBED["atlas_workspace_linked_detail_pixels"] = [
+    "Copy the selected detail picture and mask into linked target shapes.",
+    "The preview shows every linked atlas before applying.",
+    "Target transparency, locked areas, and other pixels stay safe; one undo reverses it.",
+]
+_VULGAR["atlas_workspace_linked_detail_pixels"] = [
+    "Copy the selected layer's actual pixels and mask into its linked regions, not just the style knobs.",
+    "The target shape clips the copy, and locked bits/atlas alpha stay untouched.",
+    "Preview the whole batch; one undo backs it out across files.",
+]
+_NORMAL["atlas_workspace_layout"] = [
+    "Save or restore the selected stable-ID region layout, each target's perspective landmarks and mirror state, plus the complete material mapping settings.",
+    "Templates from another workspace can be rebound by explicitly mapping every saved region to its destination counterpart.",
+    "The template stores mapping controls and references, not atlas pixels or material image files.",
+]
+_DUMBED["atlas_workspace_layout"] = [
+    "Save these regions, their corners, mirror choices and material settings together.",
+    "A different workspace asks you to map each old region to a new one.",
+    "The template doesn't copy atlas pictures or the material image itself.",
+]
+_VULGAR["atlas_workspace_layout"] = [
+    "Save the selected regions, perspective corners, per-target flips and mapping controls as one layout.",
+    "For another workspace, pair every old region with its destination; stale IDs never get guessed.",
+    "No atlas pixels or material image are packed into the template.",
+]
+_NORMAL["atlas_landmark_template"] = [
+    "Save or load the current target's normalized perspective landmarks as a reusable mapping template.",
+    "Templates contain four corner coordinates, not image pixels or workspace region links.",
+    "Load a template onto any selected target, then adjust the landmarks before applying.",
+]
+_DUMBED["atlas_landmark_template"] = [
+    "Save these four corners and load them for another target later.",
+    "The template saves the shape, not your pictures or region links.",
+    "After loading, you can still move each corner before applying.",
+]
+_VULGAR["atlas_landmark_template"] = [
+    "Save this target's four corners and reuse them on another target.",
+    "Only normalized coordinates are saved; no pixels or links tag along.",
+    "Load the mapping, tweak the corners, then apply it.",
+]
+_NORMAL["atlas_workspace_material"] = [
+    "Apply a material or transfer a region texture to checked targets; locked regions stay out, alpha is preserved, and the edit is undoable.",
+    "Perspective transfers let you adjust four normalized corner landmarks independently for each checked target.",
+    "Locked regions are excluded; the atlas material operation preserves source alpha, UV placement, and pixels outside selected masks.",
+    "Project changes commit together without changing stable region IDs; a failed member write rolls back.",
+    "Select corresponding regions explicitly; names are not used to guess cross-atlas matches.",
+    "The multi-region edit is one undoable transaction; history persists beside the workspace for recovery.",
+]
+_DUMBED["atlas_workspace_material"] = [
+    "Apply a material or transfer a region texture; locked regions stay out, alpha stays, and undo works.",
+    "For perspective mapping, set the four corners separately for each target region.",
+    "Locked regions are unavailable; alpha, placement, and other pixels stay the same.",
+    "The stable region IDs do not change; a failed atlas write rolls back the batch.",
+    "Pick each region yourself; matching names are not guessed.",
+    "All targets change in one undoable transaction; history is saved for crash recovery.",
+]
+_VULGAR["atlas_workspace_material"] = [
+    "Apply a material or transfer a region's texture; locked ones stay out, alpha stays, and undo works.",
+    "Perspective mode lets you set four destination corners per target.",
+    "Locked regions stay out; alpha, UV placement, and unrelated pixels remain untouched.",
+    "Stable region IDs stay the same; a failed project write backs out the batch.",
+    "Choose the matching regions yourself; no name-based guessing.",
+    "All targets share one undoable transaction, with history saved beside the workspace.",
+]
+_NORMAL["atlas_workspace_seams"] = [
+    "Queue region-edge links across workspace atlases and correct them together from one shared snapshot; locked pixels and alpha are protected, and connected corners can be unified.",
+    "Choose normalized, start, or center alignment; reverse direction and wrap an offset to follow pattern orientation.",
+    "Optional RGB-distance filtering skips mismatched colors; connected corner endpoints can be unified.",
+    "Locked-region masks protect their pixels and alpha is never changed by the linked-edge engine.",
+    "Correction is written as a durable shared workspace transaction with undo and redo.",
+]
+_DUMBED["atlas_workspace_seams"] = [
+    "Join edges from different workspace atlases; locked pixels and alpha stay protected, and linked corners can be joined.",
+    "Choose how the edges line up, flip the direction, or offset/wrap a repeating pattern.",
+    "Limit color differences and average corners where linked seams meet.",
+    "Locked pixels stay unchanged and transparency is preserved.",
+    "The correction joins workspace undo/redo and the saved recovery history.",
+]
+_VULGAR["atlas_workspace_seams"] = [
+    "Queue edge pairs across atlases; locked pixels and alpha stay untouched, and connected corners can be unified.",
+    "Line them up by normalized, start, or center; reverse or offset/wrap the pattern.",
+    "Filter big color mismatches and unify connected corners.",
+    "Locked pixels stay protected; alpha doesn't get touched.",
+    "This lands in durable workspace undo/redo, not some throwaway preview.",
+]
+_NORMAL["atlas_split_region"] = [
+    "Split an editable region into a seed-connected selection and its remainder.",
+    "The seed selection is restricted to the selected region's shape mask.",
+    "Color and alpha tolerances plus optional neighbor-gradient growth refine the split.",
+    "Both outputs retain original atlas pixels and are saved as editable masks.",
+    "Ambiguous boundaries may need a second split or contour correction.",
+]
+_DUMBED["atlas_split_region"] = [
+    "Click one connected color area to separate it from the selected region.",
+    "The selection cannot escape the region's existing shape.",
+    "Adjust color/alpha tolerance or allow small neighbor color changes.",
+    "The image pixels do not change; only the region masks do.",
+    "You can undo the split or edit the region outline.",
+]
+_VULGAR["atlas_split_region"] = [
+    "Split a selected region by clicking a connected color patch.",
+    "The selection stays inside the current region shape.",
+    "Tune color/alpha tolerance or let it cross small neighboring color steps.",
+    "Only masks change; source pixels and alpha stay put.",
+    "If boundaries are messy, refine the contours or split again.",
+]
+_NORMAL["atlas_seed_canvas"] = [
+    "Click a visible pixel to preview its selected 4- or 8-connected color component.",
+    "For a split, the selected parent mask restricts which pixels are eligible.",
+    "Transparent pixels cannot seed a component.",
+    "The preview is temporary; accept to create or split editable region masks.",
+    "Tune color, alpha, and optional neighbor-step tolerances before confirming.",
+]
+_DUMBED["atlas_seed_canvas"] = [
+    "Click a pixel to preview its connected color area; connectivity is selectable.",
+    "A split stays inside the selected region.",
+    "You cannot start from a fully transparent pixel.",
+    "The preview changes no image pixels.",
+    "Adjust the tolerance controls before pressing OK.",
+]
+_VULGAR["atlas_seed_canvas"] = [
+    "Click a pixel to preview its connected chunk with edge-only or diagonal growth.",
+    "When splitting, the current region boundary keeps it boxed in.",
+    "Transparent pixels won't seed anything.",
+    "This overlay is just a preview; source pixels don't get touched.",
+    "Tune the tolerances if the selected area looks wrong.",
+]
+_NORMAL["atlas_seed_color_tolerance"] = [
+    "Set the maximum per-channel RGB difference from the clicked seed.",
+    "A lower value separates nearby colors; a higher value includes more variation.",
+    "In local-gradient mode this remains a hard bound from the seed.",
+    "The selection is four-connected, so diagonal-only pixels stay separate.",
+    "Preview updates immediately without changing source pixels.",
+]
+_DUMBED["atlas_seed_color_tolerance"] = [
+    "Choose how different a color can be from the clicked pixel.",
+    "Lower values select less; higher values select more colors.",
+    "This still limits total color drift when gradient mode is on.",
+    "Diagonal-only pixels are not connected.",
+    "The preview changes no pixels in the image.",
+]
+_VULGAR["atlas_seed_color_tolerance"] = [
+    "Set how far RGB can drift from your clicked seed.",
+    "Lower is pickier; higher grabs more colors.",
+    "Gradient mode still can't exceed this seed-relative limit.",
+    "Diagonal pixels don't count as connected.",
+    "Change it freely; the image itself stays untouched.",
+]
+_NORMAL["atlas_seed_alpha_tolerance"] = [
+    "Set the maximum alpha difference allowed from the clicked pixel.",
+    "Fully transparent pixels are excluded regardless of tolerance.",
+    "A smaller value separates partially transparent boundaries more strictly.",
+    "Selection membership does not rewrite original alpha.",
+    "The updated component is previewed immediately.",
+]
+_DUMBED["atlas_seed_alpha_tolerance"] = [
+    "Choose how different transparency can be from the clicked pixel.",
+    "Fully transparent pixels are always left out.",
+    "Lower values separate alpha edges more strictly.",
+    "The original transparency numbers do not change.",
+    "The overlay updates as you adjust this value.",
+]
+_VULGAR["atlas_seed_alpha_tolerance"] = [
+    "Set the allowed alpha difference from the seed pixel.",
+    "Fully clear pixels stay excluded, no matter what.",
+    "Lower tolerance draws stricter transparency boundaries.",
+    "Original alpha values don't get rewritten.",
+    "The preview refreshes when this changes.",
+]
+_NORMAL["atlas_seed_gradient_mode"] = [
+    "Allow region growth across small local color steps.",
+    "Neighbor checks can follow gentle texture gradients that exceed one direct seed comparison.",
+    "The seed-relative RGB and alpha limits still apply.",
+    "Disable for strict seed-color selection.",
+    "The selected 4/8 connectivity and bounded run limit remain in force.",
+]
+_DUMBED["atlas_seed_gradient_mode"] = [
+    "Allow the selection to follow gradual color changes.",
+    "Each neighboring step still has a maximum size.",
+    "The overall seed-color and alpha limits still apply.",
+    "Turn it off for stricter color matching.",
+    "The selection stays connected and bounded.",
+]
+_VULGAR["atlas_seed_gradient_mode"] = [
+    "Let selection creep over small local color changes.",
+    "Every neighbor step still has a limit.",
+    "The overall seed-relative color and alpha caps still hold.",
+    "Turn it off for strict seed matching.",
+    "It stays connected and run-bounded.",
+]
+_NORMAL["atlas_seed_connectivity"] = [
+    "Choose 4-neighbor or 8-neighbor growth; four-connected remains the default.",
+    "Eight-connected mode can join diagonal pixels but does not infer object semantics.",
+    "Neighbor color-step checks and manual mask corrections still apply.",
+]
+_DUMBED["atlas_seed_connectivity"] = [
+    "Choose whether pixels touching only at corners can join the selection.",
+    "Four-connected is the default; eight-connected includes diagonal neighbors.",
+    "Use the preview and correction brush to check ambiguous boundaries.",
+]
+_VULGAR["atlas_seed_connectivity"] = [
+    "Pick edge-only growth or let corner-touching pixels join too.",
+    "Eight-connected grabs diagonals; it still isn't material recognition.",
+    "Check the overlay and manually fix messy boundaries.",
+]
+_NORMAL["atlas_seed_gradient_tolerance"] = [
+    "Set the maximum RGB difference between neighboring pixels.",
+    "A lower value stops growth at sharper texture edges.",
+    "A higher value follows stronger local gradients, within the seed tolerance.",
+    "This control applies only while local-gradient mode is enabled.",
+    "The region preview updates immediately.",
+]
+_DUMBED["atlas_seed_gradient_tolerance"] = [
+    "Choose how different neighboring colors can be.",
+    "Lower values stop at smaller edges.",
+    "Higher values follow more color change but keep the seed limit.",
+    "This works only when gradient mode is checked.",
+    "The preview updates right away.",
+]
+_VULGAR["atlas_seed_gradient_tolerance"] = [
+    "Set the largest allowed color step between neighbors.",
+    "Lower stops at sharper edges.",
+    "Higher follows stronger gradients, but the seed cap remains.",
+    "This does nothing unless gradient mode is on.",
+    "The overlay updates as you tweak it.",
+]
+_NORMAL["atlas_seed_texture_mode"] = [
+    "Match local-average RGB and luminance texture features for repeating patterned/material regions.",
+    "Pattern mode permits individual pixels to vary while retaining bounded alpha and region growth.",
+    "Use manual Shift corrections when similar textures occur on both sides of a material boundary.",
+]
+_DUMBED["atlas_seed_texture_mode"] = [
+    "Compare a small neighborhood's color and texture instead of matching one pixel exactly.",
+    "This can help select repeated fabric or patterned areas with varied pixels.",
+    "If two surfaces use similar texture, correct the selected mask by hand.",
+]
+_VULGAR["atlas_seed_texture_mode"] = [
+    "Compare local color averages and texture, not just the seed pixel's exact shade.",
+    "Useful for noisy repeats, but it is not magic fabric recognition.",
+    "Similar patterns can cross boundaries; Shift-correct the selection when needed.",
+]
+_NORMAL["atlas_seed_texture_tolerance"] = [
+    "Set the permitted local luminance-texture feature difference around the seed.",
+    "Color drift still limits neighborhood-average RGB; alpha remains independently bounded.",
+    "This applies only while local pattern/material matching is enabled.",
+]
+_DUMBED["atlas_seed_texture_tolerance"] = [
+    "Choose how different the local pattern texture can be.",
+    "Color and alpha still have their own limits.",
+    "This slider works only when pattern matching is checked.",
+]
+_VULGAR["atlas_seed_texture_tolerance"] = [
+    "Set the allowed local texture difference from the seed patch.",
+    "Color drift and transparency stay under separate limits.",
+    "No effect until local pattern matching is enabled.",
+]
+_NORMAL["atlas_seed_manual_mode"] = [
+    "Shift-drag on the preview to add pixels or remove them from the detected mask.",
+    "Manual additions cannot include fully transparent or protected pixels.",
+    "The correction remains a selection mask; it does not paint or alter atlas pixels.",
+    "Choose Remove pixels to trim an overgrown component around a hard edge.",
+    "Re-click a seed to reset corrections before selecting another component.",
+]
+_DUMBED["atlas_seed_manual_mode"] = [
+    "Hold Shift and drag to add pixels or erase them from the selection.",
+    "Clear and protected pixels cannot be added.",
+    "This edits only the selection, not the image.",
+    "Erase bits that the automatic selection grabbed by mistake.",
+    "Click a new seed to start over.",
+]
+_VULGAR["atlas_seed_manual_mode"] = [
+    "Shift-drag to add pixels or knock them out of the selected mask.",
+    "Fully clear and protected pixels stay out of any manual additions.",
+    "You're correcting the selection, not painting on the atlas.",
+    "Use Remove to trim bits that shouldn't have been selected.",
+    "Pick a new seed to wipe these corrections and start fresh.",
+]
+_NORMAL["atlas_seed_manual_brush"] = [
+    "Set the radius, in image pixels, of Shift-drag manual corrections.",
+    "A smaller brush follows narrow edges; a larger brush covers broad gaps.",
+    "Added pixels remain clipped to nontransparent, selectable image content.",
+    "The preview refreshes after each brush stamp.",
+    "This brush changes the selection mask only.",
+]
+_DUMBED["atlas_seed_manual_brush"] = [
+    "Choose how wide the correction brush is.",
+    "Small brushes fit narrow spots; big brushes cover more.",
+    "The brush cannot add clear or protected pixels.",
+    "The preview updates as you paint.",
+    "Only the selection changes.",
+]
+_VULGAR["atlas_seed_manual_brush"] = [
+    "Set the correction brush radius in actual image pixels.",
+    "Small is precise; larger fills more ground per stroke.",
+    "Clear and protected pixels won't get added.",
+    "The overlay refreshes while you work.",
+    "This changes the damn selection, not your atlas pixels.",
+]
+_NORMAL["atlas_seed_sensitivity"] = [
+    "Scale the strict, balanced, and exploratory candidate tolerances together.",
+    "Lower sensitivity favors smaller, tighter masks; higher values include more drift.",
+    "Color, alpha, local texture, and edge features remain bounded by their controls.",
+    "Compare candidates again after changing this setting.",
+    "Sensitivity changes the preview, never the atlas pixels.",
+]
+_DUMBED["atlas_seed_sensitivity"] = [
+    "Make candidate masks more strict or more inclusive.",
+    "Lower values usually select less; higher values may include more.",
+    "Your color, alpha, texture, and edge settings still matter.",
+    "The candidate list and preview update when you move this control.",
+    "It changes only the selection preview.",
+]
+_VULGAR["atlas_seed_sensitivity"] = [
+    "Scale the candidate strictness up or down.",
+    "Lower is pickier; higher may grab more stuff.",
+    "Color, alpha, edge, and texture limits still apply.",
+    "Compare the refreshed candidates before accepting one.",
+    "This only tweaks the damn preview.",
+]
+_NORMAL["atlas_seed_candidates"] = [
+    "Compare confidence-ranked masks at conservative, balanced, and exploratory sensitivity.",
+    "Selecting a candidate updates the overlay without changing the source image.",
+    "Confidence reflects bounded feature agreement and stability, not semantic certainty.",
+    "Reject unsuitable candidates and keep correcting the selected mask.",
+    "Accept only the active candidate; Cancel rejects the complete selection.",
+]
+_DUMBED["atlas_seed_candidates"] = [
+    "Choose a tighter or broader candidate to preview.",
+    "The overlay changes when you select another row.",
+    "Confidence is a rough feature-based ranking, not a guarantee.",
+    "Reject a bad candidate or paint corrections on the preview.",
+    "OK accepts the selected mask; Cancel rejects it.",
+]
+_VULGAR["atlas_seed_candidates"] = [
+    "Pick a conservative, balanced, or exploratory mask to preview.",
+    "Choosing a row changes the overlay, not the actual image.",
+    "Confidence is a feature-based guess, not fucking semantic certainty.",
+    "Reject bad candidates and paint the selection into shape.",
+    "OK keeps the active mask; Cancel throws out the whole selection.",
+]
+_NORMAL["atlas_seed_reject_candidate"] = [
+    "Remove the selected candidate from this review list.",
+    "Rejecting a candidate does not alter the source image or other candidates.",
+    "Adjust sensitivity to regenerate reviewed alternatives.",
+    "Manual corrections apply to the currently selected candidate.",
+    "Cancel rejects the entire operation; Accept keeps one reviewed mask.",
+]
+_DUMBED["atlas_seed_reject_candidate"] = [
+    "Take this candidate out of the list.",
+    "Rejecting it does not change the source image.",
+    "Change sensitivity to get a fresh set of options.",
+    "Paint corrections on the candidate you selected.",
+    "Cancel rejects everything; OK accepts the current mask.",
+]
+_VULGAR["atlas_seed_reject_candidate"] = [
+    "Kick this candidate out of the review list.",
+    "Rejecting it won't touch source pixels or the other options.",
+    "Change sensitivity if you want fresh alternatives.",
+    "Manual paint edits only the currently active mask.",
+    "Cancel rejects the whole thing; OK accepts the selected mask.",
+]
+
+_NORMAL["sa_reference_alpha_apply"] = [
+    "When enabled, Apply restores the reference's exact alpha values over painted, enabled, unlocked zones.",
+    "Unpainted pixels and protected locked zones keep their current source alpha.",
+    "This uses full 8-bit channel values, not the discrete zone alpha labels.",
+    "Disable it to use the ordinary per-zone target alpha behavior.",
+    "Reference restoration remains an Apply operation and participates in result undo.",
+]
+_DUMBED["sa_reference_alpha_apply"] = [
+    "Use the copied transparency on areas you have painted.",
+    "Pixels outside painted zones are not changed by this option.",
+    "It copies all transparency values, not just a few zone values.",
+    "Turn it off to use the alpha numbers set for each zone.",
+    "You can undo the applied result.",
+]
+_VULGAR["sa_reference_alpha_apply"] = [
+    "Turn this on to restore the exact reference alpha across your painted zones.",
+    "Unpainted pixels and locked zones stay the hell alone.",
+    "This uses every 8-bit alpha value, not the zone labels.",
+    "Turn it off to go back to normal zone alpha.",
+    "Apply the change, then undo it if you hate what you see.",
+    "Reference transfer writes the source values exactly where unlocked paint exists.",
+]
+_NORMAL["sa_reference_alpha_options"] = [
+    "Expand advanced reference alignment and comparison controls.",
+    "The simple workflow keeps placement fitted and uses exact nearest resampling.",
+    "Offsets move the aligned reference before it is applied.",
+    "The comparison preview is display-only; it does not edit the image.",
+    "Hide these controls when using a matching-size reference channel.",
+]
+_DUMBED["sa_reference_alpha_options"] = [
+    "Open extra settings for reference placement and comparison.",
+    "The default keeps the reference shape and preserves its alpha values.",
+    "Offsets move the reference left, right, up, or down.",
+    "The preview only compares images; it does not change them.",
+    "Close this section when you do not need alignment controls.",
+]
+_VULGAR["sa_reference_alpha_options"] = [
+    "Open advanced controls to align the reference and inspect differences.",
+    "Fit and nearest sampling are the exact-value defaults.",
+    "Offsets nudge the channel around the canvas.",
+    "Preview is display-only; it doesn't write a damn pixel.",
+    "Collapse the options when the reference already lines up.",
+]
+_NORMAL["sa_reference_alpha_placement"] = [
+    "Fit preserves aspect ratio and centers the reference; Fill crops to the canvas.",
+    "Stretch maps the full channel to the canvas dimensions.",
+    "Native pixels keep the reference at its original dimensions and anchor it at the upper-left.",
+    "Offsets adjust placement and safely clip pixels outside the canvas.",
+    "The aligned channel is used for comparison and restoration.",
+]
+_DUMBED["sa_reference_alpha_placement"] = [
+    "Fit keeps the shape and centers the image. Fill crops its edges.",
+    "Stretch resizes it to match the canvas exactly.",
+    "Native keeps the original pixel size and starts in the top-left.",
+    "Offsets move it; anything beyond the canvas is clipped.",
+    "This choice affects both preview and Apply.",
+]
+_VULGAR["sa_reference_alpha_placement"] = [
+    "Fit keeps aspect and centers; Fill crops to the canvas.",
+    "Stretch forces the reference to the canvas size.",
+    "Native keeps its pixels and starts top-left.",
+    "Offsets move it around; out-of-canvas pixels get clipped.",
+    "Preview and Apply use this same placement.",
+]
+_NORMAL["sa_reference_alpha_offset"] = [
+    "Adjust the aligned reference location in canvas pixels.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "Offsets are applied after the selected fit, fill, stretch, or native placement.",
+    "Pixels shifted beyond the canvas are clipped without wrapping.",
+]
+_DUMBED["sa_reference_alpha_offset"] = [
+    "Nudge the reference by pixel amounts.",
+    "Positive X moves right; negative X moves left.",
+    "Positive Y moves down; negative Y moves up.",
+    "The nudge comes after resizing or fitting.",
+    "Anything moved off the canvas is clipped.",
+]
+_VULGAR["sa_reference_alpha_offset"] = [
+    "Nudge the aligned channel in canvas pixels.",
+    "Positive X right; negative X left.",
+    "Positive Y down; negative Y up.",
+    "Offsets happen after the selected resize mode.",
+    "No wraparound; off-canvas data gets clipped.",
+]
+_NORMAL["sa_reference_alpha_resampling"] = [
+    "Nearest resampling preserves the original 8-bit values exactly.",
+    "Smooth resampling interpolates the channel and may create new values.",
+    "Matching-size images are copied without resampling.",
+    "Choose nearest for exact game-texture alpha transfer.",
+    "This setting applies to fit, fill, and stretch placement.",
+]
+_DUMBED["sa_reference_alpha_resampling"] = [
+    "Nearest keeps the old alpha numbers.",
+    "Smooth blends nearby pixels and can make new numbers.",
+    "Images already the right size are not resized.",
+    "Choose nearest when exact transparency matters.",
+    "The setting is used when the reference changes size.",
+]
+_VULGAR["sa_reference_alpha_resampling"] = [
+    "Nearest keeps exact 8-bit alpha values.",
+    "Smooth interpolates and invents in-between values.",
+    "Same-size channels skip resampling.",
+    "Pick nearest for lossless transfer.",
+    "Only resizing uses this setting.",
+]
+_NORMAL["sa_reference_alpha_difference"] = [
+    "Compare canvas alpha, aligned reference alpha, and their absolute difference.",
+    "Statistics report changed pixels and mean and maximum channel differences.",
+    "The preview is read-only; restoration occurs only when Apply is pressed.",
+    "Placement and resampling controls are shared with the restoration operation.",
+    "A zero difference means both aligned 8-bit channels match exactly.",
+]
+_DUMBED["sa_reference_alpha_difference"] = [
+    "See the canvas, aligned reference, and how much their transparency differs.",
+    "The numbers show changed pixels and the size of the differences.",
+    "This preview does not edit the image.",
+    "It uses the same alignment as Apply.",
+    "Zero difference means the channels match.",
+]
+_VULGAR["sa_reference_alpha_difference"] = [
+    "Compare source alpha, aligned reference, and absolute per-pixel difference.",
+    "The stats call out changed pixels and the average/worst delta.",
+    "This preview is read-only; Apply does the actual restoration.",
+    "It uses the same placement and resampling settings.",
+    "Zero difference means exact channel equality, no bullshit.",
+]
+
+_NORMAL["sa_reference_alpha_load"] = [
+    "Load a reference texture and use its alpha channel for restoration.",
+    "Images without alpha use their grayscale values as the reference channel.",
+    "The reference is aligned with the shared placement and resampling controls.",
+    "Loading a new reference does not alter the current canvas image.",
+    "Use the Restore brush to select local areas or enable full painted-zone restoration.",
+]
+_DUMBED["sa_reference_alpha_load"] = [
+    "Choose an image whose transparency you want to reuse.",
+    "If it has no transparency, its gray brightness becomes the reference.",
+    "The alignment settings decide how it fits the canvas.",
+    "Loading it does not change your open image.",
+    "Use the Restore brush to choose where its transparency goes.",
+]
+_VULGAR["sa_reference_alpha_load"] = [
+    "Load a texture and borrow its alpha channel.",
+    "No alpha channel? Its grayscale gets used instead. Make sure that's what you want.",
+    "Placement and sampling settings decide where the channel lands.",
+    "Loading the reference doesn't touch the current canvas.",
+    "Paint with Restore to put the reference transparency only where you damn well want it.",
+]
+_NORMAL["sa_reference_alpha_brush"] = [
+    "When enabled, Restore brush strokes mark where reference alpha is restored.",
+    "The localized reference mask is separate from zone coverage and has its own undo history.",
+    "Soft brush coverage blends source and reference alpha; full coverage restores the exact reference value.",
+    "The coverage readout reports touched pixels, not the alpha value being restored.",
+    "Disable this mode to use Restore brush for its ordinary zone-erasing behavior.",
+]
+_DUMBED["sa_reference_alpha_brush"] = [
+    "Use Restore to paint where the reference transparency should go.",
+    "This makes a separate mask and does not erase your zone masks.",
+    "Soft edges blend alpha; a fully covered pixel gets the exact reference value.",
+    "The number below shows covered pixels, not their alpha setting.",
+    "Turn this off to make Restore erase zones again.",
+]
+_VULGAR["sa_reference_alpha_brush"] = [
+    "Enable this and Restore paints a separate reference-alpha mask.",
+    "Your zone coverage stays the hell where it is.",
+    "Soft coverage blends; full coverage restores the exact 8-bit value.",
+    "Coverage stats count selected pixels, not their target alpha.",
+    "Switch it off and Restore goes back to erasing zone coverage.",
+]
+_NORMAL["alpha_folder_transfer"] = [
+    "Compare original and replacement folders using exact relative paths and filenames.",
+    "Unique exact filename matches are listed for review before any output is written.",
+    "Ambiguous matches stop the transfer; unmatched replacements are skipped.",
+    "Output is a new lossless PNG tree that mirrors replacement-folder paths.",
+    "Original alpha is resampled with nearest-neighbor; neither input folder is changed.",
+]
+_DUMBED["alpha_folder_transfer"] = [
+    "Choose an original folder and a replacement folder to match textures.",
+    "Check the filename pairs before confirming the transfer.",
+    "If a name matches more than one original, nothing is written until you fix it.",
+    "Unmatched replacements are skipped; outputs go into a new PNG folder.",
+    "The source alpha is copied with nearest-neighbor sampling, and inputs stay untouched.",
+]
+_VULGAR["alpha_folder_transfer"] = [
+    "Match the original and replacement texture folders by exact names.",
+    "Review the pairs before the app writes anything.",
+    "Ambiguous filenames halt the whole damn transfer instead of guessing.",
+    "Unmatched replacements get skipped; matched outputs mirror the replacement tree as PNGs.",
+    "Nearest sampling preserves source alpha values; both input folders stay untouched.",
+]
+
+_NORMAL["atlas_smart_apply"] = [
+    "Choose an unlocked region and a material image to prepare a fitted preview.",
+    "Smart Apply suggests a direction from the region shape; review it before applying.",
+    "Curved silhouettes may receive editable flow handles when the mesh is valid.",
+    "The preview preserves source alpha and shading; atlas pixels change only on Apply.",
+    "Adjust the suggested mapping in the material controls, then apply it as an undoable edit.",
+]
+_DUMBED["atlas_smart_apply"] = [
+    "Pick an unlocked shape and a picture to use as its new material.",
+    "The app suggests a direction for the material. You can change it.",
+    "Some curved shapes get handles you can move to improve the fit.",
+    "Look at the preview first: the atlas does not change until you apply it.",
+    "The original transparency and shading stay visible. Apply when you like the result.",
+]
+_VULGAR["atlas_smart_apply"] = [
+    "Pick an unlocked region and a material image; let's dress the damn thing.",
+    "It suggests a direction from the shape, not a psychic reading of your fucking UVs.",
+    "Some curves get movable flow handles. Tweak them if the fit looks like crap.",
+    "Preview first; your atlas pixels stay the hell alone until you hit Apply.",
+    "Alpha and shading stay put. Adjust the mapping, apply, and undo if it sucks.",
+]
+_NORMAL["atlas_material_segmentation"] = [
+    "Preview conservative, balanced, and exploratory color/texture candidates.",
+    "Sensitivity scales color, alpha, edge, and local-pattern tolerances together.",
+    "Confidence ranks a bounded 2D heuristic; it is not semantic recognition.",
+    "Reject false positives, compare overlays, and Shift-paint corrections.",
+    "Accepting creates an editable region mask without changing source pixels.",
+]
+_DUMBED["atlas_material_segmentation"] = [
+    "Compare a few color-and-texture masks before choosing one.",
+    "Sensitivity makes each candidate stricter or more inclusive.",
+    "The confidence number is only a useful ranking, not a guarantee.",
+    "Reject candidates you do not want and paint in or out missed pixels.",
+    "Accepting adds a region; it does not edit the image.",
+]
+_VULGAR["atlas_material_segmentation"] = [
+    "Preview several color, edge, and texture-based masks before picking one.",
+    "Sensitivity shifts how strict or broad the candidate set gets.",
+    "That confidence score is a heuristic, not magic semantic recognition.",
+    "Reject junk candidates and Shift-paint pixels in or out.",
+    "Accepting adds a region mask; the source pixels stay the hell unchanged.",
+]
+_NORMAL["atlas_clothing_fold_guides"] = [
+    "Add, edit, and remove normalized fold lines for the selected unlocked region.",
+    "Fold guides bend the material sampling mesh while preserving its boundary.",
+    "Fit to the guides to preview a contour-constrained fabric mapping.",
+    "Material shading and atlas alpha remain sourced from the original region.",
+    "Review the Smart Apply preview and use Materials & Wrapping to commit or undo.",
+]
+_DUMBED["atlas_clothing_fold_guides"] = [
+    "Draw a few fold lines by entering their start and end positions.",
+    "The lines bend the fabric mapping, not the clothing outline.",
+    "Fit to the guides to see the fabric preview.",
+    "Original shading and transparency stay in place.",
+    "Review it, then apply from the material tab; undo is available.",
+]
+_VULGAR["atlas_clothing_fold_guides"] = [
+    "Enter fold lines for the selected unlocked clothing region.",
+    "They bend the fabric coordinates without moving the damn silhouette.",
+    "Fit to guides and inspect the mesh-warped preview.",
+    "Source shading and alpha stay put.",
+    "If the fabric fit looks wrong, tweak it or undo the apply.",
+]
+
+_NO_FILTER_JOKES = {
+    "atlas": (
+        "Your UVs are not a teleportation device; check the preview.",
+        "If the texture throws a fit, undo is faster than negotiating.",
+    ),
+    "sa": (
+        "Pixels are not psychic; give the mask a useful hint.",
+        "If the alpha acts up, undo is the tiny pixel fire extinguisher.",
+    ),
+    "gif": (
+        "Frames have no director, so you are stuck making the calls.",
+        "If the timing looks cursed, the preview is your exorcist.",
+    ),
+    "video": (
+        "Frames are stubborn little commuters; check the preview before dispatch.",
+        "If the timeline misbehaves, undo beats yelling at it.",
+    ),
+    "converter": (
+        "Formats do not read minds; double-check the output choice.",
+        "If the file comes out weird, the preview gets to say 'I told you so.'",
+    ),
+    "settings": (
+        "Preferences are powerful; change one thing before blaming the whole app.",
+        "Your settings are not a mood ring, but they do remember what you picked.",
+    ),
+    "alpha": (
+        "Transparency is invisible; the preview is doing the hard work here.",
+        "The alpha channel is not a secret tunnel. Check the result before exporting.",
+    ),
+    "history": (
+        "The past is editable here; try not to make it dramatic.",
+        "Undo is cheaper than a time machine, and considerably less noisy.",
+    ),
+}
+for _tooltip_key, _variants in _VULGAR.items():
+    if len(_variants) >= 5:
+        continue
+    _family = next(
+        (prefix for prefix in _NO_FILTER_JOKES
+         if _tooltip_key.startswith(prefix + "_")),
+        "settings" if _tooltip_key.startswith("setting") else
+        "alpha" if _tooltip_key.startswith(("sa_", "alpha_")) else
+        "history" if "history" in _tooltip_key or "undo" in _tooltip_key else
+        None,
+    )
+    _jokes = _NO_FILTER_JOKES.get(
+        _family,
+        (
+            f"{_tooltip_key.replace('_', ' ').capitalize()} is doing its best; give it a clear job.",
+            f"If {_tooltip_key.replace('_', ' ')} gets weird, preview first and blame pixels later.",
+        ),
+    )
+    _normal_variants = _NORMAL.get(_tooltip_key, ())
+    for _index, _joke in enumerate(_jokes):
+        _base = _normal_variants[_index % len(_normal_variants)] if _normal_variants else ""
+        _variant = f"{_base} {_joke}".strip()
+        if _variant not in _variants:
+            _variants.append(_variant)
+        if len(_variants) >= 5:
+            break
+
+_SETTINGS_TAB_TIP_VARIANTS = {
+    "settings_theme_tab": (
+        (
+            "Choose a built-in or unlocked theme from the theme controls.",
+            "Edit palette colors to customize the application's appearance.",
+            "Set a custom image, GIF, or video background in this tab.",
+            "Use the theme background option to follow the selected theme.",
+            "Export preferences as a JSON recovery backup.",
+            "Import a preferences backup to restore saved settings.",
+            "Search settings to find theme and background controls.",
+        ),
+        (
+            "Pick a built-in or unlocked theme here.",
+            "Change the palette colors to suit your taste.",
+            "Choose a picture, GIF, or video as a background.",
+            "Follow the theme background instead of a custom file if you prefer.",
+            "Export preferences to a JSON recovery backup.",
+            "Import a backup to restore saved preferences.",
+            "Use Settings search to find a theme control.",
+        ),
+        (
+            "Pick a built-in or unlocked theme. Make the damn window yours.",
+            "Change palette colors until the interface looks right to you.",
+            "Set an image, GIF, or video background for the window.",
+            "Follow the theme background instead of your custom file if you want.",
+            "Export preferences to JSON before your settings experiment goes sideways.",
+            "Import a preferences backup to restore a saved setup.",
+            "Use Settings search instead of hunting for a damn theme control.",
+        ),
+    ),
+    "settings_general_tab": (
+        (
+            "Choose the tooltip wording mode and visual style here.",
+            "Adjust UI scale and layout for your display.",
+            "Configure history controls without changing source files.",
+            "Use individual resets to restore a selected settings category.",
+            "Tooltip Off suppresses popups while accessible descriptions remain available.",
+            "Choose Normal, Beginner, or No Filter for tooltip wording.",
+            "Use Settings search to find general controls.",
+        ),
+        (
+            "Choose how tooltips look and what they say.",
+            "Adjust the UI scale and layout for your screen.",
+            "Find history controls here; your source files stay put.",
+            "Reset an individual settings category when needed.",
+            "Turn tooltip popups off without removing accessible descriptions.",
+            "Pick Normal, Beginner, or No Filter tooltip wording.",
+            "Search Settings when you cannot find a control.",
+        ),
+        (
+            "Pick your tooltip wording and style. Polite is optional.",
+            "Adjust UI scale and layout so the controls fit your damn screen.",
+            "History controls live here, not inside your source files.",
+            "Reset a selected settings category without resetting everything.",
+            "Turn off tooltip popups; accessible descriptions still exist.",
+            "Normal, Beginner, or No Filter: choose how chatty the tips get.",
+            "Search Settings instead of playing hide-and-seek with a control.",
+        ),
+    ),
+    "settings_sound_tab": (
+        (
+            "Enable or disable application sounds using the sound controls.",
+            "Choose a sound profile for application events.",
+            "Set the volume for application sounds.",
+            "Choose a custom click sound file if desired.",
+            "Clear the custom click sound to return to the built-in sound.",
+            "Configure sounds for individual events.",
+            "Use Settings search to find sound controls.",
+        ),
+        (
+            "Turn application sounds on or off here.",
+            "Pick a sound profile for app events.",
+            "Adjust how loud application sounds play.",
+            "Choose your own click sound file.",
+            "Clear the custom click sound to use the built-in one again.",
+            "Choose which events play sounds.",
+            "Search Settings to find a sound control.",
+        ),
+        (
+            "Turn app sounds on or off. Silence is a valid damn choice.",
+            "Pick a sound profile for application events.",
+            "Set the volume before the next click surprises you.",
+            "Choose a custom click sound file if the built-in one isn't your thing.",
+            "Clear the custom click sound to get the built-in sound back.",
+            "Choose which events get to make noise.",
+            "Search Settings for the sound control instead of guessing blindly.",
+        ),
+    ),
+}
+for _tip_key, _variants in _SETTINGS_TAB_TIP_VARIANTS.items():
+    for _tips, _extra in zip((_NORMAL, _DUMBED, _VULGAR), _variants):
+        _tips[_tip_key] = [_tips[_tip_key][0], *_extra]
+
+# These controls previously cycled through the same explanation with generic
+# filler appended. Each second tip now gives a control-specific perspective.
+_SETTINGS_CONTROL_SECOND_TIPS = {
+    "settings_search": (
+        "Clear the search to see the full settings dialog again.",
+        "Erase your search to see all the settings again.",
+        "Clear the search to bring all the damn settings back.",
+    ),
+    "settings_master_effects": (
+        "The master switch suppresses effects without changing their individual saved choices.",
+        "Your individual effect choices are remembered while effects are off.",
+        "Your individual effect choices aren't deleted when you silence the damn visuals.",
+    ),
+    "settings_custom_bg": (
+        "A custom background can come from a local file or the active theme.",
+        "Pick your own background file or use the theme's background.",
+        "Use your own background file or let the theme supply the damn background.",
+    ),
+    "settings_use_theme_bg": (
+        "Uncheck this to return from the theme background to your selected custom file.",
+        "Want your own background back? Turn off the theme option.",
+        "Turn off the theme option to get your own background file back, damn it.",
+    ),
+    "settings_bg_path": (
+        "This field accepts a local background file path, including a dropped file.",
+        "Drag a background file onto this field instead of typing its path.",
+        "Drop a background file here if typing its damn path sounds tedious.",
+    ),
+    "settings_bg_browse": (
+        "Use the file chooser to select a local background image, GIF, or video.",
+        "Open the file picker to find your background picture, GIF, or video.",
+        "Open the file picker and choose the damn image, GIF, or video.",
+    ),
+    "settings_bg_recent": (
+        "Selecting a recent background puts its path back into the file field.",
+        "Reuse a recent background without typing its path again.",
+        "Reuse a recent background without typing the damn path again.",
+    ),
+    "settings_hold_effects": (
+        "Hold-click effects include Bubble, Blood Drip, and Screen Shake.",
+        "Hold the mouse button to see the selected effect when enabled.",
+        "Enable this to give a held click a bubble, blood drip, or damn shake.",
+    ),
+    "settings_use_theme_hold": (
+        "Turn off theme selection to choose the hold-click effect yourself.",
+        "Uncheck this if you want to pick the hold effect yourself.",
+        "Uncheck this to pick your own hold-click effect instead of the damn theme's.",
+    ),
+    "settings_hold_style": (
+        "Manual hold-click styles are available when the theme option is unchecked.",
+        "Turn off the theme choice before picking Bubble, Blood Drip, or Screen Shake.",
+        "Uncheck the theme choice before picking your own damn hold-click style.",
+    ),
+    "settings_use_theme_flock": (
+        "Some themes do not define a flock; disable theme selection to pick one manually.",
+        "If the theme has no flock, uncheck this to choose one yourself.",
+        "No flock in your theme? Uncheck this and pick your own damn style.",
+    ),
+    "settings_sound_path": (
+        "Leave the custom click sound path empty to use the profile's built-in sound.",
+        "No custom sound? Leave this empty for the built-in click sound.",
+        "Leave the damn path empty to use the profile's built-in click sound.",
+    ),
+    "settings_sound_browse": (
+        "Select a custom click sound file; supported playback formats vary by system.",
+        "Use the file picker to find a sound for mouse clicks.",
+        "Pick a click sound file; your system decides which damn formats play.",
+    ),
+    "settings_sound_clear": (
+        "Removing the custom path restores the selected profile's built-in click sound.",
+        "Clear your chosen sound to get the built-in click back.",
+        "Remove the custom path and let the profile's built-in click sound return, damn it.",
+    ),
+    "settings_cursor_enable": (
+        "Disabling the custom cursor restores the normal cursor but keeps your style choice.",
+        "Turn this off for the normal cursor; your custom style is remembered.",
+        "Switch back to the normal cursor without losing your damn custom style.",
+    ),
+    "settings_button_height": (
+        "Compact reduces the minimum height; Comfortable makes buttons and combo boxes easier to hit.",
+        "Use Compact to fit more controls or Comfortable for taller targets.",
+        "Compact fits more; Comfortable gives your pointer a bigger damn target.",
+    ),
+    "settings_widget_spacing": (
+        "Tight spacing fits more controls in tool panels; Relaxed leaves more room between them.",
+        "Choose Tight to pack controls together or Relaxed to spread them apart.",
+        "Pack tool-panel controls tight or give them some damn breathing room.",
+    ),
+    "settings_border_radius": (
+        "Corner rounding affects buttons, panels, and input fields.",
+        "Make the corners of buttons, panels, and inputs square or round.",
+        "Make buttons, panels, and inputs square or round as you damn well please.",
+    ),
+    "settings_panel_padding": (
+        "Minimal padding fits more panel content; Spacious leaves more room inside.",
+        "Choose Minimal for more room for content or Spacious for extra padding.",
+        "Cram more content into panels or leave some damn space around it.",
+    ),
+    "settings_reset_category": (
+        "Picking a category does not reset anything; use Reset Selected Setting afterward.",
+        "This list only chooses what to reset; the reset button does the work.",
+        "Choosing a category doesn't reset a damn thing until you use the reset button.",
+    ),
+    "settings_reset_selected": (
+        "Confirm to restore only the selected category; other preferences are retained.",
+        "After you confirm, only the chosen category returns to its defaults.",
+        "Confirm the reset for this category and leave the other preferences the hell alone.",
+    ),
+    "settings_close": (
+        "No separate Save button is needed: Settings changes are saved automatically.",
+        "Your changes save as you make them, so you can simply close Settings.",
+        "Changes save automatically; just close the damn Settings window when finished.",
+    ),
+    "settings_effects_tab": (
+        "Use the master disable to suppress visual effects without losing individual choices.",
+        "The master switch turns visual effects off together and remembers your choices.",
+        "The master switch silences the damn visuals without deleting your individual choices.",
+    ),
+    "export_custom_theme": (
+        "A JSON preferences backup excludes history and unlock progress, which remain in the app.",
+        "Your JSON backup saves preferences, not history or unlock progress.",
+        "The JSON backup saves preferences; history and unlock progress stay the hell here.",
+    ),
+    "import_custom_theme": (
+        "Restore preferences from JSON and restart to apply everything; history and unlock progress are not imported.",
+        "After restoring JSON preferences, restart; your history and unlock progress stay here.",
+        "Restore JSON preferences and restart; your history and unlock progress aren't in the damn backup.",
+    ),
+    "delete_custom_theme": (
+        "Confirm before deleting a saved theme; built-in themes are protected. Export a preferences backup first if needed.",
+        "A saved theme needs confirmation before deletion. Built-in themes stay safe; back up preferences first if needed.",
+        "Confirm deletion of the saved theme; built-in themes are safe. Back up preferences first if you want the damn theme back.",
+    ),
+    "reset_all_settings": (
+        "Confirm to reset preferences, unlocks, history, and custom themes; back up preferences first and restart afterward.",
+        "Back up preferences first: confirming this resets them along with unlocks, history, and custom themes. Restart afterward.",
+        "Back up preferences first, then confirm to reset them, unlocks, history, and custom themes. Restart the damn app afterward.",
+    ),
+    "reset_unlocks_btn": (
+        "Confirm to clear unlock flags and click/file counters; history and other preferences remain.",
+        "After you confirm, unlocks and click/file counters reset, but history and other preferences stay.",
+        "Confirm to clear unlock flags and click/file counters while leaving history and other preferences the hell alone.",
+    ),
+    "notif_overlay_check": (
+        "Turning off the floating achievement overlay does not remove the separate status-bar summary.",
+        "Turn off the floating banner if you prefer the short status-bar message.",
+        "Hide the floating achievement banner; the status bar still gets its damn summary.",
+    ),
+    "use_theme_notif_check": (
+        "Disable theme styling to use the default notification colors and emoji.",
+        "Uncheck this to return notification colors and emoji to their default look.",
+        "Uncheck this to ditch the theme's notification colors and emoji for the damn defaults.",
+    ),
+    "ui_scale_combo": (
+        "UI scale changes the base font size immediately, without restarting the application.",
+        "Change this to resize the app's text and controls right away.",
+        "Resize the app's text and controls without a damn restart.",
+    ),
+    "history_max_spin": (
+        "Tool-specific nonzero limits override the shared limit; oldest entries are trimmed first.",
+        "A tool's own limit can override this number; the oldest entries go first.",
+        "Per-tool limits override this one, and the oldest history goes first, damn it.",
+    ),
+}
+for _tip_key, _tool in (
+    ("history_max_conv_spin", "File Converter"),
+    ("history_max_alpha_spin", "Alpha Fixer"),
+    ("history_max_sel_spin", "Alpha Painter"),
+    ("history_max_gif_spin", "GIF Builder"),
+    ("history_max_video_spin", "Video Builder"),
+):
+    _SETTINGS_CONTROL_SECOND_TIPS[_tip_key] = (
+        f"Use a nonzero value to override the shared history limit for {_tool}.",
+        f"Give {_tool} its own history limit, or use 0 for the shared one.",
+        f"Give {_tool} its own damn history limit; 0 follows the shared limit.",
+    )
+for _tip_key, _tool, _activity in (
+    ("history_track_converter", "File Converter", "batches"),
+    ("history_track_alpha", "Alpha Fixer", "batches"),
+    ("history_track_sel_alpha", "Alpha Painter", "runs"),
+    ("history_track_gif", "GIF Builder", "exports"),
+    ("history_track_video", "Video Builder", "exports"),
+):
+    _SETTINGS_CONTROL_SECOND_TIPS[_tip_key] = (
+        f"Turn this off to stop recording new {_tool} {_activity} in history.",
+        f"Uncheck this if you don't want new {_tool} {_activity} recorded.",
+        f"Stop logging new {_tool} {_activity} by unchecking this damn box.",
+    )
+for _tip_key, _second_tips in _SETTINGS_CONTROL_SECOND_TIPS.items():
+    for _tips, _second in zip((_NORMAL, _DUMBED, _VULGAR), _second_tips):
+        _tips[_tip_key] = [_tips[_tip_key][0], _second]
+
+_RECIPE_AND_FRAME_TIPS = {
+    "conv_recipe_name": ("Name the saved recipe.", "Choose a unique, descriptive preset name."),
+    "conv_recipe_steps": ("Select a recipe step to edit it.", "Steps run in the displayed order."),
+    "conv_recipe_operation": ("Choose an operation to add.", "Select a step type before adding it."),
+    "conv_recipe_add": ("Add the chosen operation.", "New steps go before the final format conversion."),
+    "conv_recipe_remove_step": ("Remove the selected step.", "Removing a step changes the recipe, not source files."),
+    "conv_recipe_move_up": ("Move the selected step earlier.", "Order changes the result of the recipe."),
+    "conv_recipe_move_down": ("Move the selected step later.", "Format conversion must remain last."),
+    "conv_recipe_accept": ("Save the validated recipe.", "Invalid settings must be corrected before saving."),
+    "conv_recipe_cancel": ("Discard changes to this recipe.", "Cancel leaves the saved preset unchanged."),
+    "conv_recipe_width": ("Set the resized width in pixels.", "The width and height determine the new image size."),
+    "conv_recipe_height": ("Set the resized height in pixels.", "The height and width determine the new image size."),
+    "conv_recipe_resize_resampling": ("Choose the resize interpolation.", "Nearest keeps sharp pixel boundaries; other methods blend."),
+    "conv_recipe_placement": ("Choose how reference alpha fits the image.", "Fit, fill, stretch, and native placement handle different dimensions."),
+    "conv_recipe_alpha_resampling": ("Choose how reference alpha is resampled.", "Nearest preserves discrete alpha levels; smooth interpolates."),
+    "conv_recipe_channel_source": ("Choose the source RGBA channel.", "This channel supplies the copied or swapped values."),
+    "conv_recipe_channel_target": ("Choose the destination RGBA channel.", "This channel receives the copied or swapped values."),
+    "conv_recipe_channel_action": ("Choose whether to copy or swap channels.", "A swap exchanges two different channels."),
+    "conv_recipe_cleanup_radius": ("Set how far transparent-edge RGB can spread.", "The radius is measured in pixels."),
+    "conv_recipe_cleanup_threshold": ("Set the transparency threshold for cleanup.", "Pixels at or below this alpha are treated as transparent."),
+    "conv_recipe_format": ("Choose the final output format.", "A conversion step overrides the format dropdown."),
+    "conv_recipe_reference_kind": ("Choose one reference image or a matching folder.", "Folder references require review before a batch."),
+    "conv_recipe_reference_path": ("Enter the reference image or folder path.", "The selected source supplies alpha for this step."),
+    "conv_recipe_reference_browse": ("Browse for the alpha reference.", "Choose an image or folder matching the selected reference type."),
+    "gif_duplicate_frames": ("Duplicate selected frames in timeline order.", "Each copy keeps its frame timing and transparency."),
+    "gif_reverse_frames": ("Reverse the frame timeline.", "Reverse is a single undoable frame edit."),
+    "gif_ping_pong_frames": ("Append reversed interior frames for back-and-forth playback.", "Ping-pong retains frame timing and avoids duplicated endpoints."),
+    "gif_onion_skin": ("Overlay the previous frame while preview playback is paused.", "The first frame overlays the last to help inspect the loop seam."),
+    "gif_output_format": ("Choose GIF, animated WebP, or APNG output.", "WebP and APNG retain supported frame timing and transparency; APNG exports use .png."),
+    "gif_sprite_slice": ("Slice the current frame into a row-major sprite grid.", "The original remains; sliced frames are appended and can be undone."),
+    "gif_sprite_export": ("Export equal-sized timeline frames as a PNG sprite sheet.", "Unused grid cells are transparent; sprite sheets do not store timing."),
+}
+for _tip_key, (_first, _second) in _RECIPE_AND_FRAME_TIPS.items():
+    _NORMAL[_tip_key] = [_first, _second]
+    _DUMBED[_tip_key] = [f"Tip: {_first}", f"Remember: {_second}"]
+    _VULGAR[_tip_key] = [f"Here's the deal: {_first}", f"Keep in mind: {_second}"]
+
+_DYNAMIC_MENU_TIPS = {
+    "atlas_detail_layer_actions": (
+        [
+            "Select a detail layer to edit it, import an image layer, or change its order. Layer changes do not alter the base atlas.",
+            "Select a layer to show its settings; the list is ordered bottom to top.",
+            "Import, select, reorder, mirror-copy, or remove detail layers without replacing the base atlas.",
+        ],
+        [
+            "Choose a detail layer, then import, move, mirror-copy, or remove it. The base atlas stays unchanged.",
+            "The list shows layers from bottom to top; select one to edit its settings.",
+            "These actions affect detail layers, not the original atlas image.",
+        ],
+        [
+            "Manage detail layers here: import, reorder, mirror-copy, or remove them. The base atlas is left alone.",
+            "Select a layer to edit it; the stack is ordered bottom to top. No layer teleportation.",
+            "These controls wrangle detail layers, not the damn base atlas.",
+        ],
+    ),
+    "atlas_detail_mask_actions": (
+        [
+            "Import a grayscale mask for the selected detail layer, or clear that layer's mask.",
+            "The mask limits where the detail layer is composited; clearing it restores full-layer coverage.",
+            "Mask edits affect the selected detail layer, not the base atlas or other layers.",
+        ],
+        [
+            "Import a mask to limit the selected layer, or clear its mask to show the whole layer.",
+            "Only the selected detail layer's mask changes.",
+            "These actions do not paint onto the base atlas.",
+        ],
+        [
+            "Import or clear the selected detail layer's mask; the base atlas doesn't get touched.",
+            "A mask limits where this layer appears. Clear it to use the full layer.",
+            "Only this layer's mask changes. The atlas itself stays out of the blast radius.",
+        ],
+    ),
+    "atlas_detail_color_match": (
+        [
+            "Match the selected detail layer's color to nearby atlas pixels or choose a sample color.",
+            "Match Nearby samples around the layer; Pick Match Color lets you select the reference color.",
+            "Color matching adjusts the detail layer, not the source atlas.",
+        ],
+        [
+            "Match the selected layer to nearby pixels, or choose the color to match.",
+            "The layer changes; the original atlas pixels do not.",
+            "Use these controls to blend a detail layer's color with its surroundings.",
+        ],
+        [
+            "Match the detail layer to nearby atlas colors or pick the sample yourself.",
+            "Color matching edits the layer, not the original image. The pixels are safe.",
+            "Blend the layer with its surroundings; no sneaky base-atlas edits.",
+        ],
+    ),
+    "atlas_detail_conformation": (
+        [
+            "Conform the selected detail layer to the selected region's material mesh, or clear that mapping.",
+            "Conformation uses the selected region mesh; clearing it restores the layer's ordinary placement.",
+            "This changes detail-layer mapping, not region geometry or the base atlas.",
+        ],
+        [
+            "Fit the selected detail layer to the selected region mesh, or remove that fit.",
+            "Clearing conformation returns the layer to its regular placement.",
+            "This does not move or reshape the region.",
+        ],
+        [
+            "Fit the selected detail layer to the selected region mesh, or undo that fit.",
+            "Clear Conformation restores ordinary layer placement; the region stays put.",
+            "This remaps the layer, not the atlas geometry. No polygon surgery here.",
+        ],
+    ),
+    "atlas_detail_display": (
+        [
+            "Show the original atlas before the detail layers; this changes the preview only.",
+            "Toggle the before-view to compare the untouched atlas with its detail-layer composite.",
+            "The base image and layer data remain unchanged when this preview option is toggled.",
+        ],
+        [
+            "Compare the original atlas with the version that includes detail layers.",
+            "This only changes the preview; saved image data is not edited.",
+            "Toggle the original-image view on or off.",
+        ],
+        [
+            "Show the untouched atlas before detail layers for comparison; this is preview-only.",
+            "Flip between original and layered preview. Nothing gets secretly rewritten.",
+            "The checkbox changes what you see, not the damn source pixels.",
+        ],
+    ),
+    "atlas_detail_snap": (
+        [
+            "Keep dragged detail layers within unlocked region bounds while moving them.",
+            "Snapping affects detail-layer placement only and does not change region geometry.",
+            "Turn this off to place details freely outside unlocked region bounds.",
+        ],
+        [
+            "Snap dragged details to unlocked regions, or turn it off for free placement.",
+            "This does not resize or move the regions themselves.",
+            "The option affects dragged detail layers only.",
+        ],
+        [
+            "Keep dragged details inside unlocked region bounds, or disable this for free placement.",
+            "The region geometry stays put; only detail-layer dragging is constrained.",
+            "This snaps the damn details, not the regions.",
+        ],
+    ),
+    "atlas_detail_visibility": (
+        [
+            "Show or hide the selected detail layer in the preview and output.",
+            "Hiding a layer preserves its image and settings so it can be shown again.",
+            "Visibility applies to the selected layer only.",
+        ],
+        [
+            "Show or hide this detail layer without deleting it.",
+            "Hidden layers keep their image and settings.",
+            "Only the selected layer's visibility changes.",
+        ],
+        [
+            "Hide or show the selected detail layer; hidden does not mean deleted.",
+            "The layer and its settings stay put for when you turn it back on.",
+            "This toggles one layer's visibility. No layer vanishing act.",
+        ],
+    ),
+    "atlas_detail_settings": (
+        [
+            "Adjust the selected detail layer's blend mode, opacity, position, scale, rotation, and edge treatment.",
+            "These controls change the selected detail layer's appearance and placement, not the base atlas.",
+            "Layer-specific settings are retained when selecting another detail layer.",
+        ],
+        [
+            "Change how the selected detail layer blends, looks, and sits on the atlas.",
+            "These settings affect the detail layer, not the original image.",
+            "Select a different layer to edit its own settings.",
+        ],
+        [
+            "Adjust the selected layer's blend, opacity, placement, and edge treatment.",
+            "These values style the detail layer; the original atlas is not rewritten.",
+            "Each layer keeps its own settings. Yes, the controls know which layer you picked.",
+        ],
+    ),
+    "atlas_contour_sampling": (
+        [
+            "Edit material-sampling handles along the region contour without changing its silhouette.",
+            "Select a handle, pin it to preserve its position, or reset contour sampling.",
+            "Sampling changes affect material mapping, not the atlas region boundary.",
+        ],
+        [
+            "Move or pin contour sampling handles to adjust material mapping.",
+            "Reset restores the sampling handles without changing the region outline.",
+            "These controls change texture sampling, not the region's shape.",
+        ],
+        [
+            "Adjust contour sampling handles without mangling the region silhouette.",
+            "Pin a handle to keep it put, or reset the sampling layout.",
+            "This changes material mapping, not the damn region boundary.",
+        ],
+    ),
+    "video_section_toggle": (
+        [
+            "Expand or collapse this Video Builder control section. Collapsing it does not change its settings.",
+            "The arrow points down when expanded and right when collapsed.",
+            "Use the text label and arrow to identify which controls this section contains.",
+        ],
+        [
+            "Show or hide this group of Video Builder controls; its settings stay unchanged.",
+            "The arrow points down when open and right when closed.",
+            "Click the section name again to change its open or closed state.",
+        ],
+        [
+            "Expand or collapse these Video Builder controls; the settings themselves stay put.",
+            "Down arrow means open; right arrow means folded away.",
+            "Collapse the section if you need room. Its settings aren't going anywhere.",
+        ],
+    ),
+    "alpha_menu_copy_full_alpha": (
+        [
+            "Transfer the source image's full 8-bit alpha channel to Alpha Painter as a restoration reference.",
+            "This sends the original alpha values, including partial transparency, to Alpha Painter.",
+            "Use this to share the source alpha channel with Alpha Painter without changing the current preview.",
+        ],
+        [
+            "Send the image's original transparency values to Alpha Painter as a reference.",
+            "This keeps partial transparency values; it does not flatten them to on or off.",
+            "Alpha Painter receives the source alpha channel, while this preview stays unchanged.",
+        ],
+        [
+            "Send the original 8-bit transparency channel to Alpha Painter as a reference; partial alpha survives.",
+            "This copies source alpha values to Alpha Painter without changing the preview. No flattening.",
+            "Share the source transparency with Alpha Painter. The current preview does not get edited.",
+        ],
+    ),
+    "alpha_menu_copy_detected_zones": (
+        [
+            "Send all detected alpha-value zones to Alpha Painter. Import them there to use them on the canvas.",
+            "Copies the detected zone masks to Alpha Painter; this action does not apply them to the preview.",
+            "Transfer the detected zones to Alpha Painter, then choose its canvas-import action.",
+        ],
+        [
+            "Copy every detected transparency zone to Alpha Painter; import them there before painting.",
+            "This sends zone masks to Alpha Painter. It does not change this image.",
+            "Move the detected zones to Alpha Painter, then use its canvas import control.",
+        ],
+        [
+            "Ship every detected alpha zone to Alpha Painter; import them there before they touch the canvas.",
+            "Copies the masks, not a finished edit. Alpha Painter still needs its canvas-import step.",
+            "Send the detected zones across. This preview stays put until you apply the masks elsewhere.",
+        ],
+    ),
+    "alpha_menu_copy_detected_zone": (
+        [
+            "Copy this detected zone mask to Alpha Painter's zone clipboard; paste it onto a zone there.",
+            "Transfers one alpha-value mask to the Alpha Painter clipboard without replacing its full layout.",
+            "Send this zone to Alpha Painter, then use Paste Mask on the destination zone.",
+        ],
+        [
+            "Copy one detected mask to Alpha Painter's zone clipboard, then paste it onto a zone.",
+            "This transfers one mask; it does not replace Alpha Painter's whole layout.",
+            "Send this single zone across and paste it where you need it in Alpha Painter.",
+        ],
+        [
+            "Copy just this mask to Alpha Painter's zone clipboard; paste it where it belongs.",
+            "One zone moves. The full Alpha Painter layout does not get bulldozed.",
+            "Send this mask over, then use Paste Mask on the destination. One zone, no surprise takeover.",
+        ],
+    ),
+    "alpha_menu_import_channel": (
+        [
+            "Load one channel from another image and copy it into a selected channel of the queued images.",
+            "The reference image is resized to fit before its chosen channel is copied.",
+            "Choose a source image, source channel, and destination channel for the current queue.",
+        ],
+        [
+            "Choose an image and copy one of its channels into a selected channel of the queued images.",
+            "The chosen reference channel is resized to fit the target images.",
+            "Pick the source image and channel, then choose where that channel should go.",
+        ],
+        [
+            "Import a channel from another image into the queue's selected channel; the reference gets resized to fit.",
+            "Choose the source image, its channel, and the destination channel. No mystery routing.",
+            "Copy one reference channel into a target channel across the queued images.",
+        ],
+    ),
+    "alpha_menu_swap_channels": (
+        [
+            "Swap the values of two selected image channels across the current preview or processing queue.",
+            "Choose two different channels to exchange their pixel values.",
+            "Use this to exchange channel data; it does not export a file by itself.",
+        ],
+        [
+            "Choose two channels and exchange their values in the current images.",
+            "Select different channels; each receives the other's values.",
+            "This changes channel routing for the preview or processing queue, not the output file directly.",
+        ],
+        [
+            "Exchange two channels' pixel values across the preview or queue. Pick two different channels.",
+            "Each selected channel gets the other's data; no file export happens from this command.",
+            "Swap channel contents. Don't expect this menu item to export anything by itself.",
+        ],
+    ),
+    "alpha_menu_clear_channel_operation": (
+        [
+            "Remove the active channel operation from the current adjustment settings.",
+            "Clears the selected channel operation; it does not clear the image queue.",
+            "Use this to stop applying the currently configured channel operation.",
+        ],
+        [
+            "Turn off the active channel operation in the current adjustment settings.",
+            "This clears the channel operation, not the queued images.",
+            "Remove the current channel rule so processing no longer uses it.",
+        ],
+        [
+            "Clear the active channel operation. The image queue stays right where it is.",
+            "This removes the channel rule, not your files or queue.",
+            "Stop applying the current channel operation; it won't export or clear images.",
+        ],
+    ),
+    "alpha_menu_export_original_channel": (
+        [
+            "Export the selected channel from the original, unadjusted preview image.",
+            "Choose R, G, B, or A to save that channel from the source-side preview.",
+            "This exports original preview data, not the adjusted result.",
+        ],
+        [
+            "Save one channel from the original preview, before adjustments.",
+            "Pick R, G, B, or A from the source-side image.",
+            "This saves the original channel values, not the adjusted preview.",
+        ],
+        [
+            "Export a channel from the original preview—before adjustments get their mitts on it.",
+            "Choose R, G, B, or A from the source side. This is not the adjusted output.",
+            "Save the original preview's selected channel; the adjusted side is a different menu.",
+        ],
+    ),
+    "alpha_menu_export_adjusted_channel": (
+        [
+            "Export the selected channel from the adjusted, processed preview image.",
+            "Choose R, G, B, or A to save that channel from the result-side preview.",
+            "This exports adjusted preview data, not the original source channel.",
+        ],
+        [
+            "Save one channel from the adjusted preview after processing.",
+            "Pick R, G, B, or A from the result-side image.",
+            "This saves the adjusted channel values, not the untouched source data.",
+        ],
+        [
+            "Export a channel from the adjusted preview after processing did its thing.",
+            "Choose R, G, B, or A from the result side; the original gets its own menu.",
+            "Save the processed channel values, not the untouched original.",
+        ],
+    ),
+    "gif_menu_export_frame": (
+        [
+            "Export only the selected timeline frame as a PNG; the timeline and project remain unchanged.",
+            "Saves one current frame at its original dimensions with alpha preserved.",
+            "Use this to make a PNG copy of this frame without changing the animation.",
+        ],
+        [
+            "Save this one timeline frame as a PNG; the animation is not changed.",
+            "The frame keeps its original size and transparency.",
+            "This makes a separate PNG copy of the selected frame.",
+        ],
+        [
+            "Export this single frame as PNG. Timeline and project stay untouched.",
+            "Original dimensions and alpha stay intact; no animation surgery.",
+            "Make a PNG copy of the selected frame without altering the GIF project.",
+        ],
+    ),
+    "gif_menu_export_source_frames": (
+        [
+            "Export all retained frames from this source in current timeline order, including repeated imports.",
+            "The exported PNG sequence keeps original size and alpha; removed frames are not restored.",
+            "Choose a new folder to save every retained frame from this source as PNG files.",
+        ],
+        [
+            "Save all frames still in the timeline from this source, in their current order.",
+            "Each PNG keeps its original size and transparency; deleted frames stay deleted.",
+            "Pick a new folder for the source's retained PNG frames.",
+        ],
+        [
+            "Dump this source's retained frames to PNGs in current timeline order, repeats included.",
+            "Original size and alpha stay. Removed frames don't magically respawn.",
+            "Choose a new folder for the surviving source frames. Deleted means deleted.",
+        ],
+    ),
+    "preview_menu_copy_rgba": (
+        [
+            "Copy the inspected pixel coordinates and RGBA values from the comparison preview.",
+            "This copies the current hover inspection text to the clipboard.",
+            "Inspect a pixel first, then use this action to copy its reported RGBA values.",
+        ],
+        [
+            "Copy the pixel position and RGBA values shown by the preview inspector.",
+            "Hover over a pixel first; this copies the current inspection to the clipboard.",
+            "Use this to copy the inspected pixel's color and transparency numbers.",
+        ],
+        [
+            "Copy the inspected pixel's coordinates and RGBA values. Hover first; mind-reading isn't included.",
+            "Puts the current preview inspection text on the clipboard.",
+            "Copy the shown color and alpha numbers after inspecting a pixel.",
+        ],
+    ),
+    "sa_menu_paste_shared_zone": (
+        [
+            "Replace the active Alpha Painter zone mask with the shared zone from Alpha Fixer.",
+            "Applies the shared zone directly to the active zone; its alpha value is retained.",
+            "Paste one shared mask onto the selected zone. Use Undo to restore the prior mask.",
+        ],
+        [
+            "Put the shared Alpha Fixer mask onto the active Alpha Painter zone.",
+            "This changes the selected zone mask and keeps its alpha value.",
+            "Apply one shared mask to the selected zone; Undo can restore the old mask.",
+        ],
+        [
+            "Replace the active zone's mask with the shared one. Its alpha value stays put.",
+            "One shared mask goes straight onto the selected zone; Undo is your escape hatch.",
+            "Apply the shared mask to this zone. It changes the mask, not the zone's alpha setting.",
+        ],
+    ),
+    "sa_menu_paste_all_shared_zones": (
+        [
+            "Replace the current Alpha Painter masks with all shared zones and their alpha values.",
+            "Applies every shared zone to the current image; Undo restores the previous masks and alpha.",
+            "Use this to replace the current zone layout with the full shared set from Alpha Fixer.",
+        ],
+        [
+            "Replace the current masks with all shared zones, keeping their alpha values.",
+            "This changes the full zone layout; Undo restores the previous masks and alpha.",
+            "Apply the complete shared set to the current image instead of just one zone.",
+        ],
+        [
+            "Replace the whole current mask layout with shared zones, alpha values included. Big move.",
+            "All shared masks get applied; Undo can bring back the previous masks and alpha.",
+            "Swap the current layout for the full Alpha Fixer set. One zone is not the whole party.",
+        ],
+    ),
+    "main_menu_tutorial": (
+        [
+            "Open the interactive, step-by-step tutorial for the application.",
+            "The tutorial introduces the main tools and common workflows.",
+            "Use this to open the guided walkthrough; it does not change your files.",
+        ],
+        [
+            "Open the guided tutorial for the application's tools.",
+            "The walkthrough explains common tasks one step at a time.",
+            "This opens help; it does not edit your project or preferences.",
+        ],
+        [
+            "Open the step-by-step tutorial. Your files stay the hell out of it.",
+            "A guided tour of the tools, not a surprise file operation.",
+            "Get the walkthrough without changing a damn thing in your project.",
+        ],
+    ),
+    "main_menu_shortcuts": (
+        [
+            "View keyboard shortcuts for the application tools and builders.",
+            "Open the shortcut reference, including the F1 help binding.",
+            "Use this to review available key bindings without changing them.",
+        ],
+        [
+            "Show the keyboard shortcut list for the tools and builders.",
+            "Review key bindings here; this does not change any shortcuts.",
+            "Open the shortcut reference, including F1.",
+        ],
+        [
+            "Show the shortcuts. No need to memorize the whole damn keyboard.",
+            "Review bindings for the tools and builders; nothing changes here.",
+            "Open the shortcut list, F1 included. Your bindings stay put.",
+        ],
+    ),
+    "main_menu_about": (
+        [
+            "Show the application version and feature information.",
+            "Open About to review the product details and included capabilities.",
+            "This displays app information; it does not change settings.",
+        ],
+        [
+            "Open the About dialog to see the version and features.",
+            "This shows information about the application.",
+            "Review the app details here; settings remain unchanged.",
+        ],
+        [
+            "Show the version and feature list. It's the app's damn name tag.",
+            "Open About for product details; no preferences get changed.",
+            "See what version and features you're running, without changing settings.",
+        ],
+    ),
+    "main_menu_export_backup": (
+        [
+            "Save current preferences to a JSON backup for safekeeping or transfer.",
+            "Exports preferences; history and unlock progress are not included.",
+            "Create a recovery copy of settings without changing the active preferences.",
+        ],
+        [
+            "Save a JSON copy of your preferences.",
+            "This backup excludes history and unlock progress.",
+            "Make a settings backup; current preferences are not changed.",
+        ],
+        [
+            "Export preferences to JSON. History and unlock progress aren't in this damn backup.",
+            "Make a settings recovery copy; the active settings stay untouched.",
+            "Save your preferences for transfer or safekeeping, not your history.",
+        ],
+    ),
+    "main_menu_import_backup": (
+        [
+            "Restore preferences from a previously exported JSON backup.",
+            "Import applies supported preferences immediately; some changes need restart.",
+            "This restores settings, not history or unlock progress.",
+        ],
+        [
+            "Load preferences from a JSON backup.",
+            "Imported settings apply now; some may need an app restart.",
+            "This restores preferences, not history or unlock progress.",
+        ],
+        [
+            "Import the JSON preferences backup. This does not resurrect history or unlock progress.",
+            "Settings apply right away; a few may need a restart. Read the damn prompt.",
+            "Restore preferences, not your history. Keep expectations realistic.",
+        ],
+    ),
+    "main_menu_open_gif_builder": (
+        [
+            "Open GIF Builder to create an animation from image frames.",
+            "Use GIF Builder to arrange frames, set timing, and export an animation.",
+            "Open the separate GIF Builder window; current tool contents stay unchanged.",
+        ],
+        [
+            "Open GIF Builder to arrange images into an animation.",
+            "Set frame order and timing, then export from the builder.",
+            "This opens the builder without changing the current tool.",
+        ],
+        [
+            "Open GIF Builder and make an animation from frames. No current work gets clobbered.",
+            "Arrange frames, set timing, and export over there.",
+            "Launch the GIF tool; your current tab's work stays put.",
+        ],
+    ),
+    "main_menu_open_video_builder": (
+        [
+            "Open Video Builder to combine, trim, and adjust video or image clips.",
+            "Use the builder timeline to edit clips and export a video.",
+            "Open the separate Video Builder window; current tool contents stay unchanged.",
+        ],
+        [
+            "Open Video Builder to arrange and adjust clips.",
+            "Trim the timeline and export a video from the builder.",
+            "This opens the builder without changing the current tool.",
+        ],
+        [
+            "Open Video Builder to combine and trim clips, then export. Your current tab survives.",
+            "Edit on the builder timeline; no sneaky changes to this tool.",
+            "Launch the video window and keep the current work right where it is.",
+        ],
+    ),
+    "video_import_status": (
+        [
+            "Current import state; hover for the detailed probe and recovery notes.",
+            "Summarizes the latest import. Detailed diagnostics appear in the expanded panel.",
+            "This status reflects the current import attempt, not a guarantee of export readiness.",
+        ],
+        [
+            "Shows the current import result; hover for more details.",
+            "Open the diagnostics panel to read the full probe information.",
+            "This describes the import attempt, not whether export will succeed.",
+        ],
+        [
+            "Latest import status. Hover for the probe details, not a crystal ball.",
+            "Expand diagnostics for the full import report; this short line is just the summary.",
+            "Import status isn't an export guarantee. Check the actual diagnostics.",
+        ],
+    ),
+    "video_trim_start_seconds": (
+        [
+            "Set the inclusive trim-in timestamp in source seconds; it is converted using the clip's source FPS.",
+            "Seconds are rounded to the nearest source frame; exact half-frame ties round forward.",
+            "This is the trim start, not a duration. The first source frame is index zero.",
+        ],
+        [
+            "Enter the inclusive start time in seconds; the clip's source FPS determines the frame.",
+            "Times round to the nearest frame, with half-frame ties rounding forward.",
+            "This sets where the clip starts, not how long it lasts. Frame indexing starts at zero; half-frame ties go forward.",
+        ],
+        [
+            "Set the inclusive source trim-in time. Source FPS turns seconds into a frame.",
+            "Nearest-frame rounding applies; a half-frame tie goes forward. No frame-time witchcraft.",
+            "This is the start point, not duration. Frame zero exists, promise.",
+        ],
+    ),
+    "video_trim_end_seconds": (
+        [
+            "Set the inclusive trim-out frame timestamp in source seconds, not the exclusive clip duration.",
+            "Seconds are rounded to the nearest source frame; exact half-frame ties round forward.",
+            "This end value names the last included frame; it is not the clip's duration.",
+        ],
+        [
+            "Enter the inclusive end-frame time in source seconds, not the clip duration.",
+            "Times round to the nearest frame, with half-frame ties rounding forward.",
+            "This points to the last included frame, not total clip length; half-frame ties go forward.",
+        ],
+        [
+            "Set the inclusive source trim-out frame. It is not the exclusive duration—mind that boundary.",
+            "Nearest-frame rounding applies; a half-frame tie goes forward.",
+            "This marks the last included frame, not the clip's total running time.",
+        ],
+    ),
+    "video_playhead_seconds": (
+        [
+            "Set the rendered timeline timestamp in seconds at output FPS, after trims, speed changes, and splits.",
+            "This seeks the rendered output timeline, not source-media time.",
+            "Seconds convert to an output frame; half-frame ties round forward.",
+        ],
+        [
+            "Enter a time on the rendered timeline; output FPS converts it to a frame.",
+            "The rendered position includes trims, speed changes, and splits.",
+            "This is output time, not the source clip's timestamp; half-frame ties go forward.",
+        ],
+        [
+            "Seek rendered output time, after trims, speed changes, and splits. Source time is different.",
+            "Output FPS maps seconds to a frame; half-frame ties go forward.",
+            "This is the final timeline position, not source-media time. Don't mix the two up.",
+        ],
+    ),
+}
+for _tip_key, _modes in _DYNAMIC_MENU_TIPS.items():
+    _NORMAL[_tip_key], _DUMBED[_tip_key], _VULGAR[_tip_key] = _modes
+
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),
+    "Beginner":         (_DUMBED, _FALLBACK_DUMBED),
+    # Keep the old internal key available to callers using persisted values.
     "Dumbed Down":      (_DUMBED, _FALLBACK_DUMBED),
     "No Filter 🤬": (_VULGAR, _FALLBACK_VULGAR),
 }
 
-TOOLTIP_MODES = ["Normal", "Off", "Dumbed Down", "No Filter 🤬"]
+TOOLTIP_MODES = ["Normal", "Off", "Beginner", "No Filter 🤬"]
+
+TOOLTIP_MODE_ITEM_TIPS = {
+    "Normal": "Clean, detailed tooltips with straightforward guidance.",
+    "Off": "Turns tooltip popups off across the app.",
+    "Beginner": "Simplified, shorter tooltips that still explain the control.",
+    "No Filter 🤬": "The fully unfiltered No Filter 🤬 mode: profane, joke-heavy tooltips that still describe the control accurately.",
+}
+
+_TOOLTIP_MODE_ALIASES = {
+    "No Filter": "No Filter 🤬",
+    "Dumbed Down": "Beginner",
+}
+
+
+def normalize_tooltip_mode(mode: str | None) -> str:
+    if mode is None:
+        mode = _SettingsManager._DEFAULTS.get("tooltip_mode", "No Filter 🤬")
+    mode = _TOOLTIP_MODE_ALIASES.get(str(mode).strip(), str(mode).strip())
+    return mode if mode in TOOLTIP_MODES else "Normal"
+
+
+def _validate_tip_key(tip_key: str) -> None:
+    """Reject missing, incomplete, or non-cycling public tooltip entries."""
+    if not isinstance(tip_key, str):
+        raise TypeError("Tooltip keys must be strings.")
+    missing_modes = []
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        variants = _MODE_TIPS[mode][0].get(tip_key)
+        if (
+            not variants
+            or any(not isinstance(text, str) or not text.strip() for text in variants)
+            or len({text.casefold().strip() for text in variants if isinstance(text, str)}) < 2
+        ):
+            missing_modes.append(mode)
+    if missing_modes:
+        raise KeyError(
+            f"Tooltip key {tip_key!r} needs at least two distinct non-empty variants for: "
+            + ", ".join(missing_modes)
+        )
 
 # ---------------------------------------------------------------------------
 # TooltipManager
@@ -5695,6 +11432,12 @@ class TooltipManager(QObject):
         self._settings = settings
         # Map widget id → tip key
         self._widget_keys: dict[int, str] = {}
+        # Map widget id → weakref so stale ids from destroyed widgets are
+        # detected before showing a tip (prevents wrong tips after settings
+        # dialog closes and a converter widget reuses the same memory address).
+        import weakref as _weakref
+        self._widget_refs: dict[int, "_weakref.ref"] = {}
+        self._auto_descriptions: dict[int, str] = {}
         # Per-key: next index to show (advances only on widget change)
         self._cycle: dict[str, int] = {}
         # Per-key: index most recently displayed (used to re-show same tip)
@@ -5711,14 +11454,18 @@ class TooltipManager(QObject):
         # Map QTabWidget id → QTabBar so we can handle tooltip events that
         # Qt dispatches to the container rather than the bar child.
         self._tab_widget_to_bar: dict[int, object] = {}
+        self._menu_action_keys: dict[int, tuple[object, dict[int, tuple[object, str]]]] = {}
         # Active theme name injected by MainWindow on every theme change.
         self._active_theme_name: str = ""
+        self._app_stylesheet: str | None = None
+        self._active_mode: str | None = None
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def install_on_app(self, app) -> None:
+        self._app_stylesheet = app.styleSheet()
         app.installEventFilter(self)
 
     def set_active_theme(self, theme_name: str) -> None:
@@ -5727,11 +11474,58 @@ class TooltipManager(QObject):
         Called by MainWindow whenever the theme changes so theme-aware tooltips
         can reference the active theme by name.
         """
-        self._active_theme_name = theme_name or ""
+        theme_name = theme_name or ""
+        if theme_name != self._active_theme_name:
+            self._hide_active_tooltip()
+            self._active_theme_name = theme_name
+
+    @staticmethod
+    def _hide_active_tooltip() -> None:
+        """Dismiss a tooltip styled with an outdated theme, font, or palette."""
+        try:
+            from PyQt6.QtWidgets import QToolTip
+            QToolTip.hideText()
+        except (AttributeError, ImportError):
+            pass
 
     def register(self, widget, tip_key: str) -> None:
-        """Map widget → tip_key so tooltips cycle through variants."""
-        self._widget_keys[id(widget)] = tip_key
+        """Map widget → tip_key so tooltips cycle through variants.
+
+        A weak reference removes stale entries when the Python wrapper is
+        collected, and lets eventFilter reject entries for a different object.
+        """
+        _validate_tip_key(tip_key)
+        import weakref as _weakref
+        wid = id(widget)
+        previous_ref = self._widget_refs.get(wid)
+        previous_auto = (
+            self._auto_descriptions.get(wid)
+            if previous_ref is not None and previous_ref() is widget else None
+        )
+        self._widget_keys[wid] = tip_key
+        manager_ref = _weakref.ref(self)
+
+        def _widget_cleanup(ref):
+            manager = manager_ref()
+            if manager is not None and manager._widget_refs.get(wid) is ref:
+                manager._widget_keys.pop(wid, None)
+                manager._widget_refs.pop(wid, None)
+                manager._auto_descriptions.pop(wid, None)
+
+        try:
+            self._widget_refs[wid] = _weakref.ref(widget, _widget_cleanup)
+        except TypeError:
+            # Some objects do not support weak references; proceed without.
+            self._widget_refs.pop(wid, None)
+        # Keep useful help available to assistive technology even when tooltip
+        # popups are disabled. An explicit accessible description always wins.
+        description = widget.accessibleDescription()
+        if not description.strip() or (previous_auto is not None and description == previous_auto):
+            description = _MODE_TIPS["Normal"][0][tip_key][0]
+            widget.setAccessibleDescription(description)
+            self._auto_descriptions[wid] = description
+        else:
+            self._auto_descriptions.pop(wid, None)
         # Ensure native tooltip is cleared so we control it fully
         widget.setToolTip("")
 
@@ -5743,6 +11537,8 @@ class TooltipManager(QObject):
         Also registers the parent QTabWidget (if any) so tooltip events
         dispatched at the container level are handled correctly.
         """
+        for tip_key in tip_keys:
+            _validate_tip_key(tip_key)
         bar_id = id(tab_bar)
         self._tab_bar_keys[bar_id] = list(tip_keys)
         # Keep a strong Python reference so id(tab_bar) stays stable.
@@ -5750,14 +11546,16 @@ class TooltipManager(QObject):
         tab_bar.setToolTip("")
         # When the QTabBar is destroyed, remove its refs so the O(N) scan
         # in eventFilter does not accumulate stale entries over time.
-        # Use a default-argument to capture bar_id by value; a bare `lambda`
-        # would capture it by reference which can give the wrong id if the
-        # variable is ever reassigned.
-        # The destroyed signal passes the dying QObject as a positional argument;
-        # we accept it with a leading dummy parameter so it does not accidentally
-        # override the `bid` default and call cleanup with the wrong value.
+        # Use functools.partial + a named inner function instead of a lambda
+        # with a keyword-only default arg; PyQt6 6.11+ introspects slot
+        # signatures and raises TypeError for keyword-only parameters.
+        import functools as _functools
+
+        def _tab_bar_cleanup(captured_bid, *_args):
+            self._cleanup_tab_bar(captured_bid)
+
         try:
-            tab_bar.destroyed.connect(lambda *_args, bid=bar_id: self._cleanup_tab_bar(bid))
+            tab_bar.destroyed.connect(_functools.partial(_tab_bar_cleanup, bar_id))
         except Exception:
             pass
         # Also clear per-tab native tooltips
@@ -5776,9 +11574,39 @@ class TooltipManager(QObject):
         except Exception:
             pass
 
+    def register_menu_actions(self, menu, action_keys: dict) -> None:
+        """Register dynamic QMenu actions for mode-aware cycling tooltips."""
+        mapping: dict[int, tuple[object, str]] = {}
+        for action, tip_key in action_keys.items():
+            _validate_tip_key(tip_key)
+            # Retain Normal help for accessibility and in case the manager is
+            # not installed; the app event filter substitutes the active mode.
+            action.setToolTip(_MODE_TIPS["Normal"][0][tip_key][0])
+            mapping[id(action)] = (action, tip_key)
+
+        menu_id = id(menu)
+        self._menu_action_keys[menu_id] = (menu, mapping)
+        import functools as _functools
+        import weakref as _weakref
+        manager_ref = _weakref.ref(self)
+
+        def _menu_cleanup(captured_id, *_args):
+            manager = manager_ref()
+            if manager is not None:
+                manager._menu_action_keys.pop(captured_id, None)
+
+        try:
+            menu.destroyed.connect(_functools.partial(_menu_cleanup, menu_id))
+        except Exception:
+            pass
+
     def mode(self) -> str:
         default = _SettingsManager._DEFAULTS.get("tooltip_mode", "No Filter 🤬")
-        return self._settings.get("tooltip_mode", default)
+        mode = normalize_tooltip_mode(self._settings.get("tooltip_mode", default))
+        if self._active_mode is not None and mode != self._active_mode:
+            self._hide_active_tooltip()
+        self._active_mode = mode
+        return mode
 
     def _cleanup_tab_bar(self, bar_id: int) -> None:
         """Remove all refs for a destroyed QTabBar to prevent stale-ref scans."""
@@ -5797,10 +11625,56 @@ class TooltipManager(QObject):
     # ------------------------------------------------------------------
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if event.type() != QEvent.Type.ToolTip:
+        event_type = event.type()
+        if event_type == QEvent.Type.StyleChange:
+            try:
+                from PyQt6.QtWidgets import QApplication
+                app = QApplication.instance()
+                if app is not None and self._app_stylesheet is not None:
+                    stylesheet = app.styleSheet()
+                    if stylesheet != self._app_stylesheet:
+                        self._app_stylesheet = stylesheet
+                        self._hide_active_tooltip()
+            except ImportError:
+                pass
+            return False
+        if event_type in (
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.ApplicationPaletteChange,
+        ):
+            try:
+                from PyQt6.QtWidgets import QApplication
+                if QApplication.instance() is obj:
+                    self._hide_active_tooltip()
+            except ImportError:
+                pass
+            return False
+        if event_type != QEvent.Type.ToolTip:
             return False
 
+        if self.mode() == "Off":
+            self._hide_active_tooltip()
+            return True
+
         obj_id = id(obj)
+        menu_record = self._menu_action_keys.get(obj_id)
+        if menu_record is None:
+            for menu_id, (registered_menu, _action_map) in self._menu_action_keys.items():
+                try:
+                    if registered_menu is obj:
+                        obj_id = menu_id
+                        menu_record = self._menu_action_keys.get(menu_id)
+                        break
+                except RuntimeError:
+                    pass
+        if menu_record is not None:
+            try:
+                action = obj.actionAt(event.pos())
+            except (RuntimeError, AttributeError):
+                action = None
+            action_record = menu_record[1].get(id(action)) if action is not None else None
+            if action_record is not None and action_record[0] is action:
+                return self._show_tip_for_key(obj, event, action_record[1])
 
         # Check if this is a registered QTabBar with per-tab keys
         tab_keys = self._tab_bar_keys.get(obj_id)
@@ -5853,6 +11727,18 @@ class TooltipManager(QObject):
         if key is None:
             return False
 
+        # Verify the stored weak reference is still alive and refers to the
+        # same object.  If not, the entry is stale (e.g., a settings-dialog
+        # widget was destroyed and a converter widget reused its address).
+        ref = self._widget_refs.get(id(obj))
+        if ref is not None:
+            live = ref()
+            if live is None or live is not obj:
+                # Stale — clean up and do not show the tip.
+                self._widget_keys.pop(id(obj), None)
+                self._widget_refs.pop(id(obj), None)
+                return False
+
         return self._show_tip_for_key(obj, event, key)
 
     def _handle_tab_bar_tooltip(self, tab_bar, event, tab_keys: list) -> bool:
@@ -5879,8 +11765,10 @@ class TooltipManager(QObject):
             QToolTip.hideText()
             return True
 
-        tips_dict, fallback = _MODE_TIPS.get(mode, _MODE_TIPS["Normal"])
-        variants = tips_dict.get(key, fallback)
+        tips_dict, _fallback = _MODE_TIPS[mode]
+        variants = tips_dict.get(key)
+        if not variants:
+            raise KeyError(f"Tooltip key {key!r} has no variants for mode {mode!r}.")
         n = len(variants)
 
         # Only advance the cycle counter when the user moves to a different
@@ -5893,7 +11781,7 @@ class TooltipManager(QObject):
             self._last_shown_key = key
         else:
             # Re-show the same tip that was last displayed for this widget.
-            idx = self._shown_idx.get(key, 0)
+            idx = self._shown_idx.get(key, 0) % n
 
         tip_text = variants[idx]
         # For theme-aware keys, append a per-theme personality line so the
@@ -5905,6 +11793,12 @@ class TooltipManager(QObject):
                 tip_text = f"{tip_text}\n\n{flavor}"
             else:
                 tip_text = f"{tip_text}\n\n🎨 Active theme: {self._active_theme_name}"
+        try:
+            dynamic_context = obj.toolTip().strip()
+        except (AttributeError, RuntimeError):
+            dynamic_context = ""
+        if dynamic_context and dynamic_context not in tip_text:
+            tip_text = f"{tip_text}\n\n{dynamic_context}"
         try:
             from PyQt6.QtWidgets import QToolTip
             QToolTip.showText(event.globalPos(), tip_text, obj)

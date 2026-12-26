@@ -1,29 +1,82 @@
 """
 Alpha & RGBA Adjuster tab widget.
 """
+import copy
 import datetime
 import logging
 import os
+import shutil
+import tempfile
 import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QImage, QKeySequence, QShortcut
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QSpinBox, QCheckBox, QFileDialog,
+    QSpinBox, QCheckBox, QFileDialog, QColorDialog,
     QProgressBar, QGroupBox, QScrollArea,
     QGridLayout, QLineEdit, QSplitter,
-    QMessageBox, QTextEdit,
+    QMessageBox, QTextEdit, QMenu,
+    QAbstractSpinBox, QApplication, QBoxLayout, QSizePolicy, QComboBox,
+    QStackedWidget, QToolButton, QInputDialog,
 )
 
 from ..core.presets import PresetManager
-from ..core.alpha_processor import collect_files
+from ..core.alpha_processor import (
+    collect_files, plan_alpha_folder_transfer, transfer_alpha_folders,
+    SUPPORTED_READ, _has_wand, apply_alpha_postprocess,
+)
 from ..core.worker import AlphaWorker
 from .drop_list import DropFileList
 from .preview_pane import BeforeAfterWidget
+from ..core.file_converter import svg_input_available
+
+
+def _alpha_capability_summary() -> str:
+    svg_ready = svg_input_available()
+    parts = [
+        "Ready: raster alpha/RGBA processing and preview tools are available.",
+    ]
+    if svg_ready:
+        parts.append("SVG inputs ready (bundled QtSvg or an available renderer).")
+    else:
+        parts.append("SVG inputs unavailable: SVG renderer runtime missing.")
+    if _has_wand():
+        parts.append("Complex DDS helpers ready.")
+    else:
+        parts.append("Complex DDS helpers limited without ImageMagick/wand.")
+    return " ".join(parts)
+
+
+def _alpha_capability_has_limits() -> bool:
+    return not svg_input_available() or not _has_wand()
+
+
+def _alpha_capability_details() -> str:
+    lines = [
+        _alpha_capability_summary(),
+        "",
+        "Optional alpha-path dependencies:",
+        "• SVG input: "
+        + ("ready" if svg_input_available() else "limited (SVG renderer runtime missing)"),
+        "• ImageMagick/wand: "
+        + ("ready" if _has_wand() else "limited (complex DDS inspection / compressed DDS helpers unavailable)"),
+    ]
+    return "\n".join(lines)
+
+
+def _alpha_next_step_text(has_files: bool, preview_path: str, helper_text: str) -> str:
+    if not has_files:
+        return "Next step: add image files to preview or process, then choose a preset or manual adjustments."
+    if preview_path:
+        if "atlas" in helper_text.lower() or "heat-map" in helper_text.lower():
+            return "Next step: review the preview helpers, fine-tune the adjustments, then process the batch or send zones to Alpha Painter."
+        return "Next step: review the before/after preview, fine-tune the adjustments, then process the batch when ready."
+    return "Next step: select a queued image to inspect the preview, then adjust settings or run the batch."
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +106,7 @@ class _AlphaPreviewLoader(QThread):
 
     @staticmethod
     def _alpha_stats(img) -> dict:
-        """Return min/max/mean/percent_nonzero alpha for a PIL RGBA image."""
+        """Return alpha summary and per-value pixel counts for a PIL image."""
         import numpy as np
         img_rgba = img.convert("RGBA") if img.mode != "RGBA" else img
         try:
@@ -61,11 +114,22 @@ class _AlphaPreviewLoader(QThread):
             alpha = arr[:, :, 3]
             total_pixels = alpha.size
             nonzero = int(np.count_nonzero(alpha))
+            histogram = np.bincount(alpha.ravel(), minlength=256)
+            transparent = int(histogram[0])
+            opaque = int(histogram[255])
+            partial = total_pixels - transparent - opaque
             return {
                 "min": int(alpha.min()),
                 "max": int(alpha.max()),
                 "mean": float(alpha.mean()),
                 "percent_nonzero": round(nonzero / max(total_pixels, 1) * 100, 1),
+                "histogram": histogram.tolist(),
+                "transparent_count": transparent,
+                "transparent_percent": round(transparent / max(total_pixels, 1) * 100, 1),
+                "partial_count": partial,
+                "partial_percent": round(partial / max(total_pixels, 1) * 100, 1),
+                "opaque_count": opaque,
+                "opaque_percent": round(opaque / max(total_pixels, 1) * 100, 1),
             }
         finally:
             if img_rgba is not img:
@@ -77,11 +141,15 @@ class _AlphaPreviewLoader(QThread):
                 load_image,
                 apply_alpha_preset,
                 apply_manual_alpha,
-                apply_rgba_adjust,
+                apply_alpha_postprocess,
             )
             from .preview_pane import _pil_to_qimage
+            from ..core.file_converter import _is_compressed_svg, SVGZ_PREVIEW_PIXEL_LIMIT
 
-            orig = load_image(self._path)  # always RGBA PIL image
+            if _is_compressed_svg(self._path):
+                orig = load_image(self._path, pixel_limit=SVGZ_PREVIEW_PIXEL_LIMIT)
+            else:
+                orig = load_image(self._path)  # always RGBA PIL image
             processed = None
             try:
                 # If the user has already moved to a different file, bail out now
@@ -106,19 +174,10 @@ class _AlphaPreviewLoader(QThread):
                 else:
                     processed = orig
 
-                # Apply optional RGBA channel adjustments
-                rgb = self._manual.get("rgb") if self._manual else None
-                if rgb and (rgb.get("r") or rgb.get("g") or rgb.get("b") or rgb.get("a")):
-                    _tmp = apply_rgba_adjust(
-                        processed,
-                        red_delta=rgb.get("r", 0),
-                        green_delta=rgb.get("g", 0),
-                        blue_delta=rgb.get("b", 0),
-                        alpha_delta=rgb.get("a", 0),
-                    )
-                    if processed is not orig:
-                        processed.close()
-                    processed = _tmp
+                postprocessed = apply_alpha_postprocess(processed, self._manual)
+                if processed is not orig and postprocessed is not processed:
+                    processed.close()
+                processed = postprocessed
 
                 after_qi = _pil_to_qimage(processed)
                 after_stats = self._alpha_stats(processed)
@@ -137,6 +196,122 @@ class _AlphaPreviewLoader(QThread):
                 self.failed.emit(traceback.format_exc())
             except RuntimeError:
                 pass  # receiver destroyed; nothing to do
+
+
+
+# ---------------------------------------------------------------------------
+# Background worker: expand directories to file lists without blocking the UI
+# ---------------------------------------------------------------------------
+
+class _FileCollectThread(QThread):
+    """Walk directories in a background thread, emitting batches of found paths.
+
+    Use this whenever the incoming paths might include large directories that
+    would block the Qt event loop if scanned synchronously.  The caller should
+    connect ``files_found`` to process batches of paths as they arrive, and
+    ``finished`` (inherited from QThread) to perform final clean-up.
+    """
+
+    #: Emitted with a list of newly discovered file paths every CHUNK files.
+    files_found = pyqtSignal(list)
+    #: Total number of files found (emitted once on completion).
+    scan_done = pyqtSignal(int)
+    scan_failed = pyqtSignal(str)
+
+    _CHUNK = 500  # emit a signal every N files so the UI can add them progressively
+    _live_threads: set = set()
+
+    def __init__(self, paths: list[str], extensions: set, recursive: bool):
+        super().__init__()
+        self._paths = paths
+        self._extensions = extensions
+        self._recursive = recursive
+        self._stop = False
+
+    def start(self, priority=QThread.Priority.InheritPriority) -> None:
+        self._live_threads.add(self)
+        self.finished.connect(self._release)
+        try:
+            super().start(priority)
+        except Exception:
+            self._live_threads.discard(self)
+            raise
+
+    def _release(self) -> None:
+        self._live_threads.discard(self)
+        self.deleteLater()
+
+    def stop(self) -> None:
+        """Request early termination (e.g. when the user adds another batch)."""
+        self._stop = True
+
+    def run(self) -> None:
+        try:
+            self._scan()
+        except Exception as exc:
+            logger.exception("Folder scan failed")
+            try:
+                self.scan_failed.emit(str(exc).strip() or "Folder scan failed.")
+            except RuntimeError:
+                pass
+
+    def _scan(self) -> None:
+        buffer: list[str] = []
+        total = 0
+        for p in self._paths:
+            if self._stop:
+                break
+            p = os.path.normpath(p)
+            if os.path.isfile(p):
+                if Path(p).suffix.lower() in self._extensions:
+                    buffer.append(p)
+                    total += 1
+                    if len(buffer) >= self._CHUNK:
+                        try:
+                            self.files_found.emit(list(buffer))
+                        except RuntimeError:
+                            return
+                        buffer.clear()
+            elif os.path.isdir(p):
+                if self._recursive:
+                    for root, _, files in os.walk(p):
+                        if self._stop:
+                            break
+                        for f in files:
+                            if self._stop:
+                                break
+                            if Path(f).suffix.lower() in self._extensions:
+                                buffer.append(os.path.join(root, f))
+                                total += 1
+                                if len(buffer) >= self._CHUNK:
+                                    try:
+                                        self.files_found.emit(list(buffer))
+                                    except RuntimeError:
+                                        return
+                                    buffer.clear()
+                else:
+                    for f in os.listdir(p):
+                        if self._stop:
+                            break
+                        fp = os.path.join(p, f)
+                        if os.path.isfile(fp) and Path(f).suffix.lower() in self._extensions:
+                            buffer.append(fp)
+                            total += 1
+                            if len(buffer) >= self._CHUNK:
+                                try:
+                                    self.files_found.emit(list(buffer))
+                                except RuntimeError:
+                                    return
+                                buffer.clear()
+        if buffer and not self._stop:
+            try:
+                self.files_found.emit(buffer)
+            except RuntimeError:
+                return
+        try:
+            self.scan_done.emit(total)
+        except RuntimeError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -170,34 +345,81 @@ class AlphaFixerTab(QWidget):
     # Emitted when files are first dragged over the drop zone.
     drag_entered = pyqtSignal()
     preview_refreshed = pyqtSignal()
+    # Emitted when the user right-clicks the alpha-vis preview and chooses to
+    # share detected zone masks with the Selective Alpha tool.
+    # Carries a list of (alpha_value: int, bool_mask: np.ndarray) tuples.
+    zone_masks_shared = pyqtSignal(list)
+    alpha_channel_shared = pyqtSignal(object)
+    # Emitted when the output directory is changed (browse or typed).
+    # Carries the new path string (empty string = same as source).
+    output_dir_changed = pyqtSignal(str)
+    status_notice = pyqtSignal(str, int)
+    queue_status_changed = pyqtSignal(str)
+    SHORTCUT_DEFS = (
+        ("alpha_run", "F5", "Start processing batch", "Alpha & RGBA"),
+        ("alpha_stop", "Escape", "Stop the current operation", "Alpha & RGBA"),
+        ("alpha_add_files", "Ctrl+O", "Add image files to the queue", "Alpha & RGBA"),
+        ("alpha_add_folder", "Ctrl+Shift+O", "Add a folder to the queue", "Alpha & RGBA"),
+    )
 
     def __init__(self, preset_manager: PresetManager, settings_manager, parent=None):
         super().__init__(parent)
         self._presets = preset_manager
         self._settings = settings_manager
         self._worker = None
+        # Background file-collection thread (avoids UI freeze on large folders)
+        self._collect_thread: _FileCollectThread | None = None
+        self._last_thumb_pause_count = 0
         # ETA tracking for large batch runs
         self._batch_start_time: float = 0.0
         self._batch_total: int = 0
+        self._stop_requested = False
+        self._batch_outputs: dict[str, str] = {}
         # Compare preview state
         self._preview_path: str | None = None
+        self._channel_operation: dict | None = None
         self._preview_loader: _AlphaPreviewLoader | None = None
+        self._preview_request_id = 0
+        self._retired_preview_loaders: set[_AlphaPreviewLoader] = set()
         # Debounce timer so rapid fine-tune slider changes don't flood with threads
         self._preview_debounce = QTimer(self)
         self._preview_debounce.setSingleShot(True)
         self._preview_debounce.setInterval(150)  # ms -- wait for user to settle
         self._preview_debounce.timeout.connect(self._update_compare)
+        self._rom_detection_paths: list[str] = []
+        self._rom_detection_timer = QTimer(self)
+        self._rom_detection_timer.setSingleShot(True)
+        self._rom_detection_timer.setInterval(200)
+        self._rom_detection_timer.timeout.connect(self._flush_rom_detection)
+        # Spinner timer: animates the run button text while processing
+        self._spinner_timer = QTimer(self)
+        self._spinner_timer.setInterval(150)
+        self._spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+        self._spinner_idx = 0
+        self._spinner_timer.timeout.connect(self._tick_spinner)
         self._setup_ui()
+        self.queue_status_changed.connect(self._refresh_session_status)
         self._setup_shortcuts()
+        self._refresh_session_status()
 
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
 
     def _setup_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(12, 12, 12, 12)
-        main_layout.setSpacing(10)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(10, 10, 10, 10)
+        outer_layout.setSpacing(8)
+        self._content_scroll = QScrollArea()
+        self._content_scroll.setWidgetResizable(True)
+        self._content_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._content_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        outer_layout.addWidget(self._content_scroll)
+        self._content = QWidget()
+        self._content_scroll.setWidget(self._content)
+        main_layout = QVBoxLayout(self._content)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(8)
 
         # Header – uses the default-theme label; updated to the active theme via update_theme()
         from .theme_engine import get_theme_tab_labels
@@ -207,17 +429,44 @@ class AlphaFixerTab(QWidget):
         self._hdr = hdr
         main_layout.addWidget(hdr)
 
+        self._capability_lbl = QLabel(_alpha_capability_summary())
+        self._capability_lbl.setWordWrap(True)
+        self._capability_lbl.setProperty(
+            "capabilityState", "limited" if _alpha_capability_has_limits() else "ready"
+        )
+        self._capability_lbl.setToolTip(_alpha_capability_details())
+        self._capability_lbl.clear()
+        self._capability_lbl.hide()
+        main_layout.addWidget(self._capability_lbl)
+        self._session_status_lbl = QLabel("")
+        self._session_status_lbl.setWordWrap(True)
+        self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._session_status_lbl.setProperty("toolGuidance", True)
+        self._session_status_lbl.hide()
+        main_layout.addWidget(self._session_status_lbl)
+        self._next_step_lbl = QLabel("", self._content)
+        self._next_step_lbl.setWordWrap(True)
+        self._next_step_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._next_step_lbl.setProperty("toolGuidance", True)
+        self._next_step_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._next_step_lbl.setAccessibleName("Alpha Painter next step")
+        self._next_step_lbl.setAccessibleDescription(
+            "Short guided next step that explains what to do in the Alpha Painter."
+        )
+        self._next_step_lbl.hide()
+        main_layout.addWidget(self._next_step_lbl)
+
         outer_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._splitter = outer_splitter
         outer_splitter.setChildrenCollapsible(False)
 
         # ==============================================================
         # Left panel: file list  +  before/after comparison
         # ==============================================================
         left = QWidget()
-        left.setMinimumWidth(320)
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 6, 0)
-        lv.setSpacing(6)
+        lv.setContentsMargins(0, 0, 4, 0)
+        lv.setSpacing(5)
 
         lbl_files = QLabel("Input Files / Folders  (drag & drop supported)")
         lbl_files.setObjectName("section")
@@ -232,6 +481,20 @@ class AlphaFixerTab(QWidget):
         btn_row.addWidget(self._btn_add_folder)
         btn_row.addWidget(self._btn_clear)
         lv.addLayout(btn_row)
+        self._btn_transfer_folder_alpha = QPushButton(
+            "Transfer alpha…"
+        )
+        self._btn_transfer_folder_alpha.setAccessibleName(
+            "Transfer alpha from original texture folder"
+        )
+        self._btn_transfer_folder_alpha.setAccessibleDescription(
+            "Review exact filename matches between original and replacement texture folders, "
+            "then write a lossless PNG output tree without changing either source folder."
+        )
+        self._btn_transfer_folder_alpha.clicked.connect(
+            self._transfer_folder_alpha
+        )
+        lv.addWidget(self._btn_transfer_folder_alpha)
 
         self._recursive_check = QCheckBox("Include subfolders")
         self._recursive_check.setChecked(
@@ -244,10 +507,9 @@ class AlphaFixerTab(QWidget):
         grp_out = QGroupBox("Output")
         self._grp_out = grp_out
         go_layout = QGridLayout(grp_out)
-        go_layout.setContentsMargins(10, 14, 10, 12)
+        go_layout.setContentsMargins(8, 12, 8, 10)
         go_layout.setColumnStretch(0, 0)
         go_layout.setColumnStretch(1, 1)
-        go_layout.setColumnMinimumWidth(0, 120)
         go_layout.setHorizontalSpacing(12)
         go_layout.setVerticalSpacing(10)
         # Explicit row minimum heights prevent the nested QHBoxLayout in row 0
@@ -260,29 +522,27 @@ class AlphaFixerTab(QWidget):
         lbl_out_folder = QLabel("Output folder:")
         lbl_out_folder.setMinimumHeight(24)
         go_layout.addWidget(lbl_out_folder, 0, 0)
-        out_row = QHBoxLayout()
         self._out_dir_edit = QLineEdit()
+        lbl_out_folder.setBuddy(self._out_dir_edit)
         self._out_dir_edit.setPlaceholderText("Same as source (default)")
         self._out_dir_edit.setMinimumHeight(28)
         self._btn_out_dir = QPushButton("Browse…")
         self._btn_out_dir.setMinimumHeight(28)
         self._btn_out_dir.setMinimumWidth(80)
-        out_row.addWidget(self._out_dir_edit, 1)
-        out_row.addWidget(self._btn_out_dir)
-        go_layout.addLayout(out_row, 0, 1)
+        go_layout.addWidget(self._out_dir_edit, 0, 1)
+        go_layout.addWidget(self._btn_out_dir, 0, 2)
 
         lbl_suffix = QLabel("Filename suffix:")
         lbl_suffix.setMinimumHeight(24)
         go_layout.addWidget(lbl_suffix, 1, 0)
         self._suffix_edit = QLineEdit()
+        lbl_suffix.setBuddy(self._suffix_edit)
         self._suffix_edit.setPlaceholderText("e.g. _fixed  (blank = overwrite source)")
         self._suffix_edit.setMinimumHeight(28)
         saved_suffix = self._settings.get("output_suffix", "")
         if saved_suffix:
             self._suffix_edit.setText(saved_suffix)
         go_layout.addWidget(self._suffix_edit, 1, 1)
-
-        lv.addWidget(grp_out)
 
         # ---- File list area (inside the scrollable controls panel) ----
         list_area = QWidget()
@@ -291,7 +551,7 @@ class AlphaFixerTab(QWidget):
         la_layout.setSpacing(4)
 
         self._file_list = DropFileList()
-        self._file_list.setMinimumHeight(120)
+        self._file_list.setMinimumHeight(180)
         self._file_list.setToolTip(
             "Files queued for processing.\n"
             "• Drag files/folders here from Explorer/Finder\n"
@@ -308,27 +568,28 @@ class AlphaFixerTab(QWidget):
         self._rom_banner = QLabel()
         self._rom_banner.setObjectName("rom_banner")
         self._rom_banner.setWordWrap(True)
+        self._rom_banner.setAccessibleName("Game folder detection banner")
+        self._rom_banner.setAccessibleDescription(
+            "Shows the detected console, disc ID, title guess, and optional cover art for game folders."
+        )
         self._rom_banner.hide()
         la_layout.addWidget(self._rom_banner)
 
         lv.addWidget(list_area, 1)
+        lv.addWidget(grp_out)
 
-        # Wrap controls + file-list in a scroll area so they remain accessible
-        # on smaller windows.  The compare widget lives OUTSIDE this scroll area
-        # so it is never clipped by layout size constraints.
-        # Do NOT set an explicit minimum height here: the QVBoxLayout already
-        # computes a natural minimum (~370 px) from its children, and the
-        # scroll area respects that value.  An explicit override smaller than
-        # the natural minimum (e.g. 300 px) would allow the scroll area to
-        # squish the widget below its natural minimum, causing rows in the
-        # Output group-box and the file list to visually overlap.
+        # Keep separate controls/preview sizing on wide windows; compact mode
+        # expands the controls viewport and scrolls the entire tab vertically.
         left_scroll = QScrollArea()
         left_scroll.setWidget(left)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        left_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._left_scroll = left_scroll
 
-        # ---- Before/after compare panel (outside scroll area, always visible) ----
+        # ---- Before/after compare panel ----
         compare_area = QWidget()
+        self._compare_area = compare_area   # kept for show/hide when popping out
         ca_layout = QVBoxLayout(compare_area)
         ca_layout.setContentsMargins(0, 0, 0, 0)
         ca_layout.setSpacing(2)
@@ -346,12 +607,43 @@ class AlphaFixerTab(QWidget):
             "Overlay a false-colour heat-map on the alpha channel in both preview images.\n"
             "Red = fully transparent (α 0), Yellow = semi-transparent (α 128),\n"
             "Green = fully opaque (α 255).\n"
+            "The heat-map is opaque so transparent pixels remain visible.\n"
             "This is purely a visual aid — it does NOT change how files are processed."
         )
         ca_layout.addWidget(self._alpha_vis_check)
+        self._atlas_detect_check = QCheckBox("🗺  Show Atlas")
+        self._atlas_detect_check.setToolTip(
+            "Overlay estimated atlas region boundaries on the preview. "
+            "This does not change the texture."
+        )
+        ca_layout.addWidget(self._atlas_detect_check)
+        self._btn_open_atlas_builder = QPushButton("Open in Texture Atlas Builder")
+        self._btn_open_atlas_builder.setToolTip(
+            "Open the current adjusted preview and displayed atlas regions in Texture Atlas Builder. "
+            "If no preview is available yet, open the selected source."
+        )
+        self._btn_open_atlas_builder.setAccessibleName("Open in Texture Atlas Builder")
+        self._btn_open_atlas_builder.setEnabled(False)
+        ca_layout.addWidget(self._btn_open_atlas_builder)
+        preview_hint = QLabel(
+            "Preview helpers only change the viewer, not the processed file."
+        )
+        self._preview_hint_lbl = preview_hint
+        preview_hint.setProperty("toolGuidance", True)
+        preview_hint.setWordWrap(True)
+        ca_layout.addWidget(preview_hint)
+        self._preview_helper_lbl = QLabel("Preview helpers idle.")
+        self._preview_helper_lbl.setObjectName("alphaPreviewHelperStatus")
+        self._preview_helper_lbl.setProperty("toolGuidance", True)
+        self._preview_helper_lbl.setWordWrap(True)
+        ca_layout.addWidget(self._preview_helper_lbl)
+        self._atlas_cells: list[tuple[int, int, int, int]] = []
+        self._atlas_regions: list[dict] = []
+        self._atlas_error = False
 
         # Row: [Before stats panel] [BeforeAfterWidget] [After stats panel]
         compare_row = QHBoxLayout()
+        self._compare_row = compare_row
         compare_row.setContentsMargins(0, 0, 0, 0)
         compare_row.setSpacing(4)
 
@@ -375,39 +667,64 @@ class AlphaFixerTab(QWidget):
 
         self._compare = BeforeAfterWidget()
         self._compare.setMinimumHeight(180)
+        # Right-click on the compare preview lets users export detected alpha
+        # zones directly to the Selective Alpha tool (cross-tool clipboard).
+        self._compare.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._compare.customContextMenuRequested.connect(self._on_compare_context_menu)
 
         compare_row.addWidget(self._before_stats_lbl, 0)
         compare_row.addWidget(self._compare, 1)
         compare_row.addWidget(self._after_stats_lbl, 0)
         ca_layout.addLayout(compare_row, 1)
 
-        # Left column: vertical splitter – controls/file-list panel on top
-        # (scrollable), compare panel on the bottom (always fully visible).
+        # "Redock" button shown when the compare panel is popped out
+        self._btn_dock_back = QPushButton("⇙  Redock Preview")
+        self._btn_dock_back.setMinimumHeight(30)
+        self._btn_dock_back.setToolTip(
+            "The preview is currently in a floating window.\n"
+            "Click to close the floating window and redock the preview here."
+        )
+        self._btn_dock_back.setAccessibleName("Redock preview")
+        self._btn_dock_back.setAccessibleDescription(self._btn_dock_back.toolTip())
+        self._btn_dock_back.setVisible(False)
+        self._btn_dock_back.clicked.connect(self._on_dock_back_clicked)
+        ca_layout.addWidget(self._btn_dock_back)
+
+        # Left column: controls/file-list above the independent compare panel.
         left_vsplit = QSplitter(Qt.Orientation.Vertical)
         left_vsplit.setChildrenCollapsible(False)
-        left_vsplit.setMinimumWidth(320)
         left_vsplit.addWidget(left_scroll)
         left_vsplit.addWidget(compare_area)
         left_vsplit.setSizes([420, 380])
+        self._left_vsplit = left_vsplit          # saved so pop-out can resize it
+        self._left_vsplit_normal_sizes: list[int] = [420, 380]
         outer_splitter.addWidget(left_vsplit)
 
         # ==============================================================
         # Right panel: run controls + alpha settings
         # ==============================================================
         right = QWidget()
-        right.setMinimumWidth(380)
         rv = QVBoxLayout(right)
-        rv.setContentsMargins(6, 0, 0, 0)
-        rv.setSpacing(8)
+        rv.setContentsMargins(4, 0, 0, 0)
+        rv.setSpacing(10)
 
         # Run controls – at the very top so the Process button is always
         # immediately visible when the tab is opened.
+        run_heading = QLabel("Process batch")
+        run_heading.setObjectName("section")
+        rv.addWidget(run_heading)
         run_row = QHBoxLayout()
         self._btn_run = QPushButton("▶  Process  [F5]")
         self._btn_run.setObjectName("accent")
         self._btn_run.setMinimumHeight(40)
+        self._btn_run.setAccessibleName("Process queued files")
+        self._btn_run.setAccessibleDescription(
+            "Start processing the queued files with the selected alpha settings."
+        )
         self._btn_stop = QPushButton("■  Stop  [Esc]")
         self._btn_stop.setEnabled(False)
+        self._btn_stop.setAccessibleName("Stop processing")
+        self._btn_stop.setAccessibleDescription("Stop the current alpha processing batch.")
         run_row.addWidget(self._btn_run, 1)
         run_row.addWidget(self._btn_stop)
         rv.addLayout(run_row)
@@ -421,19 +738,40 @@ class AlphaFixerTab(QWidget):
         self._status_lbl.setObjectName("subheader")
         rv.addWidget(self._status_lbl)
 
+        # Undo Last Batch button — hidden until a successful in-place batch (item 10)
+        self._btn_undo_batch = QPushButton("↩  Undo Last Batch")
+        self._btn_undo_batch.setStyleSheet(
+            "QPushButton { background: #7a4800; color: #ffe0a0; border: 1px solid #ff9800; "
+            "border-radius: 4px; padding: 4px 8px; }"
+            "QPushButton:hover { background: #a05800; }"
+            "QPushButton:pressed { background: #5a3000; }"
+        )
+        self._btn_undo_batch.setMinimumHeight(30)
+        self._btn_undo_batch.setToolTip(
+            "Restore the original files from the last batch that was processed in-place.\n"
+            "The backup is kept until the next batch replaces it."
+        )
+        self._btn_undo_batch.setAccessibleName("Undo last batch")
+        self._btn_undo_batch.setAccessibleDescription(self._btn_undo_batch.toolTip())
+        self._btn_undo_batch.setVisible(False)
+        self._btn_undo_batch.clicked.connect(self._on_undo_batch)
+        rv.addWidget(self._btn_undo_batch)
+        # Track backup manifest: list of (original_path, backup_path) tuples
+        self._last_backup_pairs: list[tuple[str, str]] = []
+        self._last_backup_dir: str = ""
+
         # Alpha channel settings section
         grp_tune = QGroupBox("Alpha Channel Settings")
         self._grp_tune = grp_tune
         gt_layout = QGridLayout(grp_tune)
-        gt_layout.setContentsMargins(10, 14, 10, 12)
+        gt_layout.setContentsMargins(8, 12, 8, 10)
         gt_layout.setColumnStretch(0, 0)
         gt_layout.setColumnStretch(1, 1)
-        gt_layout.setColumnMinimumWidth(0, 165)
         gt_layout.setHorizontalSpacing(12)
         gt_layout.setVerticalSpacing(8)
 
         # Brief hint so users immediately understand the workflow.
-        hint_lbl = QLabel(
+        range_help = (
             "ℹ  Normalize the alpha channel to a new range.  "
             "The image's darkest pixel maps to Min, the brightest maps to Max — "
             "all others scale proportionally in between.  "
@@ -441,6 +779,10 @@ class AlphaFixerTab(QWidget):
             "clamped: below Min → Min, above Max → Max, within [Min, Max] → unchanged.  "
             "Set Min = Max to force every pixel to exactly that value."
         )
+        hint_lbl = QLabel(
+            "Set the alpha range; Min = Max gives a fixed opacity."
+        )
+        hint_lbl.setToolTip(range_help)
         hint_lbl.setObjectName("subheader")
         hint_lbl.setWordWrap(True)
         hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -451,6 +793,7 @@ class AlphaFixerTab(QWidget):
         lbl_cmin.setMinimumHeight(24)
         gt_layout.addWidget(lbl_cmin, 1, 0)
         self._clamp_min_spin = QSpinBox()
+        self._clamp_min_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._clamp_min_spin.setRange(0, 255)
         self._clamp_min_spin.setValue(0)
         self._clamp_min_spin.setMinimumHeight(26)
@@ -469,6 +812,7 @@ class AlphaFixerTab(QWidget):
         lbl_cmax.setMinimumHeight(24)
         gt_layout.addWidget(lbl_cmax, 2, 0)
         self._clamp_max_spin = QSpinBox()
+        self._clamp_max_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._clamp_max_spin.setRange(0, 255)
         self._clamp_max_spin.setValue(255)
         self._clamp_max_spin.setMinimumHeight(26)
@@ -483,102 +827,278 @@ class AlphaFixerTab(QWidget):
         )
         gt_layout.addWidget(self._clamp_max_spin, 2, 1)
 
+        lbl_alpha_profile = QLabel("Alpha profile:")
+        lbl_alpha_profile.setMinimumHeight(24)
+        self._alpha_profile_combo = QComboBox()
+        self._alpha_profile_combo.addItem("Manual settings", None)
+        for preset in self._presets.all_presets():
+            self._alpha_profile_combo.addItem(preset.name, preset.name)
+            self._alpha_profile_combo.setItemData(
+                self._alpha_profile_combo.count() - 1,
+                preset.description,
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        self._alpha_profile_combo.setMinimumHeight(28)
+        self._alpha_profile_combo.setMinimumWidth(0)
+        self._alpha_profile_combo.setMinimumContentsLength(8)
+        self._alpha_profile_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._alpha_profile_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        profile_help = (
+            "Apply a documented built-in alpha operation to both preview and output. "
+            "N64 binary alpha and PS2 0–128 profiles are included. PSP, PS1, and "
+            "Bethesda pipelines vary by format/game; use a profile only when its "
+            "description matches your target. Manual settings preserves direct control."
+        )
+        self._alpha_profile_combo.setToolTip(profile_help)
+        self._alpha_profile_combo.setAccessibleName("Alpha processing profile")
+        self._alpha_profile_combo.setAccessibleDescription(profile_help)
+        lbl_alpha_profile.setBuddy(self._alpha_profile_combo)
+        gt_layout.addWidget(lbl_alpha_profile, 3, 0)
+        gt_layout.addWidget(self._alpha_profile_combo, 3, 1)
+        self._updating_alpha_profile = False
+
+        lbl_quick_range = QLabel("Quick range:")
+        lbl_quick_range.setMinimumHeight(24)
+        self._quick_range_combo = QComboBox()
+        self._quick_range_combo.addItem("Custom range", None)
+        self._quick_range_combo.addItem("PS2 0–128", (0, 128))
+        self._quick_range_combo.addItem("PS2 opaque 128", (128, 128))
+        self._quick_range_combo.addItem("PS2 semi 0–64", (0, 64))
+        self._quick_range_combo.addItem("PC 0–255", (0, 255))
+        self._quick_range_combo.addItem("Floor 128–255", (128, 255))
+        self._quick_range_combo.setMinimumHeight(28)
+        self._quick_range_combo.setMinimumWidth(0)
+        self._quick_range_combo.setMinimumContentsLength(8)
+        self._quick_range_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._quick_range_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._quick_range_combo.setToolTip(
+            "Quickly set the output alpha range. Manual Min/Max edits switch this back "
+            "to Custom range; advanced options remain unchanged."
+        )
+        self._quick_range_combo.setAccessibleName("Quick alpha range preset")
+        self._quick_range_combo.setAccessibleDescription(self._quick_range_combo.toolTip())
+        lbl_quick_range.setBuddy(self._quick_range_combo)
+        gt_layout.addWidget(lbl_quick_range, 4, 0)
+        gt_layout.addWidget(self._quick_range_combo, 4, 1)
+        self._updating_quick_range = False
+
         # ── Simple checkboxes ───────────────────────────────────────────────────
         self._invert_check = QCheckBox("Invert alpha (swap transparent ↔ opaque)")
-        gt_layout.addWidget(self._invert_check, 3, 0, 1, 2)
+        self._invert_check.setToolTip(
+            "Flip every alpha value: 0 becomes 255 and 255 becomes 0.\n"
+            "Use this when a texture's transparency is inside-out —\n"
+            "e.g. the opaque area should be transparent and vice versa."
+        )
+        gt_layout.addWidget(self._invert_check, 5, 0, 1, 2)
 
-        self._binary_cut_check = QCheckBox("Binary cut (\u2265 threshold \u2192 255, else \u2192 0)")
+        self._binary_cut_check = QCheckBox("Binary cut (hard transparent / opaque split)")
         self._binary_cut_check.setToolTip(
-            "Hard cutout mask: pixels with alpha ≥ threshold become fully opaque (255),\n"
-            "pixels below threshold become fully transparent (0).\n"
+            "After inversion and range normalization, alpha ≥ cutoff becomes 255,\n"
+            "and alpha below cutoff becomes 0. The result is then clamped to Min/Max.\n"
+            "At threshold 0, every pixel becomes opaque before the final range clamp.\n"
             "Used by N64 1-bit alpha textures and similar hard-edge formats."
         )
-        gt_layout.addWidget(self._binary_cut_check, 4, 0, 1, 2)
+        gt_layout.addWidget(self._binary_cut_check, 6, 0, 1, 2)
 
-        # ── Advanced separator ──────────────────────────────────────────────────
-        adv_sep = QLabel("─── Advanced Options ───")
-        adv_sep.setObjectName("subheader")
-        adv_sep.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        gt_layout.addWidget(adv_sep, 5, 0, 1, 2)
+        # ── Advanced disclosure ─────────────────────────────────────────────────
+        adv_sep = QPushButton("▶  Advanced")
+        self._advanced_toggle = adv_sep
+        adv_sep.setCheckable(True)
+        adv_sep.installEventFilter(self)
+        adv_sep.setAccessibleName("Show advanced alpha and RGBA settings")
+        adv_sep.setAccessibleDescription(
+            "Expand or collapse binary cut, threshold and channel adjustments. "
+            "Collapsing keeps all values and enabled processing settings."
+        )
+        gt_layout.addWidget(adv_sep, 7, 0, 1, 2)
+        self._advanced_hint = QLabel(
+            "Collapsing only hides controls; enabled settings still apply."
+        )
+        self._advanced_hint.setWordWrap(True)
+        self._advanced_hint.setProperty("toolGuidance", True)
+        gt_layout.addWidget(self._advanced_hint, 10, 0, 1, 2)
+        self._advanced_status = QLabel()
+        self._advanced_status.setWordWrap(True)
+        self._advanced_status.setProperty("toolGuidance", True)
+        gt_layout.addWidget(self._advanced_status, 11, 0, 1, 2)
 
         # ── Threshold (advanced) ────────────────────────────────────────────────
-        lbl_thresh = QLabel("Threshold (0 = all pixels):")
+        lbl_thresh = QLabel("Selective threshold (0–255):")
+        self._threshold_label = lbl_thresh
         lbl_thresh.setMinimumHeight(24)
         lbl_thresh.setToolTip(
             "When set above 0 (and Binary cut is OFF): pixels with alpha >= threshold\n"
-            "are protected and kept at their original value — only pixels with alpha\n"
+            "are protected from the alpha fix — only pixels with alpha\n"
             "below this value are inverted/scaled.\n"
             "0 (default) means every pixel is processed regardless of its current alpha.\n"
             "Example: threshold=128 leaves already-opaque areas unchanged.\n"
-            "When Binary cut is ON: sets the hard split point (>= threshold → 255, else → 0)."
+            "When Binary cut is ON: cuts after inversion and range normalization,\n"
+            "then clamps to Min/Max. Enabled RGBA deltas apply afterwards to all pixels."
         )
-        gt_layout.addWidget(lbl_thresh, 6, 0)
+        gt_layout.addWidget(lbl_thresh, 8, 0)
         self._threshold_spin = QSpinBox()
+        self._threshold_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._threshold_spin.setRange(0, 255)
         self._threshold_spin.setValue(0)
         self._threshold_spin.setMinimumHeight(26)
-        gt_layout.addWidget(self._threshold_spin, 6, 1)
+        gt_layout.addWidget(self._threshold_spin, 8, 1)
 
         # ── Live params summary ─────────────────────────────────────────────────
         self._finetune_params_lbl = QLabel("")
         self._finetune_params_lbl.setObjectName("subheader")
         self._finetune_params_lbl.setWordWrap(True)
         self._finetune_params_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        gt_layout.addWidget(self._finetune_params_lbl, 7, 0, 1, 2)
+        gt_layout.addWidget(self._finetune_params_lbl, 9, 0, 1, 2)
 
         # ── RGBA channel adjustments ────────────────────────────────────────────
-        rgb_sep = QLabel("─── RGBA Channel Adjust (delta \u2013255 to +255) ───")
+        rgb_sep = QLabel("─── RGBA Channel Adjust (delta −255 to +255) ───")
         rgb_sep.setObjectName("subheader")
         rgb_sep.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        gt_layout.addWidget(rgb_sep, 11, 0, 1, 2)
+        gt_layout.addWidget(rgb_sep, 12, 0, 1, 2)
+
+        self._rgba_mode_toggle = QCheckBox("Use color wheel")
+        self._rgba_mode_toggle.setToolTip(
+            "Switch between individual RGBA delta inputs and a color-wheel picker. "
+            "In wheel mode, channel value 128 is neutral; lower/higher values decrease/increase "
+            "that channel, including alpha."
+        )
+        self._rgba_mode_toggle.setAccessibleName("Use RGBA color wheel")
+        self._rgba_mode_toggle.setAccessibleDescription(self._rgba_mode_toggle.toolTip())
+        gt_layout.addWidget(self._rgba_mode_toggle, 13, 0, 1, 2)
+
+        self._rgba_controls_stack = QStackedWidget()
+        self._rgba_controls_stack.setAccessibleName("RGBA adjustment controls")
+
+        self._rgba_individual_widget = QWidget()
+        rgba_individual_layout = QGridLayout(self._rgba_individual_widget)
+        rgba_individual_layout.setContentsMargins(0, 0, 0, 0)
 
         lbl_red = QLabel("Red adjust:")
         lbl_red.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_red, 12, 0)
+        rgba_individual_layout.addWidget(lbl_red, 0, 0)
         self._red_spin = QSpinBox()
+        self._red_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._red_spin.setRange(-255, 255)
         self._red_spin.setValue(0)
         self._red_spin.setPrefix("R ")
         self._red_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._red_spin, 12, 1)
+        rgba_individual_layout.addWidget(self._red_spin, 0, 1)
 
         lbl_green = QLabel("Green adjust:")
         lbl_green.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_green, 13, 0)
+        rgba_individual_layout.addWidget(lbl_green, 1, 0)
         self._green_spin = QSpinBox()
+        self._green_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._green_spin.setRange(-255, 255)
         self._green_spin.setValue(0)
         self._green_spin.setPrefix("G ")
         self._green_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._green_spin, 13, 1)
+        rgba_individual_layout.addWidget(self._green_spin, 1, 1)
 
         lbl_blue = QLabel("Blue adjust:")
         lbl_blue.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_blue, 14, 0)
+        rgba_individual_layout.addWidget(lbl_blue, 2, 0)
         self._blue_spin = QSpinBox()
+        self._blue_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._blue_spin.setRange(-255, 255)
         self._blue_spin.setValue(0)
         self._blue_spin.setPrefix("B ")
         self._blue_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._blue_spin, 14, 1)
+        rgba_individual_layout.addWidget(self._blue_spin, 2, 1)
 
         lbl_alpha_adj = QLabel("Alpha adjust:")
         lbl_alpha_adj.setMinimumHeight(24)
-        gt_layout.addWidget(lbl_alpha_adj, 15, 0)
+        rgba_individual_layout.addWidget(lbl_alpha_adj, 3, 0)
         self._alpha_delta_spin = QSpinBox()
+        self._alpha_delta_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         self._alpha_delta_spin.setRange(-255, 255)
         self._alpha_delta_spin.setValue(0)
         self._alpha_delta_spin.setPrefix("A\u25b3 ")
         self._alpha_delta_spin.setMinimumHeight(28)
-        gt_layout.addWidget(self._alpha_delta_spin, 15, 1)
+        rgba_individual_layout.addWidget(self._alpha_delta_spin, 3, 1)
+
+        self._rgba_wheel_widget = QWidget()
+        rgba_wheel_layout = QVBoxLayout(self._rgba_wheel_widget)
+        rgba_wheel_layout.setContentsMargins(0, 0, 0, 0)
+        self._rgba_wheel_hint = QLabel(
+            "Choose an RGBA color. Each channel at 128 is neutral; values toward 0 or 255 "
+            "apply negative or positive adjustments."
+        )
+        self._rgba_wheel_hint.setWordWrap(True)
+        self._rgba_wheel_hint.setProperty("toolGuidance", True)
+        rgba_wheel_layout.addWidget(self._rgba_wheel_hint)
+        self._rgba_wheel_color = QColor(128, 128, 128, 128)
+        self._rgba_wheel_button = QPushButton("Pick color…")
+        self._rgba_wheel_button.setAccessibleName("Choose RGBA adjustment color")
+        self._rgba_wheel_button.setToolTip(self._rgba_mode_toggle.toolTip())
+        self._update_rgba_wheel_button()
+        rgba_wheel_layout.addWidget(self._rgba_wheel_button)
+
+        self._rgba_controls_stack.addWidget(self._rgba_individual_widget)
+        self._rgba_controls_stack.addWidget(self._rgba_wheel_widget)
+        gt_layout.addWidget(self._rgba_controls_stack, 14, 0, 1, 2)
 
         self._apply_rgb_check = QCheckBox("Apply RGBA adjustments")
         self._apply_rgb_check.setChecked(False)
         self._apply_rgb_check.setToolTip(
-            "When checked, the Red/Green/Blue/Alpha deltas above are applied on top of\n"
-            "the alpha fix. Useful for colour-correcting game textures."
+            "When checked, the RGBA deltas selected above are applied on top of the alpha fix. "
+            "In color-wheel mode, channel value 128 means no change."
         )
-        gt_layout.addWidget(self._apply_rgb_check, 16, 0, 1, 2)
+        gt_layout.addWidget(self._apply_rgb_check, 15, 0, 1, 2)
+
+        self._edge_cleanup_check = QCheckBox("Edge RGB bleed")
+        self._edge_cleanup_check.setToolTip(
+            "Extend nearby visible RGB into fully transparent pixels to reduce dark or "
+            "colored fringes when textures are filtered. Alpha and visible-pixel colors "
+            "are preserved."
+        )
+        gt_layout.addWidget(self._edge_cleanup_check, 16, 0, 1, 2)
+        edge_radius_label = QLabel("Edge bleed radius (pixels):")
+        edge_radius_label.setWordWrap(True)
+        edge_radius_label.setMinimumWidth(0)
+        self._edge_cleanup_radius = QSpinBox()
+        self._edge_cleanup_radius.setRange(1, 16)
+        self._edge_cleanup_radius.setValue(4)
+        self._edge_cleanup_radius.setToolTip(
+            "Maximum distance to extend visible RGB into transparent pixels."
+        )
+        edge_radius_label.setBuddy(self._edge_cleanup_radius)
+        gt_layout.addWidget(edge_radius_label, 17, 0)
+        gt_layout.addWidget(self._edge_cleanup_radius, 17, 1)
+
+        for label, control in (
+            (lbl_cmin, self._clamp_min_spin), (lbl_cmax, self._clamp_max_spin),
+            (lbl_thresh, self._threshold_spin), (lbl_red, self._red_spin),
+            (lbl_green, self._green_spin), (lbl_blue, self._blue_spin),
+            (lbl_alpha_adj, self._alpha_delta_spin),
+        ):
+            label.setBuddy(control)
+            control.setAccessibleName(label.text().rstrip(":"))
+        self._threshold_spin.setAccessibleDescription(lbl_thresh.toolTip())
+        self._advanced_controls = (
+            self._binary_cut_check, lbl_thresh, self._threshold_spin, rgb_sep,
+            self._rgba_mode_toggle, self._rgba_controls_stack, self._apply_rgb_check,
+            self._edge_cleanup_check, edge_radius_label, self._edge_cleanup_radius,
+        )
+        for control in self._advanced_controls:
+            control.hide()
+        QWidget.setTabOrder(self._clamp_max_spin, self._alpha_profile_combo)
+        QWidget.setTabOrder(self._alpha_profile_combo, self._quick_range_combo)
+        QWidget.setTabOrder(self._quick_range_combo, self._invert_check)
+        QWidget.setTabOrder(self._invert_check, self._advanced_toggle)
+        QWidget.setTabOrder(self._advanced_toggle, self._binary_cut_check)
+        QWidget.setTabOrder(self._binary_cut_check, self._threshold_spin)
+        QWidget.setTabOrder(self._threshold_spin, self._rgba_mode_toggle)
+        QWidget.setTabOrder(self._rgba_mode_toggle, self._red_spin)
+        self._advanced_toggle.toggled.connect(self._set_advanced_expanded)
 
         rv.addWidget(grp_tune)
 
@@ -595,17 +1115,61 @@ class AlphaFixerTab(QWidget):
         right_scroll.setWidget(right)
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        right_scroll.setMinimumWidth(380)
+        right_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._right_scroll = right_scroll
         outer_splitter.addWidget(right_scroll)
         outer_splitter.setSizes([460, 580])
         main_layout.addWidget(outer_splitter, 1)
+        self._responsive_rows = (
+            (btn_row, (self._btn_add_files, self._btn_add_folder, self._btn_clear)),
+            (run_row, (self._btn_run, self._btn_stop)),
+        )
+        self._responsive_grids = (
+            (go_layout, ((lbl_out_folder, self._out_dir_edit, self._btn_out_dir),
+                         (lbl_suffix, self._suffix_edit))),
+            (gt_layout, ((hint_lbl,), (lbl_cmin, self._clamp_min_spin),
+                         (lbl_cmax, self._clamp_max_spin),
+                         (lbl_alpha_profile, self._alpha_profile_combo),
+                         (lbl_quick_range, self._quick_range_combo), (self._invert_check,),
+                         (adv_sep,), (self._advanced_hint,), (self._advanced_status,),
+                         (self._binary_cut_check,), (lbl_thresh, self._threshold_spin),
+                         (rgb_sep,), (self._rgba_mode_toggle,),
+                         (self._rgba_controls_stack,), (self._apply_rgb_check,),
+                         (self._edge_cleanup_check,),
+                         (edge_radius_label, self._edge_cleanup_radius),
+                         (self._finetune_params_lbl,))),
+            (rgba_individual_layout, ((lbl_red, self._red_spin),
+                                      (lbl_green, self._green_spin),
+                                      (lbl_blue, self._blue_spin),
+                                      (lbl_alpha_adj, self._alpha_delta_spin))),
+        )
+        self._compact_texts = (
+            (self._invert_check, "Invert alpha"),
+            (self._binary_cut_check, "Binary cut"),
+            (self._alpha_vis_check, "Highlight alpha"),
+            (self._apply_rgb_check, "Apply RGBA deltas"),
+            (self._btn_open_atlas_builder, "Open Atlas Builder"),
+        )
+        self._full_control_texts = {control: control.text() for control, _ in self._compact_texts}
+        self._layout_timer = QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.timeout.connect(self._reflow_controls)
+        self._reveal_after_reflow = False
+        self._focus_timer = QTimer(self)
+        self._focus_timer.setSingleShot(True)
+        self._focus_timer.timeout.connect(self._reveal_focus)
+        for widget in (self._content, self._content_scroll.viewport(), left, right,
+                       left_scroll.viewport(), right_scroll.viewport(), compare_area):
+            widget.installEventFilter(self)
+        QApplication.instance().focusChanged.connect(self._schedule_focus_reveal)
+        self._layout_timer.start(0)
 
         # ==============================================================
         # Connections
         # ==============================================================
         self._btn_add_files.clicked.connect(self._add_files)
         self._btn_add_folder.clicked.connect(self._add_folder)
-        self._btn_clear.clicked.connect(self._file_list._clear_all)
+        self._btn_clear.clicked.connect(self._clear_files)
         self._btn_run.clicked.connect(self._run)
         self._btn_stop.clicked.connect(self._stop)
         self._btn_out_dir.clicked.connect(self._browse_out_dir)
@@ -614,22 +1178,46 @@ class AlphaFixerTab(QWidget):
         self._file_list.count_changed.connect(self._update_file_count)
         self._file_list.file_removed.connect(self.files_removed)
         self._file_list.list_cleared.connect(self.list_cleared)
+        self._file_list.list_cleared.connect(self._stop_collect_thread)
+        self._file_list.list_cleared.connect(self._clear_rom_detection)
         self._file_list.drag_entered.connect(self.drag_entered)
+        self._file_list.thumbnail_failed.connect(self._on_thumbnail_failed)
+        self._file_list.thumbnail_status_changed.connect(self._on_thumbnail_status_changed)
+        self._file_list.thumbnails_auto_paused.connect(self._on_thumbnails_auto_paused)
+        self._file_list.batch_import_completed.connect(self._on_batch_import_completed)
         # Selection → compare preview
         self._file_list.currentRowChanged.connect(self._on_selection_changed)
         # Fine-tune controls → refresh compare preview AND live params label
-        self._threshold_spin.valueChanged.connect(self._on_finetune_changed)
-        self._clamp_min_spin.valueChanged.connect(self._on_finetune_changed)
-        self._clamp_max_spin.valueChanged.connect(self._on_finetune_changed)
-        self._invert_check.toggled.connect(self._on_finetune_changed)
-        self._binary_cut_check.toggled.connect(self._on_finetune_changed)
+        self._threshold_spin.valueChanged.connect(self._on_alpha_parameter_changed)
+        self._clamp_min_spin.valueChanged.connect(self._on_clamp_changed)
+        self._clamp_max_spin.valueChanged.connect(self._on_clamp_changed)
+        self._quick_range_combo.currentIndexChanged.connect(self._apply_quick_range)
+        self._alpha_profile_combo.currentIndexChanged.connect(self._apply_alpha_profile)
+        self._invert_check.toggled.connect(self._on_alpha_parameter_changed)
+        self._binary_cut_check.toggled.connect(self._on_alpha_parameter_changed)
         self._red_spin.valueChanged.connect(self._on_finetune_changed)
         self._green_spin.valueChanged.connect(self._on_finetune_changed)
         self._blue_spin.valueChanged.connect(self._on_finetune_changed)
         self._alpha_delta_spin.valueChanged.connect(self._on_finetune_changed)
+        self._rgba_mode_toggle.toggled.connect(self._on_rgba_mode_changed)
+        self._rgba_wheel_button.clicked.connect(self._choose_rgba_wheel_color)
         self._apply_rgb_check.toggled.connect(self._on_finetune_changed)
+        self._edge_cleanup_check.toggled.connect(self._on_finetune_changed)
+        self._edge_cleanup_radius.valueChanged.connect(self._on_finetune_changed)
         # Alpha visualization toggle → re-apply overlay without re-processing
         self._alpha_vis_check.toggled.connect(self._on_alpha_vis_toggled)
+        # Atlas detection toggle → re-detect atlas and update overlay (item 11)
+        self._atlas_detect_check.toggled.connect(self._on_atlas_detect_toggled)
+        self._btn_open_atlas_builder.clicked.connect(self._open_current_in_atlas_builder)
+        self._alpha_vis_check.toggled.connect(
+            lambda checked: self._settings.set("alpha_preview_highlight", checked)
+        )
+        self._atlas_detect_check.toggled.connect(
+            lambda checked: self._settings.set("alpha_preview_detect_atlas", checked)
+        )
+        # Pop-out button: include the Highlight Alpha Values checkbox in the
+        # floating window so users can toggle the overlay there too.
+        self._compare.popout_requested.connect(self._on_compare_popout)
         # Persist batch options so they survive app restarts
         self._recursive_check.toggled.connect(
             lambda v: self._settings.set("batch_recursive", v)
@@ -637,14 +1225,257 @@ class AlphaFixerTab(QWidget):
         self._suffix_edit.textChanged.connect(
             lambda t: self._settings.set("output_suffix", t)
         )
+        self._alpha_vis_check.setChecked(self._settings.get("alpha_preview_highlight", False))
+        self._atlas_detect_check.setChecked(self._settings.get("alpha_preview_detect_atlas", False))
         # Initialise the live params label
         self._refresh_finetune_label()
+        self._refresh_preview_helper_status()
+
+    def _reflow_controls(self):
+        available = self._content_scroll.viewport().width()
+        compact = available < max(760, self.fontMetrics().height() * 38)
+        self._grp_tune.setTitle("Alpha Settings" if compact else "Alpha Channel Settings")
+        self._splitter.setOrientation(
+            Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
+        )
+        self._compare_row.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        )
+        for control, text in self._compact_texts:
+            control.setText(text if compact else self._full_control_texts[control])
+        for grid, rows in self._responsive_grids:
+            grid.setColumnStretch(0, 1 if compact else 0)
+            grid.setColumnStretch(1, 0 if compact else 1)
+            for row in rows:
+                for control in row:
+                    grid.removeWidget(control)
+            next_row = 0
+            for row in rows:
+                for column, control in enumerate(row):
+                    grid.addWidget(control, next_row + column if compact else next_row,
+                                   0 if compact else column, 1,
+                                   1 if compact or len(row) > 1 else 2)
+                next_row += len(row) if compact else 1
+        for layout, controls in self._responsive_rows:
+            required = sum(control.minimumSizeHint().width() for control in controls)
+            required += layout.spacing() * (len(controls) - 1)
+            layout.setDirection(
+                QBoxLayout.Direction.TopToBottom
+                if required > min(available, layout.parentWidget().width()) - 40
+                else QBoxLayout.Direction.LeftToRight
+            )
+        for control in self._content.findChildren(QWidget):
+            if isinstance(control, (QPushButton, QCheckBox, QLineEdit, QAbstractSpinBox, QComboBox)):
+                control.setMinimumHeight(control.minimumSizeHint().height())
+            elif isinstance(control, QLabel):
+                control.setWordWrap(True)
+                policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+                policy.setHeightForWidth(True)
+                control.setSizePolicy(policy)
+                # Splitter/scroll layouts can shrink wrapped labels below their
+                # height-for-width hint; keep the text's current width protected.
+                # QLabel clamps its hint to the existing minimum, so clear it first.
+                control.setMinimumHeight(0)
+                control.setMinimumHeight(max(0, control.heightForWidth(control.width())))
+                control.installEventFilter(self)
+        # Compact overflow belongs to the outer scroll, not tiny nested viewports.
+        for scroll in (self._left_scroll, self._right_scroll):
+            scroll.setMinimumHeight(scroll.widget().minimumSizeHint().height() if compact else 0)
+        if self._reveal_after_reflow:
+            self._focus_timer.start(0)
+
+    def _set_advanced_expanded(self, expanded: bool) -> None:
+        focused = QApplication.focusWidget()
+        if not expanded and any(
+            focused is control or (focused is not None and control.isAncestorOf(focused))
+            for control in self._advanced_controls
+        ):
+            self._advanced_toggle.setFocus()
+        for control in self._advanced_controls:
+            control.setVisible(expanded)
+        self._refresh_advanced_status()
+        self._layout_timer.start(0)
+
+    def _refresh_advanced_status(self) -> None:
+        binary = self._binary_cut_check.isChecked()
+        threshold = self._threshold_spin.value()
+        label = "Binary cutoff (0–255):" if binary else "Selective threshold (0–255):"
+        self._threshold_label.setText(label)
+        self._threshold_spin.setAccessibleName(label.rstrip(":"))
+        meaning = (
+            "After inversion and range normalization, alpha at or above the cutoff "
+            "becomes 255; below it becomes 0, before the output range clamp. "
+            "At 0, all pixels become opaque."
+            if binary else
+            "0 processes all pixels. Above 0, alpha at or above the threshold "
+            "is protected from the alpha fix; only lower values are inverted or scaled."
+        )
+        meaning += " Enabled RGBA deltas apply afterwards to all pixels."
+        self._threshold_label.setToolTip(meaning)
+        self._threshold_spin.setToolTip(meaning)
+        self._threshold_spin.setAccessibleDescription(meaning)
+        active = []
+        if binary:
+            active.append(f"binary cut at {threshold}")
+        elif threshold:
+            active.append(f"selective threshold {threshold}")
+        current_deltas = self._rgba_adjustment_deltas()
+        deltas = ", ".join(
+            f"{name} {current_deltas[channel]:+d}"
+            for name, channel in (("R", "r"), ("G", "g"), ("B", "b"), ("A", "a"))
+            if current_deltas[channel]
+        )
+        if self._rgba_mode_toggle.isChecked() and deltas:
+            deltas = "wheel " + deltas
+        if self._apply_rgb_check.isChecked() and deltas:
+            active.append(f"RGBA {deltas}")
+        retained = (
+            f" Saved RGBA deltas (disabled): {deltas}."
+            if deltas and not self._apply_rgb_check.isChecked() else ""
+        )
+        if self._apply_rgb_check.isChecked() and not deltas:
+            retained = " RGBA enabled (zero deltas)."
+        summary = (
+            ("Advanced active: " + "; ".join(active) + "." if active
+             else "Advanced: no processing changes.") + retained
+        )
+        self._advanced_status.setText(summary)
+        self._advanced_status.setToolTip(summary + " " + meaning)
+        self._advanced_status.setAccessibleDescription(meaning)
+        expanded = self._advanced_toggle.isChecked()
+        self._advanced_toggle.setText(
+            f"{'▼' if expanded else '▶'}  Advanced"
+            + (f" · {len(active)} on" if active else "")
+        )
+        self._advanced_toggle.setAccessibleName(
+            ("Hide" if expanded else "Show") + " advanced alpha and RGBA settings"
+        )
+        self._advanced_toggle.setAccessibleDescription(
+            "Collapsing only hides controls; enabled settings still apply. "
+            + self._advanced_status.toolTip()
+        )
+
+    @staticmethod
+    def _rgba_channel_to_delta(value: int) -> int:
+        """Map a 0–255 wheel channel to the existing signed RGBA delta range."""
+        if value == 128:
+            return 0
+        scale = 128 if value < 128 else 127
+        return max(-255, min(255, round((value - 128) * 255 / scale)))
+
+    def _rgba_adjustment_deltas(self) -> dict[str, int]:
+        if self._rgba_mode_toggle.isChecked():
+            return {
+                channel: self._rgba_channel_to_delta(value)
+                for channel, value in zip(
+                    ("r", "g", "b", "a"),
+                    (self._rgba_wheel_color.red(), self._rgba_wheel_color.green(),
+                     self._rgba_wheel_color.blue(), self._rgba_wheel_color.alpha()),
+                )
+            }
+        return {
+            "r": self._red_spin.value(),
+            "g": self._green_spin.value(),
+            "b": self._blue_spin.value(),
+            "a": self._alpha_delta_spin.value(),
+        }
+
+    def _on_rgba_mode_changed(self, use_wheel: bool) -> None:
+        self._rgba_controls_stack.setCurrentWidget(
+            self._rgba_wheel_widget if use_wheel else self._rgba_individual_widget
+        )
+        self._on_finetune_changed()
+
+    def _update_rgba_wheel_button(self) -> None:
+        pixmap = QPixmap(20, 20)
+        pixmap.fill(self._rgba_wheel_color)
+        self._rgba_wheel_button.setIcon(QIcon(pixmap))
+        description = (
+            f"Selected RGBA color: red {self._rgba_wheel_color.red()}, "
+            f"green {self._rgba_wheel_color.green()}, blue {self._rgba_wheel_color.blue()}, "
+            f"alpha {self._rgba_wheel_color.alpha()}."
+        )
+        self._rgba_wheel_button.setAccessibleDescription(description)
+        self._rgba_wheel_button.setToolTip(
+            self._rgba_mode_toggle.toolTip() + "\n" + description
+        )
+
+    def _choose_rgba_wheel_color(self) -> None:
+        chosen = QColorDialog.getColor(
+            self._rgba_wheel_color,
+            self,
+            "Choose RGBA adjustment color",
+            QColorDialog.ColorDialogOption.ShowAlphaChannel,
+        )
+        if not chosen.isValid():
+            return
+        self._rgba_wheel_color = QColor(chosen)
+        self._update_rgba_wheel_button()
+        self._on_finetune_changed()
+
+    def _schedule_focus_reveal(self, _previous, current):
+        if current is not None and self._content.isAncestorOf(current):
+            self._focus_timer.start(0)
+
+    def _reveal_focus(self):
+        if self._layout_timer.isActive():
+            self._focus_timer.start(0)
+            return
+        self._reveal_after_reflow = False
+        current = QApplication.focusWidget()
+        if current is None or not self._content.isAncestorOf(current):
+            return
+        if isinstance(current.parentWidget(), QAbstractSpinBox):
+            current = current.parentWidget()
+        for scroll in (self._left_scroll, self._right_scroll, self._content_scroll):
+            if scroll.widget().isAncestorOf(current):
+                viewport = scroll.viewport()
+                rect = current.rect()
+                rect.moveTopLeft(current.mapTo(viewport, rect.topLeft()))
+                for bar, leading, trailing, extent in (
+                    (scroll.horizontalScrollBar(), rect.left(), rect.right(), viewport.width()),
+                    (scroll.verticalScrollBar(), rect.top(), rect.bottom(), viewport.height()),
+                ):
+                    delta = leading if leading < 0 else max(0, trailing - extent + 1)
+                    bar.setValue(bar.value() + delta)
+
+    def eventFilter(self, watched, event):
+        if (watched is getattr(self, "_advanced_toggle", None)
+                and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and event.modifiers() == Qt.KeyboardModifier.NoModifier):
+            if not event.isAutoRepeat():
+                self._advanced_toggle.click()
+            return True
+        if hasattr(self, "_layout_timer"):
+            if event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange, QEvent.Type.StyleChange):
+                # Child resizes from status text must not undo manual scrolling.
+                if watched is self._content_scroll.viewport() or event.type() != QEvent.Type.Resize:
+                    self._reveal_after_reflow = True
+                self._layout_timer.start(0)
+        return super().eventFilter(watched, event)
 
     def _setup_shortcuts(self):
-        QShortcut(QKeySequence("F5"), self).activated.connect(self._run)
-        QShortcut(QKeySequence("Escape"), self).activated.connect(self._stop)
-        QShortcut(QKeySequence("Ctrl+O"), self).activated.connect(self._add_files)
-        QShortcut(QKeySequence("Ctrl+Shift+O"), self).activated.connect(self._add_folder)
+        self._shortcut_objects: dict[str, QShortcut] = {}
+        self._bind_shortcut("alpha_run", "F5", self._run)
+        self._bind_shortcut("alpha_stop", "Escape", self._stop)
+        self._bind_shortcut("alpha_add_files", "Ctrl+O", self._add_files)
+        self._bind_shortcut("alpha_add_folder", "Ctrl+Shift+O", self._add_folder)
+
+    @classmethod
+    def shortcut_definitions(cls) -> tuple[tuple[str, str, str, str], ...]:
+        return cls.SHORTCUT_DEFS
+
+    def update_shortcut_binding(self, shortcut_id: str, key_sequence: str) -> None:
+        shortcut = getattr(self, "_shortcut_objects", {}).get(shortcut_id)
+        if shortcut is not None:
+            shortcut.setKey(QKeySequence(key_sequence))
+
+    def _bind_shortcut(self, shortcut_id: str, default: str, slot) -> None:
+        key_sequence = self._settings.get_shortcut_binding(shortcut_id, default)
+        shortcut = QShortcut(QKeySequence(key_sequence), self)
+        shortcut.activated.connect(slot)
+        self._shortcut_objects[shortcut_id] = shortcut
 
     # ------------------------------------------------------------------
     # Tooltip registration
@@ -652,12 +1483,23 @@ class AlphaFixerTab(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
+        mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_files, "add_files")
         mgr.register(self._btn_add_folder, "add_folder")
         mgr.register(self._btn_clear, "clear_list")
         mgr.register(self._btn_run, "process_btn")
+        mgr.register(self._btn_transfer_folder_alpha, "alpha_folder_transfer")
         mgr.register(self._btn_stop, "stop_btn")
         mgr.register(self._threshold_spin, "threshold_spin")
+        mgr.register(self._threshold_label, "threshold_spin")
+        mgr.register(self._alpha_profile_combo, "alpha_profile")
+        mgr.register(self._quick_range_combo, "alpha_quick_range")
+        mgr.register(self._edge_cleanup_check, "alpha_edge_cleanup")
+        mgr.register(self._edge_cleanup_radius, "alpha_edge_radius")
+        mgr.register(self._advanced_status, "alpha_advanced_status")
+        mgr.register(self._btn_open_atlas_builder, "alpha_open_atlas")
+        mgr.register(self._btn_dock_back, "alpha_compare_redock")
+        mgr.register(self._btn_undo_batch, "alpha_batch_undo")
         mgr.register(self._finetune_params_lbl, "finetune_params_lbl")
         mgr.register(self._clamp_min_spin, "clamp_min_spin")
         mgr.register(self._clamp_max_spin, "clamp_max_spin")
@@ -673,6 +1515,8 @@ class AlphaFixerTab(QWidget):
         mgr.register(self._green_spin, "green_spin")
         mgr.register(self._blue_spin, "blue_spin")
         mgr.register(self._alpha_delta_spin, "alpha_delta_spin")
+        mgr.register(self._rgba_mode_toggle, "rgba_mode_toggle")
+        mgr.register(self._rgba_wheel_button, "rgba_wheel_button")
         mgr.register(self._apply_rgb_check, "apply_rgb_check")
         mgr.register(self._before_stats_lbl, "before_stats_panel")
         mgr.register(self._after_stats_lbl, "after_stats_panel")
@@ -682,6 +1526,10 @@ class AlphaFixerTab(QWidget):
         mgr.register(self._progress, "processing_progress")
         mgr.register(self._status_lbl, "alpha_status_lbl")
         mgr.register(self._alpha_vis_check, "alpha_vis_check")
+        mgr.register(self._atlas_detect_check, "alpha_atlas_detect_check")
+        # Group boxes (prevent stale-id tooltip bleed from settings dialog widgets)
+        mgr.register(self._grp_out, "alpha_output_group")
+        mgr.register(self._grp_tune, "alpha_tune_group")
 
     def update_theme(self, theme_name: str) -> None:
         """Update inner header, section labels and group-box titles to match the active theme."""
@@ -704,7 +1552,7 @@ class AlphaFixerTab(QWidget):
         last_dir = self._settings.get("last_input_dir", "")
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add Files", last_dir,
-            "Images (*.png *.dds *.jpg *.jpeg *.bmp *.tiff *.tif *.webp *.tga *.ico *.gif *.ppm *.pcx *.avif *.qoi *.svg);;All Files (*)",
+            "Images (*.png *.dds *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif *.webp *.tga *.ico *.gif *.ppm *.pcx *.avif *.qoi *.svg *.svgz *.jp2);;All Files (*)",
         )
         if paths:
             self._settings.set("last_input_dir", os.path.dirname(paths[0]))
@@ -715,44 +1563,208 @@ class AlphaFixerTab(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Select Folder", last_dir)
         if folder:
             self._settings.set("last_input_dir", folder)
-            recursive = self._recursive_check.isChecked()
-            files = collect_files([folder], recursive=recursive)
-            self._add_to_list(files)
+            self._add_to_list([folder])
 
     def _add_to_list(self, paths: list[str]):
-        """Add paths using the batch helper to stay responsive for large imports."""
+        """Expand directories, filter to supported formats, then add to list.
+
+        Individual file paths are added synchronously (fast path).
+        Directory paths are expanded in a background ``_FileCollectThread``
+        so the Qt event loop stays responsive even when scanning very large
+        folders (100 000+ files).
+        """
+        # Fast path: individual files only → expand synchronously (no thread overhead)
+        individual = [p for p in paths if os.path.isfile(p)]
+        dirs = [p for p in paths if os.path.isdir(p)]
+
+        unsupported_count = sum(
+            1 for p in individual
+            if Path(p).suffix.lower() not in SUPPORTED_READ
+        )
+        valid_files = [p for p in individual if Path(p).suffix.lower() in SUPPORTED_READ]
+
         was_empty = self._file_list.count() == 0
-        self._file_list.add_paths_batch(paths)
-        # Auto-select the first item so the preview pane shows immediately
-        if was_empty and self._file_list.count() > 0:
-            self._file_list.setCurrentRow(0)
-        # Notify main window so it can play the file-add sound
-        if paths:
-            self.files_added.emit()
+        if valid_files:
+            added = self._file_list.add_paths_batch(valid_files)
+            if sip.isdeleted(self) or sip.isdeleted(self._file_list):
+                return
+            if was_empty and added:
+                self._file_list.setCurrentRow(0)
+            if added:
+                self.files_added.emit()
+        if unsupported_count:
+            self._log_msg(
+                f"⚠ {unsupported_count} file(s) skipped — format not supported "
+                f"(supported: {', '.join(sorted(SUPPORTED_READ))})"
+            )
+
+        if dirs:
+            self._stop_collect_thread()
+            recursive = self._recursive_check.isChecked()
+            thread = _FileCollectThread(dirs, SUPPORTED_READ, recursive)
+
+            def _on_files_found(batch: list[str], current_thread=thread) -> None:
+                if sip.isdeleted(self) or self._collect_thread is not current_thread:
+                    return
+                pre = self._file_list.count() == 0
+                added = self._file_list.add_paths_batch(batch)
+                if (sip.isdeleted(self) or sip.isdeleted(self._file_list)
+                        or current_thread._stop or not added):
+                    return
+                if pre and self._file_list.count() > 0:
+                    self._file_list.setCurrentRow(0)
+                self.files_added.emit()
+
+            def _on_scan_done(total: int, current_thread=thread) -> None:
+                if sip.isdeleted(self) or self._collect_thread is not current_thread:
+                    return
+                self._collect_thread = None
+                if total:
+                    self._log_msg(f"📁 Folder scan complete — {total} image(s) found.")
+
+            def _on_scan_failed(error: str, current_thread=thread) -> None:
+                if not sip.isdeleted(self) and self._collect_thread is current_thread:
+                    self._log_msg(f"⚠ Folder scan failed: {error}")
+                    self.status_notice.emit(f"Alpha folder scan failed: {error}", 10000)
+
+            def _on_scan_finished(current_thread=thread) -> None:
+                if not sip.isdeleted(self) and self._collect_thread is current_thread:
+                    self._collect_thread = None
+
+            thread.files_found.connect(_on_files_found)
+            thread.scan_done.connect(_on_scan_done)
+            thread.scan_failed.connect(_on_scan_failed)
+            thread.finished.connect(_on_scan_finished)
+            self._collect_thread = thread
+            thread.start()
+
         # Trigger game/ROM folder detection for the added paths
         self._detect_rom(paths)
 
+    def _stop_collect_thread(self) -> None:
+        thread = self._collect_thread
+        self._collect_thread = None
+        if thread is not None and thread.isRunning():
+            thread.stop()
+
+    def _clear_files(self) -> None:
+        self._stop_collect_thread()
+        self._clear_rom_detection()
+        self._file_list._clear_all()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._preview_debounce.stop()
+        self._clear_rom_detection()
+        self._stop_preview_loader()
+        self._stop_collect_thread()
+        super().closeEvent(event)
+
     @pyqtSlot(int)
     def _update_file_count(self, n: int):
-        self._file_count_lbl.setText(
-            f"{n} file{'s' if n != 1 else ''}  |  F5 to process  |  Esc to stop"
+        parts = [f"{n} file{'s' if n != 1 else ''}", "F5 to process", "Esc to stop"]
+        summary = self._file_list.get_thumbnail_summary()
+        pending = int(summary.get("pending_count", 0) or 0)
+        failed = int(summary.get("failure_count", 0) or 0)
+        if bool(summary.get("auto_paused")):
+            parts.append("thumbnail previews paused")
+        elif pending > 0:
+            parts.append(f"{pending} preview{'s' if pending != 1 else ''} pending")
+        if failed > 0:
+            parts.append(self._thumbnail_failure_status_text(summary))
+        self._file_count_lbl.setText("  |  ".join(parts))
+        self.queue_status_changed.emit(self.get_queue_status_text())
+
+    def get_queue_status_text(self) -> str:
+        count = int(self._file_list.count())
+        if count <= 0:
+            return ""
+        parts = [f"📁 {count} queued"]
+        summary = self._file_list.get_thumbnail_summary()
+        pending = int(summary.get("pending_count", 0) or 0)
+        failed = int(summary.get("failure_count", 0) or 0)
+        if bool(summary.get("auto_paused")):
+            parts.append("thumbnail previews paused")
+        elif pending > 0:
+            parts.append(f"{pending} preview{'s' if pending != 1 else ''} pending")
+        if failed > 0:
+            parts.append(self._thumbnail_failure_status_text(summary))
+        return "  •  ".join(parts)
+
+    def get_status_bar_text(self) -> str:
+        return ""
+
+    def _refresh_session_status(self, *_args) -> None:
+        self._session_status_lbl.clear()
+        self._next_step_lbl.clear()
+
+    def _thumbnail_failure_status_text(self, summary: dict[str, object]) -> str:
+        failed = int(summary.get("failure_count", 0) or 0)
+        categories = summary.get("failure_categories") or {}
+        if isinstance(categories, dict):
+            if categories.get("decode"):
+                return f"{failed} preview failure{'s' if failed != 1 else ''} (decode)"
+            if categories.get("memory"):
+                return f"{failed} preview failure{'s' if failed != 1 else ''} (memory)"
+            if categories.get("missing"):
+                return f"{failed} preview failure{'s' if failed != 1 else ''} (missing)"
+        return f"{failed} preview failure{'s' if failed != 1 else ''}"
+
+    @pyqtSlot(bool, int, int, int)
+    def _on_thumbnail_status_changed(self, _paused: bool, _pending: int, _failed: int, _loaded: int) -> None:
+        self._update_file_count(self._file_list.count())
+
+    @pyqtSlot(int, int)
+    def _on_thumbnails_auto_paused(self, item_count: int, threshold: int) -> None:
+        if item_count == self._last_thumb_pause_count:
+            return
+        self._last_thumb_pause_count = item_count
+        message = (
+            f"⚠ Thumbnail previews auto-paused for large queue — {item_count:,} queued (threshold {threshold:,})."
         )
+        self._log_msg(message)
+        self.status_notice.emit(message, 10000)
+        self._update_file_count(self._file_list.count())
+
+    @pyqtSlot(int, int, int)
+    def _on_batch_import_completed(self, added: int, deduped: int, requested: int) -> None:
+        if requested <= 0:
+            return
+        note = (
+            f"Added {added} new file{'s' if added != 1 else ''}"
+            + (f"; skipped {deduped} duplicate{'s' if deduped != 1 else ''}" if deduped else "")
+            + "."
+        )
+        self._log_msg(f"📥 {note}")
+        self.status_notice.emit(f"Alpha queue: {note}", 6000)
+        self._update_file_count(self._file_list.count())
 
     @pyqtSlot(int)
     def _on_selection_changed(self, row: int):
+        self._preview_debounce.stop()
+        self._stop_preview_loader()
+        self._compare.clear()
+        self._before_stats_lbl.setText("")
+        self._after_stats_lbl.setText("")
+        for label in (self._before_stats_lbl, self._after_stats_lbl):
+            label.setToolTip("")
+            label.setAccessibleDescription("")
+        self._atlas_cells = []
+        self._atlas_regions = []
+        self._atlas_error = False
         item = self._file_list.item(row)
         if item and os.path.isfile(item.text()):
             self._preview_path = item.text()
             self._preview_debounce.start()
         else:
             self._preview_path = None
-            self._compare.clear()
-            self._before_stats_lbl.setText("")
-            self._after_stats_lbl.setText("")
+        self._btn_open_atlas_builder.setEnabled(bool(self._preview_path))
+        self._refresh_preview_helper_status()
+        self.queue_status_changed.emit(self.get_queue_status_text())
 
-    # ------------------------------------------------------------------
-    # ROM / game folder detection
-    # ------------------------------------------------------------------
+    def _clear_rom_detection(self) -> None:
+        self._rom_detection_timer.stop()
+        self._rom_detection_paths.clear()
+        self._rom_banner.hide()
 
     def _detect_rom(self, paths: list[str]) -> None:
         """Run ROM detection on *paths* and update the banner (non-blocking)."""
@@ -763,9 +1775,13 @@ class AlphaFixerTab(QWidget):
         except ImportError:
             return
 
-        # Run in the Qt event loop after a short delay so the UI stays
-        # responsive during large file imports
-        QTimer.singleShot(200, lambda: self._run_rom_detection(paths))
+        self._rom_detection_paths = paths[:self._ROM_SCAN_LIMIT]
+        self._rom_detection_timer.start()
+
+    def _flush_rom_detection(self) -> None:
+        paths = self._rom_detection_paths
+        self._rom_detection_paths = []
+        self._run_rom_detection(paths)
 
     def _run_rom_detection(self, paths: list[str]) -> None:
         try:
@@ -783,8 +1799,9 @@ class AlphaFixerTab(QWidget):
             if result.detected:
                 text = result.description()
                 if result.cover_art_hint:
-                    text += f"  🖼 Cover: {result.cover_art_hint}"
+                    text += f"  🖼 Cover art: {result.cover_art_hint}"
                 self._rom_banner.setText(text)
+                self._rom_banner.setAccessibleDescription(text)
                 self._rom_banner.show()
             else:
                 self._rom_banner.hide()
@@ -800,22 +1817,92 @@ class AlphaFixerTab(QWidget):
         """Update the live fine-tune params summary label."""
         cmin   = self._clamp_min_spin.value()
         cmax   = self._clamp_max_spin.value()
-        thresh = self._threshold_spin.value()
         lo, hi = min(cmin, cmax), max(cmin, cmax)
         parts  = [f"scale → [{self._clamp_range_label(lo, hi)}]"]
-        if thresh:
-            parts.append(f"thresh={thresh}")
         if self._invert_check.isChecked():
             parts.append("invert=yes")
-        if self._binary_cut_check.isChecked():
-            parts.append("binary_cut=yes")
         self._finetune_params_lbl.setText("  ·  ".join(parts))
+        self._refresh_advanced_status()
 
     @pyqtSlot()
     def _on_finetune_changed(self, *args):
         """Refresh live params label and debounce the compare preview update."""
         self._refresh_finetune_label()
         self._preview_debounce.start()
+
+    def _on_clamp_changed(self, *_args):
+        self._set_alpha_profile_manual()
+        if not self._updating_quick_range and self._quick_range_combo.currentIndex() != 0:
+            self._quick_range_combo.blockSignals(True)
+            self._quick_range_combo.setCurrentIndex(0)
+            self._quick_range_combo.blockSignals(False)
+        self._on_finetune_changed()
+
+    def _on_alpha_parameter_changed(self, *_args):
+        self._set_alpha_profile_manual()
+        self._on_finetune_changed()
+
+    def _selected_alpha_preset(self):
+        name = self._alpha_profile_combo.currentData()
+        return self._presets.get_preset(name) if name else None
+
+    def _set_alpha_profile_manual(self):
+        if self._alpha_profile_combo.currentIndex() > 0:
+            self._alpha_profile_combo.blockSignals(True)
+            self._alpha_profile_combo.setCurrentIndex(0)
+            self._alpha_profile_combo.blockSignals(False)
+
+    def _apply_alpha_profile(self, index: int):
+        if index <= 0:
+            return
+        preset = self._selected_alpha_preset()
+        if preset is None:
+            self._set_alpha_profile_manual()
+            self._refresh_finetune_label()
+            self._preview_debounce.start()
+            return
+        self._updating_alpha_profile = True
+        try:
+            for control, value in (
+                (self._threshold_spin, preset.threshold),
+                (self._clamp_min_spin, preset.clamp_min),
+                (self._clamp_max_spin, preset.clamp_max),
+            ):
+                control.blockSignals(True)
+                control.setValue(value)
+                control.blockSignals(False)
+            for control, value in (
+                (self._invert_check, preset.invert),
+                (self._binary_cut_check, preset.binary_cut),
+            ):
+                control.blockSignals(True)
+                control.setChecked(value)
+                control.blockSignals(False)
+            self._quick_range_combo.blockSignals(True)
+            self._quick_range_combo.setCurrentIndex(0)
+            self._quick_range_combo.blockSignals(False)
+        finally:
+            self._updating_alpha_profile = False
+        self._refresh_finetune_label()
+        self._preview_debounce.start()
+
+    def _apply_quick_range(self, index: int):
+        value = self._quick_range_combo.itemData(index)
+        if value is None:
+            self._set_alpha_profile_manual()
+            return
+        self._set_alpha_profile_manual()
+        self._updating_quick_range = True
+        try:
+            self._clamp_min_spin.blockSignals(True)
+            self._clamp_max_spin.blockSignals(True)
+            self._clamp_min_spin.setValue(value[0])
+            self._clamp_max_spin.setValue(value[1])
+        finally:
+            self._clamp_min_spin.blockSignals(False)
+            self._clamp_max_spin.blockSignals(False)
+            self._updating_quick_range = False
+        self._on_finetune_changed()
 
     # ------------------------------------------------------------------
     # Compare preview
@@ -829,6 +1916,11 @@ class AlphaFixerTab(QWidget):
             "clamp_min": self._clamp_min_spin.value(),
             "clamp_max": self._clamp_max_spin.value(),
             "binary_cut": self._binary_cut_check.isChecked(),
+            "edge_cleanup_radius": (
+                self._edge_cleanup_radius.value()
+                if self._edge_cleanup_check.isChecked() else 0
+            ),
+            "channel_operation": copy.deepcopy(self._channel_operation),
         }
 
 
@@ -840,34 +1932,66 @@ class AlphaFixerTab(QWidget):
         # Disconnect the previous loader's signals before replacing it so that
         # a stale thread finishing late cannot overwrite the current result.
         # Also ask the thread to abandon its work so CPU is freed quickly.
-        if self._preview_loader is not None:
-            self._preview_loader.stop()
-            try:
-                self._preview_loader.preview_ready.disconnect()
-                self._preview_loader.stats_ready.disconnect()
-                self._preview_loader.failed.disconnect()
-            except RuntimeError:
-                pass  # already disconnected
+        self._stop_preview_loader()
+        request_id = self._preview_request_id
+        path = self._preview_path
 
         manual = self._build_manual_params()
 
         # Attach RGBA adjustments when enabled
         if self._apply_rgb_check.isChecked():
-            manual["rgb"] = {
-                "r": self._red_spin.value(),
-                "g": self._green_spin.value(),
-                "b": self._blue_spin.value(),
-                "a": self._alpha_delta_spin.value(),
-            }
+            manual["rgb"] = self._rgba_adjustment_deltas()
 
         self._compare.set_loading()
         self._preview_loader = _AlphaPreviewLoader(
-            self._preview_path, preset=None, manual_params=manual
+            self._preview_path, preset=self._selected_alpha_preset(), manual_params=manual
         )
-        self._preview_loader.preview_ready.connect(self._on_compare_ready)
-        self._preview_loader.stats_ready.connect(self._on_stats_ready)
-        self._preview_loader.failed.connect(self._on_compare_failed)
+        self._preview_loader.preview_ready.connect(
+            lambda before, after: self._apply_preview_result(
+                request_id, path, self._on_compare_ready, before, after,
+            )
+        )
+        self._preview_loader.stats_ready.connect(
+            lambda before, after: self._apply_preview_result(
+                request_id, path, self._on_stats_ready, before, after,
+            )
+        )
+        self._preview_loader.failed.connect(
+            lambda error: self._apply_preview_result(
+                request_id, path, self._on_compare_failed, error,
+            )
+        )
         self._preview_loader.start()
+
+    def _apply_preview_result(self, request_id, path, callback, *args) -> None:
+        if request_id == self._preview_request_id and path == self._preview_path:
+            callback(*args)
+
+    def _stop_preview_loader(self) -> None:
+        self._preview_request_id += 1
+        loader = self._preview_loader
+        self._preview_loader = None
+        if loader is None:
+            return
+        loader.stop()
+        for signal in (loader.preview_ready, loader.stats_ready, loader.failed):
+            try:
+                signal.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+        if loader.isRunning():
+            self._retired_preview_loaders.add(loader)
+            loader.finished.connect(lambda: self._release_preview_loader(loader))
+            # The thread may finish between isRunning() and connecting finished.
+            if not loader.isRunning():
+                self._release_preview_loader(loader)
+        else:
+            loader.deleteLater()
+
+    def _release_preview_loader(self, loader) -> None:
+        if loader in self._retired_preview_loaders:
+            self._retired_preview_loaders.remove(loader)
+            loader.deleteLater()
 
     # ------------------------------------------------------------------
     # Alpha visualization helpers
@@ -877,20 +2001,21 @@ class AlphaFixerTab(QWidget):
     def _alpha_vis_overlay(qi: QImage) -> QImage:
         """
         Return a copy of *qi* (Format_ARGB32) with a false-colour heat-map
-        blended over the alpha channel, plus tiny text labels showing the
-        numeric alpha value sampled across the image on a sparse grid.
+        blended over the alpha channel, plus compact badges showing dominant
+        alpha values without flooding busy previews with overlapping labels.
 
         Colour key:
           α = 0   → vivid red    (fully transparent)
           α = 128 → yellow       (semi-transparent)
           α = 255 → vivid green  (fully opaque)
 
-        The heat-map is drawn at 70 % opacity so the underlying colours remain
-        visible while the alpha structure is clearly legible.  Text labels are
+        The heat-map is drawn with moderate opacity so the underlying colours
+        remain visible while the alpha structure stays legible. Text badges are
         omitted for images smaller than 32 × 32 pixels.
         """
         import numpy as np
-        from PyQt6.QtGui import QImage as _QI, QPainter, QColor, QFont, QPen
+        from PyQt6.QtCore import QRectF
+        from PyQt6.QtGui import QBrush, QImage as _QI, QPainter, QColor, QFont, QPen
 
         # Work in Format_ARGB32 so we have direct byte access
         src = qi.convertToFormat(_QI.Format.Format_ARGB32)
@@ -922,80 +2047,688 @@ class AlphaFixerTab(QWidget):
                           255).astype(np.uint8)
         heat_b = np.zeros((h, w), dtype=np.uint8)
 
-        # Blend: out = heat * 0.70 + original * 0.30
-        blend = 0.70
-        arr[:, :, 2] = np.clip(heat_r * blend + arr[:, :, 2] * (1 - blend), 0, 255).astype(np.uint8)
-        arr[:, :, 1] = np.clip(heat_g * blend + arr[:, :, 1] * (1 - blend), 0, 255).astype(np.uint8)
-        arr[:, :, 0] = np.clip(heat_b * blend + arr[:, :, 0] * (1 - blend), 0, 255).astype(np.uint8)
-        # Keep alpha channel unchanged so transparency is still rendered
-        # (the overlay colour already encodes the alpha information visually)
+        # Blend: keep enough of the source visible that image structure does
+        # not disappear under the helper overlay.
+        blend = 0.58
+        source_weight = (1 - blend) * alpha
+        arr[:, :, 2] = np.clip(heat_r * blend + arr[:, :, 2] * source_weight, 0, 255).astype(np.uint8)
+        arr[:, :, 1] = np.clip(heat_g * blend + arr[:, :, 1] * source_weight, 0, 255).astype(np.uint8)
+        arr[:, :, 0] = np.clip(heat_b * blend + arr[:, :, 0] * source_weight, 0, 255).astype(np.uint8)
+        # An opaque visualization is needed to show even fully transparent pixels.
+        arr[:, :, 3] = 255
 
         out = _QI(arr.tobytes(), w, h, w * 4, _QI.Format.Format_ARGB32)
         out = out.copy()  # detach from numpy buffer
 
-        # --- Draw tiny alpha-value text labels on a sparse grid -------------
+        # --- Draw alpha-value text labels at region centroids ----------------
         # Only add labels when the image is large enough to be legible.
         _MIN_LABEL_DIM = 32
         if w >= _MIN_LABEL_DIM and h >= _MIN_LABEL_DIM:
-            # Grid spacing: aim for roughly 8 × 8 labels maximum, adaptive to
-            # image size.  Minimum step of 20 px to avoid label clutter.
-            step = max(20, min(w, h) // 8)
+            total_px = w * h
+            min_fraction = 0.0025  # skip values covering < 0.25% of pixels
+
+            # Pre-filter to only significant values to avoid O(256 * H*W) work
+            # on gradient images.  Count pixels per value in one pass.
+            val_counts = {int(v): int(c)
+                         for v, c in zip(*np.unique(alpha_raw, return_counts=True))
+                         if c >= max(1, int(total_px * min_fraction))}
+            # Cap the number of values and badges so the overlay stays legible.
+            top_vals = sorted(val_counts, key=lambda v: (-val_counts[v], v))[:12]
+
+            # Font size: scale with image size up to a legible cap
+            px_size = max(8, min(18, min(w, h) // 12))
             font = QFont()
-            font.setPixelSize(max(7, step // 4))
+            font.setPixelSize(px_size)
             font.setBold(True)
             painter = QPainter(out)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setFont(font)
             fm = painter.fontMetrics()
-            half_step = step // 2
-            for gy in range(half_step, h, step):
-                for gx in range(half_step, w, step):
-                    a_val = int(alpha_raw[gy, gx])
-                    text = str(a_val)
-                    tw = fm.horizontalAdvance(text)
-                    th = fm.ascent()
-                    tx = gx - tw // 2
-                    ty = gy + th // 2
-                    # Black shadow/outline for contrast
-                    painter.setPen(QPen(QColor(0, 0, 0, 200)))
-                    for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                        painter.drawText(tx + ox, ty + oy, text)
-                    # White foreground text
-                    painter.setPen(QPen(QColor(255, 255, 255, 230)))
-                    painter.drawText(tx, ty, text)
+            occupied: list[tuple[float, float, float, float]] = []
+
+            def _draw_badge(cx: int, cy: int, text: str, fill: QColor, *, alpha_text: int) -> bool:
+                tw = fm.horizontalAdvance(text)
+                th = fm.height()
+                pad_x = max(4, px_size // 3)
+                pad_y = max(2, px_size // 5)
+                left = float(max(2, min(w - (tw + pad_x * 2) - 2, cx - (tw + pad_x * 2) / 2)))
+                top = float(max(2, min(h - (th + pad_y * 2) - 2, cy - (th + pad_y * 2) / 2)))
+                right = left + tw + pad_x * 2
+                bottom = top + th + pad_y * 2
+                for ox1, oy1, ox2, oy2 in occupied:
+                    if not (right < ox1 or left > ox2 or bottom < oy1 or top > oy2):
+                        return False
+                occupied.append((left, top, right, bottom))
+                text_color = QColor(20, 24, 30) if alpha_text >= 168 else QColor(255, 255, 255)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(fill))
+                painter.drawRoundedRect(QRectF(left, top, right - left, bottom - top), 4.0, 4.0)
+                painter.setPen(QPen(QColor(0, 0, 0, 150), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(QRectF(left, top, right - left, bottom - top), 4.0, 4.0)
+                painter.setPen(QPen(text_color))
+                painter.drawText(int(left + pad_x), int(top + pad_y + fm.ascent()), text)
+                return True
+
+            # Compact legend so the colour meaning stays visible after the
+            # numeric overlay was reduced.
+            legend = QRectF(6.0, 6.0, min(178.0, w - 12.0), 34.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(15, 18, 25, 150))
+            painter.drawRoundedRect(legend, 6.0, 6.0)
+            legend_items = (
+                ("α0", QColor(255, 74, 74, 225)),
+                ("α128", QColor(255, 211, 77, 225)),
+                ("α255", QColor(84, 224, 120, 225)),
+            )
+            lx = int(legend.left()) + 10
+            ly = int(legend.top()) + 10
+            swatch_size = 10
+            small_font = QFont(font)
+            small_font.setPixelSize(max(8, px_size - 2))
+            painter.setFont(small_font)
+            small_metrics = painter.fontMetrics()
+            for text, color in legend_items:
+                painter.setBrush(color)
+                painter.drawRoundedRect(QRectF(float(lx), float(ly + 2), swatch_size, swatch_size), 2.0, 2.0)
+                painter.setPen(QPen(QColor(245, 247, 250)))
+                painter.drawText(lx + swatch_size + 5, ly + small_metrics.ascent() + 1, text)
+                lx += swatch_size + 5 + small_metrics.horizontalAdvance(text) + 10
+            painter.setFont(font)
+
+            for a_val in top_vals:
+                mask = alpha_raw == a_val
+                px_count = val_counts[a_val]
+                text = str(int(a_val))
+                ys, xs = np.where(mask)
+                if xs.size == 0:
+                    continue
+                candidate_points = [(int(xs.mean()), int(ys.mean()))]
+                target_badges = 2 if px_count > total_px * 0.18 else 1
+                sample_count = min(xs.size, max(6, target_badges * 4))
+                if sample_count > 1:
+                    for idx in np.linspace(0, xs.size - 1, num=sample_count, dtype=int):
+                        candidate_points.append((int(xs[idx]), int(ys[idx])))
+                fill = QColor(
+                    255 if a_val < 128 else max(84, int((255 - a_val) * 2)),
+                    255 if a_val >= 128 else min(255, int(a_val * 2)),
+                    40,
+                    190,
+                )
+                shown = 0
+                for cx, cy in candidate_points:
+                    if 0 <= cy < h and 0 <= cx < w and mask[cy, cx] and _draw_badge(cx, cy, text, fill, alpha_text=a_val):
+                        shown += 1
+                        if shown >= target_badges:
+                           break
             painter.end()
 
         return out
+
+    def _refresh_preview_helper_status(self) -> None:
+        if not hasattr(self, "_preview_helper_lbl"):
+            return
+        if not self._compare.has_images():
+            text = (
+                "Preview helpers ready: alpha heat-map and atlas overlays will update when a preview loads."
+            )
+            self._preview_helper_lbl.setText(text)
+            self._preview_helper_lbl.setAccessibleDescription(text)
+            self._preview_helper_lbl.hide()
+            self.queue_status_changed.emit(self.get_queue_status_text())
+            return
+        parts: list[str] = []
+        if self._alpha_vis_check.isChecked():
+            parts.append("alpha heat-map on")
+        if self._atlas_detect_check.isChecked():
+            if self._atlas_error:
+                parts.append("atlas scan failed (see log)")
+            elif self._atlas_cells:
+                parts.append(
+                    f"atlas boxes on ({len(self._atlas_cells)} cell"
+                    f"{'s' if len(self._atlas_cells) != 1 else ''})"
+                )
+            else:
+                parts.append("atlas scan inconclusive (no clear cells found)")
+        if not parts:
+            self._preview_helper_lbl.setText(
+                "Preview helpers off: showing the raw before/after preview."
+            )
+            self._preview_helper_lbl.hide()
+            self.queue_status_changed.emit(self.get_queue_status_text())
+            return
+        self._preview_helper_lbl.setText("Preview helpers: " + " • ".join(parts) + ".")
+        self._preview_helper_lbl.setAccessibleDescription(self._preview_helper_lbl.text())
+        self._preview_helper_lbl.show()
+        self.queue_status_changed.emit(self.get_queue_status_text())
 
     @pyqtSlot(bool)
     def _on_alpha_vis_toggled(self, _checked: bool) -> None:
         """Re-apply (or remove) the alpha visualization when the toggle changes."""
         if self._compare.has_images():
             self._apply_alpha_vis_to_compare()
+        self._refresh_preview_helper_status()
+
+    def _on_compare_popout(self) -> None:
+        """Called when the ⤢ pop-out button is clicked on the compare widget.
+
+        Hides the embedded compare area to free up space, adds a 'Highlight
+        Alpha Values' checkbox to the floating dialog, and restores everything
+        when the floating dialog is closed.
+        """
+        dlg = self._compare._popout_dialog
+        if dlg is None:
+            return
+
+        # Hide the embedded compare area to give room to the rest of the UI.
+        self._compare.setVisible(False)
+        self._compare_lbl.setVisible(False)
+        self._alpha_vis_check.setVisible(False)
+        self._atlas_detect_check.setVisible(False)
+        self._btn_open_atlas_builder.setVisible(False)
+        self._preview_hint_lbl.setVisible(False)
+        self._preview_helper_lbl.setVisible(False)
+        self._before_stats_lbl.setVisible(False)
+        self._after_stats_lbl.setVisible(False)
+        self._btn_dock_back.setVisible(True)
+
+        # Collapse the compare panel in the splitter so the controls panel
+        # expands to fill the reclaimed space (item 27).
+        if hasattr(self, "_left_vsplit"):
+            current = self._left_vsplit.sizes()
+            if current and len(current) == 2:
+                self._left_vsplit_normal_sizes = current[:]
+                total = current[0] + current[1]
+                # Give controls panel all space except enough for the dock button
+                dock_h = max(self._btn_dock_back.minimumSizeHint().height(), 38)
+                self._left_vsplit.setSizes([total - dock_h, dock_h])
+
+        # Restore everything when the floating dialog is closed.
+        dlg.finished.connect(self._on_compare_docked_back)
+
+        from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton as _QPB, QWidget as _QW
+        # Top row: preview helper checkboxes + Dock Back button
+        row_w = _QW(dlg)
+        row = QHBoxLayout(row_w)
+        row.setContentsMargins(4, 4, 4, 4)
+        chk = QCheckBox("🎨  Highlight Alpha Values", row_w)
+        chk.setChecked(self._alpha_vis_check.isChecked())
+        chk.setToolTip(self._alpha_vis_check.toolTip())
+        row.addWidget(chk)
+        atlas_chk = QCheckBox("🗺  Show Atlas", row_w)
+        atlas_chk.setChecked(self._atlas_detect_check.isChecked())
+        atlas_chk.setToolTip(self._atlas_detect_check.toolTip())
+        row.addWidget(atlas_chk)
+        row.addStretch(1)
+        # Redock button inside the dialog so users can re-dock from within it.
+        btn_dock = _QPB("⇙  Redock", row_w)
+        btn_dock.setObjectName("popoutBtn")
+        btn_dock.setProperty("previewOverlay", True)
+        btn_dock.setAccessibleName("Redock preview")
+        btn_dock.setToolTip(
+            "Close this floating window and redock the preview back into the main panel."
+        )
+        btn_dock.clicked.connect(self._on_dock_back_clicked)
+        row.addWidget(btn_dock)
+        # The dialog layout is a QVBoxLayout; insert the top row before
+        # the compare widget (index 0) so it appears at the top.
+        dlg.layout().insertWidget(0, row_w)
+
+        # Hide the pop-out button inside the dialog's compare widget to prevent
+        # infinite pop-outs (clicking it would create another dialog).
+        pop_compare = None
+        for child in dlg.findChildren(type(self._compare)):
+            pop_compare = child
+            break
+        if pop_compare is not None:
+            pop_compare.hide_popout_button()
+
+        def _toggle(checked: bool) -> None:
+            # Keep the main checkbox in sync.
+            self._alpha_vis_check.setChecked(checked)
+            if pop_compare is not None and pop_compare.has_images():
+                self._apply_alpha_vis_to_widget(pop_compare)
+
+        def _toggle_atlas(checked: bool) -> None:
+            self._atlas_detect_check.setChecked(checked)
+            if pop_compare is not None and pop_compare.has_images():
+                self._apply_alpha_vis_to_widget(pop_compare)
+
+        chk.toggled.connect(_toggle)
+        atlas_chk.toggled.connect(_toggle_atlas)
+        # Also keep pop-out in sync when main checkbox changes.
+        def _sync_alpha(checked: bool) -> None:
+            chk.setChecked(checked)
+            if pop_compare is not None and pop_compare.has_images():
+                self._apply_alpha_vis_to_widget(pop_compare)
+
+        def _sync_atlas(checked: bool) -> None:
+            atlas_chk.setChecked(checked)
+            if pop_compare is not None and pop_compare.has_images():
+                self._apply_alpha_vis_to_widget(pop_compare)
+
+        self._alpha_vis_check.toggled.connect(_sync_alpha)
+        self._atlas_detect_check.toggled.connect(_sync_atlas)
+
+        def _disconnect_helpers(_result) -> None:
+            self._alpha_vis_check.toggled.disconnect(_sync_alpha)
+            self._atlas_detect_check.toggled.disconnect(_sync_atlas)
+
+        dlg.finished.connect(_disconnect_helpers)
+
+    def _on_compare_docked_back(self) -> None:
+        """Restore the embedded compare area after the floating dialog is closed."""
+        self._compare.setVisible(True)
+        self._compare_lbl.setVisible(True)
+        self._alpha_vis_check.setVisible(True)
+        self._atlas_detect_check.setVisible(True)
+        self._btn_open_atlas_builder.setVisible(True)
+        self._preview_hint_lbl.setVisible(True)
+        self._before_stats_lbl.setVisible(True)
+        self._after_stats_lbl.setVisible(True)
+        self._btn_dock_back.setVisible(False)
+        # Restore the splitter sizes so the compare panel is fully visible again.
+        if hasattr(self, "_left_vsplit") and hasattr(self, "_left_vsplit_normal_sizes"):
+            self._left_vsplit.setSizes(self._left_vsplit_normal_sizes)
+        self._refresh_preview_helper_status()
+
+    def _on_dock_back_clicked(self) -> None:
+        """Close the floating pop-out dialog and dock the preview back."""
+        dlg = self._compare._popout_dialog
+        if dlg is not None:
+            dlg.close()
+        else:
+            # Dialog already gone; just restore the UI
+            self._on_compare_docked_back()
 
     def _apply_alpha_vis_to_compare(self) -> None:
-        """Apply the alpha heat-map overlay to the current compare images if enabled."""
-        before_raw = self._compare.before_image()
-        after_raw = self._compare.after_image()
+        """Apply the alpha heat-map overlay and/or atlas overlay to the current compare images."""
+        self._apply_alpha_vis_to_widget(self._compare)
+
+    def _apply_alpha_vis_to_widget(self, widget) -> None:
+        before_raw = widget.before_image()
+        after_raw = widget.after_image()
         if before_raw is None or after_raw is None:
             return
         if self._alpha_vis_check.isChecked():
-            self._compare.set_before(self._alpha_vis_overlay(before_raw))
-            self._compare.set_after(self._alpha_vis_overlay(after_raw))
+            before_img = self._alpha_vis_overlay(before_raw)
+            after_img = self._alpha_vis_overlay(after_raw)
         else:
-            self._compare.set_before(before_raw)
-            self._compare.set_after(after_raw)
+            before_img = before_raw
+            after_img = after_raw
+        # Apply atlas overlay on top if detect atlas is checked (item 11)
+        if self._atlas_detect_check.isChecked() and self._atlas_cells:
+            before_img = self._draw_atlas_overlay(before_img)
+            after_img = self._draw_atlas_overlay(after_img)
+        widget.set_before(before_img, store_raw=False, stop_movie=False)
+        widget.set_after(after_img, store_raw=False)
+        self._refresh_preview_helper_status()
+
+    def _draw_atlas_overlay(self, img: "QImage") -> "QImage":
+        """Draw colored bounding boxes for detected atlas cells onto *img* (item 11)."""
+        from PyQt6.QtCore import QRectF
+        from PyQt6.QtGui import QBrush, QPainter, QPen, QColor, QFont
+        result = img.copy()
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Cyan/teal boxes with a drop shadow for visibility
+        shadow_pen = QPen(QColor(0, 0, 0, 100), 3)
+        box_pen = QPen(QColor(0, 220, 255, 230), 2)
+        font = QFont()
+        font.setPixelSize(11)
+        font.setBold(True)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        for idx, (bx, by, bw, bh) in enumerate(self._atlas_cells, start=1):
+            painter.setPen(shadow_pen)
+            painter.drawRect(bx + 1, by + 1, bw, bh)
+            painter.setPen(box_pen)
+            painter.drawRect(bx, by, bw, bh)
+            label = f"#{idx}"
+            label_w = metrics.horizontalAdvance(label) + 10
+            label_h = metrics.height() + 4
+            label_rect = QRectF(float(bx + 3), float(max(3, by + 3)), float(label_w), float(label_h))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(0, 220, 255, 215)))
+            painter.drawRoundedRect(label_rect, 4.0, 4.0)
+            painter.setPen(QPen(QColor(14, 18, 24)))
+            painter.drawText(
+                int(label_rect.left()) + 5,
+                int(label_rect.top()) + 2 + metrics.ascent(),
+                label,
+            )
+        painter.end()
+        return result
+
+    @pyqtSlot(bool)
+    def _on_atlas_detect_toggled(self, checked: bool) -> None:
+        self._atlas_error = False
+        self._atlas_cells = []
+        self._atlas_regions = []
+        raw = self._compare.before_image()
+        if checked and raw is not None and not raw.isNull():
+            try:
+                import numpy as np
+                from PIL import Image
+                from ..core.texture_atlas import MAX_ATLAS_PIXELS, detect_regions
+                src = raw.convertToFormat(QImage.Format.Format_ARGB32)
+                w, h = src.width(), src.height()
+                if w * h > MAX_ATLAS_PIXELS:
+                    raise ValueError(
+                        f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit"
+                    )
+                ptr = src.bits()
+                ptr.setsize(src.sizeInBytes())
+                bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+                rgba = bgra[:, :, [2, 1, 0, 3]]
+                image = Image.fromarray(rgba, "RGBA")
+                try:
+                    self._atlas_regions = detect_regions(
+                        image, min_size=4, alpha_threshold=12,
+                        seam_tolerance=0.98, opaque_gutters=True,
+                    )
+                finally:
+                    image.close()
+                self._atlas_cells = [
+                    (region["x"], region["y"], region["width"], region["height"])
+                    for region in self._atlas_regions
+                ]
+                if not self._atlas_cells:
+                    self._status_lbl.setText(
+                        "Atlas scan inconclusive: no clear regions found."
+                    )
+                else:
+                    self._status_lbl.setText(
+                        f"Atlas detected: {len(self._atlas_cells)} regions found."
+                    )
+            except Exception:
+                logger.exception("Atlas detection failed")
+                self._atlas_error = True
+                self._atlas_cells = []
+                self._atlas_regions = []
+                self._status_lbl.setText("Atlas detection failed; see the log for details.")
+                self._log_msg("⚠ Atlas detection failed; see the application log for details.")
+        self._apply_alpha_vis_to_compare()
+        self._refresh_preview_helper_status()
+
+    def _open_current_in_atlas_builder(self) -> None:
+        path = self._preview_path
+        window = self.window()
+        builder = getattr(window, "_texture_atlas_tab", None)
+        tabs = getattr(window, "_tabs", None)
+        if not path or builder is None or tabs is None:
+            return
+        regions = (
+            copy.deepcopy(self._atlas_regions)
+            if self._atlas_detect_check.isChecked() else []
+        )
+        before = self._compare.before_image()
+        preview = self._compare.after_image()
+        if builder._working_image is not None:
+            answer = QMessageBox.question(
+                self, "Replace current atlas?",
+                "Opening this texture replaces the current Texture Atlas Builder workspace. "
+                "Save any changes there first. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            from PIL import Image, UnidentifiedImageError
+            from ..core.alpha_processor import load_image
+            from ..core.texture_atlas import MAX_ATLAS_PIXELS
+
+            if preview is not None and not preview.isNull():
+                if preview.width() * preview.height() > MAX_ATLAS_PIXELS:
+                    raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+                rgba = preview.convertToFormat(QImage.Format.Format_RGBA8888)
+                pixels = rgba.constBits()
+                pixels.setsize(rgba.sizeInBytes())
+                image = Image.frombytes(
+                    "RGBA", (rgba.width(), rgba.height()), bytes(pixels),
+                    "raw", "RGBA", rgba.bytesPerLine(),
+                )
+            else:
+                try:
+                    with Image.open(path) as probe:
+                        if probe.width * probe.height > MAX_ATLAS_PIXELS:
+                            raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+                except UnidentifiedImageError:
+                    pass
+                image = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+            try:
+                if regions and (before is None or image.size != (before.width(), before.height())):
+                    raise ValueError("The preview dimensions changed since region detection; refresh it first.")
+                builder._load_atlas(path, image)
+            finally:
+                image.close()
+            if regions:
+                builder._regions = regions
+                builder._selected = 0
+                builder._after_region_change(f"Imported {len(regions)} preview regions.")
+        except Exception as error:
+            logger.exception("Could not open texture in Texture Atlas Builder")
+            self._status_lbl.setText(f"Could not open texture in Texture Atlas Builder: {error}")
+            return
+        tabs.setCurrentWidget(builder)
+
+    def _on_compare_context_menu(self, pos) -> None:
+        """Right-click on the compare preview: offer to copy detected alpha zones
+        to the Selective Alpha tool via the ``zone_masks_shared`` signal.
+
+        The context menu is only shown when the alpha visualization overlay is
+        active *and* a preview image is available, so users see the zones they
+        are about to copy.
+        """
+        import numpy as np
+        from ..core.selective_alpha_processor import detect_alpha_zones
+
+        raw = self._compare.before_image()
+        if raw is None:
+            return
+
+        # Convert the stored raw QImage to a numpy RGBA array for zone analysis.
+        src = raw.convertToFormat(QImage.Format.Format_ARGB32)
+        w, h = src.width(), src.height()
+        if w == 0 or h == 0:
+            return
+        ptr = src.bits()
+        ptr.setsize(h * w * 4)
+        # Qt ARGB32 LE stores bytes as [B, G, R, A]; alpha is always index 3.
+        bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4)).copy()
+
+        zones = detect_alpha_zones(bgra)
+
+        menu = QMenu(self)
+        menu_action_keys = {}
+        copy_alpha = menu.addAction("Copy full alpha channel → Alpha Painter")
+        copy_alpha.setToolTip(
+            "Transfer the raw 8-bit alpha channel, including intermediate values, "
+            "to Alpha Painter as a restoration reference."
+        )
+        copy_alpha.triggered.connect(
+            lambda: self.alpha_channel_shared.emit(bgra[:, :, 3].copy())
+        )
+        menu.addSeparator()
+
+        if not zones:
+            no_act = menu.addAction("No distinct alpha zones detected in this image")
+            no_act.setEnabled(False)
+            menu.addSeparator()
+            menu.addAction(
+                "Hint: enable 'Highlight Alpha Values' to see the zone structure"
+            ).setEnabled(False)
+        else:
+            total_px = w * h
+            copy_all = menu.addAction(
+                f"📋 Copy all {len(zones)} detected zone(s) → Alpha Painter"
+            )
+            copy_all.setToolTip(
+                "Sends all detected alpha-value zones to Alpha Painter.\n"
+                "The app switches to the Alpha Painter tab automatically.\n"
+                "Use 'Import Shared Zones to Canvas' or 'Save Shared Zones → Full Zone Layout Slot' there."
+            )
+            menu_action_keys[copy_all] = "alpha_menu_copy_detected_zones"
+            copy_all.triggered.connect(lambda: self.zone_masks_shared.emit(zones))
+
+            menu.addSeparator()
+            menu.addAction("Copy single zone → Alpha Painter clipboard:").setEnabled(False)
+            for idx, (alpha_val, bool_mask) in enumerate(zones):
+                pct = round(bool_mask.sum() / max(total_px, 1) * 100, 1)
+                act = menu.addAction(
+                    f"   📋 Zone {idx + 1}:  α = {alpha_val}  ({pct}% of pixels)"
+                )
+                act.setToolTip(
+                    f"Send Zone {idx + 1} (α={alpha_val}) directly to the Alpha Painter\n"
+                    "zone clipboard. The app switches there automatically.\n"
+                    "Use 'Paste Mask' on any zone to apply it immediately."
+                )
+                menu_action_keys[act] = "alpha_menu_copy_detected_zone"
+                # Capture loop variables explicitly to avoid late-binding closure issues.
+                def _make_single_zone_handler(av, bm):
+                    def _handler():
+                        self.zone_masks_shared.emit([(av, bm)])
+                    return _handler
+                act.triggered.connect(_make_single_zone_handler(alpha_val, bool_mask))
+
+        menu.addSeparator()
+        channels_menu = menu.addMenu("RGBA channels")
+        import_channel = channels_menu.addAction("Import channel from image…")
+        import_channel.setToolTip(
+            "Load one channel from another image and copy it into a selected channel "
+            "of every previewed or processed image. The reference is resized to fit."
+        )
+        import_channel.triggered.connect(self._choose_channel_import)
+        swap_channels = channels_menu.addAction("Swap two image channels…")
+        swap_channels.triggered.connect(self._choose_channel_swap)
+        clear_operation = channels_menu.addAction("Clear active channel operation")
+        clear_operation.setEnabled(self._channel_operation is not None)
+        clear_operation.triggered.connect(self._clear_channel_operation)
+        for label, image_getter in (
+            ("Export original channel", self._compare.before_image),
+            ("Export adjusted channel", self._compare.after_image),
+        ):
+            export_menu = channels_menu.addMenu(label)
+            export_menu.setToolTipsVisible(True)
+            for channel in ("R", "G", "B", "A"):
+                action = export_menu.addAction(channel)
+                action.triggered.connect(
+                    lambda _checked=False, image_getter=image_getter, channel=channel:
+                    self._export_preview_channel(image_getter(), channel)
+                )
+
+        menu.setToolTipsVisible(True)
+        channels_menu.setToolTipsVisible(True)
+        tooltip_manager = getattr(self.window(), "_tooltip_mgr", None)
+        if tooltip_manager is not None:
+            menu_action_keys[copy_alpha] = "alpha_menu_copy_full_alpha"
+            tooltip_manager.register_menu_actions(menu, menu_action_keys)
+            tooltip_manager.register_menu_actions(channels_menu, {
+                import_channel: "alpha_menu_import_channel",
+                swap_channels: "alpha_menu_swap_channels",
+                clear_operation: "alpha_menu_clear_channel_operation",
+            })
+            for export_menu, key in zip(
+                channels_menu.findChildren(QMenu),
+                (
+                    "alpha_menu_export_original_channel",
+                    "alpha_menu_export_adjusted_channel",
+                ),
+            ):
+                tooltip_manager.register_menu_actions(
+                    export_menu,
+                    {action: key for action in export_menu.actions()},
+                )
+
+        menu.exec(self._compare.mapToGlobal(pos))
+
+    def _choose_channel_import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import channel from image", "",
+            "Images (" + " ".join(f"*{ext}" for ext in sorted(SUPPORTED_READ)) + ")",
+        )
+        if not path:
+            return
+        channels = ["Red (R)", "Green (G)", "Blue (B)", "Alpha (A)"]
+        source, accepted = QInputDialog.getItem(
+            self, "Import channel", "Channel to read from the reference image:",
+            channels, 3, False,
+        )
+        if not accepted:
+            return
+        target, accepted = QInputDialog.getItem(
+            self, "Import channel", "Channel to replace in the queued image:",
+            channels, 3, False,
+        )
+        if not accepted:
+            return
+        self._channel_operation = {
+            "operation": "copy",
+            "source": source[-2],
+            "target": target[-2],
+            "reference_path": path,
+        }
+        self._on_finetune_changed()
+
+    def _choose_channel_swap(self) -> None:
+        channels = ["Red (R)", "Green (G)", "Blue (B)", "Alpha (A)"]
+        source, accepted = QInputDialog.getItem(
+            self, "Swap channels", "First channel:", channels, 0, False,
+        )
+        if not accepted:
+            return
+        target, accepted = QInputDialog.getItem(
+            self, "Swap channels", "Second channel:", channels, 3, False,
+        )
+        if not accepted or source == target:
+            return
+        self._channel_operation = {
+            "operation": "swap",
+            "source": source[-2],
+            "target": target[-2],
+        }
+        self._on_finetune_changed()
+
+    def _clear_channel_operation(self) -> None:
+        self._channel_operation = None
+        self._on_finetune_changed()
+
+    def _export_preview_channel(self, image: QImage | None, channel: str) -> None:
+        if image is None or channel not in ("R", "G", "B", "A"):
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export {channel} channel", f"{channel.lower()}_channel.png",
+            "PNG image (*.png);;TIFF image (*.tif *.tiff);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            import numpy as np
+            from PIL import Image
+            rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+            ptr = rgba.bits()
+            ptr.setsize(rgba.height() * rgba.width() * 4)
+            pixels = np.frombuffer(ptr, dtype=np.uint8).reshape(
+                (rgba.height(), rgba.width(), 4)
+            )
+            Image.fromarray(pixels[:, :, ("R", "G", "B", "A").index(channel)].copy(), "L").save(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Channel export failed", str(exc))
 
     @pyqtSlot(QImage, QImage)
     def _on_compare_ready(self, before_qi: QImage, after_qi: QImage):
         # Store the raw (unmodified) images so the vis toggle can toggle on/off
         # without needing to re-run the background worker.
         self._compare.store_raw_images(before_qi, after_qi)
-        if self._alpha_vis_check.isChecked():
-            self._compare.set_before(self._alpha_vis_overlay(before_qi))
-            self._compare.set_after(self._alpha_vis_overlay(after_qi))
+        # Re-detect whenever a new preview arrives.
+        if self._atlas_detect_check.isChecked():
+            self._on_atlas_detect_toggled(True)
         else:
-            self._compare.set_before(before_qi)
-            self._compare.set_after(after_qi)
+            self._atlas_cells = []
+            self._atlas_regions = []
+        self._apply_alpha_vis_to_compare()
+        self._refresh_preview_helper_status()
         # Notify main window so it can play the preview sound (opt-in, off by default)
         self.preview_refreshed.emit()
 
@@ -1008,21 +2741,76 @@ class AlphaFixerTab(QWidget):
                 return ""
             pct = s.get("percent_nonzero", None)
             pct_line = f"vis%<br><b>{pct}%</b><br>" if pct is not None else ""
+            distribution = ""
+            for name in ("transparent", "partial", "opaque"):
+                count, percent = s.get(f"{name}_count"), s.get(f"{name}_percent")
+                if count is not None and percent is not None:
+                    formatted_count = f"{count:,}".replace(",", ",\u200b")
+                    distribution += f"{name.capitalize()}<br><b>{formatted_count} ({percent:.1f}%)</b><br>"
+            histogram = s.get("histogram")
+            histogram_line = ""
+            if histogram is not None and len(histogram) == 256:
+                bins = [sum(histogram[start:start + 32]) for start in range(0, 256, 32)]
+                peak = max(bins)
+                bars = "".join(
+                    "·" if not count else "▁▂▃▄▅▆▇█"[(count * 7 + peak - 1) // peak]
+                    for count in bins
+                )
+                histogram_line = (
+                    f"Histogram<br>0–127<br>{bars[:4]}<br>"
+                    f"128–255<br>{bars[4:]}<br>"
+                )
             return (
                 f"<b>{label}</b><br>"
                 f"min<br><b>{s['min']}</b><br>"
                 f"max<br><b>{s['max']}</b><br>"
                 f"mean<br><b>{s['mean']:.1f}</b><br>"
                 f"{pct_line}"
+                f"{distribution}{histogram_line}"
             )
-        self._before_stats_lbl.setText(_panel_text("BEFORE", before))
-        self._after_stats_lbl.setText(_panel_text("AFTER", after))
+        for label, title, stats in (
+            (self._before_stats_lbl, "BEFORE", before),
+            (self._after_stats_lbl, "AFTER", after),
+        ):
+            label.setText(_panel_text(title, stats))
+            histogram = stats.get("histogram") if stats else None
+            tooltip = ""
+            if histogram is not None and len(histogram) == 256:
+                bins = [sum(histogram[start:start + 16]) for start in range(0, 256, 16)]
+                peak = max(bins)
+                ranges = [
+                    f"{start}–{start + 15}: {count} "
+                    + ("█" * ((count * 8 + peak - 1) // peak) if count else "·")
+                    for start, count in zip(range(0, 256, 16), bins)
+                ]
+                summary = [
+                    f"{name.capitalize()}: {stats[f'{name}_count']} pixels "
+                    f"({stats[f'{name}_percent']:.1f}%)"
+                    for name in ("transparent", "partial", "opaque")
+                    if f"{name}_count" in stats and f"{name}_percent" in stats
+                ]
+                tooltip = (
+                    f"{title.capitalize()} alpha histogram: bars show relative pixel counts "
+                    "in 32-value ranges from left to right, 0 to 255. "
+                    "Detailed counts and bars per 16-value range "
+                    "(0 is transparent, 255 is opaque):\n"
+                    + "\n".join(summary + ranges)
+                )
+            label.setToolTip(tooltip)
+            label.setAccessibleDescription(tooltip)
 
     @pyqtSlot(str)
     def _on_compare_failed(self, err: str):
         self._compare.clear()
         self._before_stats_lbl.setText("")
         self._after_stats_lbl.setText("")
+        for label in (self._before_stats_lbl, self._after_stats_lbl):
+            label.setToolTip("")
+            label.setAccessibleDescription("")
+        self._atlas_cells = []
+        self._atlas_regions = []
+        self._atlas_error = False
+        self._refresh_preview_helper_status()
         self._log_msg(f"⚠ Preview failed: {err.splitlines()[0]}")
 
     # ------------------------------------------------------------------
@@ -1033,6 +2821,105 @@ class AlphaFixerTab(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Output Folder")
         if folder:
             self._out_dir_edit.setText(folder)
+            self.output_dir_changed.emit(folder)
+
+    def set_output_dir(self, path: str) -> None:
+        """Set the output directory from an external source without emitting output_dir_changed."""
+        self._out_dir_edit.blockSignals(True)
+        self._out_dir_edit.setText(path)
+        self._out_dir_edit.blockSignals(False)
+
+    def _transfer_folder_alpha(self) -> None:
+        original_root = QFileDialog.getExistingDirectory(
+            self, "Select Original Texture Folder"
+        )
+        if not original_root:
+            return
+        replacement_root = QFileDialog.getExistingDirectory(
+            self, "Select Replacement Texture Folder"
+        )
+        if not replacement_root:
+            return
+        try:
+            original_root, replacement_root, pairs, ambiguous, unmatched = (
+                plan_alpha_folder_transfer(original_root, replacement_root)
+            )
+        except Exception as error:
+            QMessageBox.warning(self, "Cannot Match Texture Folders", str(error))
+            return
+        if ambiguous:
+            details = []
+            for replacement, candidates in ambiguous[:30]:
+                details.append(
+                    f"{replacement.relative_to(replacement_root)}:\n  "
+                    + "\n  ".join(str(path.relative_to(original_root)) for path in candidates[:8])
+                )
+            if len(ambiguous) > 30:
+                details.append(f"… and {len(ambiguous) - 30} more ambiguous replacements.")
+            warning = QMessageBox(self)
+            warning.setWindowTitle("Review Ambiguous Texture Matches")
+            warning.setIcon(QMessageBox.Icon.Warning)
+            warning.setText(
+                f"{len(ambiguous)} exact-filename match(es) have multiple original candidates."
+            )
+            warning.setInformativeText(
+                "Nothing was written. Rename or reorganize the originals, then review the matches again."
+            )
+            warning.setDetailedText("\n\n".join(details))
+            warning.setStandardButtons(QMessageBox.StandardButton.Ok)
+            warning.exec()
+            return
+        if not pairs:
+            QMessageBox.information(
+                self, "No Matching Textures",
+                "No exact filename matches were found. Nothing was written.",
+            )
+            return
+        lines = [
+            f"{replacement.relative_to(replacement_root)}  ←  "
+            f"{original.relative_to(original_root)}"
+            for original, replacement, _output in pairs[:40]
+        ]
+        if len(pairs) > 40:
+            lines.append(f"… and {len(pairs) - 40} more reviewed pairs.")
+        if unmatched:
+            lines.append(f"\n{len(unmatched)} replacement file(s) have no exact original match and will be skipped.")
+        confirmation = QMessageBox(self)
+        confirmation.setWindowTitle("Review Alpha Transfer Matches")
+        confirmation.setIcon(QMessageBox.Icon.Question)
+        confirmation.setText(
+            f"Transfer original alpha for {len(pairs)} exact filename match(es)?"
+        )
+        confirmation.setInformativeText(
+            "A new lossless PNG folder will mirror the replacement folder. "
+            "Nearest-neighbor alpha sampling preserves source values; neither input folder is changed."
+        )
+        confirmation.setDetailedText("\n".join(lines))
+        confirmation.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        confirmation.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if confirmation.exec() != QMessageBox.StandardButton.Yes:
+            return
+        output_parent = QFileDialog.getExistingDirectory(
+            self, "Select Parent Folder for New Alpha Transfer Output"
+        )
+        if not output_parent:
+            return
+        output_root = Path(output_parent) / "alpha_transfer_output"
+        try:
+            outputs = transfer_alpha_folders(
+                original_root, replacement_root, output_root
+            )
+            self._status_lbl.setText(
+                f"Transferred original alpha to {len(outputs)} replacement texture(s): {output_root}"
+            )
+            QMessageBox.information(
+                self, "Alpha Transfer Complete",
+                f"Wrote {len(outputs)} lossless PNG file(s) to:\n{output_root}",
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Alpha Transfer Failed", str(error))
 
     # ------------------------------------------------------------------
     # Processing
@@ -1052,14 +2939,17 @@ class AlphaFixerTab(QWidget):
             QMessageBox.information(self, "No Files", "No supported image files found.")
             return
 
+        # Log the action for crash reporting
+        try:
+            from main import log_action
+            log_action(f"Alpha tool: started processing {len(expanded)} file(s)")
+        except Exception:
+            pass
+
         manual = self._build_manual_params()
+        preset = self._selected_alpha_preset()
         if self._apply_rgb_check.isChecked():
-            manual["rgb"] = {
-                "r": self._red_spin.value(),
-                "g": self._green_spin.value(),
-                "b": self._blue_spin.value(),
-                "a": self._alpha_delta_spin.value(),
-            }
+            manual["rgb"] = self._rgba_adjustment_deltas()
 
         out_dir = self._out_dir_edit.text().strip() or None
         suffix = self._suffix_edit.text().strip()
@@ -1078,17 +2968,40 @@ class AlphaFixerTab(QWidget):
 
         # Remember for history recording in _on_finished
         self._last_run_files = expanded
-        self._last_run_preset = "manual"
+        self._last_run_preset = preset.name if preset else "manual"
 
         self._log.clear()
         self._progress.setValue(0)
+        self._stop_requested = False
+        self._batch_outputs.clear()
         self._btn_run.setEnabled(False)
         self._btn_stop.setEnabled(True)
+        self._btn_undo_batch.setVisible(False)
         self._status_lbl.setText("Processing…")
+        self._spinner_idx = 0
+        self._spinner_timer.start()
         self._batch_start_time = time.monotonic()
         self._batch_total = len(expanded)
         # Notify main window so it can play the process-start sound
         self.processing_started.emit()
+
+        # Clean up any previous backup dir
+        if self._last_backup_dir and os.path.isdir(self._last_backup_dir):
+            try:
+                shutil.rmtree(self._last_backup_dir, ignore_errors=True)
+            except Exception:
+                pass
+        self._last_backup_pairs = []
+        self._last_backup_dir = ""
+
+        # Create a temporary backup dir for in-place processing (item 10)
+        backup_dir = None
+        if (suffix == "") and (not out_dir):
+            try:
+                backup_dir = tempfile.mkdtemp(prefix="alpha_undo_")
+                self._last_backup_dir = backup_dir
+            except Exception:
+                backup_dir = None
 
         # Disconnect the previous worker's signals before replacing it to
         # prevent the signal connection table from growing across multiple
@@ -1098,30 +3011,85 @@ class AlphaFixerTab(QWidget):
                 self._worker.progress.disconnect()
                 self._worker.file_done.disconnect()
                 self._worker.finished.disconnect()
+                self._worker.backup_manifest.disconnect()
+                self._worker.output_manifest.disconnect()
             except RuntimeError:
                 pass  # already disconnected
 
         self._worker = AlphaWorker(
             files=expanded,
+            preset=preset,
             manual_params=manual,
             output_dir=out_dir,
             input_root=input_root,
             overwrite=(suffix == ""),
             suffix=suffix,
+            backup_dir=backup_dir,
         )
         self._worker.progress.connect(self._on_progress)
         self._worker.file_done.connect(self._on_file_done)
         self._worker.finished.connect(self._on_finished)
+        self._worker.backup_manifest.connect(self._on_backup_manifest)
+        self._worker.output_manifest.connect(self._on_output_manifest)
         self._worker.start()
 
     def _stop(self):
-        if self._worker:
+        if self._worker and self._btn_stop.isEnabled():
+            self._stop_requested = True
             self._worker.stop()
+            self._btn_stop.setEnabled(False)
             self._status_lbl.setText("Stopping…")
 
     # ------------------------------------------------------------------
     # Worker slots
     # ------------------------------------------------------------------
+
+    @pyqtSlot(list)
+    def _on_backup_manifest(self, pairs: list) -> None:
+        """Receive the list of (original, backup) pairs from the worker (item 10)."""
+        self._last_backup_pairs = list(pairs)
+
+    def _on_undo_batch(self) -> None:
+        """Restore original files from the last in-place batch backup (item 10)."""
+        if not self._last_backup_pairs:
+            QMessageBox.information(self, "Nothing to Undo",
+                                    "No backup available for the last batch.")
+            return
+        count = len(self._last_backup_pairs)
+        reply = QMessageBox.question(
+            self, "Undo Last Batch",
+            f"Restore {count} file(s) from the last backup?\n"
+            "The processed files will be replaced with their originals.\n"
+            "This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        restored = 0
+        errors = []
+        for orig, bk in self._last_backup_pairs:
+            try:
+                shutil.copy2(bk, orig)
+                restored += 1
+            except Exception as exc:
+                errors.append(f"{Path(orig).name}: {exc}")
+        # Clean up backup dir
+        if self._last_backup_dir and os.path.isdir(self._last_backup_dir):
+            try:
+                shutil.rmtree(self._last_backup_dir, ignore_errors=True)
+            except Exception:
+                pass
+        self._last_backup_pairs = []
+        self._last_backup_dir = ""
+        self._btn_undo_batch.setVisible(False)
+        # Report result
+        msg = f"Restored {restored}/{count} file(s)."
+        if errors:
+            msg += "\n\nErrors:\n" + "\n".join(errors[:10])
+        QMessageBox.information(self, "Undo Complete", msg)
+        # Refresh the compare preview
+        if self._preview_path:
+            self._update_compare()
 
     @pyqtSlot(int, int, str)
     def _on_progress(self, current: int, total: int, path: str):
@@ -1130,9 +3098,17 @@ class AlphaFixerTab(QWidget):
         self._progress.setValue(pct)
         elapsed = time.monotonic() - self._batch_start_time
         eta_str = format_eta(current, total, elapsed)
+        file_name = Path(path).name
+        action = "Stopping…" if self._stop_requested else "Processing"
         self._status_lbl.setText(
-            f"Processing {current + 1}/{total}: {Path(path).name}{eta_str}"
+            f"{action} {current + 1}/{total}: {file_name}{eta_str}"
         )
+        # Update window title so the progress is visible in the taskbar
+        win = self.window()
+        if win is not None:
+            win.setWindowTitle(
+                f"[{pct}%] {action} {current + 1}/{total}: {file_name}"
+            )
 
     @pyqtSlot(str, bool, str)
     def _on_file_done(self, src: str, ok: bool, msg: str):
@@ -1146,27 +3122,62 @@ class AlphaFixerTab(QWidget):
         else:
             self._log_msg(f"{icon} {name}" + (f"  →  {msg.splitlines()[-1] if msg else ''}"))
 
+    @pyqtSlot(dict)
+    def _on_output_manifest(self, outputs: dict) -> None:
+        self._batch_outputs = outputs
+
     @pyqtSlot(int, int)
     def _on_finished(self, success: int, errors: int):
-        self._progress.setValue(100)
+        from ._ui_utils import batch_completion_summary
+        self._spinner_timer.stop()
+        self._btn_run.setText("▶  Process  [F5]")
+        progress, status = batch_completion_summary(
+            success, errors, self._batch_total, self._stop_requested,
+        )
+        self._progress.setValue(progress)
         self._btn_run.setEnabled(True)
         self._btn_stop.setEnabled(False)
-        self._status_lbl.setText(f"Done. ✔ {success} succeeded, ✘ {errors} failed.")
-        self._log_msg(f"─── Finished: {success} ok, {errors} error(s) ───")
+        self._status_lbl.setText(status)
+        self._log_msg(f"─── {status} ───")
+        # Show "Undo Last Batch" button when a backup was created (item 10)
+        if self._last_backup_pairs and success > 0:
+            self._btn_undo_batch.setVisible(True)
+            self._btn_undo_batch.setText(
+                f"↩  Undo Last Batch  ({len(self._last_backup_pairs)} files)"
+            )
+        # Restore the window title after processing
+        try:
+            from ..version import APP_DISPLAY_NAME
+        except Exception:
+            try:
+                from src.version import APP_DISPLAY_NAME  # type: ignore[no-redef]
+            except Exception:
+                APP_DISPLAY_NAME = "FORMATOMANCER"
+        win = self.window()
+        if win is not None:
+            win.setWindowTitle(
+                f"🐼 {APP_DISPLAY_NAME}"
+            )
         # Refresh compare for currently selected file to show the processed result
         if self._preview_path and success > 0:
             self._update_compare()
 
         # Record in history
+        _last_files = getattr(self, "_last_run_files", [])
         entry = {
             "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
             "preset": getattr(self, "_last_run_preset", "manual"),
-            "file_count": len(getattr(self, "_last_run_files", [])),
+            "file_count": len(_last_files),
             "success": success,
             "errors": errors,
-            "files": [Path(f).name for f in getattr(self, "_last_run_files", [])[:10]],
+            "stopped": self._stop_requested or success + errors < self._batch_total,
+            "not_processed": max(0, self._batch_total - success - errors),
+            "files": [Path(f).name for f in _last_files[:10]],
+            # Store first file path for thumbnail display (item 9)
+            "first_file": str(_last_files[0]) if _last_files else "",
         }
-        self._settings.add_alpha_history(entry)
+        if self._settings.get("history_track_alpha", True):
+            self._settings.add_alpha_history(entry)
         # Notify main window so processing-based theme unlocks can fire
         if success > 0:
             self.processing_done.emit(success)
@@ -1174,10 +3185,86 @@ class AlphaFixerTab(QWidget):
             if not self._settings.get("alpha_fix_done_once", False):
                 self._settings.set("alpha_fix_done_once", True)
                 self.first_alpha_fix.emit()
+            # Offer to delete the original source files when output is separate.
+            if not errors and success == self._batch_total:
+                from ._ui_utils import verified_originals
+                originals = verified_originals(self._batch_outputs)
+                if originals:
+                    self._offer_delete_originals(originals, len(originals))
         if errors > 0:
             self.processing_error.emit(errors)
 
+    @pyqtSlot(str, str)
+    def _on_thumbnail_failed(self, path: str, reason: str) -> None:
+        name = os.path.basename(path) or path
+        short_reason = reason.splitlines()[0].strip() if reason else "thumbnail generation failed"
+        self._log_msg(f"⚠ Thumbnail skipped for {name} — {short_reason}")
+
     def _log_msg(self, msg: str):
-        self._log.append(msg)
+        """Append a message to the log with colour coding (item 36/37)."""
+        stripped = msg.strip()
+        if stripped.startswith(("✔", "✅")):
+            color = "#4caf50"
+        elif stripped.startswith(("✘", "❌", "⚠")):
+            color = "#f44336" if stripped.startswith(("✘", "❌")) else "#ff9800"
+        elif stripped.startswith("───"):
+            color = "#888"
+        elif stripped.startswith(("📁", "Output")):
+            color = "#64b5f6"
+        else:
+            color = ""
+        if color:
+            import html as _html
+            escaped = _html.escape(msg)
+            self._log.append(f'<span style="color:{color};">{escaped}</span>')
+        else:
+            self._log.append(msg)
         sb = self._log.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+    def _tick_spinner(self) -> None:
+        """Advance the spinner animation on the run button by one frame."""
+        frame = self._spinner_frames[self._spinner_idx % len(self._spinner_frames)]
+        self._btn_run.setText(f"{frame}  Processing…")
+        self._spinner_idx += 1
+
+    def _offer_delete_originals(self, source_files: list, success_count: int) -> None:
+        """Ask the user whether to delete the original source files.
+
+        Only called after a batch that produced separate output files (i.e. a
+        filename suffix or a different output directory was configured).
+        """
+        n = len(source_files)
+        if n == 0:
+            return
+        msg = QMessageBox(self)
+        msg.setWindowTitle("Delete Original Files?")
+        msg.setIcon(QMessageBox.Icon.Warning)
+        msg.setText(
+            f"Processing finished with {success_count} file(s) completed successfully.\n\n"
+            "Would you like to delete the original source file(s)?\n\n"
+            "⚠  This cannot be undone."
+        )
+        detail_lines = [str(Path(p).resolve()) for p in source_files[:20]]
+        if n > 20:
+            detail_lines.append(f"… and {n - 20} more")
+        msg.setDetailedText("Files that will be deleted:\n" + "\n".join(detail_lines))
+        btn_delete = msg.addButton("🗑  Delete Originals", QMessageBox.ButtonRole.DestructiveRole)
+        btn_keep = msg.addButton("Keep Originals", QMessageBox.ButtonRole.RejectRole)
+        msg.setDefaultButton(btn_keep)
+        msg.setEscapeButton(btn_keep)
+        msg.exec()
+        if msg.clickedButton() is btn_delete:
+            deleted = 0
+            failed = 0
+            for path in source_files:
+                try:
+                    os.remove(path)
+                    deleted += 1
+                except OSError:
+                    failed += 1
+            self._log_msg(
+                f"─── Deleted {deleted} original file(s)"
+                + (f", {failed} could not be deleted" if failed else "")
+                + " ───"
+            )
