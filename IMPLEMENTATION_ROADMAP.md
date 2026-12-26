@@ -330,6 +330,37 @@ working feature or focused test result does not complete a stage.
   [52021887530](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52021887530)
   cover commit `9550aa9` but are `action_required` with zero jobs; await owner
   approval before treating Windows/macOS package checks as verified.
+- 2026-12-26 follow-up on
+  [Windows build 52022072729](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52022072729)
+  and
+  [fresh-machine validation 52022072753](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52022072753):
+  four packaged runtime jobs passed (Windows folder/onefile and Ubuntu
+  folder/onefile; job IDs `160849986143`, `160849986402`, `160849986260`,
+  `160849986238`). The two macOS variants still fail: FFmpeg reports missing
+  `_av_bsf_graph_alloc`, and ffprobe reports missing
+  `_av_gain_map_params_alloc`. Both reports locate the executables under
+  `imageio_ffmpeg/binaries`; the previous broad `_MEIPASS` DYLD search could
+  select conflicting libraries elsewhere in the frozen app. The subprocess
+  environment now searches the directory containing the bundled executables.
+  This code path still needs macOS packaged-runner verification.
+  Windows native Qt jobs at scale factors 1, 1.5, and 2 all failed the same
+  strict mesh viewport assertions at 640×480 and 1280×720: the mesh viewport
+  was 113 px wide while the spin-box row was 177 px, placing a control at
+  x=-64. Mesh points now stack the X/Y editors and use width-neutral list
+  items; the regression continues to require the last control to fit and now
+  also requires no horizontal scrolling.
+  Both Windows package modes reached packaged GUI acceptance and failed in
+  scale-1 light/compact Converter on the Advanced disclosure's focus-visibility
+  assertion. The failure report was uploaded; no screenshot for that case was
+  produced because capture follows the assertion. The existing focus-scroll
+  algorithm remains in place with a larger viewport margin.
+  Focused local verification: the strict Atlas mesh test passed at scales 1,
+  1.5, and 2 (6 passed); Atlas UI, Converter layout, subprocess environment,
+  bundle dependency, and GUI report suites passed together (130 passed);
+  release-readiness checks passed (50 tests, 44 subtests). Linux cannot
+  reproduce the Windows-only geometry or validate macOS dyld resolution.
+  Targeted fixes are on commit `46ae905`; packaged Windows/macOS results remain
+  pending a fresh run.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
