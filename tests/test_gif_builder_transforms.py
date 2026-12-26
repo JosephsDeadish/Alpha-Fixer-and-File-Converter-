@@ -117,7 +117,11 @@ def test_repeat_slider_describes_additional_plays(builder):
     help_text = builder._loop_slider.accessibleDescription().lower()
     assert "0 repeats forever" in help_text
     assert "additional times after the first play" in help_text
-    assert "single play without repeats is not available" in help_text
+    assert "once" in help_text and "without repeats" in help_text
+    builder._loop_slider.setValue(-1)
+    assert builder._loop_val_lbl.text() == "Once"
+    builder._loop_slider.setValue(0)
+    assert builder._loop_val_lbl.text() == "∞"
     builder._loop_slider.setValue(1)
     assert builder._loop_val_lbl.text() == "1"
 
@@ -125,8 +129,10 @@ def test_repeat_slider_describes_additional_plays(builder):
 @pytest.mark.parametrize(("format_name", "extension", "expected"), [
     ("GIF", ".gif", "GIF"), ("WebP", ".webp", "WEBP"), ("APNG", ".png", "APNG"),
 ])
-def test_export_uses_selected_format_and_preserves_frame_delays(builder, format_name, extension, expected):
+@pytest.mark.parametrize("loop", [-1, 0, 1])
+def test_export_uses_selected_format_and_preserves_frame_delays(builder, format_name, extension, expected, loop):
     builder._format_combo.setCurrentText(format_name)
+    builder._loop_slider.setValue(loop)
     with patch("src.ui.gif_builder.QFileDialog.getSaveFileName", return_value=("animation", "")), \
             patch("src.ui._ui_utils.confirm_normalized_save_path", return_value=True), \
             patch.object(builder, "_start_export_worker") as start:
@@ -134,6 +140,7 @@ def test_export_uses_selected_format_and_preserves_frame_delays(builder, format_
     worker, sources, _ = start.call_args.args
     assert worker.settings.output == "animation" + extension
     assert worker.settings.output_format == expected
+    assert worker.settings.loop == loop
     assert [delay for _, delay in sources] == [80, 140, 230, 300]
     worker.deleteLater()
 

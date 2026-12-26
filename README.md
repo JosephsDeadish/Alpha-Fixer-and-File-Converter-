@@ -209,7 +209,7 @@ shared-layout pastes are not previewed and still apply immediately.
 
 ### 🎞 GIF Builder
 Arrange image/GIF/video frames, preview animation, adjust selected-frame timing, and export GIF, animated WebP, or APNG. Duplicate selected frames, reverse the timeline, or append a ping-pong sequence. Onion skin overlays the previous frame while paused, including the loop boundary. When ffprobe finds multiple video or audio streams, choose the streams to import or keep the automatic preference; animation output remains silent. Preview playback respects per-frame delays from its first tick and during live timing edits; removing frames immediately stops playback when fewer than two remain.
-WebP and APNG export require matching frame dimensions and at least two frames; animated WebP also requires Pillow's animated WebP support. APNG exports use the `.png` extension. Exports are rejected if the encoder changes frame timing, transparency, or visible pixels. Loop count 0 repeats forever; positive values count repeats after the initial play. A single-play setting is not available.
+WebP and APNG export require matching frame dimensions and at least two frames; animated WebP also requires Pillow's animated WebP support. APNG exports use the `.png` extension. Exports are rejected if the encoder changes frame timing, transparency, or visible pixels. Choose **Once** to play a single time; 0 repeats forever, and positive values count repeats after the initial play.
 Slice a selected sheet frame into a row-major grid, or export equal-sized timeline frames as a new PNG sprite sheet. Sprite sheets preserve transparency but do not store frame timing.
 Right-click a frame to export it as PNG or export the retained frames from its source as a PNG sequence. Sequence export uses timeline order and includes repeated imports; existing files are not replaced.
 Pillow-backed still/animated-image imports check cancellation between decoded pages or frames. Canceling a source closes its partial decode and does not add any of that source's frames.
@@ -225,6 +225,13 @@ workspace divider to resize the preview; divider positions are remembered
 separately for wide and compact layouts. The import summary reports the most
 recent import, while the timeline summary reports the current total.
 Build a timeline from images, animations, and video clips, trim clips, and export GIF or MP4. Video import and MP4 export use the bundled FFmpeg runtime.
+Extract the playhead frame or the selected clip's trimmed frames as numbered
+PNG files. Center-crop, rotate, and flip choices update the preview and apply to
+exports and extraction without changing source media. PNG extraction preserves
+full alpha; GIF supports binary transparency, while MP4 output is opaque. The existing
+timeline reordering/zoom, saved export presets, and incremental GIF/MP4 rendering
+keep longer edits responsive. Named export presets do not currently retain the
+new transform settings, and large-media responsiveness remains under evaluation.
 GIF Builder and Alpha Painter stage saves beside the destination and replace it only after encoding succeeds, preserving existing files on save failure. Video Builder also stages final output on the destination filesystem for cross-drive exports. Painter filenames without an extension use the selected save format (PNG by default), and its original-deletion prompt defaults to Keep Original.
 All three tools confirm replacing an existing file when an automatically added or changed extension produces a different destination; declining leaves the file untouched.
 History exports (TXT, CSV, JSON, HTML) and Converter failure reports (TXT, JSON) use the same overwrite confirmation and staged-save protection, including preserving an existing report if writing fails.

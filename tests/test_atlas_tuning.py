@@ -227,6 +227,7 @@ def test_open_transfers_displayed_regions_including_duplicates(app, settings, tm
         with patch("src.core.texture_atlas.detect_regions",
                    return_value=detected_regions) as detect:
             alpha._atlas_detect_check.setChecked(True)
+            Image.new("RGBA", (8, 8)).save(source)
             alpha._btn_open_atlas_builder.click()
             assert detect.call_count == 1
         assert [(r["x"], r["y"], r["width"], r["height"])
@@ -234,6 +235,7 @@ def test_open_transfers_displayed_regions_including_duplicates(app, settings, tm
         assert builder._regions == detected_regions
         assert builder._region_list.count() == 3
         assert builder._source_path == str(source)
+        assert builder._source_image.size == (32, 22)
         assert builder._autosave_timer.isActive()
         builder.undo()
         assert builder._regions == []
@@ -246,7 +248,51 @@ def test_open_transfers_displayed_regions_including_duplicates(app, settings, tm
         app.processEvents()
 
 
-def test_changed_source_dimensions_do_not_import_stale_regions(app, settings, tmp_path):
+def test_open_transfers_adjusted_preview_without_changing_source(app, settings, tmp_path):
+    from src.ui.main_window import MainWindow
+
+    source = tmp_path / "atlas.png"
+    original = Image.new("RGBA", (3, 2), (10, 20, 30, 255))
+    original.save(source)
+    before = _pil_to_qimage(original)
+    adjusted = Image.new("RGBA", (3, 2))
+    adjusted.putdata([
+        (100, 110, 120, 0), (1, 2, 3, 64), (4, 5, 6, 128),
+        (7, 8, 9, 255), (40, 50, 60, 33), (70, 80, 90, 200),
+    ])
+    after = _pil_to_qimage(adjusted)
+    before_snapshot, after_snapshot = before.copy(), after.copy()
+    window = MainWindow(settings)
+    alpha = window._alpha_tab
+    builder = window._texture_atlas_tab
+    try:
+        alpha._file_list.addItem(str(source))
+        alpha._file_list.setCurrentRow(0)
+        alpha._preview_debounce.stop()
+        alpha._on_compare_ready(before, after)
+        with patch("src.core.alpha_processor.load_image", side_effect=AssertionError("reloaded")):
+            alpha._btn_open_atlas_builder.click()
+        assert window._tabs.currentWidget() is builder
+        assert builder._source_path == str(source)
+        assert builder._source_image.mode == "RGBA"
+        assert builder._source_image.size == adjusted.size
+        assert builder._source_image.tobytes() == adjusted.tobytes()
+        assert builder._working_image.tobytes() == adjusted.tobytes()
+        builder._working_image.putpixel((0, 0), (0, 0, 0, 0))
+        assert builder._source_image.tobytes() == adjusted.tobytes()
+        assert alpha._compare.after_image() == after_snapshot
+        assert alpha._compare.before_image() == before_snapshot
+        with Image.open(source) as saved:
+            assert saved.tobytes() == original.tobytes()
+    finally:
+        original.close()
+        adjusted.close()
+        window.close()
+        sip.delete(window)
+        app.processEvents()
+
+
+def test_mismatched_preview_dimensions_do_not_import_stale_regions(app, settings, tmp_path):
     from src.ui.main_window import MainWindow
 
     source = tmp_path / "atlas.png"
@@ -261,10 +307,44 @@ def test_changed_source_dimensions_do_not_import_stale_regions(app, settings, tm
         alpha._preview_debounce.stop()
         alpha._on_compare_ready(raw, raw)
         alpha._atlas_detect_check.setChecked(True)
-        Image.new("RGBA", (8, 8)).save(source)
+        with Image.new("RGBA", (8, 8)) as mismatched:
+            alpha._compare.store_raw_images(raw, _pil_to_qimage(mismatched))
         alpha._btn_open_atlas_builder.click()
         assert window._texture_atlas_tab._source_image is None
         assert "dimensions changed" in alpha._status_lbl.text()
+    finally:
+        window.close()
+        sip.delete(window)
+        app.processEvents()
+
+
+@pytest.mark.parametrize("with_preview", [False, True])
+def test_open_respects_pixel_limit_without_replacing_workspace(
+    app, settings, tmp_path, monkeypatch, with_preview,
+):
+    from src.ui.main_window import MainWindow
+
+    source = tmp_path / "atlas.png"
+    with Image.new("RGBA", (8, 8), (1, 2, 3, 4)) as image:
+        image.save(source)
+        raw = _pil_to_qimage(image)
+    window = MainWindow(settings)
+    alpha = window._alpha_tab
+    builder = window._texture_atlas_tab
+    try:
+        with Image.new("RGBA", (2, 2), (9, 8, 7, 6)) as existing:
+            builder._load_atlas("existing.png", existing)
+        alpha._file_list.addItem(str(source))
+        alpha._file_list.setCurrentRow(0)
+        alpha._preview_debounce.stop()
+        if with_preview:
+            alpha._on_compare_ready(raw, raw)
+        monkeypatch.setattr("src.core.texture_atlas.MAX_ATLAS_PIXELS", 63)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            alpha._btn_open_atlas_builder.click()
+        assert builder._source_path == "existing.png"
+        assert builder._working_image.getpixel((0, 0)) == (9, 8, 7, 6)
+        assert "pixel working limit" in alpha._status_lbl.text()
     finally:
         window.close()
         sip.delete(window)

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from src.core.gif_export import GifExportSettings, GifExportWorker
+from src.core.gif_export import SINGLE_PLAY, GifExportSettings, GifExportWorker
 from src.core.editor_projects import MAX_TOTAL_PIXELS
 from src.core.sprite_sheets import (
     compose_sprite_sheet, slice_sprite_sheet, validate_sprite_sheet_grid,
@@ -906,6 +906,10 @@ class _FrameListWidget(QListWidget):
         self._clear_drop_indicator()
 
 
+def _loop_display(loop: int) -> str:
+    return "Once" if loop == SINGLE_PLAY else "∞" if loop == 0 else str(loop)
+
+
 def _make_hslider(lo: int, hi: int, val: int,
                   tick_interval: int = 0) -> QSlider:
     """Return a horizontal QSlider pre-configured with the given range."""
@@ -1249,19 +1253,19 @@ class GifBuilderDialog(QDialog):
         loop_label = QLabel("Repeats:")
         gl.addWidget(loop_label, 1, 0)
         loop_row = QHBoxLayout()
-        self._loop_slider = _make_hslider(0, 20, 0)
+        self._loop_slider = _make_hslider(SINGLE_PLAY, 20, 0)
         loop_label.setBuddy(self._loop_slider)
         self._loop_slider.setAccessibleName("Animation repeat count")
         self._loop_slider.setAccessibleDescription(
-            "0 repeats forever; N repeats N additional times after the first play. "
-            "A single play without repeats is not available."
+            "The leftmost setting, Once, plays once without repeats. "
+            "0 repeats forever; N repeats N additional times after the first play."
         )
         self._loop_slider.setToolTip(self._loop_slider.accessibleDescription())
         self._loop_val_lbl = QLabel("∞")
         self._loop_val_lbl.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
         self._loop_val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._loop_slider.valueChanged.connect(
-            lambda v: self._loop_val_lbl.setText("∞" if v == 0 else str(v))
+            lambda v: self._loop_val_lbl.setText(_loop_display(v))
         )
         loop_row.addWidget(self._loop_slider, 1)
         loop_row.addWidget(self._loop_val_lbl)
@@ -1889,7 +1893,7 @@ class GifBuilderDialog(QDialog):
         approx_fps = 1000.0 / max(1, int(delay_ms))
         notes = [
             f"delay={delay_summary}",
-            f"loop={'∞' if loop == 0 else loop}",
+            f"loop={_loop_display(loop)}",
             f"format={output_format}",
         ]
         if output_format == "GIF":
@@ -1913,7 +1917,7 @@ class GifBuilderDialog(QDialog):
             "alpha_summary": alpha_summary,
             "delay": delay_summary,
             "fps": f"{approx_fps:.2f}".rstrip("0").rstrip("."),
-            "loop": "∞" if loop == 0 else str(loop),
+            "loop": _loop_display(loop),
             "optimize": ("on" if optimize else "off") if output_format == "GIF" else "n/a",
             "resize": resize_summary,
             "notes": "; ".join(notes),
@@ -3112,7 +3116,7 @@ class GifBuilderDialog(QDialog):
             if not self._close_after_export:
                 QMessageBox.information(
                     self, f"{settings.output_format} Saved", f"Animated {settings.output_format} saved to:\n{settings.output}\n\n"
-                    f"{len(self._frames)} frame(s), loop={settings.loop if settings.loop > 0 else '∞'}",
+                    f"{len(self._frames)} frame(s), loop={_loop_display(settings.loop)}",
                 )
         elif outcome == "error" and not self._close_after_export:
             QMessageBox.critical(self, f"{settings.output_format} Export Error",

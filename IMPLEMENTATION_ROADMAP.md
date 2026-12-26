@@ -1150,9 +1150,13 @@ remains the home for full atlas editing.
   original/replacement folder transfer preserves the replacement tree.
 - [x] Add reviewed per-file original/replacement pairing to Converter recipe
   alpha transfer, rejecting missing or ambiguous matches and preserving the
-  source folder structure. Folder-reference recipe preview remains unavailable.
+  source folder structure. Folder-reference previews resolve the selected file
+  with the same saved source root and recipe used for batch matching; preview
+  does not replace the explicit per-batch match review.
 - [ ] Add resumable persisted Converter batch jobs with safe restart and
-  changed-input detection.
+  changed-input detection. The current worker can publish before checkpointing;
+  safe recovery needs a durable per-output journal integrated with atomic
+  publication and explicit reconciliation for overwrite, skip, and keep-both.
 - [x] Extend GIF Builder with onion-skin loop-boundary preview, duplicate,
   reverse, ping-pong, and multi-frame timing adjustments. Support animated WebP
   and APNG import/export with timing and transparency validation; encoders that
@@ -1160,13 +1164,22 @@ remains the home for full atlas editing.
 - [x] Add GIF Builder sprite-sheet slicing and PNG export, preserving alpha and
   using the existing frame history and background export flow. Sprite sheets
   do not retain frame timing.
-- [ ] Add a single-play animation setting; positive loop values currently
-  count repeats after the initial play.
-- [ ] Improve Video Builder's existing timeline, editing and export presets for
-  frame/image-sequence extraction, crop/rotate/flip, animation conversion and
-  transparency-capable output where supported.
-- [ ] Extend cross-tool in-memory transfer actions to avoid unnecessary
-  intermediate files, preserving alpha, dimensions and source data.
+- [x] Add a single-play animation setting for GIF, WebP, and APNG; preserve
+  zero-as-infinite and positive repeat counts, with explicit history/tooltip
+  semantics.
+- [x] Improve Video Builder workflows with current-frame and trimmed clip
+  sequence PNG extraction, centered crop, rotation, and flips. Transforms are
+  project-persisted and apply consistently to preview, export, and extraction;
+  PNG retains full alpha, GIF binary transparency, and MP4 remains opaque.
+  Existing image/GIF-to-GIF or video-to-GIF/MP4 conversion, zoomable/
+  reorderable timeline, saved export presets, and incremental rendering remain
+  supported. Video Builder does not currently encode animated WebP or APNG.
+- [ ] Extend named Video export presets to persist transform settings and
+  validate timeline responsiveness with large-media projects; the existing
+  incremental renderer is retained but this performance work is not complete.
+- [x] Transfer Alpha Fixer's adjusted preview directly into Texture Atlas
+  Builder as a detached RGBA image, preserving dimensions and source pixels;
+  continue to use existing in-memory handoffs in the other inspected paths.
 
 #### Later optional stages
 

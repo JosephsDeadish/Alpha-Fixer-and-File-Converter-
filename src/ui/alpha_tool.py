@@ -619,7 +619,8 @@ class AlphaFixerTab(QWidget):
         ca_layout.addWidget(self._atlas_detect_check)
         self._btn_open_atlas_builder = QPushButton("Open in Texture Atlas Builder")
         self._btn_open_atlas_builder.setToolTip(
-            "Open the selected original texture and displayed atlas regions in Texture Atlas Builder."
+            "Open the current adjusted preview and displayed atlas regions in Texture Atlas Builder. "
+            "If no preview is available yet, open the selected source."
         )
         self._btn_open_atlas_builder.setAccessibleName("Open in Texture Atlas Builder")
         self._btn_open_atlas_builder.setEnabled(False)
@@ -2451,7 +2452,8 @@ class AlphaFixerTab(QWidget):
             copy.deepcopy(self._atlas_regions)
             if self._atlas_detect_check.isChecked() else []
         )
-        preview = self._compare.before_image()
+        before = self._compare.before_image()
+        preview = self._compare.after_image()
         if builder._working_image is not None:
             answer = QMessageBox.question(
                 self, "Replace current atlas?",
@@ -2467,16 +2469,27 @@ class AlphaFixerTab(QWidget):
             from ..core.alpha_processor import load_image
             from ..core.texture_atlas import MAX_ATLAS_PIXELS
 
+            if preview is not None and not preview.isNull():
+                if preview.width() * preview.height() > MAX_ATLAS_PIXELS:
+                    raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+                rgba = preview.convertToFormat(QImage.Format.Format_RGBA8888)
+                pixels = rgba.constBits()
+                pixels.setsize(rgba.sizeInBytes())
+                image = Image.frombytes(
+                    "RGBA", (rgba.width(), rgba.height()), bytes(pixels),
+                    "raw", "RGBA", rgba.bytesPerLine(),
+                )
+            else:
+                try:
+                    with Image.open(path) as probe:
+                        if probe.width * probe.height > MAX_ATLAS_PIXELS:
+                            raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+                except UnidentifiedImageError:
+                    pass
+                image = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
             try:
-                with Image.open(path) as probe:
-                    if probe.width * probe.height > MAX_ATLAS_PIXELS:
-                        raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
-            except UnidentifiedImageError:
-                pass
-            image = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
-            try:
-                if regions and (preview is None or image.size != (preview.width(), preview.height())):
-                    raise ValueError("The source dimensions changed since the preview; refresh it first.")
+                if regions and (before is None or image.size != (before.width(), before.height())):
+                    raise ValueError("The preview dimensions changed since region detection; refresh it first.")
                 builder._load_atlas(path, image)
             finally:
                 image.close()

@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from src.core.settings_manager import SettingsManager
 from src.core.worker import ConverterWorker
 from src.ui.converter_tool import ConverterTab
+from src.ui.converter_tool import _FolderReferenceMonitor
 from src.ui.preview_pane import _ConverterPreviewLoader
 from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
 
@@ -130,7 +131,7 @@ def test_recipe_editor_saves_remembers_and_previews(converter, monkeypatch):
     assert ImmediatePreview.last_created._recipe == recipe
 
 
-def test_folder_recipe_clears_and_disables_unreviewed_preview(converter, tmp_path):
+def test_folder_recipe_requires_source_root_for_preview(converter, tmp_path):
     recipe = {"name": "Folder", "steps": [{
         "operation": "alpha_transfer", "reference_folder": str(tmp_path),
         "placement": "fit", "resampling": "nearest",
@@ -139,10 +140,271 @@ def test_folder_recipe_clears_and_disables_unreviewed_preview(converter, tmp_pat
     converter._populate_recipe_combo("Folder")
     assert converter._preview_loader is None
     assert converter._current_preview_path == ""
-    assert "reviewed" in converter._output_info_lbl.text()
+    assert "Choose a valid source root" in converter._output_info_lbl.text()
     converter._refresh_preview(converter._file_list.item(0).text())
     assert converter._preview_loader is None
     assert "Preview unavailable" in converter._output_info_lbl.text()
+
+
+def test_folder_recipe_preview_matches_batch_and_switches_source(converter, monkeypatch, tmp_path):
+    source_root = tmp_path / "sources"
+    reference_root = tmp_path / "references"
+    (source_root / "nested").mkdir(parents=True)
+    (reference_root / "nested").mkdir(parents=True)
+    (reference_root / "elsewhere").mkdir()
+    sources = []
+    for name, alpha in (("first.png", 30), ("second.png", 200)):
+        source = source_root / "nested" / name
+        sources.append(str(source))
+        with Image.new("RGB", (2, 1), (12, 34, 56)) as image:
+            image.save(source)
+        with Image.new("RGBA", (2, 1), (0, 0, 0, alpha)) as image:
+            image.save(reference_root / ("nested" if name == "first.png" else "elsewhere") / name)
+    converter._file_list._clear_all()
+    for source in sources:
+        converter._file_list.addItem(source)
+    converter._recipe_presets = [{"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(reference_root),
+    }]}]
+    converter._populate_recipe_combo("Folder")
+    converter._recipe_source_root_edit.setText(str(source_root))
+    converter._resize_check.setChecked(False)
+    converter._fmt_combo.setCurrentIndex(next(
+        index for index in range(converter._fmt_combo.count())
+        if converter._fmt_combo.itemData(index)[0] == "PNG"
+    ))
+    converter._file_list.setCurrentRow(0)
+    converter._refresh_preview(sources[0])
+    assert converter._compare.after_image().pixelColor(0, 0).alpha() == 30
+    assert "batch matches still require review" in converter._output_info_lbl.text()
+    converter._file_list.setCurrentRow(1)
+    assert converter._compare.after_image().pixelColor(0, 0).alpha() == 200
+    preview_recipe = ImmediatePreview.last_created._recipe
+    assert preview_recipe["steps"][0]["reference_path"] == str(reference_root / "elsewhere" / "second.png")
+    assert converter._settings.get("converter_recipe_source_root") == str(source_root)
+
+    converter._out_dir_edit.setText(str(tmp_path / "out"))
+    monkeypatch.setattr("src.ui.converter_tool.QFileDialog.getExistingDirectory",
+                        lambda *_args: pytest.fail("the selected root must be reused"))
+    monkeypatch.setattr("src.ui.converter_tool.QMessageBox.exec",
+                        lambda _self: QMessageBox.StandardButton.Yes)
+    workers = []
+    monkeypatch.setattr(ConverterWorker, "start", lambda worker: workers.append(worker))
+    converter._run()
+    assert workers[0]._recipes_by_source[sources[1]] == preview_recipe
+    workers[0].run()
+    with Image.open(tmp_path / "out" / "nested" / "second.png") as output:
+        assert output.getpixel((0, 0)) == (12, 34, 56, 200)
+
+
+def test_folder_recipe_preview_reports_missing_and_ambiguous_matches(converter, tmp_path):
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    sources.mkdir()
+    (references / "one").mkdir(parents=True)
+    (references / "two").mkdir()
+    source = sources / "sample.png"
+    with Image.new("RGBA", (1, 1)) as image:
+        image.save(source)
+    converter._file_list._clear_all()
+    converter._file_list.addItem(str(source))
+    converter._recipe_presets = [{"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(references),
+    }]}]
+    converter._populate_recipe_combo("Folder")
+    converter._recipe_source_root_edit.setText(str(sources))
+    converter._resize_check.setChecked(False)
+    converter._refresh_preview(str(source))
+    assert "No alpha reference" in converter._output_info_lbl.text()
+    with Image.new("RGBA", (1, 1)) as image:
+        image.save(references / "one" / "sample.png")
+        image.save(references / "two" / "sample.png")
+    converter._refresh_preview(str(source))
+    assert "Ambiguous" in converter._output_info_lbl.text()
+    converter._recipe_source_root_edit.setText(str(references))
+    converter._refresh_preview(str(source))
+    assert "inside" in converter._output_info_lbl.text()
+    assert converter._compare.after_image() is None
+
+
+def test_selecting_folder_recipe_uses_saved_root_automatically(converter, tmp_path):
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    sources.mkdir()
+    references.mkdir()
+    source, reference = sources / "sample.png", references / "sample.png"
+    with Image.new("RGBA", (1, 1), (12, 34, 56, 90)) as image:
+        image.save(source)
+        image.save(reference)
+    converter._file_list._clear_all()
+    converter._file_list.addItem(str(source))
+    converter._file_list.setCurrentRow(0)
+    converter._recipe_source_root_edit.setText(str(sources))
+    converter._recipe_presets = [{"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(references),
+    }]}]
+    converter._populate_recipe_combo("Folder")
+    assert converter._preview_debounce.isActive()
+    converter._update_converted_preview()
+    assert converter._compare.after_image() is not None
+    assert ImmediatePreview.last_created._recipe["steps"][0]["reference_path"] == str(reference)
+    second_tab = ConverterTab(converter._settings)
+    try:
+        assert second_tab._recipe_source_root_edit.text() == str(sources)
+    finally:
+        second_tab.close()
+        sip.delete(second_tab)
+
+
+def test_folder_recipe_changes_and_input_mutations_invalidate_preview(converter, tmp_path):
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    sources.mkdir()
+    references.mkdir()
+    source, reference = sources / "sample.png", references / "sample.png"
+    for path in (source, reference):
+        with Image.new("RGBA", (1, 1), (1, 2, 3, 60)) as image:
+            image.save(path)
+    converter._file_list._clear_all()
+    converter._file_list.addItem(str(source))
+    recipe = {"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(references),
+    }]}
+    converter._recipe_presets = [recipe]
+    converter._populate_recipe_combo("Folder")
+    converter._recipe_source_root_edit.setText(str(sources))
+    converter._refresh_preview(str(source))
+    old_request = converter._preview_request_id
+    assert converter._compare.after_image() is not None
+    recipe = {"name": "Folder", "steps": [
+        {"operation": "alpha_transfer", "reference_folder": str(references)},
+        {"operation": "resize", "width": 2, "height": 2},
+    ]}
+    converter._recipe_presets = [recipe]
+    converter._populate_recipe_combo("Folder")
+    assert converter._compare.after_image() is None
+    converter._on_preview_ready_if_current(
+        old_request, str(source), QImage(), QImage(), "", "")
+    assert converter._compare.after_image() is None
+    converter._refresh_preview(str(source))
+    old_request = converter._preview_request_id
+    with Image.new("RGBA", (2, 2), (1, 2, 3, 100)) as image:
+        image.save(reference)
+    converter._on_preview_ready_if_current(
+        old_request, str(source), QImage(), QImage(), "", "")
+    assert converter._compare.after_image() is None
+    assert converter._preview_debounce.isActive()
+    converter._refresh_preview(str(source))
+    converter._on_preview_input_changed(str(source))
+    assert converter._compare.after_image() is None
+    assert converter._preview_debounce.isActive()
+
+
+def test_folder_preview_tracks_recursive_membership_and_recomputed_matches(
+        converter, monkeypatch, tmp_path):
+    monkeypatch.setattr(_FolderReferenceMonitor, "poll_interval", 0.05)
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    (sources / "nested").mkdir(parents=True)
+    (references / "old").mkdir(parents=True)
+    source = sources / "nested" / "sample.png"
+    fallback = references / "old" / "sample.png"
+    with Image.new("RGB", (1, 1), (12, 34, 56)) as image:
+        image.save(source)
+    with Image.new("RGBA", (1, 1), (0, 0, 0, 30)) as image:
+        image.save(fallback)
+    converter._file_list._clear_all()
+    converter._file_list.addItem(str(source))
+    converter._file_list.setCurrentRow(0)
+    converter._recipe_presets = [{"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(references),
+    }]}]
+    converter._populate_recipe_combo("Folder")
+    converter._recipe_source_root_edit.setText(str(sources))
+    converter._resize_check.setChecked(False)
+    converter._refresh_preview(str(source))
+    assert converter._compare.after_image().pixelColor(0, 0).alpha() == 30
+
+    def wait_for(predicate):
+        for _ in range(250):
+            if predicate():
+                return
+            QTest.qWait(20)
+        assert predicate()
+
+    QTest.qWait(200)
+    # A new exact relative match replaces the earlier unique filename fallback.
+    (references / "nested").mkdir()
+    exact = references / "nested" / "sample.png"
+    with Image.new("RGBA", (1, 1), (0, 0, 0, 200)) as image:
+        image.save(exact)
+    wait_for(lambda: converter._compare.after_image() is not None
+             and converter._compare.after_image().pixelColor(0, 0).alpha() == 200)
+
+    # Membership changes must invalidate even when the resolved recipe is unchanged.
+    old_request = converter._preview_request_id
+    (references / "extra").mkdir()
+    other = references / "extra" / "sample.png"
+    with Image.new("RGBA", (1, 1), (0, 0, 0, 100)) as image:
+        image.save(other)
+    wait_for(lambda: converter._preview_request_id > old_request
+             and converter._compare.after_image() is not None)
+    assert converter._compare.after_image().pixelColor(0, 0).alpha() == 200
+
+    exact.unlink()
+    wait_for(lambda: "Preview unavailable" in converter._output_info_lbl.text())
+    assert converter._compare.after_image() is None
+    other.unlink()
+    (references / "extra").rmdir()
+    wait_for(lambda: converter._compare.after_image() is not None
+             and converter._compare.after_image().pixelColor(0, 0).alpha() == 30)
+
+    # Another source with the same output stem makes the selected source ambiguous.
+    duplicate = sources / "nested" / "sample.jpg"
+    with Image.new("RGB", (1, 1)) as image:
+        image.save(duplicate)
+    wait_for(lambda: "Preview unavailable" in converter._output_info_lbl.text())
+    duplicate.unlink()
+    wait_for(lambda: converter._compare.after_image() is not None)
+
+    # Moving an entire reference subfolder changes the resolved reference path.
+    moved = references / "moved"
+    (references / "old").rename(moved)
+    wait_for(lambda: ImmediatePreview.last_created._recipe["steps"][0]["reference_path"]
+             == str(moved / "sample.png"))
+    assert converter._compare.after_image().pixelColor(0, 0).alpha() == 30
+
+
+def test_folder_preview_recovers_when_selected_source_is_removed_and_restored(
+        converter, monkeypatch, tmp_path):
+    monkeypatch.setattr(_FolderReferenceMonitor, "poll_interval", 0.05)
+    sources, references = tmp_path / "sources", tmp_path / "references"
+    sources.mkdir()
+    references.mkdir()
+    source, reference = sources / "sample.png", references / "sample.png"
+    with Image.new("RGBA", (1, 1), (10, 20, 30, 255)) as image:
+        image.save(source)
+        image.save(reference)
+    converter._file_list._clear_all()
+    converter._file_list.addItem(str(source))
+    converter._file_list.setCurrentRow(0)
+    converter._recipe_presets = [{"name": "Folder", "steps": [{
+        "operation": "alpha_transfer", "reference_folder": str(references),
+    }]}]
+    converter._populate_recipe_combo("Folder")
+    converter._recipe_source_root_edit.setText(str(sources))
+    converter._refresh_preview(str(source))
+    QTest.qWait(200)
+    source.unlink()
+    for _ in range(250):
+        if converter._compare.after_image() is None:
+            break
+        QTest.qWait(20)
+    assert converter._compare.after_image() is None
+    with Image.new("RGBA", (1, 1), (50, 60, 70, 255)) as image:
+        image.save(source)
+    for _ in range(250):
+        if converter._compare.after_image() is not None:
+            break
+        QTest.qWait(20)
+    assert converter._compare.after_image() is not None
+    assert converter._compare.after_image().pixelColor(0, 0).red() == 50
 
 
 @pytest.mark.parametrize("confirm", [False, True])
@@ -222,6 +484,7 @@ def controls(widget):
         widget._width_spin, widget._height_spin, widget._lock_aspect_check,
         widget._recipe_combo, widget._btn_recipe_edit, widget._btn_recipe_import,
         widget._btn_recipe_export, widget._btn_recipe_remove,
+        widget._recipe_source_root_edit, widget._btn_recipe_source_root,
         widget._btn_retry_failed, widget._btn_keep_failed, widget._btn_skip_failed,
         widget._btn_export_failures,
     ]

@@ -115,6 +115,7 @@ def test_gif_help_describes_current_timing_stream_and_export_behavior(mode):
     export_settings = " ".join(tips["gif_export_settings"]).lower()
     assert all(term in export_settings for term in ("0", "maximum", "unbounded", "enlarged", "optimize"))
     assert "additional times after the first play" in export_settings
+    assert "once" in export_settings and "without repeats" in export_settings
     assert "webp" in export_settings and "apng" in export_settings
     export = " ".join(tips["gif_export"]).lower()
     assert "default" in export and "ctrl+s" in export

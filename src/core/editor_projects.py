@@ -20,7 +20,7 @@ MAX_TIMELINE_FRAMES = 10_000_000
 logger = logging.getLogger(__name__)
 
 GIF_CONTROLS = {
-    "_delay_slider": (10, 3000), "_loop_slider": (0, 20),
+    "_delay_slider": (10, 3000), "_loop_slider": (-1, 20),
     "_width_slider": (0, 3840), "_height_slider": (0, 2160),
     "_optimize_check": bool,
 }
@@ -34,6 +34,13 @@ VIDEO_CONTROLS = {
                       "blur", "edge_enhance", "emboss", "vignette"),
     "_export_fmt_combo": ("gif", "mp4"),
     "_insert_mode_combo": ("end", "before", "after"),
+    "_crop_mode_combo": ("none", "square", "4:3", "16:9"),
+    "_rotation_combo": ("0", "90", "180", "270"),
+    "_flip_horizontal_check": bool, "_flip_vertical_check": bool,
+}
+VIDEO_CONTROL_DEFAULTS = {
+    "_crop_mode_combo": "none", "_rotation_combo": "0",
+    "_flip_horizontal_check": False, "_flip_vertical_check": False,
 }
 
 
@@ -59,6 +66,11 @@ def validate(document, kind=None):
     if document["kind"] not in ("gif", "video") or (kind and document["kind"] != kind):
         raise ValueError("Project belongs to a different editor")
     controls = GIF_CONTROLS if document["kind"] == "gif" else VIDEO_CONTROLS
+    missing_controls = set(controls) - set(document["controls"])
+    if missing_controls and document["kind"] == "video" and missing_controls <= set(VIDEO_CONTROL_DEFAULTS):
+        document["controls"].update({
+            name: VIDEO_CONTROL_DEFAULTS[name] for name in missing_controls
+        })
     _keys(document["controls"], controls)
     for name, rule in controls.items():
         value = document["controls"][name]

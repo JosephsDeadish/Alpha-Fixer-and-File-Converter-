@@ -54,7 +54,7 @@ from ._ui_utils import (
     reserve_space_for_focused_control,
 )
 from src.core.video_export import (
-    VideoExportSettings, VideoExportWorker, mux_mp4_audio,
+    VideoExportSettings, VideoExportWorker, VideoFrameExtractionWorker, mux_mp4_audio,
     source_frame_index, source_frame_indices,
 )
 from src.core.editor_projects import MAX_TOTAL_PIXELS
@@ -2369,9 +2369,11 @@ def _pil_to_pixmap(pil_img) -> QPixmap:
 def _apply_adjustments(pil_img, brightness: float, contrast: float,
                        black_point: int, white_point: int,
                        saturation: float, sharpness: float) -> "PIL.Image.Image":
-    """Apply brightness/contrast/levels/saturation/sharpness to a PIL RGBA image."""
+    """Adjust RGB channels while retaining the source alpha channel exactly."""
     from PIL import Image, ImageEnhance, ImageOps
-    img = pil_img.convert("RGB")
+    rgba = pil_img.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    img = rgba.convert("RGB")
     if black_point > 0 or white_point < 255:
         def _levels(v: int) -> int:
             bp = max(0, min(254, black_point))
@@ -2386,7 +2388,12 @@ def _apply_adjustments(pil_img, brightness: float, contrast: float,
         img = ImageEnhance.Color(img).enhance(saturation)
     if abs(sharpness - 1.0) > 0.01:
         img = ImageEnhance.Sharpness(img).enhance(sharpness)
-    return img.convert("RGBA")
+    result = img.convert("RGBA")
+    result.putalpha(alpha)
+    alpha.close()
+    img.close()
+    rgba.close()
+    return result
 
 
 @lru_cache(maxsize=16)
@@ -2405,9 +2412,11 @@ def _cached_vignette_mask(size: tuple[int, int]) -> "PIL.Image.Image":
 
 
 def _apply_filter(pil_img, filter_name: str) -> "PIL.Image.Image":
-    """Apply a named visual filter to a PIL RGBA image."""
+    """Filter RGB channels while retaining the source alpha channel exactly."""
     from PIL import Image, ImageFilter, ImageOps
-    img = pil_img.convert("RGB")
+    rgba = pil_img.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    img = rgba.convert("RGB")
     if filter_name == "none":
         pass
     elif filter_name == "greyscale":
@@ -2428,7 +2437,66 @@ def _apply_filter(pil_img, filter_name: str) -> "PIL.Image.Image":
         mask = _cached_vignette_mask(img.size)
         dark = Image.new("RGB", img.size, (0, 0, 0))
         img = Image.composite(img, dark, mask)
-    return img.convert("RGBA")
+    result = img.convert("RGBA")
+    result.putalpha(alpha)
+    alpha.close()
+    img.close()
+    rgba.close()
+    return result
+
+
+def _transform_video_frame(pil_img, crop_mode="none", rotation=0,
+                           flip_horizontal=False, flip_vertical=False):
+    """Apply centered aspect crop, rotation and flips without flattening alpha."""
+    from PIL import Image
+
+    result = pil_img.convert("RGBA")
+    if flip_horizontal:
+        flipped = result.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        result.close()
+        result = flipped
+    if flip_vertical:
+        flipped = result.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        result.close()
+        result = flipped
+    angle = int(rotation) % 360
+    if angle:
+        rotated = result.rotate(-angle, expand=True)
+        result.close()
+        result = rotated
+    ratios = {"square": (1, 1), "4:3": (4, 3), "16:9": (16, 9)}
+    ratio = ratios.get(crop_mode)
+    if ratio:
+        width, height = result.size
+        target = ratio[0] / ratio[1]
+        current = width / height
+        if current > target:
+            cropped_width = max(1, int(round(height * target)))
+            left = (width - cropped_width) // 2
+            box = (left, 0, left + cropped_width, height)
+        else:
+            cropped_height = max(1, int(round(width / target)))
+            top = (height - cropped_height) // 2
+            box = (0, top, width, top + cropped_height)
+        cropped = result.crop(box)
+        result.close()
+        result = cropped
+    return result
+
+
+def _transformed_frame_size(size, crop_mode="none", rotation=0):
+    width, height = map(int, size)
+    if int(rotation) % 180:
+        width, height = height, width
+    ratios = {"square": (1, 1), "4:3": (4, 3), "16:9": (16, 9)}
+    ratio = ratios.get(crop_mode)
+    if ratio:
+        target = ratio[0] / ratio[1]
+        if width / height > target:
+            width = max(1, int(round(height * target)))
+        else:
+            height = max(1, int(round(width / target)))
+    return width, height
 
 
 def _coerce_export_size(size: tuple[int, int], fmt: str) -> tuple[int, int]:
@@ -2795,6 +2863,24 @@ class _ClipEntry:
         close_fn = getattr(self._get_frame, "_close_reader", None)
         if callable(close_fn):
             close_fn()
+
+
+class _ClipOutputFrameIndices:
+    """Lazily map every timeline output frame to its corresponding source index."""
+
+    def __init__(self, clip: _ClipEntry):
+        self.clip = clip
+        self.count = clip.active_frames
+
+    def __len__(self):
+        return self.count
+
+    def __iter__(self):
+        for output_index in range(self.count):
+            yield (
+                self.clip.trim_start
+                + self.clip.output_index_to_source_offset(output_index)
+            )
 
 
 def _format_clip_label(clip: "_ClipEntry", path: str, icon: str) -> str:
@@ -3621,6 +3707,9 @@ class VideoToolDialog(QDialog):
         self._history_gesture = None
         self._preview_video_getter = None
         self._export_worker = None
+        self._extract_worker = None
+        self._extract_progress = None
+        self._extract_close_after = False
         self._export_selecting = False
         self._export_canceling = False
         self._close_after_export = False
@@ -3757,7 +3846,21 @@ class VideoToolDialog(QDialog):
         )
         self._btn_split.clicked.connect(lambda _checked: self._split_clip_at_playhead())
         tb.addWidget(self._btn_split)
+        self._btn_extract_frame = QPushButton("Extract Frame…")
+        self._btn_extract_frame.setAccessibleName("Extract current Video Builder frame")
+        self._btn_extract_frame.setToolTip("Save the playhead frame as a PNG without changing the source.")
+        self._btn_extract_frame.clicked.connect(self._extract_current_frame)
+        self._btn_extract_sequence = QPushButton("Extract Clip Frames…")
+        self._btn_extract_sequence.setAccessibleName("Extract selected clip image sequence")
+        self._btn_extract_sequence.setToolTip(
+            "Save source frames within the selected clip's trim range as numbered PNG files."
+        )
+        self._btn_extract_sequence.clicked.connect(self._extract_selected_sequence)
         left_layout.addLayout(tb)
+        extract_row = QHBoxLayout()
+        extract_row.addWidget(self._btn_extract_frame)
+        extract_row.addWidget(self._btn_extract_sequence)
+        left_layout.addLayout(extract_row)
         history_row = QHBoxLayout()
         self._btn_undo = QPushButton("Undo")
         self._btn_redo = QPushButton("Redo")
@@ -4273,6 +4376,45 @@ class VideoToolDialog(QDialog):
         fl_layout.addWidget(self._filter_combo, 1)
         right_layout.addWidget(grp_filter)
 
+        grp_transform = QGroupBox("Frame Transform")
+        transform_layout = QVBoxLayout(grp_transform)
+        crop_row = QHBoxLayout()
+        crop_row.addWidget(QLabel("Center crop:"))
+        self._crop_mode_combo = QComboBox()
+        for label, key in (("None", "none"), ("Square (1:1)", "square"),
+                           ("4:3", "4:3"), ("16:9", "16:9")):
+            self._crop_mode_combo.addItem(label, userData=key)
+        crop_row.addWidget(self._crop_mode_combo, 1)
+        transform_layout.addLayout(crop_row)
+        rotation_row = QHBoxLayout()
+        rotation_row.addWidget(QLabel("Rotate:"))
+        self._rotation_combo = QComboBox()
+        for angle in (0, 90, 180, 270):
+            self._rotation_combo.addItem(f"{angle}°", userData=str(angle))
+        rotation_row.addWidget(self._rotation_combo, 1)
+        transform_layout.addLayout(rotation_row)
+        flip_row = QHBoxLayout()
+        self._flip_horizontal_check = QCheckBox("Flip horizontal")
+        self._flip_vertical_check = QCheckBox("Flip vertical")
+        flip_row.addWidget(self._flip_horizontal_check)
+        flip_row.addWidget(self._flip_vertical_check)
+        transform_layout.addLayout(flip_row)
+        self._crop_mode_combo.setToolTip(
+            "Crop symmetrically around the center after rotation; source media is unchanged."
+        )
+        self._rotation_combo.setToolTip("Rotate rendered frames clockwise; source media is unchanged.")
+        self._flip_horizontal_check.setToolTip("Mirror rendered frames left to right.")
+        self._flip_vertical_check.setToolTip("Mirror rendered frames top to bottom.")
+        for control in (
+            self._crop_mode_combo, self._rotation_combo,
+            self._flip_horizontal_check, self._flip_vertical_check,
+        ):
+            if isinstance(control, QComboBox):
+                control.currentIndexChanged.connect(self._on_video_transform_changed)
+            else:
+                control.toggled.connect(self._on_video_transform_changed)
+        right_layout.addWidget(grp_transform)
+
         grp_export = QGroupBox("Export")
         ex_vl = QVBoxLayout(grp_export)
         ex_vl.setSpacing(6)
@@ -4402,7 +4544,8 @@ class VideoToolDialog(QDialog):
         right_layout.addStretch()
 
         for group, name in ((grp_stream, "Streams"), (grp_adj, "Adjustments"),
-                            (grp_filter, "Filter"), (grp_export, "Export")):
+                            (grp_filter, "Filter"), (grp_transform, "Transform"),
+                            (grp_export, "Export")):
             toggle = QToolButton()
             toggle.setText(name)
             toggle.setCheckable(True)
@@ -4418,10 +4561,11 @@ class VideoToolDialog(QDialog):
         splitter.addWidget(right_inner)
         splitter.setSizes([240, 420, 260])
         self._responsive_rows = [
-            tb, history_row, insert_row, import_detail_actions, start_row, end_row,
+            tb, extract_row, history_row, insert_row, import_detail_actions, start_row, end_row,
             video_stream_row, audio_stream_row, clip_speed_row, still_row,
             scrub_row, ctrl, audio_row, preview_volume_row, fps_row, fl_layout,
             preset_row, preset_save_row, fmt_row, audio_volume_row,
+            crop_row, rotation_row, flip_row,
         ]
         self._responsive_rows.extend(
             adj_vl.itemAt(i).layout() for i in range(adj_vl.count())
@@ -4506,6 +4650,10 @@ class VideoToolDialog(QDialog):
             (self._playhead_seconds, "Playhead (rendered output seconds)"),
             (self._fps_slider, "Timeline frame rate (frames per second)"),
             (self._filter_combo, "Video filter"),
+            (self._crop_mode_combo, "Video center crop"),
+            (self._rotation_combo, "Video frame rotation"),
+            (self._flip_horizontal_check, "Flip video frames horizontally"),
+            (self._flip_vertical_check, "Flip video frames vertically"),
             (self._export_fmt_combo, "Video export format"),
             (self._export_preset_combo, "Saved video export preset"),
             (self._export_preset_name, "New video export preset name"),
@@ -4533,7 +4681,9 @@ class VideoToolDialog(QDialog):
             self._preview_mute_check, self._preview_volume_slider, self._fps_slider,
             self._brightness_slider, self._contrast_slider, self._saturation_slider,
             self._sharpness_slider, self._black_slider, self._white_slider,
-            self._btn_reset_adjustments, self._filter_combo, self._export_preset_combo,
+            self._btn_reset_adjustments, self._filter_combo, self._crop_mode_combo,
+            self._rotation_combo, self._flip_horizontal_check, self._flip_vertical_check,
+            self._export_preset_combo,
             self._btn_apply_export_preset, self._btn_delete_export_preset,
             self._export_preset_name, self._btn_save_export_preset,
             self._export_fmt_combo, self._audio_enable_check, self._audio_mute_check,
@@ -4934,6 +5084,8 @@ class VideoToolDialog(QDialog):
         mgr.register(self._btn_add_img, "video_media_add")
         mgr.register(self._btn_remove, "video_timeline")
         mgr.register(self._btn_split, "video_timeline")
+        mgr.register(self._btn_extract_frame, "video_frame_extract")
+        mgr.register(self._btn_extract_sequence, "video_frame_extract")
         mgr.register(self._btn_undo, "video_undo")
         mgr.register(self._btn_redo, "video_redo")
         mgr.register(self._btn_clear, "video_timeline_clear")
@@ -4970,6 +5122,11 @@ class VideoToolDialog(QDialog):
         mgr.register(self._preview_mute_check, "video_preview_audio")
         mgr.register(self._preview_volume_slider, "video_preview_audio")
         mgr.register(self._filter_combo, "video_filter")
+        for control in (
+            self._crop_mode_combo, self._rotation_combo,
+            self._flip_horizontal_check, self._flip_vertical_check,
+        ):
+            mgr.register(control, "video_transform")
         for slider in (
             self._brightness_slider, self._contrast_slider, self._saturation_slider,
             self._sharpness_slider, self._black_slider, self._white_slider,
@@ -4995,7 +5152,8 @@ class VideoToolDialog(QDialog):
 
     def _editing_busy(self) -> bool:
         project = getattr(self, "_project", None)
-        return bool(self.is_exporting() or self._history_restoring
+        return bool(self.is_exporting() or self._extract_worker is not None
+                    or self._history_restoring
                     or (project is not None and project._loading))
 
     def _history_shortcut(self, redo: bool) -> None:
@@ -5672,6 +5830,8 @@ class VideoToolDialog(QDialog):
             self._sync_preview_audio(force=True)
 
         self._btn_remove.setEnabled(has_selection)
+        self._btn_extract_frame.setEnabled(has_clips and self._total_preview_frames() > 0)
+        self._btn_extract_sequence.setEnabled(has_selection)
         self._btn_rewind.setEnabled(has_clips)
         self._btn_play.setEnabled(can_play)
         self._scrubber.setEnabled(can_play)
@@ -6513,6 +6673,7 @@ class VideoToolDialog(QDialog):
         source = None
         adjusted = None
         filtered = None
+        transformed = None
         try:
             source = self._clips[ci].get_frame(fi)
             adjusted = _apply_adjustments(
@@ -6526,7 +6687,13 @@ class VideoToolDialog(QDialog):
             )
             filter_key = self._filter_combo.currentData() or "none"
             filtered = _apply_filter(adjusted, filter_key)
-            pix = _pil_to_pixmap(filtered).scaled(
+            transformed = _transform_video_frame(
+                filtered, self._crop_mode_combo.currentData() or "none",
+                self._rotation_combo.currentData() or "0",
+                self._flip_horizontal_check.isChecked(),
+                self._flip_vertical_check.isChecked(),
+            )
+            pix = _pil_to_pixmap(transformed).scaled(
                 _PREVIEW_MAX_W, _PREVIEW_MAX_H,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
@@ -6538,17 +6705,18 @@ class VideoToolDialog(QDialog):
             self._preview_pixmap = None
             self._preview_lbl.setText(f"(preview error: {exc})")
         finally:
-            if filtered is not None and filtered is not adjusted:
-                filtered.close()
-            if adjusted is not None and adjusted is not source:
-                adjusted.close()
-            if source is not None:
-                source.close()
+            for image in (transformed, filtered, adjusted, source):
+                if image is not None:
+                    image.close()
 
         self._pos_lbl.setText(f"{g + 1} / {total}")
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     def _refresh_preview_adjustments(self) -> None:
+        self._update_preview()
+
+    def _on_video_transform_changed(self, *_args) -> None:
+        self._update_export_summary()
         self._update_preview()
 
     def _on_scrub(self, _value: int) -> None:
@@ -6648,6 +6816,111 @@ class VideoToolDialog(QDialog):
         force = force or clip is not self._preview_audio_clip
         self._preview_audio_clip = clip
         self._preview_audio.sync(target, self._is_playing, force=force, retry=retry)
+
+    def _extraction_options(self):
+        return {
+            "adjustments": {
+                "brightness": self._brightness_slider.value() / 100.0,
+                "contrast": self._contrast_slider.value() / 100.0,
+                "black_point": self._black_slider.value(),
+                "white_point": self._white_slider.value(),
+                "saturation": self._saturation_slider.value() / 100.0,
+                "sharpness": self._sharpness_slider.value() / 100.0,
+            },
+            "filter_name": self._filter_combo.currentData() or "none",
+            "crop_mode": self._crop_mode_combo.currentData() or "none",
+            "rotation": int(self._rotation_combo.currentData() or "0"),
+            "flip_horizontal": self._flip_horizontal_check.isChecked(),
+            "flip_vertical": self._flip_vertical_check.isChecked(),
+        }
+
+    def _make_extraction_worker(self, clip, indices, output, *, sequence):
+        getter = clip._get_frame
+        owns_getter = isinstance(getter, _VideoFrameGetter)
+        if isinstance(getter, _VideoFrameGetter):
+            getter = _VideoFrameGetter(getter._path, getter._total_frames)
+        return VideoFrameExtractionWorker(
+            getter, indices, output, sequence=sequence,
+            stem=Path(clip.source_path).stem or "frame",
+            owns_getter=owns_getter, parent=self, **self._extraction_options(),
+        )
+
+    def _start_extraction(self, worker, total, title):
+        if self._editing_busy():
+            return
+        self._extract_worker = worker
+        self._extract_progress = QProgressDialog(title, "Cancel", 0, total, self)
+        self._extract_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._extract_progress.setMinimumDuration(500)
+        self._extract_progress.setAutoClose(False)
+        self._extract_progress.setAutoReset(False)
+        self._extract_progress.canceled.connect(worker.cancel)
+        worker.progress.connect(self._update_extraction_progress)
+        worker.finished.connect(self._on_extraction_finished)
+        self._export_content.setEnabled(False)
+        self._extract_progress.show()
+        worker.start()
+
+    def _update_extraction_progress(self, done, total):
+        if self._extract_progress is not None:
+            self._extract_progress.setMaximum(total)
+            self._extract_progress.setValue(done)
+
+    def _on_extraction_finished(self):
+        worker, self._extract_worker = self._extract_worker, None
+        progress, self._extract_progress = self._extract_progress, None
+        if progress is not None:
+            progress.close()
+        self._export_content.setEnabled(True)
+        if worker is not None and worker.error:
+            QMessageBox.warning(
+                self, "Frame Extraction",
+                f"{worker.error}\n\nOnly files created by this extraction were eligible for cleanup.",
+            )
+        elif worker is not None and not worker.canceled.is_set():
+            QMessageBox.information(self, "Frame Extraction", "PNG extraction completed.")
+        self._update_history_controls()
+        if self._extract_close_after:
+            self._extract_close_after = False
+            QTimer.singleShot(0, self.close)
+
+    def _extract_current_frame(self):
+        if self._editing_busy() or not self._clips or not self._total_preview_frames():
+            return
+        clip_row, frame_offset = self._global_frame_to_clip(self._scrubber.value())
+        clip = self._clips[clip_row]
+        source_index = clip.trim_start + clip.output_index_to_source_offset(frame_offset)
+        output, _ = QFileDialog.getSaveFileName(
+            self, "Extract frame as PNG", "frame.png", "PNG Images (*.png)",
+        )
+        if not output:
+            return
+        target = Path(output)
+        if target.suffix.lower() != ".png":
+            target = target.with_suffix(".png")
+        if target.resolve() in {Path(clip.path).resolve(), Path(clip.source_path).resolve()}:
+            QMessageBox.warning(self, "Frame Extraction", "Choose a new file; source media is never overwritten.")
+            return
+        if target.exists():
+            QMessageBox.warning(
+                self, "Frame Extraction",
+                f"Refusing to overwrite the existing file:\n{target}",
+            )
+            return
+        worker = self._make_extraction_worker(clip, (source_index,), target, sequence=False)
+        self._start_extraction(worker, 1, "Extracting frame…")
+
+    def _extract_selected_sequence(self):
+        row = self._clip_list.currentRow()
+        if self._editing_busy() or not 0 <= row < len(self._clips):
+            return
+        clip = self._clips[row]
+        indices = _ClipOutputFrameIndices(clip)
+        output = QFileDialog.getExistingDirectory(self, "Extract selected clip frames")
+        if not output:
+            return
+        worker = self._make_extraction_worker(clip, indices, output, sequence=True)
+        self._start_extraction(worker, len(indices), "Extracting selected clip frames…")
 
     # ------------------------------------------------------------------
     # Export
@@ -6794,6 +7067,10 @@ class VideoToolDialog(QDialog):
             },
             self._should_mux_audio(fmt, clip_snapshot),
             self._audio_volume_slider.value() / 100.0,
+            self._crop_mode_combo.currentData() or "none",
+            int(self._rotation_combo.currentData() or "0"),
+            self._flip_horizontal_check.isChecked(),
+            self._flip_vertical_check.isChecked(),
         )
         worker = VideoExportWorker(settings, self)
         self._export_worker = worker
@@ -6986,7 +7263,13 @@ class VideoToolDialog(QDialog):
     def _active_clip_canvas_sizes(self) -> list[tuple[int, int]]:
         active = [clip for clip in self._clips if clip.active_frames > 0]
         sizes = [self._clip_canvas_size(clip) for clip in active]
-        return [size for size in sizes if size is not None]
+        return [
+            _transformed_frame_size(
+                size, self._crop_mode_combo.currentData() if hasattr(self, "_crop_mode_combo") else "none",
+                self._rotation_combo.currentData() if hasattr(self, "_rotation_combo") else "0",
+            )
+            for size in sizes if size is not None
+        ]
 
     def _timeline_canvas_size(self, fmt: Optional[str] = None) -> Optional[tuple[int, int]]:
         sizes = self._active_clip_canvas_sizes()
@@ -7062,6 +7345,11 @@ class VideoToolDialog(QDialog):
             self.request_export_cancel()
             event.ignore()
             return
+        if self._extract_worker is not None:
+            self._extract_close_after = True
+            self._extract_worker.cancel()
+            event.ignore()
+            return
         if hasattr(self, "_project") and not getattr(self._project, "path", ""):
             self._project._closing_approved = True
         if hasattr(self, "_project") and not self._project.allow_close(self.close):
@@ -7077,6 +7365,10 @@ class VideoToolDialog(QDialog):
         if self.is_exporting():
             self._export_deferred_result = result
             self.request_export_cancel()
+            return
+        if self._extract_worker is not None:
+            self._extract_close_after = True
+            self._extract_worker.cancel()
             return
         if hasattr(self, "_project") and not self._project.allow_close(lambda: self.done(result)):
             return

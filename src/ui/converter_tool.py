@@ -2,15 +2,17 @@
 File Converter tab widget.
 """
 import datetime
+import html
 import json
 import os
 import tempfile
+import threading
 import time
 from collections import Counter
 from pathlib import Path
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QFileSystemWatcher, QEvent, QThread, Qt, QTimer, pyqtSignal, pyqtSlot
 from .alpha_tool import _FileCollectThread
 from PyQt6.QtGui import QImage, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -95,6 +97,104 @@ def _has_folder_references(recipe: dict | None) -> bool:
     ))
 
 
+class _FolderReferenceMonitor(QThread):
+    """Recheck recursive matching off the UI thread when folder membership changes."""
+
+    changed = pyqtSignal()
+    updated = pyqtSignal(object, str)
+    _live_threads: set = set()
+    poll_interval = 1.0
+
+    def __init__(self, recipe: dict, source_root: str, source: str,
+                 initial_recipe: dict | None, initial_error: str):
+        super().__init__()
+        self._recipe = recipe
+        self._source_root = source_root
+        self._source = source
+        self._initial = (initial_recipe, initial_error)
+        self._stopped = threading.Event()
+        self._roots = [Path(source_root).resolve()]
+        self._roots.extend(
+            Path(step["reference_folder"]).resolve() for step in recipe["steps"]
+            if step["operation"] == "alpha_transfer" and "reference_folder" in step
+        )
+
+    def start(self, priority=QThread.Priority.InheritPriority) -> None:
+        self._live_threads.add(self)
+        self.finished.connect(self._release)
+        try:
+            super().start(priority)
+        except Exception:
+            self._live_threads.discard(self)
+            raise
+
+    def _release(self) -> None:
+        self._live_threads.discard(self)
+        self.deleteLater()
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    def _membership(self) -> tuple:
+        trees = []
+        for root in self._roots:
+            entries = []
+            pending = [("", root)]
+            while pending and not self._stopped.is_set():
+                relative, directory = pending.pop()
+                with os.scandir(directory) as children:
+                    for child in children:
+                        if self._stopped.is_set():
+                            return ()
+                        name = os.path.join(relative, child.name)
+                        is_dir = child.is_dir(follow_symlinks=False)
+                        entries.append((name, is_dir, child.is_symlink()))
+                        if is_dir:
+                            pending.append((name, Path(child.path)))
+            trees.append(tuple(sorted(entries)))
+        return tuple(trees)
+
+    def run(self) -> None:
+        previous = None
+        initial = True
+        while not self._stopped.is_set():
+            try:
+                membership = self._membership()
+                scan_error = ""
+            except OSError as exc:
+                scan_error = str(exc)
+                membership = ("error", scan_error)
+            if self._stopped.is_set():
+                return
+            if membership != previous:
+                if not initial:
+                    self.changed.emit()
+                try:
+                    if scan_error:
+                        raise OSError(scan_error)
+                    result = resolve_folder_references(
+                        self._recipe, self._source_root, [self._source]
+                    )[self._source]
+                    error = ""
+                    if self._membership() != membership:
+                        if initial:
+                            self.changed.emit()
+                        initial = False
+                        previous = None
+                        continue
+                except (OSError, ValueError) as exc:
+                    result, error = None, str(exc)
+                if self._stopped.is_set():
+                    return
+                if not initial or (result, error) != self._initial:
+                    if initial:
+                        self.changed.emit()
+                    self.updated.emit(result, error)
+                previous = membership
+                initial = False
+            self._stopped.wait(self.poll_interval)
+
+
 def _gif_frame_rect(gif, frame_img) -> tuple[int, int, int, int]:
     """Return the logical update rectangle for the current GIF frame."""
     rect = getattr(gif, "dispose_extent", None)
@@ -166,6 +266,12 @@ class ConverterTab(QWidget):
         self._preview_loader: _ConverterPreviewLoader | None = None
         self._preview_request_id: int = 0
         self._current_preview_path: str = ""
+        self._preview_file_signatures: dict[str, tuple | None] = {}
+        self._preview_folder_reference = False
+        self._folder_preview_monitor: _FolderReferenceMonitor | None = None
+        self._folder_preview_generation = 0
+        self._preview_watcher = QFileSystemWatcher(self)
+        self._preview_watcher.fileChanged.connect(self._on_preview_input_changed)
         # Debounce timer: waits 150 ms after the last format/quality change
         # before refreshing the preview so rapid spin-box steps don't each
         # kick off a separate background conversion.
@@ -803,6 +909,31 @@ class ConverterTab(QWidget):
         self._recipe_summary.setWordWrap(True)
         self._recipe_summary.setProperty("toolGuidance", True)
         recipe_layout.addWidget(self._recipe_summary, 2, 0, 1, 2)
+        source_root_label = QLabel("Folder reference source root")
+        source_root_label.setWordWrap(True)
+        self._recipe_source_root_edit = QLineEdit()
+        self._recipe_source_root_edit.setMinimumWidth(0)
+        self._recipe_source_root_edit.setPlaceholderText("Choose the source folder for matching")
+        self._recipe_source_root_edit.setAccessibleName("Folder reference source root")
+        root_tip = (
+            "Choose the source folder used to match folder alpha references for preview and batch. "
+            "Batch matches still require review."
+        )
+        self._recipe_source_root_edit.setToolTip(root_tip)
+        self._recipe_source_root_edit.setAccessibleDescription(root_tip)
+        source_root_label.setBuddy(self._recipe_source_root_edit)
+        saved_root = self._settings.get("converter_recipe_source_root", "")
+        self._recipe_source_root_edit.setText(saved_root if isinstance(saved_root, str) else "")
+        self._btn_recipe_source_root = QPushButton("Browse…")
+        self._btn_recipe_source_root.setAccessibleName("Choose folder reference source root")
+        browse_tip = "Choose the folder containing the source images for alpha reference matching."
+        self._btn_recipe_source_root.setToolTip(browse_tip)
+        self._btn_recipe_source_root.setAccessibleDescription(browse_tip)
+        source_root_row = QHBoxLayout()
+        source_root_row.addWidget(self._recipe_source_root_edit, 1)
+        source_root_row.addWidget(self._btn_recipe_source_root)
+        recipe_layout.addWidget(source_root_label, 3, 0, 1, 2)
+        recipe_layout.addLayout(source_root_row, 4, 0, 1, 2)
         rv.addWidget(self._grp_recipe)
         self._populate_recipe_combo()
         self._advanced_controls = (self._grp_encoding, grp_resize, self._grp_recipe)
@@ -872,6 +1003,7 @@ class ConverterTab(QWidget):
                 self._btn_recipe_edit, self._btn_recipe_import,
                 self._btn_recipe_export, self._btn_recipe_remove,
             ]),
+            (source_root_row, [self._recipe_source_root_edit, self._btn_recipe_source_root]),
         )
         self._responsive_grids = (
             (go_layout, [(lbl_out, self._out_dir_edit, self._btn_out_dir),
@@ -948,6 +1080,8 @@ class ConverterTab(QWidget):
         self._keep_metadata_check.toggled.connect(lambda _value: self._preview_debounce.start())
         self._advanced_toggle.toggled.connect(self._set_advanced_expanded)
         self._recipe_combo.currentIndexChanged.connect(self._on_recipe_changed)
+        self._recipe_source_root_edit.textChanged.connect(self._on_recipe_source_root_changed)
+        self._btn_recipe_source_root.clicked.connect(self._browse_recipe_source_root)
         self._btn_recipe_edit.clicked.connect(self._edit_recipe)
         self._btn_recipe_import.clicked.connect(self._import_recipe)
         self._btn_recipe_export.clicked.connect(self._export_recipe)
@@ -1251,6 +1385,8 @@ class ConverterTab(QWidget):
         mgr.register(self._lock_aspect_check, "lock_aspect_check")
         mgr.register(self._advanced_toggle, "conv_advanced_toggle")
         mgr.register(self._recipe_combo, "conv_recipe_controls")
+        mgr.register(self._recipe_source_root_edit, "conv_recipe_source_root")
+        mgr.register(self._btn_recipe_source_root, "conv_recipe_source_root_browse")
         for button in (
             self._btn_recipe_edit, self._btn_recipe_import,
             self._btn_recipe_export, self._btn_recipe_remove,
@@ -1628,9 +1764,16 @@ class ConverterTab(QWidget):
         self._last_batch_import_note = ""
         self._last_thumb_pause_count = 0
 
-    def _clear_preview_state(self) -> None:
+    def _clear_preview_state(self, *, preserve_folder_monitor: bool = False) -> None:
         self._preview_debounce.stop()
         self._stop_preview_loader()
+        if not preserve_folder_monitor:
+            self._stop_folder_preview_monitor()
+        watched = self._preview_watcher.files()
+        if watched:
+            self._preview_watcher.removePaths(watched)
+        self._preview_file_signatures = {}
+        self._preview_folder_reference = False
         self._current_preview_path = ""
         self._before_is_animated = False
         self._compare.close_popout_dialog()
@@ -1700,7 +1843,67 @@ class ConverterTab(QWidget):
         if item:
             self._refresh_preview(item.text())
 
-    def _refresh_preview(self, path: str) -> None:
+    @staticmethod
+    def _preview_file_signature(path: str) -> tuple | None:
+        try:
+            stat = os.stat(path)
+            return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        except OSError:
+            return None
+
+    def _on_preview_input_changed(self, _path: str) -> None:
+        self._clear_preview_state()
+        self._preview_debounce.start()
+
+    def _preview_inputs_are_current(self) -> bool:
+        return all(self._preview_file_signature(path) == signature
+                   for path, signature in self._preview_file_signatures.items())
+
+    def _stop_folder_preview_monitor(self) -> None:
+        self._folder_preview_generation += 1
+        monitor = self._folder_preview_monitor
+        self._folder_preview_monitor = None
+        if monitor is not None:
+            monitor.stop()
+
+    def _start_folder_preview_monitor(
+        self, recipe: dict, source_root: str, path: str,
+        resolved: dict | None, error: str,
+    ) -> None:
+        self._stop_folder_preview_monitor()
+        generation = self._folder_preview_generation
+        monitor = _FolderReferenceMonitor(recipe, source_root, path, resolved, error)
+        self._folder_preview_monitor = monitor
+        monitor.changed.connect(
+            lambda: self._on_folder_membership_changed(generation)
+        )
+        monitor.updated.connect(
+            lambda result, reason: self._on_folder_matches_updated(
+                generation, path, result, reason
+            )
+        )
+        monitor.start()
+
+    def _on_folder_membership_changed(self, generation: int) -> None:
+        if sip.isdeleted(self) or generation != self._folder_preview_generation:
+            return
+        self._clear_preview_state(preserve_folder_monitor=True)
+        self._output_info_lbl.setText("<b>Preview</b><br>Updating folder matches…")
+
+    def _on_folder_matches_updated(
+        self, generation: int, path: str, recipe: dict | None, error: str,
+    ) -> None:
+        if sip.isdeleted(self) or generation != self._folder_preview_generation:
+            return
+        if error:
+            self._show_folder_reference_preview_unavailable(
+                f"{error} Choose the source root containing this file and check the references.",
+                preserve_folder_monitor=True,
+            )
+        else:
+            self._refresh_preview(path, _resolved_recipe=recipe)
+
+    def _refresh_preview(self, path: str, *, _resolved_recipe: dict | None = None) -> None:
         """Show *path* in the compare pane using the current format and quality.
 
         For animated GIFs the 'before' side is animated via QMovie.  For all
@@ -1708,12 +1911,48 @@ class ConverterTab(QWidget):
         always shows an in-memory converted version so the user can see the
         effect of the chosen format and quality before committing.
         """
-        if not path or not os.path.isfile(path):
+        if not path:
             self._clear_preview_state()
             return
-        if _has_folder_references(self._active_recipe()):
-            self._show_folder_reference_preview_unavailable()
+        recipe = self._active_recipe()
+        folder_references = _has_folder_references(recipe)
+        if _resolved_recipe is None:
+            self._stop_folder_preview_monitor()
+        if not os.path.isfile(path):
+            self._clear_preview_state()
+            source_root = self._recipe_source_root_edit.text().strip()
+            if folder_references and source_root:
+                reason = "The selected source file is missing."
+                self._show_folder_reference_preview_unavailable(reason)
+                self._start_folder_preview_monitor(recipe, source_root, path, None, reason)
             return
+        if folder_references and _resolved_recipe is None:
+            source_root = self._recipe_source_root_edit.text().strip()
+            if not source_root or not os.path.isdir(source_root):
+                self._show_folder_reference_preview_unavailable(
+                    "Choose a valid source root using Folder reference source root below."
+                )
+                if source_root:
+                    self._start_folder_preview_monitor(recipe, source_root, path, None, "")
+                return
+            if Path(path).suffix.lower() == ".gif" and get_gif_frame_count(path) > 1:
+                self._show_folder_reference_preview_unavailable(
+                    "Animated GIF batches match the selected extracted frames; "
+                    "preview is unavailable before frame selection."
+                )
+                return
+            try:
+                resolved = resolve_folder_references(recipe, source_root, [path])[path]
+            except (OSError, ValueError) as exc:
+                self._show_folder_reference_preview_unavailable(
+                    f"{exc} Choose the source root containing this file and check the references."
+                )
+                self._start_folder_preview_monitor(recipe, source_root, path, None, str(exc))
+                return
+            self._start_folder_preview_monitor(recipe, source_root, path, resolved, "")
+            recipe = resolved
+        elif folder_references:
+            recipe = _resolved_recipe
         if Path(path).suffix.lower() == ".tim" and self._tim_palette_check.isChecked():
             self._clear_preview_state()
             self._output_info_lbl.setText(
@@ -1732,10 +1971,28 @@ class ConverterTab(QWidget):
         # Disconnect any stale previous loader to prevent it from overwriting
         # the current preview after the selection or format has changed.
         self._stop_preview_loader()
+        watched = self._preview_watcher.files()
+        if watched:
+            self._preview_watcher.removePaths(watched)
+        self._preview_folder_reference = folder_references
+        preview_inputs = [path]
+        if folder_references:
+            preview_inputs.extend(
+                os.path.expanduser(step["reference_path"]) for step in recipe["steps"]
+                if step["operation"] == "alpha_transfer" and "reference_path" in step
+            )
+        self._preview_file_signatures = {
+            name: self._preview_file_signature(name) for name in preview_inputs
+        }
+        watchable = [
+            name for name, signature in self._preview_file_signatures.items()
+            if signature is not None
+        ]
+        if watchable:
+            self._preview_watcher.addPaths(watchable)
 
         fmt_data = self._fmt_combo.currentData()
         selected_fmt = fmt_data[0] if fmt_data else "PNG"
-        recipe = self._active_recipe()
         target_fmt = recipe_target_format(recipe, selected_fmt) if recipe else selected_fmt
         if output_format_unavailable_reason(target_fmt):
             target_fmt = "PNG"
@@ -1874,6 +2131,11 @@ class ConverterTab(QWidget):
         # out_meta: dims·mode \n fmt \n estsize        → all lines are data.
         self._source_info_lbl.setText(_info_text("Source", src_meta, skip_first=True))
         self._output_info_lbl.setText(_info_text("Output", out_meta, skip_first=False))
+        if self._preview_folder_reference:
+            self._output_info_lbl.setText(
+                self._output_info_lbl.text()
+                + "<br>Preview only; batch matches still require review."
+            )
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     @pyqtSlot(str)
@@ -1900,6 +2162,9 @@ class ConverterTab(QWidget):
             return
         if request_id != self._preview_request_id or expected_path != self._current_preview_path:
             return
+        if not self._preview_inputs_are_current():
+            self._on_preview_input_changed(expected_path)
+            return
         self._preview_loader = None
         self._on_preview_ready(src_qi, out_qi, src_meta, out_meta)
 
@@ -1907,6 +2172,9 @@ class ConverterTab(QWidget):
         if sip.isdeleted(self):
             return
         if request_id != self._preview_request_id or expected_path != self._current_preview_path:
+            return
+        if not self._preview_inputs_are_current():
+            self._on_preview_input_changed(expected_path)
             return
         self._preview_loader = None
         self._on_preview_failed(err)
@@ -1996,17 +2264,42 @@ class ConverterTab(QWidget):
                     operation += f" to {step['format']}"
                 steps.append(operation)
             self._recipe_summary.setText("Order: " + " → ".join(steps))
-        if hasattr(self, "_preview_debounce") and _has_folder_references(recipe):
-            self._show_folder_reference_preview_unavailable()
-        elif hasattr(self, "_preview_debounce"):
-            self._preview_debounce.start()
+        if hasattr(self, "_file_list"):
+            self._clear_preview_state()
+            if (_has_folder_references(recipe)
+                    and not os.path.isdir(self._recipe_source_root_edit.text().strip())):
+                self._show_folder_reference_preview_unavailable(
+                    "Choose a valid source root using Folder reference source root below."
+                )
+            else:
+                self._preview_debounce.start()
 
-    def _show_folder_reference_preview_unavailable(self) -> None:
-        self._clear_preview_state()
+    def _show_folder_reference_preview_unavailable(
+        self, reason: str, *, preserve_folder_monitor: bool = False,
+    ) -> None:
+        self._clear_preview_state(preserve_folder_monitor=preserve_folder_monitor)
         self._output_info_lbl.setText(
-            "<b>Preview unavailable</b><br>Folder alpha references are matched "
-            "and reviewed when conversion starts."
+            "<b>Preview unavailable</b><br>" + html.escape(reason)
         )
+
+    def _on_recipe_source_root_changed(self, value: str) -> None:
+        self._settings.set("converter_recipe_source_root", value)
+        if _has_folder_references(self._active_recipe()):
+            self._clear_preview_state()
+            if os.path.isdir(value.strip()):
+                self._preview_debounce.start()
+            else:
+                self._show_folder_reference_preview_unavailable(
+                    "Choose a valid source root using Folder reference source root below."
+                )
+
+    def _browse_recipe_source_root(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Select Source Folder for Alpha Reference Matching",
+            self._recipe_source_root_edit.text().strip(),
+        )
+        if folder:
+            self._recipe_source_root_edit.setText(folder)
 
     def _edit_recipe(self) -> None:
         current = self._active_recipe()
@@ -2252,10 +2545,17 @@ class ConverterTab(QWidget):
 
         recipes_by_source = None
         if _has_folder_references(recipe):
-            source_root = QFileDialog.getExistingDirectory(
-                self, "Select Source Folder for Alpha Reference Matching"
-            )
+            source_root = self._recipe_source_root_edit.text().strip()
             if not source_root:
+                self._browse_recipe_source_root()
+                source_root = self._recipe_source_root_edit.text().strip()
+                if not source_root:
+                    return
+            if not os.path.isdir(source_root):
+                QMessageBox.warning(
+                    self, "Cannot Match Alpha References",
+                    "Choose a valid Folder reference source root before converting.",
+                )
                 return
             try:
                 resolved = resolve_folder_references(recipe, source_root, logical_files)
@@ -2934,6 +3234,7 @@ class ConverterTab(QWidget):
     def closeEvent(self, event) -> None:  # noqa: N802
         self._preview_debounce.stop()
         self._stop_preview_loader()
+        self._stop_folder_preview_monitor()
         self._stop_collect_thread()
         self._cleanup_gif_temp_dir()
         if self._worker is not None:

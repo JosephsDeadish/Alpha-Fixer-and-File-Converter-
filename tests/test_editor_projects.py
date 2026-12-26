@@ -189,6 +189,25 @@ def test_gif_owned_roundtrip_and_real_export_holds(dialogs, tmp_path):
     assert delays == [80, 140, 230, 350]
 
 
+@pytest.mark.parametrize(("loop", "display"), [(-1, "Once"), (0, "∞"), (3, "3")])
+def test_gif_project_roundtrips_repeat_setting(dialogs, tmp_path, loop, display):
+    _, still = sources(tmp_path)
+    widget = dialogs("gif")
+    widget._add_paths([str(still)])
+    widget._loop_slider.setValue(loop)
+    path = tmp_path / "repeat.gifproject.json"
+    save(widget, path)
+    assert read_project(path)["controls"]["_loop_slider"] == loop
+    loaded = dialogs("gif")
+    open_project(loaded, path)
+    assert loaded._loop_slider.value() == loop
+    assert loaded._loop_val_lbl.text() == display
+    document = read_project(path)
+    document["controls"]["_loop_slider"] = -2
+    with pytest.raises(ValueError):
+        validate(document, "gif")
+
+
 @pytest.mark.parametrize("compression", ["raw", "tiff_lzw"])
 @pytest.mark.parametrize("recovery", [False, True])
 def test_mixed_palette_tiff_pixels_survive_project_and_recovery(

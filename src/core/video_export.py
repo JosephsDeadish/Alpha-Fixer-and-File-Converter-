@@ -1,6 +1,7 @@
 """Widget-free Video Builder rendering and transactional publication."""
 import logging
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -248,6 +249,10 @@ class VideoExportSettings:
     adjustments: dict
     audio: bool
     volume: float
+    crop_mode: str = "none"
+    rotation: int = 0
+    flip_horizontal: bool = False
+    flip_vertical: bool = False
 
 
 class VideoExportWorker(QThread):
@@ -286,6 +291,7 @@ class VideoExportWorker(QThread):
     def run(self):
         from src.ui.video_tool import (
             _apply_adjustments, _apply_filter, _fit_frame_to_canvas,
+            _transform_video_frame,
             _audio_source_plan, _audio_source_plan_history_notes, _VideoFrameGetter,
         )
         from src.ui._ui_utils import staged_output_path
@@ -330,12 +336,16 @@ class VideoExportWorker(QThread):
                         for offset in range(int(clip["active_frames"])):
                             self.checkpoint()
                             self.progress.emit(index, f"Rendering… frame {index + 1} / {total}")
-                            source = adjusted = filtered = framed = rgb = None
+                            source = adjusted = filtered = transformed = framed = rgb = None
                             try:
                                 source = clip["frame_getter"](source_frame_index(clip, offset))
                                 adjusted = _apply_adjustments(source, **settings.adjustments)
                                 filtered = _apply_filter(adjusted, settings.filter)
-                                framed = _fit_frame_to_canvas(filtered, settings.canvas_size, settings.format)
+                                transformed = _transform_video_frame(
+                                    filtered, settings.crop_mode, settings.rotation,
+                                    settings.flip_horizontal, settings.flip_vertical,
+                                )
+                                framed = _fit_frame_to_canvas(transformed, settings.canvas_size, settings.format)
                                 self.checkpoint()
                                 if settings.format == "gif":
                                     gif_writer.append(framed)
@@ -345,7 +355,7 @@ class VideoExportWorker(QThread):
                                 self.checkpoint()
                             finally:
                                 seen = set()
-                                for image in (rgb, framed, filtered, adjusted, source):
+                                for image in (rgb, framed, transformed, filtered, adjusted, source):
                                     if image is not None and id(image) not in seen:
                                         seen.add(id(image))
                                         image.close()
@@ -434,3 +444,124 @@ class VideoExportWorker(QThread):
                         clip.get("path", "<unknown>"),
                         exc_info=True,
                     )
+
+
+class VideoFrameExtractionWorker(QThread):
+    """Incrementally write one PNG or a trimmed clip's PNG frame sequence."""
+
+    progress = pyqtSignal(int, int)
+
+    def __init__(self, getter, indices, output, *, sequence=False, stem="frame",
+                 adjustments=None, filter_name="none", crop_mode="none",
+                 rotation=0, flip_horizontal=False, flip_vertical=False,
+                 owns_getter=False, parent=None):
+        super().__init__(parent)
+        self.getter = getter
+        self.indices = indices
+        self.output = Path(output)
+        self.sequence = bool(sequence)
+        self.stem = stem
+        self.adjustments = dict(adjustments or {})
+        self.filter_name = filter_name
+        self.crop_mode = crop_mode
+        self.rotation = int(rotation)
+        self.flip_horizontal = bool(flip_horizontal)
+        self.flip_vertical = bool(flip_vertical)
+        self.owns_getter = bool(owns_getter)
+        self.error = ""
+        self.canceled = Event()
+
+    def cancel(self):
+        self.canceled.set()
+
+    def _target(self, ordinal):
+        if not self.sequence:
+            return self.output
+        return self.output / f"{self.stem}_{ordinal:06d}.png"
+
+    def run(self):
+        from src.ui.video_tool import (
+            _apply_adjustments, _apply_filter, _transform_video_frame,
+        )
+
+        total = len(self.indices)
+        staged = []
+        published = []
+        failures = []
+        try:
+            if not self.sequence and self.output.exists():
+                raise FileExistsError(f"Refusing to overwrite {self.output}")
+            if self.sequence:
+                for ordinal in range(1, total + 1):
+                    if self._target(ordinal).exists():
+                        raise FileExistsError(f"Refusing to overwrite {self._target(ordinal)}")
+            for ordinal, source_index in enumerate(self.indices, 1):
+                if self.canceled.is_set():
+                    return
+                source = adjusted = filtered = transformed = None
+                target = self._target(ordinal)
+                descriptor, stage_name = tempfile.mkstemp(
+                    prefix=".video-extract-", suffix=".stage", dir=str(target.parent),
+                )
+                staging = Path(stage_name)
+                staged.append((staging, target))
+                try:
+                    source = self.getter(int(source_index))
+                    adjusted = _apply_adjustments(source, **self.adjustments)
+                    filtered = _apply_filter(adjusted, self.filter_name)
+                    transformed = _transform_video_frame(
+                        filtered, self.crop_mode, self.rotation,
+                        self.flip_horizontal, self.flip_vertical,
+                    )
+                    with os.fdopen(descriptor, "wb") as stream:
+                        descriptor = None
+                        transformed.save(stream, format="PNG")
+                finally:
+                    if descriptor is not None:
+                        os.close(descriptor)
+                    for image in (transformed, filtered, adjusted, source):
+                        if image is not None:
+                            image.close()
+                self.progress.emit(ordinal, total)
+            if self.canceled.is_set():
+                return
+            for staging, target in staged:
+                if self.canceled.is_set():
+                    raise InterruptedError("Extraction canceled before publication.")
+                # A hard link publishes atomically and fails rather than replacing
+                # a target created after the initial collision check.
+                os.link(staging, target)
+                stat = staging.stat()
+                published.append((target, stat.st_dev, stat.st_ino))
+            for staging, _target in staged:
+                staging.unlink()
+            staged.clear()
+        except Exception as exc:
+            if not (isinstance(exc, InterruptedError) and self.canceled.is_set()):
+                self.error = str(exc) or type(exc).__name__
+        finally:
+            for target, device, inode in published if self.error or self.canceled.is_set() else ():
+                try:
+                    stat = target.stat()
+                    if (stat.st_dev, stat.st_ino) == (device, inode):
+                        target.unlink()
+                    else:
+                        failures.append(f"left changed destination untouched: {target}")
+                except OSError as exc:
+                    failures.append(f"could not remove {target}: {exc}")
+            for staging, _target in staged:
+                try:
+                    staging.unlink(missing_ok=True)
+                except OSError as exc:
+                    failures.append(f"could not remove staged file {staging}: {exc}")
+            if failures:
+                cleanup = "Cleanup errors: " + "; ".join(failures)
+                self.error = f"{self.error}; {cleanup}" if self.error else cleanup
+            if self.owns_getter:
+                close = getattr(self.getter, "_close_reader", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception as exc:
+                        note = f"Cleanup error: could not close extracted media reader: {exc}"
+                        self.error = f"{self.error}; {note}" if self.error else note

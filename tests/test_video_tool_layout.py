@@ -60,6 +60,7 @@ def visible(video, control):
 def controls(video):
     return [
         video._btn_add_img, video._btn_remove, video._btn_split,
+        video._btn_extract_frame, video._btn_extract_sequence,
         video._btn_undo, video._btn_clear,
         video._insert_mode_combo, video._import_detail_toggle_btn,
         video._import_copy_btn, video._btn_move_clip_up, video._btn_move_clip_down,
@@ -73,7 +74,9 @@ def controls(video):
         video._preview_mute_check, video._preview_volume_slider, video._fps_slider,
         video._brightness_slider, video._contrast_slider, video._saturation_slider,
         video._sharpness_slider, video._black_slider, video._white_slider,
-        video._filter_combo, video._export_preset_combo,
+        video._filter_combo, video._crop_mode_combo, video._rotation_combo,
+        video._flip_horizontal_check, video._flip_vertical_check,
+        video._export_preset_combo,
         video._btn_apply_export_preset, video._btn_delete_export_preset,
         video._export_preset_name, video._btn_save_export_preset,
         video._export_fmt_combo, video._audio_enable_check,
@@ -91,6 +94,8 @@ def test_primary_timeline_actions_have_explicit_accessible_names(video):
         video._btn_add_img: "Add images and GIFs",
         video._btn_remove: "Remove selected clip",
         video._btn_split: "Split clip at playhead",
+        video._btn_extract_frame: "Extract current Video Builder frame",
+        video._btn_extract_sequence: "Extract selected clip image sequence",
         video._btn_undo: "Undo last Video Builder edit",
         video._btn_redo: "Redo last Video Builder edit",
         video._btn_clear: "Clear Video Builder timeline",

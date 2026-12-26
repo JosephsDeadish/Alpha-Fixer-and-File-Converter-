@@ -30,6 +30,8 @@ NEW_CONTROLS = {
     "_compare": "conv_compare",
     "_btn_dock_back": "conv_redock",
     "_gif_speed_slider": "conv_gif_speed",
+    "_recipe_source_root_edit": "conv_recipe_source_root",
+    "_btn_recipe_source_root": "conv_recipe_source_root_browse",
 }
 
 

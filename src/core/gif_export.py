@@ -6,13 +6,16 @@ from PIL import Image, ImageChops
 from PyQt6.QtCore import QThread, pyqtSignal
 
 
+SINGLE_PLAY = -1
+
+
 @dataclass(frozen=True)
 class GifExportSettings:
     output: str
     max_width: int
     max_height: int
     delay: int
-    loop: int
+    loop: int  # SINGLE_PLAY, 0 for infinite, or the number of additional repeats
     optimize: bool
     output_format: str = "GIF"
 
@@ -118,12 +121,14 @@ class GifExportWorker(QThread):
             output_format = settings.output_format.upper()
             if output_format not in {"GIF", "WEBP", "APNG"}:
                 raise ValueError(f"Unsupported animation format: {settings.output_format}")
+            if settings.loop < SINGLE_PLAY:
+                raise ValueError(f"{output_format} loop count is out of range")
             if output_format != "GIF":
                 if len(self.frames) < 2:
                     raise ValueError(f"{output_format} animation requires at least two frames")
                 # GIF's loop field counts repeats; the other formats count plays.
                 max_loop = 65534 if output_format == "WEBP" else 4294967294
-                if not 0 <= settings.loop <= max_loop:
+                if settings.loop > max_loop:
                     raise ValueError(f"{output_format} loop count is out of range")
             has_transparency = False
             if output_format == "GIF":
@@ -175,15 +180,18 @@ class GifExportWorker(QThread):
                             "disposal": [2] * len(prepared),
                         }
                     if output_format == "GIF":
+                        loop_options = {} if settings.loop == SINGLE_PLAY else {"loop": settings.loop}
                         prepared[0].save(
                             staged_path, format="GIF", save_all=True,
                             append_images=prepared[1:],
                             duration=durations if len(prepared) > 1 else durations[0],
-                            loop=settings.loop, optimize=settings.optimize,
+                            optimize=settings.optimize, **loop_options,
                             **transparency_options,
                         )
                     else:
-                        loop = settings.loop + 1 if settings.loop else 0
+                        loop = 1 if settings.loop == SINGLE_PLAY else (
+                            settings.loop + 1 if settings.loop else 0
+                        )
                         options = {"lossless": True} if output_format == "WEBP" else {
                             "disposal": 0, "blend": 0,
                         }

@@ -5,7 +5,7 @@ import struct
 import pytest
 from PIL import Image, features
 
-from src.core.gif_export import GifExportSettings, GifExportWorker
+from src.core.gif_export import SINGLE_PLAY, GifExportSettings, GifExportWorker
 
 
 def make_worker(path, output_format="GIF", *, loop=2, sizes=((4, 4), (4, 4), (4, 4))):
@@ -23,7 +23,7 @@ def make_worker(path, output_format="GIF", *, loop=2, sizes=((4, 4), (4, 4), (4,
 
 
 @pytest.mark.parametrize("output_format,extension", [("WEBP", "webp"), ("APNG", "png")])
-@pytest.mark.parametrize("loop", [0, 1, 2])
+@pytest.mark.parametrize("loop", [SINGLE_PLAY, 0, 1, 2])
 def test_animated_output_preserves_frames_delays_alpha_and_loop(tmp_path, output_format, extension, loop):
     path = tmp_path / f"animation.{extension}"
     worker, frames = make_worker(path, output_format.lower(), loop=loop)
@@ -36,7 +36,7 @@ def test_animated_output_preserves_frames_delays_alpha_and_loop(tmp_path, output
         with Image.open(path) as result:
             assert result.format == ("WEBP" if output_format == "WEBP" else "PNG")
             assert result.n_frames == 3
-            assert result.info["loop"] == (loop + 1 if loop else 0)
+            assert result.info["loop"] == (1 if loop == SINGLE_PLAY else loop + 1 if loop else 0)
             for index, (reference, (_, delay)) in enumerate(zip(expected, frames)):
                 result.seek(index)
                 result.load()
@@ -152,7 +152,7 @@ def test_resizes_animated_frames(tmp_path, output_format):
 
 
 @pytest.mark.parametrize("output_format", ["GIF", "WEBP", "APNG"])
-@pytest.mark.parametrize("repeats", [0, 1, 2])
+@pytest.mark.parametrize("repeats", [SINGLE_PLAY, 0, 1, 2])
 def test_native_loop_fields_preserve_gif_repeat_semantics(tmp_path, output_format, repeats):
     path = tmp_path / "output"
     worker, _ = make_worker(path, output_format, loop=repeats)
@@ -161,20 +161,35 @@ def test_native_loop_fields_preserve_gif_repeat_semantics(tmp_path, output_forma
     data = path.read_bytes()
     if output_format == "GIF":
         marker = b"NETSCAPE2.0\x03\x01"
-        offset = data.index(marker) + len(marker)
-        encoded_loop = struct.unpack_from("<H", data, offset)[0]
-        assert encoded_loop == repeats
+        if repeats == SINGLE_PLAY:
+            assert marker not in data
+            with Image.open(path) as result:
+                assert "loop" not in result.info
+                assert result.n_frames == 3
+        else:
+            offset = data.index(marker) + len(marker)
+            encoded_loop = struct.unpack_from("<H", data, offset)[0]
+            assert encoded_loop == repeats
     elif output_format == "WEBP":
         offset = 12
         while data[offset:offset + 4] != b"ANIM":
             size = struct.unpack_from("<I", data, offset + 4)[0]
             offset += 8 + size + (size % 2)
         encoded_loop = struct.unpack_from("<H", data, offset + 12)[0]
-        assert encoded_loop == (repeats + 1 if repeats else 0)
+        assert encoded_loop == (1 if repeats == SINGLE_PLAY else repeats + 1 if repeats else 0)
     else:
         offset = 8
         while data[offset + 4:offset + 8] != b"acTL":
             size = struct.unpack_from(">I", data, offset)[0]
             offset += 12 + size
         encoded_loop = struct.unpack_from(">I", data, offset + 12)[0]
-        assert encoded_loop == (repeats + 1 if repeats else 0)
+        assert encoded_loop == (1 if repeats == SINGLE_PLAY else repeats + 1 if repeats else 0)
+
+
+@pytest.mark.parametrize("output_format", ["GIF", "WEBP", "APNG"])
+def test_invalid_negative_loop_is_rejected_without_publication(tmp_path, output_format):
+    worker, _ = make_worker(tmp_path / "output", output_format, loop=-2)
+    worker.run()
+    assert worker.outcome == "error"
+    assert "loop count is out of range" in worker.error
+    assert not list(tmp_path.iterdir())
