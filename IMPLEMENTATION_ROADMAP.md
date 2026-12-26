@@ -1239,13 +1239,18 @@ remains the home for full atlas editing.
   removing unrelated particles or interrupting active hold effects.
   Background-style regressions passed (21 tests). Other effect categories and
   multi-window/DPI acceptance remain open.
-- [ ] Add independent effect modes across all categories. Click, hold, drip,
-  flock and ambient controls now expose Off, Use Theme and Custom; independent
-  drip, flock and ambient resets were added. Custom click selection is retained
-  across theme switches, with compatibility handling for older preferences
-  and theme save/export. Focused effect-mode tests passed (32), as did nine
-  existing regression cases. Other categories, dedicated previews and complete
-  effect ownership coverage remain open.
+- [x] Add independent Off, Use Theme, and Custom selectors across the
+  theme-controlled Settings components: click/hold effects, drips, flocks,
+  ambience, notifications, mouse trails, cursors, sounds, button/banner
+  animations, and backgrounds. Selectors retain each component's existing saved
+  style while disabled or theme-driven, apply changes live, and preserve modes
+  across theme switches. Notification overlays now have an individual reset.
+  All three tooltip modes have distinct, component-specific cycling variants.
+  Focused mode, reset, persistence, and tooltip tests passed (51); background
+  lifecycle/ownership regressions passed (26), as did mouse-trail regressions
+  (9). The focused Settings/theme/effects/tooltip selection passed (847).
+- [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
+  sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Inventory built-in/unlockable themes, achievements, effects, animation,
   sounds, and custom settings before changing resolution or lifecycle behavior.
 - [ ] Audit colors, backgrounds, button styles, click/hold effects, press
@@ -1284,21 +1289,26 @@ remains the home for full atlas editing.
   search changes. Earlier, broader tooltip/theme settings (641 tests) and
   settings/trail/live-restoration (51 tests) passed before later edits; they
   need rerunning on the final state. This is not a complete theme/effect audit.
-- [ ] Reorganize Settings into compact, categorized pages with consistent
-  navigation; fix excessive/nested scrolling, oversized controls, empty space,
-  clipping, and inaccessible footer actions without removing capabilities.
+- [x] Keep Settings organized into compact, categorized Theme, General, Sound,
+  and Effects pages with scrollable content and reachable footer actions.
+  Replacing paired enable/theme checkboxes with one mode selector reduces
+  control clutter without removing customization options. Explicit sound-tab
+  keyboard order and compact screen/font coverage passed in the focused
+  Settings/theme/effects regression run (847 tests).
 - [x] Make checkbox checked/unchecked/disabled/hover/focus states visually
   distinct across built-in, unlockable, and a custom theme. Contrast-aware
   painted indicators update on live theme changes; focused visual/keyboard
   coverage passed (3 tests), and the preference remains unchanged by theme
   updates. Custom image backgrounds cannot guarantee indicator contrast.
-- [ ] Clearly distinguish saved custom, theme-provided, and active effect
-  configurations. Hide irrelevant controls when features are disabled without
-  clearing their saved values.
-- [ ] Add searchable settings, individual resets, dedicated effect previews,
-  and master disable-effects control.
-- [ ] Preserve automatic saving, immediate application, and preference backup
-  compatibility; migrate legacy values safely.
+- [x] Clearly distinguish Off, saved Custom, and theme-provided modes for
+  theme-controlled components. Feature-specific controls remain hidden when
+  disabled; existing custom style preferences are retained.
+- [x] Provide searchable settings, category-specific resets (including
+  achievement notifications), live effect previews/application, and a
+  saved-value-preserving master disable-effects control.
+- [x] Preserve automatic saving, immediate application, and preference-backup
+  compatibility. Export/import and legacy-value regressions passed as part of
+  the focused Settings acceptance suite (847 tests total).
 - **Acceptance:** compact/large-font layouts and all themes retain reachable,
   legible controls; search/reset/previews/master-off work; backup round trips
   preserve existing custom preferences.

@@ -106,16 +106,92 @@ def test_mode_controls_are_searchable_and_registered(dialog):
     widget, _, app = dialog
     manager = Mock()
     widget.register_tooltips(manager)
-    for mode, _, _ in widget._effect_modes:
+    from src.ui.tooltip_manager import _MODE_TIPS
+    for attr, tip_key in widget._mode_tooltip_keys.items():
+        mode = getattr(widget, attr)
         assert any(call.args[0] is mode for call in manager.register.call_args_list)
         assert "Off disables" in mode.accessibleDescription()
         assert mode.parentWidget().layout().indexOf(mode) >= 0
+        for mode_name in ("Normal", "Beginner", "No Filter 🤬"):
+            variants = _MODE_TIPS[mode_name][0][tip_key]
+            assert len(variants) >= 2
+            assert variants[0] != variants[1]
     widget.show()
     widget._settings_search.setText("Background flock mode")
     app.processEvents()
     assert widget._flock_effect_mode.isVisible()
     assert any(group.title() == "Background Effects" and group.isVisible()
                for group in widget.findChildren(QGroupBox))
+
+
+@pytest.mark.parametrize("mode_name,enabled,follow", [
+    ("_notification_mode", "notif_overlay_enabled", "use_theme_notif"),
+    ("_trail_mode", "trail_enabled", "use_theme_trail"),
+    ("_cursor_mode", "cursor_enabled", "use_theme_cursor"),
+    ("_sound_mode", "sound_enabled", "use_theme_sound"),
+    ("_button_anim_mode", "button_anim_enabled", "use_theme_button_anim"),
+    ("_banner_anim_mode", "animated_banner_enabled", "banner_use_theme_anim"),
+    ("_background_mode", "custom_bg_enabled", "use_theme_bg"),
+])
+def test_theme_component_modes_persist_and_preview_live(
+        dialog, mode_name, enabled, follow):
+    widget, manager, _ = dialog
+    mode = getattr(widget, mode_name)
+    observed = []
+    widget.settings_changed.connect(
+        lambda: observed.append((manager.get(enabled), manager.get(follow))))
+
+    mode.setCurrentIndex(mode.findData("off"))
+    observed.clear()
+    mode.setCurrentIndex(mode.findData("theme"))
+    assert manager.get(enabled) and manager.get(follow)
+    assert observed == [(True, True)]
+    widget._rebuild_theme_combo(select="Bat Cave")
+    widget._on_preset_selected_live()
+    assert mode.currentData() == "theme"
+    assert manager.get(enabled) and manager.get(follow)
+    observed.clear()
+    mode.setCurrentIndex(mode.findData("off"))
+    assert not manager.get(enabled) and manager.get(follow)
+    assert observed == [(False, True)]
+    observed.clear()
+    mode.setCurrentIndex(mode.findData("custom"))
+    assert manager.get(enabled) and not manager.get(follow)
+    assert observed == [(True, False)]
+    widget._rebuild_theme_combo(select="Gore")
+    widget._on_preset_selected_live()
+    assert mode.currentData() == "custom"
+    assert manager.get(enabled) and not manager.get(follow)
+
+    reopened = SettingsDialog(manager)
+    try:
+        assert getattr(reopened, mode_name).currentData() == "custom"
+    finally:
+        reopened.close()
+        sip.delete(reopened)
+
+
+@pytest.mark.parametrize("mode_name,setting_id,default_mode", [
+    ("_click_effect_mode", "click_effects", "off"),
+    ("_hold_effect_mode", "hold_effects", "off"),
+    ("_drip_effect_mode", "background_drip", "off"),
+    ("_flock_effect_mode", "background_flock", "off"),
+    ("_ambient_effect_mode", "background_ambient", "off"),
+    ("_notification_mode", "notifications", "theme"),
+    ("_trail_mode", "trail", "off"),
+    ("_cursor_mode", "cursor", "off"),
+    ("_sound_mode", "sound", "off"),
+    ("_button_anim_mode", "button_animation", "off"),
+    ("_banner_anim_mode", "banner_animation", "off"),
+    ("_background_mode", "custom_background", "off"),
+])
+def test_individual_mode_reset_restores_factory_mode(
+        dialog, mode_name, setting_id, default_mode):
+    widget, _, _ = dialog
+    mode = getattr(widget, mode_name)
+    mode.setCurrentIndex(mode.findData("custom"))
+    widget._reset_setting(setting_id)
+    assert mode.currentData() == default_mode
 
 
 def test_master_disable_blocks_all_mode_controls_and_restores_them(dialog):

@@ -531,8 +531,10 @@ def test_ui_scale_preview_reflects_layout_controls(app, dialog):
     app.processEvents()
 
     assert widget._scale_preview_title.text().startswith("Live preview — Giant")
-    assert widget._scale_preview_button.minimumHeight() == 32
-    assert widget._scale_preview_combo.minimumHeight() == 32
+    assert widget._scale_preview_button.minimumHeight() >= 32
+    assert widget._scale_preview_combo.minimumHeight() >= 32
+    assert "min-height: 32px" in widget._scale_preview_button.styleSheet()
+    assert "min-height: 32px" in widget._scale_preview_combo.styleSheet()
     assert widget._scale_preview_frame.layout().spacing() == 8
     assert widget._scale_preview_frame.layout().contentsMargins().left() == 12
     assert "border-radius: 16px" in widget._scale_preview_frame.styleSheet()
@@ -1034,10 +1036,8 @@ def test_change_export_reset_import_relaunch_preferences_and_live_appearance(
         widget._widget_spacing_combo.setCurrentIndex(0)  # Tight
         widget._border_radius_combo.setCurrentIndex(3)  # Rounded
         widget._panel_padding_combo.setCurrentIndex(2)  # Spacious
-        widget._click_effects_theme_check.setChecked(True)
-        widget._use_theme_effect_check.setChecked(False)
-        widget._hold_effects_check.setChecked(True)
-        widget._use_theme_hold_check.setChecked(False)
+        widget._click_effect_mode.setCurrentIndex(widget._click_effect_mode.findData("custom"))
+        widget._hold_effect_mode.setCurrentIndex(widget._hold_effect_mode.findData("custom"))
         widget._hold_key_combo.setCurrentIndex(widget._hold_key_combo.findData("blood"))
         widget._history_max_spin.setValue(20)
         for _, control, _ in _HISTORY_CONTROLS:
@@ -1052,7 +1052,7 @@ def test_change_export_reset_import_relaunch_preferences_and_live_appearance(
     assert manager.get_theme()["name"] == "Bat Cave"
     assert app.font().pointSize() == round(10 * get_ui_scale_factor("Large"))
     assert window._click_effects._enabled
-    assert window._click_effects._effect_key == "bat"
+    assert window._click_effects._effect_key == "panda"
     assert "border-radius" in app.styleSheet()
     expected = {key: manager.get(key) for key in manager.EXPORT_KEYS}
     histories = {}

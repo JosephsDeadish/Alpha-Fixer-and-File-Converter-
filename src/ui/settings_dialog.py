@@ -2282,7 +2282,7 @@ class SettingsDialog(QDialog):
         self._button_anim_check.setToolTip(
             "When enabled every QPushButton in the app plays a short animation\n"
             "when clicked — a subtle slide, bounce, shake, or particle burst.\n"
-            "Enabled by default. Disable to improve performance on slow systems."
+            "Off by default. Enable it only if you want button motion."
         )
         self._button_anim_check.setAccessibleDescription(
             "Enables button press animations and reveals the manual animation picker plus the theme-matching toggle."
@@ -3107,6 +3107,7 @@ class SettingsDialog(QDialog):
         self._individual_reset_combo.addItem("Background flock", "background_flock")
         self._individual_reset_combo.addItem("Background ambient", "background_ambient")
         self._individual_reset_combo.addItem("Background effects", "background_effects")
+        self._individual_reset_combo.addItem("Achievement notifications", "notifications")
         self._individual_reset_combo.addItem("Button press animation", "button_animation")
         self._individual_reset_combo.addItem("Banner animation", "banner_animation")
         self._individual_reset_combo.addItem("Custom background", "custom_background")
@@ -3395,14 +3396,36 @@ class SettingsDialog(QDialog):
             mode.setEnabled(not disabled)
 
     def _setup_effect_modes(self) -> None:
-        """Present the existing independent effect preferences as three modes."""
+        """Present theme-aware preferences as independent three-state controls."""
         self._effect_modes = []
-        for attr, label, enabled, themed in (
-            ("_click_effect_mode", "Click effect", self._click_effects_theme_check, self._use_theme_effect_check),
-            ("_hold_effect_mode", "Hold-click effect", self._hold_effects_check, self._use_theme_hold_check),
-            ("_drip_effect_mode", "Background drip", self._bg_drip_check, self._use_theme_drip_check),
-            ("_flock_effect_mode", "Background flock", self._bg_flock_check, self._use_theme_flock_check),
-            ("_ambient_effect_mode", "Background ambient", self._bg_ambient_check, self._use_theme_ambient_check),
+        self._mode_tooltip_keys = {}
+        for attr, label, enabled, themed, tip_key, next_control in (
+            ("_click_effect_mode", "Click effect", self._click_effects_theme_check,
+             self._use_theme_effect_check, "settings_click_effect_mode", self._effect_combo),
+            ("_hold_effect_mode", "Hold-click effect", self._hold_effects_check,
+             self._use_theme_hold_check, "settings_hold_effect_mode", self._hold_key_combo),
+            ("_drip_effect_mode", "Background drip", self._bg_drip_check,
+             self._use_theme_drip_check, "settings_drip_effect_mode", self._bg_drip_combo),
+            ("_flock_effect_mode", "Background flock", self._bg_flock_check,
+             self._use_theme_flock_check, "settings_flock_effect_mode", self._bg_flock_combo),
+            ("_ambient_effect_mode", "Background ambient", self._bg_ambient_check,
+             self._use_theme_ambient_check, "settings_ambient_effect_mode", self._bg_ambient_combo),
+            ("_notification_mode", "Notifications", self._notif_overlay_check,
+             self._use_theme_notif_check, "settings_notification_mode", None),
+            ("_trail_mode", "Mouse trail", self._trail_check, self._use_theme_trail_check,
+             "settings_trail_mode", self._trail_color_btn),
+            ("_cursor_mode", "Cursor", self._cursor_enable_check, self._use_theme_cursor_check,
+             "settings_cursor_mode", self._cursor_combo),
+            ("_sound_mode", "Sound", self._sound_check, self._use_theme_sound_check,
+             "settings_sound_mode", self._sound_profile_combo),
+            ("_button_anim_mode", "Button animation", self._button_anim_check,
+             self._use_theme_button_anim_check, "settings_button_animation_mode",
+             self._button_anim_style_combo),
+            ("_banner_anim_mode", "Banner animation", self._animated_banner_check,
+             self._banner_use_theme_anim_check, "settings_banner_animation_mode",
+             self._banner_anim_combo),
+            ("_background_mode", "Background", self._custom_bg_check,
+             self._use_theme_bg_check, "settings_background_mode", self._custom_bg_path_edit),
         ):
             row = QWidget()
             row.setProperty("customBgTransparent", True)
@@ -3412,8 +3435,8 @@ class SettingsDialog(QDialog):
             mode = QComboBox()
             mode.setAccessibleName(f"{label} mode")
             mode.setToolTip(
-                "Off disables this effect. Use Theme follows the active theme; "
-                "Custom restores your own style. Changes preview live."
+                f"Off disables {label.lower()}; Use Theme follows the active theme; "
+                "Custom keeps your saved choices. Changes preview live."
             )
             mode.setAccessibleDescription(mode.toolTip())
             for text, value in (("Off", "off"), ("Use Theme", "theme"), ("Custom", "custom")):
@@ -3422,10 +3445,13 @@ class SettingsDialog(QDialog):
             layout.addWidget(caption)
             layout.addWidget(mode, 1)
             enabled.parentWidget().layout().replaceWidget(enabled, row)
+            if next_control is not None:
+                QWidget.setTabOrder(mode, next_control)
             enabled.hide()
             themed.hide()
             setattr(self, attr, mode)
             self._effect_modes.append((mode, enabled, themed))
+            self._mode_tooltip_keys[attr] = tip_key
 
             def sync_mode(_checked=False, *, mode=mode, enabled=enabled, themed=themed):
                 value = "off" if not enabled.isChecked() else (
@@ -3448,6 +3474,24 @@ class SettingsDialog(QDialog):
             enabled.toggled.connect(sync_mode)
             themed.toggled.connect(sync_mode)
             mode.currentIndexChanged.connect(change_mode)
+
+        sound_focus_order = (
+            self._sound_mode,
+            self._sound_profile_combo,
+            self._click_sound_path_edit,
+            self._click_sound_browse_btn,
+            self._click_sound_clear_btn,
+            self._sound_volume_slider,
+            self._sound_theme_change_chk,
+            self._sound_tab_switch_chk,
+            self._sound_drag_enter_chk,
+            self._btn_mute_all_events,
+            self._btn_reset,
+            self._btn_reset_unlocks,
+            self._btn_close,
+        )
+        for current, following in zip(sound_focus_order, sound_focus_order[1:]):
+            QWidget.setTabOrder(current, following)
 
     def _sync_effect_modes(self) -> None:
         for mode, enabled, themed in self._effect_modes:
@@ -3503,6 +3547,7 @@ class SettingsDialog(QDialog):
             "background_effects": {"bg_drip_enabled": False, "bg_drip_type": "blood", "use_theme_drip": False,
                                    "bg_flock_enabled": False, "bg_flock_style": "bats", "use_theme_flock": False,
                                    "bg_ambient_enabled": False, "bg_ambient_type": "none", "use_theme_ambient": False},
+            "notifications": {"notif_overlay_enabled": True, "use_theme_notif": True},
             "button_animation": {"button_anim_enabled": False, "button_anim_style": "press",
                                  "use_theme_button_anim": True},
             "banner_animation": {"animated_banner_enabled": False, "banner_anim_style": "spin",
@@ -4080,24 +4125,21 @@ class SettingsDialog(QDialog):
         mgr.register(self._custom_bg_browse_btn, "settings_bg_browse")
         mgr.register(self._custom_bg_recent_combo, "settings_bg_recent")
         mgr.register(self._effect_combo, "effect_combo")
-        mgr.register(self._click_effect_mode, "use_theme_effect")
+        for attr, tip_key in self._mode_tooltip_keys.items():
+            mgr.register(getattr(self, attr), tip_key)
         mgr.register(self._emoji_combo, "custom_emoji")
         mgr.register(self._btn_emoji_add, "emoji_add_btn")
         mgr.register(self._btn_emoji_clear, "emoji_clear_btn")
         mgr.register(self._bg_drip_check, "bg_drip_check")
-        mgr.register(self._drip_effect_mode, "use_theme_drip")
         mgr.register(self._use_theme_drip_check, "use_theme_drip")
         mgr.register(self._bg_drip_combo, "bg_drip_combo")
         mgr.register(self._bg_flock_check, "bg_flock_check")
-        mgr.register(self._flock_effect_mode, "settings_use_theme_flock")
         mgr.register(self._use_theme_flock_check, "settings_use_theme_flock")
         mgr.register(self._bg_flock_combo, "bg_flock_combo")
         mgr.register(self._hold_effects_check, "settings_hold_effects")
-        mgr.register(self._hold_effect_mode, "settings_use_theme_hold")
         mgr.register(self._use_theme_hold_check, "settings_use_theme_hold")
         mgr.register(self._hold_key_combo, "settings_hold_style")
         mgr.register(self._bg_ambient_check, "bg_ambient_check")
-        mgr.register(self._ambient_effect_mode, "use_theme_ambient")
         mgr.register(self._use_theme_ambient_check, "use_theme_ambient")
         mgr.register(self._bg_ambient_combo, "bg_ambient_combo")
         mgr.register(self._tooltip_mode_combo, "tooltip_mode_combo")

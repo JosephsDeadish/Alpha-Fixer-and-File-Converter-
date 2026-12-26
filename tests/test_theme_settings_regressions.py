@@ -995,8 +995,7 @@ def test_settings_compact_content_and_sound_keyboard_reachability(
     from src.ui.theme_engine import build_stylesheet
 
     widget, manager = dialog
-    widget._sound_check.setChecked(True)
-    widget._use_theme_sound_check.setChecked(False)
+    widget._sound_mode.setCurrentIndex(widget._sound_mode.findData("custom"))
     widget._click_sound_path_edit.setText("example.wav")
     before = {key: manager.get(key) for key in manager.EXPORT_KEYS}
     screen = Mock()
@@ -1061,7 +1060,7 @@ def test_settings_compact_content_and_sound_keyboard_reachability(
                         widget._sound_volume_slider, *widget._color_buttons.values()):
             assert control.accessibleName()
             assert sum(label.buddy() is control for label in widget.findChildren(QLabel)) == 1
-        order = [widget._sound_check, widget._use_theme_sound_check,
+        order = [widget._sound_mode,
                  widget._sound_profile_combo, widget._click_sound_path_edit, browse, clear,
                  widget._sound_volume_slider, widget._sound_theme_change_chk,
                  widget._sound_tab_switch_chk, widget._sound_drag_enter_chk,
@@ -1072,7 +1071,10 @@ def test_settings_compact_content_and_sound_keyboard_reachability(
             QTest.keyClick(app.focusWidget(), Qt.Key.Key_Tab)
             for _ in range(3):
                 app.processEvents()
-            assert app.focusWidget() is target
+            assert app.focusWidget() is target, (
+                target.accessibleName(),
+                app.focusWidget().accessibleName() if app.focusWidget() else None,
+            )
             if widget._sound_sub_widget.isAncestorOf(target):
                 scroll = widget._settings_tabs.widget(2)
                 assert scroll.viewport().rect().intersects(QRect(
@@ -1094,14 +1096,14 @@ def test_settings_compact_content_and_sound_keyboard_reachability(
         QTest.keyClick(clear, Qt.Key.Key_Space)
         assert widget._click_sound_path_edit.text() == ""
         assert manager.get("click_sound_path") == ""
-        widget._use_theme_sound_check.setChecked(True)
+        widget._sound_mode.setCurrentIndex(widget._sound_mode.findData("theme"))
         assert not widget._sound_profile_combo.isEnabled()
-        widget._use_theme_sound_check.setFocus()
-        QTest.keyClick(widget._use_theme_sound_check, Qt.Key.Key_Tab)
+        widget._sound_mode.setFocus()
+        QTest.keyClick(widget._sound_mode, Qt.Key.Key_Tab)
         assert app.focusWidget() is widget._click_sound_path_edit
-        widget._sound_check.setChecked(False)
-        widget._sound_check.setFocus()
-        QTest.keyClick(widget._sound_check, Qt.Key.Key_Tab)
+        widget._sound_mode.setCurrentIndex(widget._sound_mode.findData("off"))
+        widget._sound_mode.setFocus()
+        QTest.keyClick(widget._sound_mode, Qt.Key.Key_Tab)
         assert app.focusWidget() is widget._btn_reset
 
 
