@@ -2478,6 +2478,7 @@ class _ZoneRow(QWidget):
         mgr.register(self._alpha_spin,  "sa_zone_alpha_spin")
         mgr.register(self._clear_btn,   "sa_zone_clear")
         mgr.register(self._vis_btn,     "sa_zone_visibility")
+        mgr.register(self._swatch,      "sa_zone_color")
         mgr.register(self._copy_btn,    "sa_zone_copy_mask")
         mgr.register(self._paste_btn,   "sa_zone_paste_mask")
 
@@ -5158,6 +5159,12 @@ class SelectiveAlphaTool(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register all Alpha Painter tab widgets with the TooltipManager."""
         self._tooltip_mgr = mgr
+        mgr.register(self._capability_lbl, "runtime_capability")
+        mgr.register(self._history_overlay._btn_undo, "sa_undo")
+        mgr.register(self._history_overlay._btn_redo, "sa_redo")
+        mgr.register(self._history_overlay._chk_highlight, "sa_show_highlights")
+        mgr.register(self._history_overlay._chk_labels, "sa_alpha_values")
+        mgr.register(self._history_overlay._btn_all_vis, "sa_show_highlights")
         mgr.register(self._btn_open,            "sa_open_btn")
         mgr.register(self._btn_show_highlights, "sa_show_highlights")
         mgr.register(self._btn_save,            "sa_save_btn")
@@ -5216,6 +5223,18 @@ class SelectiveAlphaTool(QWidget):
         mgr.register(self._zone_layers,         "sa_zone_layers")
         mgr.register(self._btn_zone_add,        "sa_zone_add")
         mgr.register(self._btn_zone_duplicate,  "sa_zone_duplicate")
+        mgr.register(self._overlay_opacity_slider, "sa_overlay_opacity")
+        mgr.register(self._zone_coverage_lbl, "sa_zone_coverage")
+        mgr.register(self._alpha_label_size_spin, "sa_alpha_label_size")
+        mgr.register(self._alpha_label_background_chk, "sa_alpha_label_background")
+        mgr.register(self._alpha_label_selected_chk, "sa_alpha_label_active_only")
+        mgr.register(self._ze_swatch_btn, "sa_zone_color")
+        mgr.register(self._ze_name_edit, "sa_zone_name")
+        mgr.register(self._paste_sizing_combo, "sa_paste_sizing")
+        mgr.register(self._paste_mode_combo, "sa_paste_mode")
+        mgr.register(self._paste_preview_check, "sa_paste_preview")
+        mgr.register(self._import_shared_status, "sa_import_shared")
+        mgr.register(self._coord_lbl, "sa_canvas")
         for group_combo in self._zone_group_combos:
             mgr.register(group_combo, "sa_zone_group")
         mgr.register(self._canvas,              "sa_canvas")

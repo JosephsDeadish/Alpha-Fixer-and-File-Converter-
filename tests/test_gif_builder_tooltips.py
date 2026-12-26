@@ -14,6 +14,7 @@ from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 
 MODES = ("Normal", "Beginner", "No Filter 🤬")
 CONTROLS = {
+    "_capability_lbl": "runtime_capability",
     "_btn_add": "gif_media_add",
     "_btn_remove": "gif_frame_list",
     "_btn_clear": "gif_frame_list",
@@ -39,6 +40,7 @@ CONTROLS = {
     "_btn_rewind": "gif_preview",
     "_btn_play": "gif_preview",
     "_btn_export": "gif_export",
+    "_frame_diag_lbl": "gif_frame_diagnostics",
     "_import_status_lbl": "gif_import_status",
     "_import_detail_toggle_btn": "gif_import_details_toggle",
     "_import_copy_btn": "gif_import_details_copy",

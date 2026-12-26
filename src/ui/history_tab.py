@@ -1041,6 +1041,7 @@ class HistoryTab(QWidget):
 
     def register_tooltips(self, mgr: "TooltipManager") -> None:
         """Register History tab widgets with the TooltipManager."""
+        mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_clear, "history_clear_btn")
         mgr.register(self._btn_export, "history_export_btn")
         mgr.register(self._sub_tabs.widget(0), "history_conv_sub")

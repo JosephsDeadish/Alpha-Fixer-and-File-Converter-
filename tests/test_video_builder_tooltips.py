@@ -15,6 +15,7 @@ from src.ui.video_tool import VideoToolDialog
 MODES = ("Normal", "Beginner", "No Filter 🤬")
 
 CONTROLS = {
+    "_capability_lbl": "runtime_capability",
     "_btn_add_video": "video_media_add",
     "_btn_add_img": "video_media_add",
     "_btn_remove": "video_timeline",
@@ -46,6 +47,7 @@ CONTROLS = {
     "_clip_speed_slider": "video_trim",
     "_still_duration_spin": "video_trim",
     "_timing_hint_lbl": "video_trim",
+    "_pos_lbl": "video_preview",
     "_preview_lbl": "video_preview",
     "_scrubber": "video_preview",
     "_playhead_spin": "video_preview",

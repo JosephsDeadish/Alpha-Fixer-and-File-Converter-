@@ -14,6 +14,8 @@ from PyQt6.QtWidgets import (
 from PyQt6 import sip
 
 from src.ui.alpha_tool import AlphaFixerTab
+from src.core.presets import PresetManager
+from src.core.settings_manager import SettingsManager
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.theme_engine import DEFAULT_THEME, LIGHT_THEME, build_stylesheet
@@ -49,10 +51,13 @@ def test_alpha_adjuster_registered_controls_keep_complete_mode_variants():
     registered = _registered_keys(root / "src/ui/alpha_tool.py", "register_tooltips")
     expected = {
         "add_files", "add_folder", "clear_list", "process_btn", "stop_btn",
-        "alpha_folder_transfer",
+        "alpha_folder_transfer", "runtime_capability",
         "threshold_spin", "finetune_params_lbl", "clamp_min_spin",
         "clamp_max_spin", "invert_check", "binary_cut_check", "out_dir",
         "out_dir_browse", "suffix_edit", "recursive_check", "file_list",
+        "alpha_profile", "alpha_quick_range", "alpha_edge_cleanup",
+        "alpha_edge_radius", "alpha_advanced_status", "alpha_open_atlas",
+        "alpha_compare_redock", "alpha_batch_undo",
         "compare_widget", "red_spin", "green_spin", "blue_spin",
         "alpha_delta_spin", "rgba_mode_toggle", "rgba_wheel_button",
         "apply_rgb_check", "before_stats_panel", "after_stats_panel",
@@ -67,6 +72,55 @@ def test_alpha_adjuster_registered_controls_keep_complete_mode_variants():
         assert registered <= tips.keys()
         assert all(tips[key] and all(text.strip() for text in tips[key])
                    for key in registered)
+
+
+def test_alpha_advanced_controls_resolve_all_modes_and_off_accessibility(app, tmp_path):
+    active_mode = ["Normal"]
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode[0] if key == "tooltip_mode" else default
+    )
+    settings.get_shortcut_binding.side_effect = lambda _key, default: default
+    settings.get_custom_presets.return_value = []
+    manager = TooltipManager(settings)
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "alpha-settings.ini")):
+        widget = AlphaFixerTab(PresetManager(settings), settings)
+    keys = {
+        widget._capability_lbl: "runtime_capability",
+        widget._alpha_profile_combo: "alpha_profile",
+        widget._quick_range_combo: "alpha_quick_range",
+        widget._edge_cleanup_check: "alpha_edge_cleanup",
+        widget._edge_cleanup_radius: "alpha_edge_radius",
+        widget._advanced_status: "alpha_advanced_status",
+        widget._btn_open_atlas_builder: "alpha_open_atlas",
+        widget._btn_dock_back: "alpha_compare_redock",
+        widget._btn_undo_batch: "alpha_batch_undo",
+        widget._threshold_label: "threshold_spin",
+    }
+    widget.register_tooltips(manager)
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    try:
+        with patch.object(QToolTip, "showText") as show:
+            for mode in ("Normal", "Beginner", "No Filter 🤬"):
+                active_mode[0] = mode
+                for control, key in keys.items():
+                    manager._last_shown_key = None
+                    manager._cycle[key] = 0
+                    assert manager._widget_keys[id(control)] == key
+                    assert manager.eventFilter(control, event)
+                    assert show.call_args.args[1] == _MODE_TIPS[mode][0][key][0]
+                    assert control.accessibleDescription()
+            active_mode[0] = "Off"
+            show.reset_mock()
+            for control in keys:
+                assert manager.eventFilter(control, event)
+                assert control.accessibleDescription()
+            show.assert_not_called()
+    finally:
+        widget.close()
+        sip.delete(widget)
+        app.processEvents()
 
 
 def test_alpha_preview_context_menu_registers_dynamic_actions(app):

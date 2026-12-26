@@ -33,6 +33,121 @@ from ..core.settings_manager import SettingsManager as _SettingsManager
 
 # Normal – up to 6 helpful variants per key (commonly-used keys have 6; others may have 5 or more)
 _NORMAL: dict[str, list[str]] = {
+    "runtime_capability": [
+        "Capability summary for this tool in the current application build.",
+        "Hover details list supported operations and any environment-dependent limits.",
+        "Available formats and features depend on the installed libraries.",
+    ],
+    "alpha_profile": [
+        "Apply a documented alpha-processing profile to preview and output.",
+        "Choose a profile only when its description matches the target format or game; Manual preserves direct settings.",
+        "Platform alpha pipelines vary by format and title, so review each profile before applying it.",
+    ],
+    "alpha_quick_range": [
+        "Set a common output-alpha minimum and maximum; manual edits return this selector to Custom.",
+        "Choose a documented range preset without changing unrelated advanced options.",
+        "The preset changes the output range only; it does not choose an alpha-processing profile.",
+    ],
+    "alpha_edge_cleanup": [
+        "Extend visible RGB into fully transparent pixels to reduce filtered edge fringes.",
+        "This color bleed cleanup preserves alpha and the RGB of visible pixels.",
+        "Enable only when transparent-edge RGB causes dark or colored halos during filtering.",
+    ],
+    "alpha_edge_radius": [
+        "Set the maximum pixel distance for RGB extension into transparent areas.",
+        "Larger radii fill farther transparent pixels; alpha remains unchanged.",
+        "Choose how far edge colors spread. This does not resize the image.",
+    ],
+    "alpha_advanced_status": [
+        "Summary of active advanced alpha and RGBA processing settings.",
+        "The current status shows enabled options and retained disabled channel adjustments.",
+        "Review the status before processing to see which advanced changes will apply.",
+    ],
+    "alpha_open_atlas": [
+        "Open the adjusted preview and displayed atlas regions in Texture Atlas Builder.",
+        "If no preview exists yet, the selected source image is opened instead.",
+        "This sends the current image view to the Atlas Builder; it does not alter processing settings.",
+    ],
+    "alpha_compare_redock": [
+        "Return the comparison preview from its floating window to Alpha Fixer.",
+        "Docking back restores the embedded before-and-after comparison panel.",
+        "Close the floating comparison and return it to the main Alpha Fixer layout.",
+    ],
+    "alpha_batch_undo": [
+        "Restore originals from the most recent batch processed in-place.",
+        "The backup remains available until a later batch replaces it.",
+        "This restores the last in-place batch only; it does not undo unrelated processing.",
+    ],
+    "conv_resume_batch": [
+        "Resume the newest interrupted conversion batch after checking its inputs and outputs.",
+        "Ctrl+Shift+R resumes an available saved batch; review the verification prompt first.",
+        "Resume uses the saved batch journal and verifies current files before continuing.",
+    ],
+    "conv_advanced_status": [
+        "Summary of enabled advanced conversion settings and their current values.",
+        "Review this status to see which hidden advanced options still apply.",
+        "Collapsing the Advanced section hides controls but does not disable their settings.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame and its source media.",
+        "Review source, frame timing, dimensions, and alpha details shown for this frame.",
+        "This report describes the current preview frame; it does not predict export success.",
+    ],
+    "sa_alpha_values": [
+        "Show alpha-value labels on painted zones in the canvas preview.",
+        "Labels are a visual aid and are not included in exported image data.",
+        "Use the Labels section to adjust their appearance or limit them to the active zone.",
+    ],
+    "sa_overlay_opacity": [
+        "Set the transparency of zone-color overlays in the canvas preview.",
+        "This changes overlay visibility only, not mask coverage or output alpha.",
+        "Lower the value to see more of the source image beneath colored zones.",
+    ],
+    "sa_zone_coverage": [
+        "Reports nonzero mask-pixel coverage for the active zone.",
+        "Coverage includes painted pixels even when the zone output alpha is zero.",
+        "This geometric count is not opacity, overlap composition, or effective output coverage.",
+    ],
+    "sa_alpha_label_size": [
+        "Set the base point size for alpha-value labels on the canvas.",
+        "Zoom scales label size within bounds, with the application font as a minimum.",
+        "This changes preview labels only, not image resolution or exported pixels.",
+    ],
+    "sa_alpha_label_background": [
+        "Draw alpha values as white text on a solid black label background.",
+        "The background improves label readability over busy canvas colors.",
+        "This affects preview labels only; it does not paint onto the image.",
+    ],
+    "sa_alpha_label_active_only": [
+        "Show labels only for the active zone when that zone is visible.",
+        "The Show α values control must also be enabled for these labels to appear.",
+        "This narrows preview labels to one zone without changing saved masks.",
+    ],
+    "sa_zone_color": [
+        "Choose the overlay color used to identify this zone on the canvas.",
+        "Changing the swatch affects display color only; painted mask data is preserved.",
+        "Pick a color that makes this zone easier to distinguish from neighboring overlays.",
+    ],
+    "sa_zone_name": [
+        "Rename the active zone without changing its mask or alpha value.",
+        "Leave the name blank to use the automatically derived color name.",
+        "Press Enter or Tab to confirm the custom zone name.",
+    ],
+    "sa_paste_sizing": [
+        "Choose how pasted or imported zones fit the image: stretch, fit, fill, or center.",
+        "Fit adds empty space, Fill crops, and Center keeps the source size.",
+        "Sizing applies to single-zone, full-layout, and shared-zone imports; saved alpha values are preserved.",
+    ],
+    "sa_paste_mode": [
+        "Replace overwrites the destination mask; Add coverage fills only where it is empty.",
+        "This mode affects single-zone pastes only; full-layout pastes are unchanged.",
+        "Choose whether a pasted zone replaces or adds coverage to the destination mask.",
+    ],
+    "sa_paste_preview": [
+        "Preview eligible single-zone pastes before committing them to the canvas.",
+        "Full-layout and shared-layout pastes are applied immediately, without this preview.",
+        "This session-only option is off by default and does not affect existing masks until confirmed.",
+    ],
     "add_files": [
         "Click to add image files to the processing queue.",
         "Supports PNG, DDS, JPEG, BMP, TIFF, WEBP, TGA, ICO, GIF, AVIF, QOI, and SVG.",
@@ -2946,6 +3061,11 @@ _NORMAL: dict[str, list[str]] = {
         "Preserve the diagnostics before starting another import.",
         "The clipboard receives the visible summary plus the diagnostic text.",
     ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame and its source media.",
+        "Review source, frame timing, dimensions, and alpha details shown for this frame.",
+        "This report describes the current preview frame; it does not predict export success.",
+    ],
     "gif_preview": [
         "Preview the assembled GIF animation here.",
         "Use the scrubber to jump to a specific frame or Play to animate the result.",
@@ -2966,6 +3086,121 @@ _NORMAL: dict[str, list[str]] = {
 
 # Beginner – simplified, snarky help that remains informative
 _DUMBED: dict[str, list[str]] = {
+    "runtime_capability": [
+        "This tells you which features this build can use. Some depend on installed libraries.",
+        "Hover details list supported formats and anything unavailable in this setup.",
+        "The app can only offer features provided by the current installation.",
+    ],
+    "alpha_profile": [
+        "Pick a documented alpha profile that matches your game or format.",
+        "Manual keeps your own settings. Profiles change processing in both preview and output.",
+        "Read the profile description first; platform alpha rules can vary by title.",
+    ],
+    "alpha_quick_range": [
+        "Choose a preset minimum and maximum for output alpha.",
+        "Editing Min or Max switches this back to Custom; other advanced settings stay put.",
+        "This selects a range, not a complete game-specific processing profile.",
+    ],
+    "alpha_edge_cleanup": [
+        "Spread visible RGB into transparent pixels to reduce colored edge halos.",
+        "This changes hidden RGB only; alpha and visible colors stay the same.",
+        "Turn it on if filtered transparent edges look dark or colored.",
+    ],
+    "alpha_edge_radius": [
+        "Choose how far edge colors can spread, in pixels.",
+        "A larger radius reaches farther into transparent areas; it does not change alpha.",
+        "This controls color cleanup distance, not image size.",
+    ],
+    "alpha_advanced_status": [
+        "A quick summary of advanced alpha and RGBA options that are active.",
+        "Check which hidden advanced settings still affect processing.",
+        "Collapsing Advanced hides its controls; it does not turn their settings off.",
+    ],
+    "alpha_open_atlas": [
+        "Send the adjusted preview and shown atlas regions to Texture Atlas Builder.",
+        "If there is no preview yet, the selected source image opens there instead.",
+        "This opens the image in another tool; it does not change processing settings.",
+    ],
+    "alpha_compare_redock": [
+        "Move the floating comparison preview back into Alpha Fixer.",
+        "The embedded before-and-after panel returns to its usual place.",
+        "Close the pop-out and put the comparison back in the main layout.",
+    ],
+    "alpha_batch_undo": [
+        "Restore the originals from the most recent in-place batch.",
+        "That backup lasts until another batch replaces it.",
+        "This only restores the latest in-place batch, not every file you've processed.",
+    ],
+    "conv_resume_batch": [
+        "Continue the newest interrupted batch after checking its files.",
+        "Ctrl+Shift+R resumes a saved batch when one is available.",
+        "Review the verification prompt before continuing with the saved journal.",
+    ],
+    "conv_advanced_status": [
+        "Summary of advanced conversion settings and their current values.",
+        "Hidden advanced settings can still apply; this status shows what is enabled.",
+        "Collapsing this section hides the controls but keeps their settings active.",
+    ],
+    "gif_frame_diagnostics": [
+        "Details about the selected GIF preview frame and its source.",
+        "Check the frame's source, timing, dimensions, and alpha information here.",
+        "This describes the current frame; it cannot guarantee the export will succeed.",
+    ],
+    "sa_alpha_values": [
+        "Show each painted zone's alpha number on the preview canvas.",
+        "These labels are only for viewing; they are not exported.",
+        "Use the Labels section to change their size or show only the active zone.",
+    ],
+    "sa_overlay_opacity": [
+        "Make the colored zone overlays more or less transparent.",
+        "This is only a preview setting; mask coverage and output alpha do not change.",
+        "Lower the value to see more of the image under the overlays.",
+    ],
+    "sa_zone_coverage": [
+        "Shows how many pixels have mask coverage in the active zone.",
+        "Painted pixels count even when the zone's output alpha is zero.",
+        "This is a mask-pixel count, not opacity or the final combined output.",
+    ],
+    "sa_alpha_label_size": [
+        "Change the base size of alpha numbers shown on the canvas.",
+        "Zoom can resize labels within limits; the application font is the minimum.",
+        "This affects preview text only, not the image or export size.",
+    ],
+    "sa_alpha_label_background": [
+        "Put a black background behind the white alpha numbers.",
+        "This can make labels easier to read over the picture.",
+        "It changes only the preview labels, not the image pixels.",
+    ],
+    "sa_alpha_label_active_only": [
+        "Show labels only for the active zone when it is visible.",
+        "Show α values must also be turned on.",
+        "This hides other zone labels without changing their masks.",
+    ],
+    "sa_zone_color": [
+        "Choose the color used to display this zone on the canvas.",
+        "The swatch changes the overlay appearance, not the painted mask.",
+        "Pick a color that is easy to tell apart from other zones.",
+    ],
+    "sa_zone_name": [
+        "Give the active zone a custom name without changing its mask.",
+        "Leave this empty to use the name based on its color.",
+        "Press Enter or Tab to save the name.",
+    ],
+    "sa_paste_sizing": [
+        "Choose whether pasted zones stretch, fit, fill, or keep their original size.",
+        "Fit adds space, Fill crops, and Center keeps the source size.",
+        "This applies to single and full layouts; stored alpha values remain intact.",
+    ],
+    "sa_paste_mode": [
+        "Replace overwrites the destination; Add coverage fills only empty pixels.",
+        "This setting is for single-zone pastes, not full layouts.",
+        "Choose whether to replace the mask or add coverage to it.",
+    ],
+    "sa_paste_preview": [
+        "Preview supported single-zone pastes before applying them.",
+        "Full and shared layouts are pasted immediately without this preview.",
+        "This session-only option starts off and does not change a mask by itself.",
+    ],
     "add_files": [
         "You click this button. Files appear. It's amazing, really.",
         "It says 'Add Files'. That means… it adds files. You're doing great.",
@@ -5360,6 +5595,11 @@ _DUMBED: dict[str, list[str]] = {
         "Copy the report before another import replaces it.",
         "Keep a copy of the details if you need them elsewhere.",
     ],
+    "gif_frame_diagnostics": [
+        "Details about the selected GIF preview frame and its source.",
+        "Check the frame's source, timing, dimensions, and alpha information here.",
+        "This describes the current frame; it cannot guarantee the export will succeed.",
+    ],
     "gif_preview": [
         "Preview your GIF here instead of exporting blind like a maniac.",
         "Scrub, rewind, play, repeat until the timing stops looking cursed.",
@@ -5380,6 +5620,121 @@ _DUMBED: dict[str, list[str]] = {
 
 # No Filter 🤬 – vulgar, funny, profanity, but actually still helpful
 _VULGAR: dict[str, list[str]] = {
+    "runtime_capability": [
+        "This tells you what this build can actually do before the missing-library gremlins get blamed for everything.",
+        "Feature support depends on installed libraries. Hover here for the current build's receipts.",
+        "It reports available formats and environment limits; no magical features, just the ones this install has.",
+    ],
+    "alpha_profile": [
+        "Pick a documented alpha profile that actually matches your target game or format. Guessing is how pixels get fucked.",
+        "Manual leaves your settings alone; profiles change both preview and output. Read the damn description first.",
+        "Platform alpha rules vary, so don't slap on a random profile and blame the app when the texture looks like shit.",
+    ],
+    "alpha_quick_range": [
+        "Set a common output-alpha range without changing every other advanced option.",
+        "Edit Min or Max and this flips back to Custom. Your other settings stay put, unlike your patience.",
+        "This picks a range, not a complete game-specific fix. One dropdown isn't a wizard.",
+    ],
+    "alpha_edge_cleanup": [
+        "Spread visible RGB into fully transparent pixels to reduce filtered edge halos. Alpha stays the hell put.",
+        "Fix dark or colored fringes by extending hidden edge colors; visible pixels remain untouched.",
+        "This is color bleed cleanup, not an excuse to let alpha mysteriously wander off.",
+    ],
+    "alpha_edge_radius": [
+        "Set how many pixels edge RGB may spread into transparent areas.",
+        "Bigger radius reaches farther. It still does not resize the image, because that's a different damn control.",
+        "Choose the cleanup distance; alpha and visible-pixel colors remain unchanged.",
+    ],
+    "alpha_advanced_status": [
+        "The current advanced alpha/RGBA settings, so you can see what is actually active before processing.",
+        "Hidden controls can still change output. This summary shows which ones are doing the work.",
+        "Collapsing Advanced hides controls; it does not disable them. The settings remain active, sneaky little bastards.",
+    ],
+    "alpha_open_atlas": [
+        "Send the adjusted preview and visible atlas regions to Texture Atlas Builder.",
+        "No preview yet? It opens the selected source instead. At least something gets opened.",
+        "This hands the image to another tool; it does not change your processing settings behind your back.",
+    ],
+    "alpha_compare_redock": [
+        "Put the floating comparison back inside Alpha Fixer. Home sweet viewport.",
+        "Close the pop-out and restore the embedded before/after panel.",
+        "Dock the comparison again; no image data gets changed in this little furniture move.",
+    ],
+    "alpha_batch_undo": [
+        "Restore originals from the last batch processed in-place. The backup is not immortal.",
+        "This undo covers the newest in-place batch only; the next batch replaces its backup.",
+        "Get the previous originals back before the next batch stomps the backup. Yes, that detail matters.",
+    ],
+    "conv_resume_batch": [
+        "Resume the newest interrupted conversion batch after checking its files. Ctrl+Shift+R; verify first, cowboy.",
+        "Uses the saved batch journal and checks current inputs and outputs before continuing.",
+        "A saved batch is not a time machine. Review the verification prompt before restarting the work.",
+    ],
+    "conv_advanced_status": [
+        "Current advanced conversion settings, including hidden options that still affect output.",
+        "Check what is enabled before exporting; collapsed does not mean disabled.",
+        "This summary keeps the advanced settings from quietly pulling a fast one on your output.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame: source, timing, dimensions, and alpha. Receipts, not prophecy.",
+        "This report describes the current preview frame; it cannot promise the export won't shit the bed.",
+        "Check the selected frame's source and properties here before blaming the encoder for your choices.",
+    ],
+    "sa_alpha_values": [
+        "Put alpha numbers on painted zones in the preview. They are not baked into the exported pixels.",
+        "These labels are visual aids only; they do not sneak into the final image.",
+        "Use the Labels section to resize them or show only the active zone. No, the numbers aren't paint.",
+    ],
+    "sa_overlay_opacity": [
+        "Change overlay transparency, not mask coverage or output alpha. Keep the three damn things straight.",
+        "Lower this to see more image beneath the color blobs; the actual mask stays unchanged.",
+        "Preview appearance only. This slider cannot rewrite your zone data, thank goodness.",
+    ],
+    "sa_zone_coverage": [
+        "Counts nonzero mask pixels in the active zone, including painted pixels with zero output alpha.",
+        "This is geometric coverage, not opacity or final overlap output. Different math, different headache.",
+        "Mask coverage count only; hidden overlays don't change it and zero-alpha paint still counts.",
+    ],
+    "sa_alpha_label_size": [
+        "Set the base font size for canvas alpha labels. Zoom scales them within bounds.",
+        "Preview text only; this won't upscale the image or magically sharpen the export.",
+        "The app font is the minimum label size. The labels are not getting bullied into illegibility.",
+    ],
+    "sa_alpha_label_background": [
+        "Put white alpha text on a solid black background so it stops disappearing over busy pixels.",
+        "Preview readability setting only. It does not paint black rectangles onto your image.",
+        "Black backing, white numbers, readable labels. No impact on the exported pixels.",
+    ],
+    "sa_alpha_label_active_only": [
+        "Show labels only for the active visible zone; Show α values must also be on.",
+        "Hide the other numbers, not the other masks. The zones are still there, minding their business.",
+        "This filters preview labels only. It does not delete or edit any zone data.",
+    ],
+    "sa_zone_color": [
+        "Choose this zone's overlay color. It's a display swatch, not a mask-erasing nuke.",
+        "Change the color blob without changing painted pixels or output alpha.",
+        "Pick a distinct overlay color so the zones stop looking like one big colorful mess.",
+    ],
+    "sa_zone_name": [
+        "Rename the active zone; the painted mask and alpha value don't give a shit about the label.",
+        "Blank means use the color-derived name. Press Enter or Tab to confirm.",
+        "Custom label only—no mask edits, no alpha changes, no hidden nonsense.",
+    ],
+    "sa_paste_sizing": [
+        "Stretch, Fit, Fill, or Center the pasted zone. Fit pads, Fill crops, Center keeps source size.",
+        "Sizing applies across single and layout pastes; the stored alpha values stay intact.",
+        "Choose the fit behavior before pasting, unless you enjoy discovering crop decisions afterward.",
+    ],
+    "sa_paste_mode": [
+        "Replace overwrites the destination mask; Add coverage fills only where it is empty.",
+        "Single-zone pastes only. Full-layout pastes ignore this mode, so don't blame the wrong damn dropdown.",
+        "Choose overwrite or add-empty-coverage. Existing paint is safe only in Add mode.",
+    ],
+    "sa_paste_preview": [
+        "Preview eligible single-zone pastes before committing. Full layouts skip this preview and just go.",
+        "Session-only and off by default; full/shared layouts are still applied immediately.",
+        "See the paste before you commit it. Revolutionary, apparently.",
+    ],
     "add_files": [
         "Click this damn button and add your freaking images already. PNG, DDS, all that crap.",
         "Oh for fuck's sake, just click it. It adds files. What the hell were you waiting for?",
@@ -7916,6 +8271,11 @@ _VULGAR: dict[str, list[str]] = {
         "Clipboard gets the report, not your source files. We have boundaries.",
         "Save the diagnostic receipts before the next import replaces them.",
         "Copy the full report for sharing; the decoder's excuses are included.",
+    ],
+    "gif_frame_diagnostics": [
+        "Diagnostics for the selected GIF frame: source, timing, dimensions, and alpha. Receipts, not prophecy.",
+        "This report describes the current preview frame; it cannot promise the export won't shit the bed.",
+        "Check the selected frame's source and properties here before blaming the encoder for your choices.",
     ],
     "gif_frame_delay": [
         "This controls how fast the GIF blasts through its frames.",

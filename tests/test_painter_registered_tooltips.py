@@ -18,6 +18,10 @@ MODES = ("Normal", "Beginner", "No Filter 🤬")
 EXPECTED_REGISTERED_KEYS = {
     "sa_active_zone_combo",
     "sa_autocorrect",
+    "sa_alpha_label_active_only",
+    "sa_alpha_label_background",
+    "sa_alpha_label_size",
+    "sa_alpha_values",
     "sa_az_slot_add",
     "sa_az_slot_clear",
     "sa_az_slot_combo",
@@ -34,11 +38,15 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_brush_preset_save",
     "sa_canvas_only",
     "sa_canvas",
+    "sa_zone_color",
+    "sa_zone_coverage",
+    "sa_zone_name",
     "sa_clear_all",
     "sa_close_poly",
     "sa_copy_all_zones",
     "sa_eraser_spin",
     "sa_history_overlay",
+    "sa_overlay_opacity",
     "sa_import_shared",
     "sa_import_to_az_slot",
     "sa_import_zone_clipboard",
@@ -53,6 +61,12 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_open_btn",
     "sa_paste_all_zones",
     "sa_save_btn",
+    "sa_paste_mode",
+    "sa_paste_preview",
+    "sa_paste_sizing",
+    "sa_redo",
+    "sa_undo",
+    "runtime_capability",
     "sa_show_highlights",
     "sa_slot_add",
     "sa_slot_clear",
@@ -137,6 +151,20 @@ def test_every_registered_painter_control_has_complete_mode_help():
                     "sa_reference_alpha_brush",
             )
         )
+    for key in (
+        "runtime_capability", "sa_alpha_label_active_only",
+        "sa_alpha_label_background", "sa_alpha_label_size", "sa_alpha_values",
+        "sa_overlay_opacity", "sa_paste_mode", "sa_paste_preview",
+        "sa_paste_sizing", "sa_zone_color", "sa_zone_coverage", "sa_zone_name",
+    ):
+        assert all(
+            len(_MODE_TIPS[mode][0][key]) >= 2
+            and len(set(_MODE_TIPS[mode][0][key])) == len(_MODE_TIPS[mode][0][key])
+            for mode in MODES
+        )
+        assert len({
+            tuple(_MODE_TIPS[mode][0][key]) for mode in MODES
+        }) == len(MODES)
     for key in (
         "sa_zone_layers", "sa_zone_group", "sa_zone_duplicate",
         "sa_tool_labels", "sa_canvas_only", "sa_brush_stabilization",
@@ -235,9 +263,24 @@ def test_new_painter_controls_have_independent_variants_and_off_mode(app):
     painter.register_tooltips(manager)
     try:
         for button, key in (
+            (painter._history_overlay._chk_highlight, "sa_show_highlights"),
+            (painter._history_overlay._chk_labels, "sa_alpha_values"),
+            (painter._history_overlay._btn_all_vis, "sa_show_highlights"),
+            (painter._history_overlay._btn_undo, "sa_undo"),
+            (painter._history_overlay._btn_redo, "sa_redo"),
             (painter._tool_labels_toggle, "sa_tool_labels"),
             (painter._canvas_only_btn, "sa_canvas_only"),
             (painter._stabilization_spin, "sa_brush_stabilization"),
+            (painter._overlay_opacity_slider, "sa_overlay_opacity"),
+            (painter._zone_coverage_lbl, "sa_zone_coverage"),
+            (painter._alpha_label_size_spin, "sa_alpha_label_size"),
+            (painter._alpha_label_background_chk, "sa_alpha_label_background"),
+            (painter._alpha_label_selected_chk, "sa_alpha_label_active_only"),
+            (painter._ze_swatch_btn, "sa_zone_color"),
+            (painter._ze_name_edit, "sa_zone_name"),
+            (painter._paste_sizing_combo, "sa_paste_sizing"),
+            (painter._paste_mode_combo, "sa_paste_mode"),
+            (painter._paste_preview_check, "sa_paste_preview"),
             *[
                 (spin, f"sa_brush_{key}")
                 for key, spin in painter._brush_dynamics_spins.items()

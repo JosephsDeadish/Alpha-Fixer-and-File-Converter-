@@ -1930,6 +1930,7 @@ class GifBuilderDialog(QDialog):
     def register_tooltips(self, mgr) -> None:
         """Register dialog widgets with the shared TooltipManager."""
         self._tooltip_mgr = mgr
+        mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add, "gif_media_add")
         mgr.register(self._btn_remove, "gif_frame_list")
         mgr.register(self._btn_clear, "gif_frame_list")
@@ -1955,6 +1956,7 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._btn_rewind, "gif_preview")
         mgr.register(self._btn_play, "gif_preview")
         mgr.register(self._btn_export, "gif_export")
+        mgr.register(self._frame_diag_lbl, "gif_frame_diagnostics")
         mgr.register(self._import_status_lbl, "gif_import_status")
         mgr.register(self._import_detail_toggle_btn, "gif_import_details_toggle")
         mgr.register(self._import_copy_btn, "gif_import_details_copy")

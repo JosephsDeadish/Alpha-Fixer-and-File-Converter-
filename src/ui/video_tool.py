@@ -5173,6 +5173,7 @@ class VideoToolDialog(QDialog):
     def register_tooltips(self, mgr) -> None:
         """Register dialog widgets with the shared TooltipManager."""
         self._tooltip_mgr = mgr
+        mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_video, "video_media_add")
         mgr.register(self._btn_add_img, "video_media_add")
         mgr.register(self._btn_remove, "video_timeline")
@@ -5204,6 +5205,7 @@ class VideoToolDialog(QDialog):
         mgr.register(self._clip_speed_slider, "video_trim")
         mgr.register(self._still_duration_spin, "video_trim")
         mgr.register(self._timing_hint_lbl, "video_trim")
+        mgr.register(self._pos_lbl, "video_preview")
         mgr.register(self._preview_lbl, "video_preview")
         mgr.register(self._scrubber, "video_preview")
         mgr.register(self._playhead_spin, "video_preview")

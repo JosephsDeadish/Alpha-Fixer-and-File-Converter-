@@ -1403,6 +1403,9 @@ class ConverterTab(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
+        mgr.register(self._capability_lbl, "runtime_capability")
+        mgr.register(self._btn_resume_batch, "conv_resume_batch")
+        mgr.register(self._advanced_status, "conv_advanced_status")
         mgr.register(self._btn_add_files, "add_files")
         mgr.register(self._btn_add_folder, "add_folder")
         mgr.register(self._btn_clear, "clear_list")

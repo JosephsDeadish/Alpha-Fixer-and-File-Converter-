@@ -1483,6 +1483,7 @@ class AlphaFixerTab(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
+        mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_files, "add_files")
         mgr.register(self._btn_add_folder, "add_folder")
         mgr.register(self._btn_clear, "clear_list")
@@ -1490,6 +1491,15 @@ class AlphaFixerTab(QWidget):
         mgr.register(self._btn_transfer_folder_alpha, "alpha_folder_transfer")
         mgr.register(self._btn_stop, "stop_btn")
         mgr.register(self._threshold_spin, "threshold_spin")
+        mgr.register(self._threshold_label, "threshold_spin")
+        mgr.register(self._alpha_profile_combo, "alpha_profile")
+        mgr.register(self._quick_range_combo, "alpha_quick_range")
+        mgr.register(self._edge_cleanup_check, "alpha_edge_cleanup")
+        mgr.register(self._edge_cleanup_radius, "alpha_edge_radius")
+        mgr.register(self._advanced_status, "alpha_advanced_status")
+        mgr.register(self._btn_open_atlas_builder, "alpha_open_atlas")
+        mgr.register(self._btn_dock_back, "alpha_compare_redock")
+        mgr.register(self._btn_undo_batch, "alpha_batch_undo")
         mgr.register(self._finetune_params_lbl, "finetune_params_lbl")
         mgr.register(self._clamp_min_spin, "clamp_min_spin")
         mgr.register(self._clamp_max_spin, "clamp_max_spin")
