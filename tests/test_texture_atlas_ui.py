@@ -960,11 +960,9 @@ def test_material_mesh_controls_scroll_inside_inspector_without_page_overflow(
     page = builder._inspector.currentWidget()
     assert page.horizontalScrollBar().maximum() == 0
     assert builder._material_mesh_controls.verticalScrollBar().maximum() > 0
+    assert builder._material_mesh_controls.horizontalScrollBar().maximum() == 0
     builder._material_mesh_controls.verticalScrollBar().setValue(
         builder._material_mesh_controls.verticalScrollBar().maximum()
-    )
-    builder._material_mesh_controls.horizontalScrollBar().setValue(
-        builder._material_mesh_controls.horizontalScrollBar().maximum()
     )
     app.processEvents()
     last_control = builder._material_mesh_points[-1][-1]

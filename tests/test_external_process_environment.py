@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from src.core import runtime_validation
 
 
-def test_frozen_macos_subprocesses_use_bundled_ffmpeg_library_directory(
+def test_frozen_macos_subprocesses_use_ffmpeg_binary_directory(
         monkeypatch, tmp_path):
     monkeypatch.setattr(
         runtime_validation, "sys",
@@ -24,7 +24,7 @@ def test_frozen_macos_subprocesses_use_bundled_ffmpeg_library_directory(
 
     environment = runtime_validation.external_process_environment()
 
-    assert environment["DYLD_LIBRARY_PATH"] == str(tmp_path.resolve())
+    assert environment["DYLD_LIBRARY_PATH"] == str(binaries.resolve())
     assert "DYLD_FRAMEWORK_PATH" not in environment
     assert "DYLD_LIBRARY_PATH_ORIG" not in environment
     assert "DYLD_FRAMEWORK_PATH_ORIG" not in environment

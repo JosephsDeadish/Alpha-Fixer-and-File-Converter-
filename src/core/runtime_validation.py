@@ -26,14 +26,7 @@ def external_process_environment() -> dict[str, str] | None:
         executable = environment.get(variable)
         if executable and Path(executable).is_file():
             executable_path = Path(executable).resolve()
-            bundle_root = getattr(sys, "_MEIPASS", None)
-            if bundle_root:
-                library_dir = str(Path(bundle_root).resolve())
-            elif (len(executable_path.parents) > 2
-                    and executable_path.parents[1].name == "imageio_ffmpeg"):
-                library_dir = str(executable_path.parents[2])
-            else:
-                library_dir = str(executable_path.parent)
+            library_dir = str(executable_path.parent)
             if library_dir not in library_dirs:
                 library_dirs.append(library_dir)
     for variable in ("DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"):

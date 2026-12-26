@@ -1350,22 +1350,7 @@ class ConverterTab(QWidget):
             current = current.parentWidget()
         for scroll in (self._left_scroll, self._right_scroll, self._content_scroll):
             if scroll.widget().isAncestorOf(current):
-                viewport = scroll.viewport()
-                rect = current.rect()
-                rect.moveTopLeft(current.mapTo(viewport, rect.topLeft()))
-                margin = 4
-                for bar, leading, trailing, extent in (
-                    (scroll.horizontalScrollBar(), rect.left(), rect.right(), viewport.width()),
-                    (scroll.verticalScrollBar(), rect.top(), rect.bottom(), viewport.height()),
-                ):
-                    if leading < margin:
-                        delta = leading - margin
-                    elif trailing > extent - margin:
-                        delta = trailing - extent + margin
-                    else:
-                        delta = 0
-                    if delta:
-                        bar.setValue(bar.value() + delta)
+                scroll.ensureWidgetVisible(current, 8, 8)
 
     def eventFilter(self, watched, event):
         if (watched is getattr(self, "_advanced_toggle", None)

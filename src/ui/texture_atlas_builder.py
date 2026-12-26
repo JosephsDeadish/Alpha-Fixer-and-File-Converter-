@@ -14,7 +14,7 @@ import tempfile
 import uuid
 
 from PIL import Image, ImageChops, ImageOps
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
@@ -5742,25 +5742,39 @@ class TextureAtlasBuilder(QWidget):
                 default = [grid_x / (columns - 1), grid_y / (rows - 1)]
                 pair = []
                 row_widget = QWidget()
-                row_layout = QHBoxLayout(row_widget)
+                row_layout = QVBoxLayout(row_widget)
                 row_layout.setContentsMargins(0, 0, 0, 0)
-                row_layout.addWidget(QLabel(f"Row {grid_y}, column {grid_x}"))
+                point_label = QLabel(f"Mesh {grid_y}:{grid_x}")
+                point_label.setMinimumWidth(0)
+                point_label.setSizePolicy(
+                    QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+                )
+                row_layout.addWidget(point_label)
                 for axis, value in enumerate(default):
+                    axis_layout = QHBoxLayout()
+                    axis_layout.setContentsMargins(0, 0, 0, 0)
+                    axis_label = QLabel("X" if axis == 0 else "Y")
+                    axis_layout.addWidget(axis_label)
                     spin = QDoubleSpinBox()
                     spin.setRange(0, 1)
                     spin.setDecimals(4)
                     spin.setSingleStep(0.01)
                     spin.setValue(value)
+                    spin.setMinimumWidth(0)
+                    spin.setSizePolicy(
+                        QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+                    )
                     spin.setAccessibleName(
                         f"Mesh row {grid_y} column {grid_x} {'X' if axis == 0 else 'Y'}"
                     )
                     spin.valueChanged.connect(self._schedule_material_preview)
                     spin.valueChanged.connect(self._schedule_autosave)
                     pair.append(spin)
-                    row_layout.addWidget(spin)
+                    axis_layout.addWidget(spin, 1)
+                    row_layout.addLayout(axis_layout)
                 self._material_mesh_points.append(tuple(pair))
                 item = QListWidgetItem()
-                item.setSizeHint(row_widget.sizeHint())
+                item.setSizeHint(QSize(0, row_widget.sizeHint().height()))
                 self._material_mesh_controls.addItem(item)
                 self._material_mesh_controls.setItemWidget(item, row_widget)
 
