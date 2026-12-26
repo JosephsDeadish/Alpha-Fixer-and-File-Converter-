@@ -342,6 +342,44 @@ def test_dynamic_zone_group_gets_mode_aware_tooltip_registration(app):
         app.processEvents()
 
 
+def test_history_overlay_toggle_uses_matching_existing_mode_tooltip_keys(app):
+    active_mode = ["Normal"]
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode[0] if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    painter = SelectiveAlphaTool()
+    painter.register_tooltips(manager)
+    overlay = painter._history_overlay
+    button = overlay._btn_all_vis
+    try:
+        overlay.set_all_zones_visible(True)
+        assert manager._widget_keys[id(button)] == "sa_hide_all_zones"
+        overlay.set_all_zones_visible(False)
+        assert button.text().endswith("Show All Zones")
+        assert manager._widget_keys[id(button)] == "sa_show_all_zones"
+        assert button.accessibleDescription() == _MODE_TIPS["Normal"][0]["sa_show_all_zones"][0]
+
+        overlay.set_all_zones_visible(True)
+        assert button.text().endswith("Hide All Zones")
+        assert manager._widget_keys[id(button)] == "sa_hide_all_zones"
+        assert button.accessibleDescription() == _MODE_TIPS["Normal"][0]["sa_hide_all_zones"][0]
+
+        event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+        with patch.object(QToolTip, "showText") as show:
+            for mode in MODES:
+                active_mode[0] = mode
+                manager._last_shown_key = None
+                manager._cycle["sa_hide_all_zones"] = 0
+                assert manager.eventFilter(button, event)
+                assert show.call_args.args[1] == _MODE_TIPS[mode][0]["sa_hide_all_zones"][0]
+    finally:
+        painter.close()
+        sip.delete(painter)
+        app.processEvents()
+
+
 @pytest.mark.parametrize(
     ("size", "theme", "font_size"),
     [

@@ -10,6 +10,8 @@ from typing import Optional
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from src.version import APP_NAME, __version__
+
 logger = logging.getLogger(__name__)
 
 
@@ -851,7 +853,7 @@ def materialize_manifest_entry(
     if needs_download:
         request = Request(
             download_url,
-            headers={"User-Agent": "AlphaFixerConverter/manifest-fetch"},
+            headers={"User-Agent": f"{APP_NAME}/{__version__} manifest-fetch"},
         )
         temp_path = ""
         try:

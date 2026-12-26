@@ -1444,10 +1444,10 @@ remains the home for full atlas editing.
 - [x] Use a centralized registry with stable identifiers and complete variants
   for Normal, Beginner, and No Filter. Preserve existing useful content and
   personality; No Filter remains funny/sarcastic and functionally accurate.
-- [ ] Update existing and newly created widgets immediately when the mode
+- [x] Update existing and newly created widgets immediately when the mode
   changes. Missing variants must be surfaced and filled, never silently
   replaced with Normal.
-- [ ] Keep tooltip-off behavior and accessibility names usable independently
+- [x] Keep tooltip-off behavior and accessibility names usable independently
   of tooltip visibility.
 - **Acceptance:** registry completeness and mode-resolution tests cover every
   registered control class, all three modes, runtime mode changes, and dynamic
@@ -1462,6 +1462,14 @@ remains the home for full atlas editing.
   Registered-key coverage does not establish that every meaningful control
   across every tool has been inventoried; the broader inventory and
   application-wide consistency checklist items above and below remain open.
+- **Runtime-control follow-up:** compared the shared Video, GIF, and Painter
+  widget registrations with the live controls. Reused Video/GIF registry keys
+  now retain per-control contextual help and accessible descriptions without
+  adding tooltip keys. Painter's dynamic all-zone toggle now selects the
+  existing Show All or Hide All registry key that matches its current action.
+  Focused runtime tests verify the context in all three modes and Off behavior.
+  The all-tool inventory remains open until the remaining meaningful controls
+  are reviewed individually.
 
 ### 6. Application-wide UI consistency
 
@@ -1562,6 +1570,13 @@ remains the home for full atlas editing.
   cross-surface tests passed (3).
 - [ ] Audit remaining branding surfaces and both Windows packages; broad
   visual, migration, metadata, and distribution coverage remains open.
+- **Compatibility audit:** the old application identifier remains in the
+  established settings, recovery, and acceptance paths to avoid stranding
+  existing data; supported project formats remain under their existing
+  readers. Updated the unrelated manifest-download User-Agent to the
+  centralized FORMATOMANCER name/version. This does not migrate or prove
+  preservation of every historical project, history, backup, or portable-data
+  directory; those migration and Windows-package acceptance items remain open.
 - **Acceptance:** migration tests prove legacy data remains available and
   unchanged; both packaged Windows executable variants show correct branding
   and retain access to migrated data.

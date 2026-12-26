@@ -53,6 +53,7 @@ from src.core.runtime_validation import (
     manifest_coverage_review,
     manifest_group_check_suffix,
     manifest_grouped_entries,
+    materialize_manifest_entry,
     materialize_manifest_entries,
 )
 from src.core.worker import AlphaWorker, ConverterWorker
@@ -696,6 +697,31 @@ class TestCorpusHelperInputs(unittest.TestCase):
             self.assertTrue(os.path.isfile(materialized[0]["path"]))
             with open(materialized[0]["path"], "rb") as handle:
                 self.assertEqual(handle.read(), sample_bytes)
+
+    def test_manifest_download_uses_current_product_user_agent(self):
+        sample_bytes = b"formatomancer-manifest-sample"
+        entry = {
+            "url": "https://example.invalid/sample.bin",
+            "sha256": hashlib.sha256(sample_bytes).hexdigest(),
+        }
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append((request, timeout))
+            return io.BytesIO(sample_bytes)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch("src.core.runtime_validation.urlopen", side_effect=fake_urlopen):
+                   result = materialize_manifest_entry(
+                       entry, cache_dir=tmpdir, allow_download=True,
+                   )
+
+        request, timeout = requests[0]
+        self.assertEqual(request.get_header("User-agent"), f"{APP_NAME}/{__version__} manifest-fetch")
+        self.assertNotIn("AlphaFixerConverter", request.get_header("User-agent"))
+        self.assertEqual(timeout, 120)
+        with open(result["path"], "rb") as handle:
+            self.assertEqual(handle.read(), sample_bytes)
 
     def test_materialize_manifest_entries_copies_existing_local_samples_when_requested(self):
         with tempfile.TemporaryDirectory() as tmpdir:

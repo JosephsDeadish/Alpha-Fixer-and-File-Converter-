@@ -5241,6 +5241,44 @@ class VideoToolDialog(QDialog):
         mgr.register(self._audio_volume_slider, "video_export")
         mgr.register(self._audio_hint_lbl, "video_export")
         mgr.register(self._btn_export, "video_export")
+        for control, context in (
+            (self._crop_mode_combo,
+             "Choose a centered crop ratio. Cropping is applied after rotation; source media is unchanged."),
+            (self._rotation_combo,
+             "Rotate rendered frames clockwise by the selected angle; source media is unchanged."),
+            (self._flip_horizontal_check,
+             "Mirror rendered frames from left to right."),
+            (self._flip_vertical_check,
+             "Mirror rendered frames from top to bottom."),
+            (self._brightness_slider,
+             "Adjust timeline brightness for preview and export."),
+            (self._contrast_slider,
+             "Adjust timeline contrast for preview and export."),
+            (self._saturation_slider,
+             "Adjust timeline color saturation for preview and export."),
+            (self._sharpness_slider,
+             "Adjust timeline sharpness for preview and export."),
+            (self._black_slider,
+             "Adjust the timeline black level for preview and export."),
+            (self._white_slider,
+             "Adjust the timeline white level for preview and export."),
+            (self._btn_reset_adjustments,
+             "Restore all visual adjustment sliders to their defaults."),
+            (self._export_fmt_combo,
+             "Choose the output format. Available formats depend on installed media support."),
+            (self._audio_enable_check,
+             "Include available source-video audio in MP4 exports; still-image and GIF sections remain silent."),
+            (self._audio_mute_check,
+             "Mute MP4 export audio without changing the picture."),
+            (self._audio_volume_slider,
+             "Set MP4 export audio volume: 100% is original, 0% is silent, and 200% is twice as loud."),
+            (self._audio_hint_lbl,
+             "Status guidance for the current MP4 audio options; it does not change export settings."),
+            (self._btn_export,
+             "Render and save the current timeline using its selected output settings; Ctrl+S is the default shortcut."),
+        ):
+            control.setToolTip(context)
+            control.setAccessibleDescription(context)
 
     # ------------------------------------------------------------------
     # Clip management

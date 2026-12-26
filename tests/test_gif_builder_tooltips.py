@@ -54,6 +54,16 @@ PROJECT_CONTROLS = {
     "open_button": "project_open",
     "recover_button": "project_recover",
 }
+CONTROL_CONTEXTS = {
+    "_optimize_check": "Optimize GIF palette for smaller files; this can slow export and does not apply to WebP or APNG.",
+    "_loop_slider": "Set playback behavior: Once plays a single time, 0 loops forever, and a positive count repeats after the first play.",
+    "_width_slider": "Set the maximum exported GIF width in pixels; 0 leaves width unbounded and aspect ratio is preserved.",
+    "_height_slider": "Set the maximum exported GIF height in pixels; 0 leaves height unbounded and aspect ratio is preserved.",
+    "_preview_lbl": "Displays the assembled animation preview.",
+    "_scrubber": "Drag to select the GIF preview frame without changing timeline order.",
+    "_btn_rewind": "Return the GIF preview to its first frame.",
+    "_btn_play": "Toggle GIF preview playback; Space also starts or pauses playback.",
+}
 
 
 @pytest.fixture(scope="module")
@@ -86,12 +96,20 @@ def test_registered_controls_and_stream_picker_resolve_all_runtime_variants(app)
                     assert len(variants) >= 2
                     assert all(isinstance(tip, str) and tip.strip() for tip in variants)
                     assert widget.accessibleDescription()
-                    assert not widget.toolTip()
+                    context = next(
+                        (text for name, text in CONTROL_CONTEXTS.items()
+                         if getattr(builder, name) is widget),
+                        "",
+                    )
+                    assert widget.toolTip() == context
+                    if context:
+                        assert widget.accessibleDescription() == context
                     for index, variant in enumerate(variants):
                         manager._last_shown_key = key
                         manager._shown_idx[key] = index
                         assert manager.eventFilter(widget, event)
-                        assert show.call_args.args[1] == variant
+                        expected = f"{variant}\n\n{context}" if context else variant
+                        assert show.call_args.args[1] == expected
             active_mode = "Off"
             show.reset_mock()
             for widget in widgets:

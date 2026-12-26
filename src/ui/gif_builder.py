@@ -1960,6 +1960,26 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._import_status_lbl, "gif_import_status")
         mgr.register(self._import_detail_toggle_btn, "gif_import_details_toggle")
         mgr.register(self._import_copy_btn, "gif_import_details_copy")
+        for control, context in (
+            (self._optimize_check,
+             "Optimize GIF palette for smaller files; this can slow export and does not apply to WebP or APNG."),
+            (self._loop_slider,
+             "Set playback behavior: Once plays a single time, 0 loops forever, and a positive count repeats after the first play."),
+            (self._width_slider,
+             "Set the maximum exported GIF width in pixels; 0 leaves width unbounded and aspect ratio is preserved."),
+            (self._height_slider,
+             "Set the maximum exported GIF height in pixels; 0 leaves height unbounded and aspect ratio is preserved."),
+            (self._preview_lbl,
+             "Displays the assembled animation preview."),
+            (self._scrubber,
+             "Drag to select the GIF preview frame without changing timeline order."),
+            (self._btn_rewind,
+             "Return the GIF preview to its first frame."),
+            (self._btn_play,
+             "Toggle GIF preview playback; Space also starts or pauses playback."),
+        ):
+            control.setToolTip(context)
+            control.setAccessibleDescription(context)
 
     def _editing_busy(self) -> bool:
         project = getattr(self, "_project", None)

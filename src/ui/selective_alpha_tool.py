@@ -2132,6 +2132,12 @@ class _FloatingHistoryOverlay(QFrame):
             parent.installEventFilter(self)
         self.raise_()
 
+    def _sync_visibility_tooltip(self) -> None:
+        manager = getattr(self, "_tooltip_mgr", None)
+        if manager is not None:
+            key = "sa_show_all_zones" if self._btn_all_vis.isChecked() else "sa_hide_all_zones"
+            manager.register(self._btn_all_vis, key)
+
     def _refresh_position(self):
         parent = self.parentWidget()
         if parent is not None:
@@ -2168,6 +2174,7 @@ class _FloatingHistoryOverlay(QFrame):
             self._btn_all_vis.setText("👁  Show All Zones")
         else:
             self._btn_all_vis.setText("👁  Hide All Zones")
+        self._sync_visibility_tooltip()
         # Emit True = show all (not checked = visible), False = hide all (checked = hidden)
         self.all_zones_toggled.emit(not checked)
 
@@ -2177,6 +2184,7 @@ class _FloatingHistoryOverlay(QFrame):
         self._btn_all_vis.setChecked(not visible)
         self._btn_all_vis.setText("👁  Show All Zones" if not visible else "👁  Hide All Zones")
         self._btn_all_vis.blockSignals(False)
+        self._sync_visibility_tooltip()
 
     def set_undo_enabled(self, enabled: bool) -> None:
         self._btn_undo.setEnabled(enabled)
@@ -5159,12 +5167,13 @@ class SelectiveAlphaTool(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register all Alpha Painter tab widgets with the TooltipManager."""
         self._tooltip_mgr = mgr
+        self._history_overlay._tooltip_mgr = mgr
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._history_overlay._btn_undo, "sa_undo")
         mgr.register(self._history_overlay._btn_redo, "sa_redo")
         mgr.register(self._history_overlay._chk_highlight, "sa_show_highlights")
         mgr.register(self._history_overlay._chk_labels, "sa_alpha_values")
-        mgr.register(self._history_overlay._btn_all_vis, "sa_show_highlights")
+        self._history_overlay._sync_visibility_tooltip()
         mgr.register(self._btn_open,            "sa_open_btn")
         mgr.register(self._btn_show_highlights, "sa_show_highlights")
         mgr.register(self._btn_save,            "sa_save_btn")

@@ -88,6 +88,25 @@ PROJECT_CONTROLS = {
     "open_button": "project_open",
     "recover_button": "project_recover",
 }
+CONTROL_CONTEXTS = {
+    "_crop_mode_combo": "Choose a centered crop ratio. Cropping is applied after rotation; source media is unchanged.",
+    "_rotation_combo": "Rotate rendered frames clockwise by the selected angle; source media is unchanged.",
+    "_flip_horizontal_check": "Mirror rendered frames from left to right.",
+    "_flip_vertical_check": "Mirror rendered frames from top to bottom.",
+    "_brightness_slider": "Adjust timeline brightness for preview and export.",
+    "_contrast_slider": "Adjust timeline contrast for preview and export.",
+    "_saturation_slider": "Adjust timeline color saturation for preview and export.",
+    "_sharpness_slider": "Adjust timeline sharpness for preview and export.",
+    "_black_slider": "Adjust the timeline black level for preview and export.",
+    "_white_slider": "Adjust the timeline white level for preview and export.",
+    "_btn_reset_adjustments": "Restore all visual adjustment sliders to their defaults.",
+    "_export_fmt_combo": "Choose the output format. Available formats depend on installed media support.",
+    "_audio_enable_check": "Include available source-video audio in MP4 exports; still-image and GIF sections remain silent.",
+    "_audio_mute_check": "Mute MP4 export audio without changing the picture.",
+    "_audio_volume_slider": "Set MP4 export audio volume: 100% is original, 0% is silent, and 200% is twice as loud.",
+    "_audio_hint_lbl": "Status guidance for the current MP4 audio options; it does not change export settings.",
+    "_btn_export": "Render and save the current timeline using its selected output settings; Ctrl+S is the default shortcut.",
+}
 
 
 @pytest.fixture(scope="module")
@@ -118,11 +137,20 @@ def test_registered_controls_have_complete_variants_and_resolve_in_each_mode(app
                     assert len(variants) >= 2
                     assert all(isinstance(tip, str) and tip.strip() for tip in variants)
                     assert widget.accessibleDescription()
-                    assert not widget.toolTip()
+                    context = next(
+                        (text for name, text in CONTROL_CONTEXTS.items()
+                         if getattr(builder, name) is widget),
+                        "",
+                    )
+                    assert widget.toolTip() == context
                     manager._last_shown_key = None
                     manager._cycle[key] = 0
                     assert manager.eventFilter(widget, event)
-                    assert show.call_args.args[1] == variants[0]
+                    expected = variants[0]
+                    if context:
+                        expected = f"{expected}\n\n{context}"
+                        assert widget.accessibleDescription() == context
+                    assert show.call_args.args[1] == expected
     finally:
         with patch.object(builder._project, "allow_close", return_value=True):
             builder.close()
