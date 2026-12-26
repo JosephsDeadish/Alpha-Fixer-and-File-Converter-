@@ -377,10 +377,18 @@ def test_registered_dynamic_tooltip_context_is_preserved_in_every_mode(app, mode
 def test_every_public_tooltip_key_has_distinct_cycle_variants():
     from src.ui.tooltip_manager import _MODE_TIPS
 
-    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+    modes = ("Normal", "Beginner", "No Filter 🤬")
+    keys = set(_MODE_TIPS[modes[0]][0])
+    assert all(set(_MODE_TIPS[mode][0]) == keys for mode in modes)
+
+    for mode in modes:
         for key, variants in _MODE_TIPS[mode][0].items():
             assert len(variants) >= 2, (mode, key)
             assert len({text.casefold().strip() for text in variants}) == len(variants), (mode, key)
+    for key in keys:
+        assert len({
+            tuple(_MODE_TIPS[mode][0][key]) for mode in modes
+        }) == len(modes), key
 
 
 def test_mode_switch_hides_stale_tip_and_new_widgets_resolve_current_mode(app):
