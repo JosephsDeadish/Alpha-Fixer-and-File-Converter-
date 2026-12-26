@@ -5157,6 +5157,7 @@ class SelectiveAlphaTool(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register all Alpha Painter tab widgets with the TooltipManager."""
+        self._tooltip_mgr = mgr
         mgr.register(self._btn_open,            "sa_open_btn")
         mgr.register(self._btn_show_highlights, "sa_show_highlights")
         mgr.register(self._btn_save,            "sa_save_btn")
@@ -7357,6 +7358,8 @@ class SelectiveAlphaTool(QWidget):
         self._zone_layers.setCellWidget(index, 3, group)
         self._zone_layer_items.append(item)
         self._zone_group_combos.append(group)
+        if self._tooltip_mgr is not None:
+            self._tooltip_mgr.register(group, "sa_zone_group")
         self._zone_priority_spins.append(priority)
         self._zone_display_names[index] = label
         self._btn_zone_add.setEnabled(self._zone_count < NUM_ZONES)

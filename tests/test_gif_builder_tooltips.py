@@ -39,6 +39,9 @@ CONTROLS = {
     "_btn_rewind": "gif_preview",
     "_btn_play": "gif_preview",
     "_btn_export": "gif_export",
+    "_import_status_lbl": "gif_import_status",
+    "_import_detail_toggle_btn": "gif_import_details_toggle",
+    "_import_copy_btn": "gif_import_details_copy",
 }
 STREAM_CONTROLS = {
     "_video_combo": "gif_stream_selection",
@@ -124,3 +127,51 @@ def test_gif_help_describes_current_timing_stream_and_export_behavior(mode):
     assert "resize" in preview and "export" in preview
     assert "resize choices" not in preview
     assert "it'll jitter in the exported gif too" not in preview
+
+
+def test_gif_import_diagnostics_cycle_by_mode_and_keep_runtime_detail(app):
+    active_mode = ["Normal"]
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode[0] if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    builder = GifBuilderDialog(tooltip_mgr=manager)
+    builder._project.timer.stop()
+    detail = "decoder report: source.mkv video stream 2 could not be read"
+    builder._set_import_status(
+        "Import summary: one source failed", detail=detail, tone="warning"
+    )
+    status = builder._import_status_lbl
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    try:
+        for key in ("gif_import_status", "gif_import_details_toggle",
+                    "gif_import_details_copy"):
+            mode_variants = [_MODE_TIPS[mode][0][key] for mode in MODES]
+            assert all(len(variants) >= 2 and len(set(variants)) == len(variants)
+                       for variants in mode_variants)
+            assert len({tuple(variants) for variants in mode_variants}) == len(MODES)
+        assert any(
+            "shit" in text.lower()
+            for text in _MODE_TIPS["No Filter 🤬"][0]["gif_import_status"]
+        )
+
+        with patch.object(QToolTip, "showText") as show:
+            for mode in MODES:
+                active_mode[0] = mode
+                manager._last_shown_key = None
+                manager._cycle["gif_import_status"] = 0
+                assert manager.eventFilter(status, event)
+                shown = show.call_args.args[1]
+                assert _MODE_TIPS[mode][0]["gif_import_status"][0] in shown
+                assert detail in shown
+            active_mode[0] = "Off"
+            show.reset_mock()
+            assert manager.eventFilter(status, event)
+            show.assert_not_called()
+        assert status.accessibleDescription()
+    finally:
+        with patch.object(builder._project, "allow_close", return_value=True):
+            builder.close()
+        sip.delete(builder)
+        app.processEvents()

@@ -1955,6 +1955,9 @@ class GifBuilderDialog(QDialog):
         mgr.register(self._btn_rewind, "gif_preview")
         mgr.register(self._btn_play, "gif_preview")
         mgr.register(self._btn_export, "gif_export")
+        mgr.register(self._import_status_lbl, "gif_import_status")
+        mgr.register(self._import_detail_toggle_btn, "gif_import_details_toggle")
+        mgr.register(self._import_copy_btn, "gif_import_details_copy")
 
     def _editing_busy(self) -> bool:
         project = getattr(self, "_project", None)

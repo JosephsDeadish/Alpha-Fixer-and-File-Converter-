@@ -259,6 +259,46 @@ def test_new_painter_controls_have_independent_variants_and_off_mode(app):
         app.processEvents()
 
 
+def test_dynamic_zone_group_gets_mode_aware_tooltip_registration(app):
+    active_mode = ["Normal"]
+    settings = Mock()
+    settings.get.side_effect = lambda key, default=None: (
+        active_mode[0] if key == "tooltip_mode" else default
+    )
+    manager = TooltipManager(settings)
+    painter = SelectiveAlphaTool()
+    painter.register_tooltips(manager)
+    try:
+        painter._add_dynamic_zone()
+        group = painter._zone_group_combos[-1]
+        assert manager._widget_keys[id(group)] == "sa_zone_group"
+        variants_by_mode = [
+            _MODE_TIPS[mode][0]["sa_zone_group"] for mode in MODES
+        ]
+        assert all(len(variants) >= 2 and len(set(variants)) == len(variants)
+                   for variants in variants_by_mode)
+        assert len({tuple(variants) for variants in variants_by_mode}) == len(MODES)
+
+        event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+        with patch.object(QToolTip, "showText") as show:
+            for mode in MODES:
+                active_mode[0] = mode
+                manager._last_shown_key = None
+                manager._cycle["sa_zone_group"] = 0
+                assert manager.eventFilter(group, event)
+                assert show.call_args.args[1] == _MODE_TIPS[mode][0]["sa_zone_group"][0]
+            active_mode[0] = "Off"
+            show.reset_mock()
+            assert manager.eventFilter(group, event)
+            show.assert_not_called()
+        assert group.accessibleName()
+        assert group.accessibleDescription()
+    finally:
+        painter.close()
+        sip.delete(painter)
+        app.processEvents()
+
+
 @pytest.mark.parametrize(
     ("size", "theme", "font_size"),
     [
