@@ -360,7 +360,12 @@ working feature or focused test result does not complete a stage.
   release-readiness checks passed (50 tests, 44 subtests). Linux cannot
   reproduce the Windows-only geometry or validate macOS dyld resolution.
   Targeted fixes are on commit `46ae905`; packaged Windows/macOS results remain
-  pending a fresh run.
+  pending a fresh run. The latest
+  [Windows build 52025467670](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52025467670)
+  and
+  [fresh-machine validation 52025467664](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52025467664)
+  are `action_required` with zero jobs on commit `d2e338c`; repository-owner
+  approval and execution are required to verify the fixes.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
