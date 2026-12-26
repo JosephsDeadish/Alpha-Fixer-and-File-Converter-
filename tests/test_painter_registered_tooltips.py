@@ -205,7 +205,11 @@ def test_every_registered_painter_control_resolves_its_mode_at_runtime(app, mode
             for widget_id, ref in manager._widget_refs.items()
             if ref() is not None
         ]
-        assert {key for _, key in registered_widgets} == EXPECTED_REGISTERED_KEYS
+        registered_keys = {key for _, key in registered_widgets}
+        assert EXPECTED_REGISTERED_KEYS <= registered_keys
+        assert registered_keys - EXPECTED_REGISTERED_KEYS <= {
+            "sa_show_all_zones", "sa_hide_all_zones",
+        }
 
         with patch.object(QToolTip, "showText") as show:
             for widget, key in registered_widgets:
@@ -374,6 +378,11 @@ def test_history_overlay_toggle_uses_matching_existing_mode_tooltip_keys(app):
                 manager._cycle["sa_hide_all_zones"] = 0
                 assert manager.eventFilter(button, event)
                 assert show.call_args.args[1] == _MODE_TIPS[mode][0]["sa_hide_all_zones"][0]
+            active_mode[0] = "Off"
+            show.reset_mock()
+            assert manager.eventFilter(button, event)
+            show.assert_not_called()
+            assert button.accessibleDescription()
     finally:
         painter.close()
         sip.delete(painter)

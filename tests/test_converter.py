@@ -712,16 +712,16 @@ class TestCorpusHelperInputs(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with mock.patch("src.core.runtime_validation.urlopen", side_effect=fake_urlopen):
-                   result = materialize_manifest_entry(
-                       entry, cache_dir=tmpdir, allow_download=True,
-                   )
+                result = materialize_manifest_entry(
+                    entry, cache_dir=tmpdir, allow_download=True,
+                )
+            with open(result["path"], "rb") as handle:
+                self.assertEqual(handle.read(), sample_bytes)
 
         request, timeout = requests[0]
         self.assertEqual(request.get_header("User-agent"), f"{APP_NAME}/{__version__} manifest-fetch")
         self.assertNotIn("AlphaFixerConverter", request.get_header("User-agent"))
         self.assertEqual(timeout, 120)
-        with open(result["path"], "rb") as handle:
-            self.assertEqual(handle.read(), sample_bytes)
 
     def test_materialize_manifest_entries_copies_existing_local_samples_when_requested(self):
         with tempfile.TemporaryDirectory() as tmpdir:
