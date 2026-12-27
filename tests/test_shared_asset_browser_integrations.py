@@ -1,0 +1,231 @@
+import threading
+from unittest.mock import Mock, call, patch
+
+import pytest
+from PIL import Image
+from PyQt6 import sip
+from PyQt6.QtWidgets import QApplication, QFileDialog
+
+from src.core.presets import PresetManager
+from src.core.settings_manager import SettingsManager
+from src.ui.alpha_tool import AlphaFixerTab
+from src.ui.converter_tool import ConverterTab
+from src.ui.gif_builder import GifBuilderDialog, _SUPPORTED_EXTS
+from src.ui.shared_asset_browser import _FilePreview, _PreviewSignals
+from src.ui.texture_atlas_builder import TextureAtlasBuilder
+from src.ui.tooltip_manager import TooltipManager
+from src.ui.video_tool import VideoToolDialog
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "src.core.settings_manager._settings_ini_path",
+        lambda: str(tmp_path / "settings.ini"),
+    )
+    result = SettingsManager()
+    try:
+        yield result
+    finally:
+        result.sync()
+        sip.delete(result._qs)
+
+
+class _FakeBrowser:
+    selected = []
+    options = None
+
+    def __init__(self, settings, **options):
+        self.settings = settings
+        type(self).options = options
+
+    def exec(self):
+        return True
+
+    def selected_paths(self):
+        return list(type(self).selected)
+
+
+def _register_browser_tooltip(widget, button, settings):
+    manager = TooltipManager(settings)
+    widget.register_tooltips(manager)
+    accessible_name = button.accessibleName()
+    assert accessible_name
+    assert manager._widget_keys[id(button)] == "asset_browser_controls"
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        settings.set("tooltip_mode", mode)
+        assert button.accessibleName() == accessible_name
+
+
+def test_gif_visual_browser_uses_existing_import_path_and_native_picker(
+        app, settings, monkeypatch):
+    selected = ["/tmp/selected-frame.png", "/tmp/selected-clip.mp4"]
+    _FakeBrowser.selected = selected
+    monkeypatch.setattr(
+        "src.ui.shared_asset_browser.SharedAssetBrowserDialog", _FakeBrowser,
+    )
+    builder = GifBuilderDialog()
+    imported = Mock()
+    builder._add_paths = imported
+    try:
+        _register_browser_tooltip(builder, builder._btn_visual_browse, settings)
+        builder._open_visual_browser()
+        imported.assert_called_once_with(selected)
+        assert _FakeBrowser.options["extensions"] == _SUPPORTED_EXTS
+        assert _FakeBrowser.options["location_key"] == "gif_asset_browser_location"
+        with patch.object(
+            QFileDialog, "getOpenFileNames",
+            return_value=(["/tmp/native-frame.png"], ""),
+        ):
+            builder._on_add_clicked()
+        assert imported.call_args_list == [
+            call(selected), call(["/tmp/native-frame.png"]),
+        ]
+    finally:
+        sip.delete(builder)
+        app.processEvents()
+
+
+def test_video_visual_browser_routes_media_through_existing_loaders(
+        app, settings, monkeypatch):
+    selected = ["/tmp/clip.mp4", "/tmp/still.png", "/tmp/other.webm"]
+    _FakeBrowser.selected = selected
+    monkeypatch.setattr(
+        "src.ui.shared_asset_browser.SharedAssetBrowserDialog", _FakeBrowser,
+    )
+    builder = VideoToolDialog()
+    load_videos = Mock()
+    load_images = Mock()
+    builder._load_video_paths = load_videos
+    builder._load_image_paths = load_images
+    try:
+        _register_browser_tooltip(builder, builder._btn_visual_browse, settings)
+        builder._open_visual_browser()
+        load_videos.assert_called_once_with(
+            [selected[0], selected[2]], insert_row=0,
+        )
+        load_images.assert_called_once_with([selected[1]], insert_row=0)
+        assert _FakeBrowser.options["location_key"] == "video_asset_browser_location"
+        load_videos.reset_mock()
+        load_images.reset_mock()
+        with patch.object(
+            QFileDialog, "getOpenFileNames",
+            side_effect=(
+                (["/tmp/native-clip.mp4"], ""),
+                (["/tmp/native-still.png"], ""),
+            ),
+        ):
+            builder._add_video()
+            builder._add_images()
+        load_videos.assert_called_once_with(
+            ["/tmp/native-clip.mp4"], insert_row=0,
+        )
+        load_images.assert_called_once_with(
+            ["/tmp/native-still.png"], insert_row=0,
+        )
+    finally:
+        sip.delete(builder)
+        app.processEvents()
+
+
+def test_video_preview_worker_includes_bounded_media_metadata(app, tmp_path):
+    path = str(tmp_path / "preview.mp4")
+    results = []
+    signals = _PreviewSignals()
+    signals.finished.connect(lambda *args: results.append(args))
+    worker = _FilePreview(7, path, threading.Event(), signals)
+    details = {
+        "duration": 2.5,
+        "width": 640,
+        "height": 360,
+        "fps": 24.0,
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "format_name": "mov,mp4",
+    }
+
+    with patch("src.ui.video_tool._probe_media_details", return_value=details) as probe:
+        worker.run()
+
+    probe.assert_called_once_with(path, timeout=8)
+    assert len(results) == 1
+    assert results[0][0:2] == (7, path)
+    assert "640 × 360 at 24.00 fps" in results[0][4]
+    assert "audio: aac" in results[0][4]
+
+
+def test_image_preview_worker_preserves_transparency_metadata(app, tmp_path):
+    path = str(tmp_path / "transparent.png")
+    with Image.new("RGBA", (16, 12), (30, 80, 120, 0)) as image:
+        image.save(path)
+    results = []
+    signals = _PreviewSignals()
+    signals.finished.connect(lambda *args: results.append(args))
+
+    _FilePreview(3, path, threading.Event(), signals).run()
+
+    assert len(results) == 1
+    image, dimensions = results[0][2:4]
+    assert dimensions == (16, 12, True)
+    assert image.hasAlphaChannel()
+    assert image.pixelColor(0, 0).alpha() == 0
+
+
+def test_alpha_and_converter_browser_locations_are_independent(
+        app, settings, monkeypatch):
+    _FakeBrowser.selected = []
+    monkeypatch.setattr(
+        "src.ui.shared_asset_browser.SharedAssetBrowserDialog", _FakeBrowser,
+    )
+    alpha = AlphaFixerTab(PresetManager(settings), settings)
+    converter = ConverterTab(settings)
+    try:
+        alpha._open_asset_browser()
+        assert _FakeBrowser.options["location_key"] == "alpha_asset_browser_location"
+        converter._open_asset_browser()
+        assert _FakeBrowser.options["location_key"] == (
+            "converter_asset_browser_location"
+        )
+    finally:
+        sip.delete(alpha)
+        sip.delete(converter)
+        app.processEvents()
+
+
+def test_atlas_visual_and_native_batch_pickers_share_replacement_path(
+        app, settings, monkeypatch):
+    selected = ["/tmp/hat.png"]
+    _FakeBrowser.selected = selected
+    monkeypatch.setattr(
+        "src.ui.shared_asset_browser.SharedAssetBrowserDialog", _FakeBrowser,
+    )
+    builder = TextureAtlasBuilder(settings)
+    builder._require_image = lambda: True
+    builder._regions = [{"name": "hat", "locked": False}]
+    replace_paths = Mock()
+    builder._replace_batch_paths = replace_paths
+    try:
+        _register_browser_tooltip(
+            builder, builder._btn_visual_replace_batch, settings,
+        )
+        builder._replace_batch_visually()
+        replace_paths.assert_called_once_with(selected)
+        assert _FakeBrowser.options["location_key"] == (
+            "atlas_replacement_browser_location"
+        )
+
+        replace_paths.reset_mock()
+        with patch.object(
+            QFileDialog, "getOpenFileNames",
+            return_value=(["/tmp/hat-native.png"], ""),
+        ):
+            builder._replace_batch()
+        replace_paths.assert_called_once_with(["/tmp/hat-native.png"])
+    finally:
+        sip.delete(builder)
+        app.processEvents()

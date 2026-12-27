@@ -18,6 +18,7 @@ CONTROLS = {
     "_capability_lbl": "runtime_capability",
     "_btn_add_video": "video_media_add",
     "_btn_add_img": "video_media_add",
+    "_btn_visual_browse": "asset_browser_controls",
     "_btn_remove": "video_timeline",
     "_btn_split": "video_timeline",
     "_btn_extract_frame": "video_frame_extract",

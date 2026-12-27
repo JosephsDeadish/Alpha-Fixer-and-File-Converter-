@@ -342,6 +342,30 @@ working feature or focused test result does not complete a stage.
 - [ ] macOS FFmpeg/ffprobe symbol resolution remains a separate packaging
   investigation and is not addressed by the sample-cache or Converter layout
   changes.
+- [ ] Run `52053708941` one-file diagnosis: the Windows folder audit and Ubuntu
+  one-file audit passed. The Windows one-file executable was built, then its
+  first packaged launch showed the window, requested the 1.5-second smoke
+  exit, and logged exit code 0, but the parent verifier reached its 25-second
+  wait timeout. This supports a cold one-file startup/shutdown budget issue,
+  not an application validation failure; it does not establish a thread or
+  cleanup leak. The Windows one-file wait is now bounded at 35 seconds, while
+  the stricter 20-second smoke-elapsed checks remain unchanged. A hosted
+  Windows one-file pass is still required to confirm the adjustment.
+- [x] Continue shared visual-browser integration: Alpha Painter, Converter,
+  GIF Builder, Video Builder, and Atlas batch replacement now use
+  tool-specific remembered locations and route multi-selection through their
+  existing loaders/replacement path. Existing shared browser location settings
+  migrate as the initial fallback. The browser retains its native picker and
+  tooltip registration; image alpha previews are composited over the active
+  theme palette, and video metadata probing runs asynchronously with a bounded
+  probe timeout.
+  Focused browser/GIF/Video/Atlas/Alpha/Converter/tooltip layout regressions
+  passed (205 passed, 4 deselected); Windows build-script contract checks
+  passed (2). The full Converter layout selection also exposed the separate
+  compact queue-visibility assertion in
+  `test_queue_shows_multiple_files_and_precedes_output`, where the list starts
+  immediately below the viewport. No Converter source changed; this failure
+  is recorded as unresolved rather than attributed to the browser integration.
 
 ## Stages
 
@@ -1827,6 +1851,10 @@ remains the home for full atlas editing.
 
 - [ ] Test all six tools, every built-in/unlockable theme, every effect
   category, and all tooltip modes.
+- [ ] Resolve macOS bundled FFmpeg/ffprobe symbol resolution for both package
+  modes on a macOS runner.
+- [ ] Pass packaged GUI acceptance on the supported packaged platforms; local
+  widget tests are not a substitute for this release gate.
 - [ ] Verify effect precedence/immediate disable, theme switching, settings
   migration, cleanup, compact layouts, native Windows interactions, multiple
   DPI scales, and extended sessions.

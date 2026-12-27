@@ -765,6 +765,7 @@ def _probe_media_details(
     path: str,
     preferred_video_stream_index: Optional[int] = None,
     preferred_audio_stream_index: Optional[int] = None,
+    timeout: int = 30,
 ) -> Optional[dict[str, object]]:
     ffprobe_exe = _get_ffprobe_exe()
     if not ffprobe_exe:
@@ -784,7 +785,7 @@ def _probe_media_details(
             stderr=subprocess.DEVNULL,
             check=False,
             text=True,
-            timeout=30,
+            timeout=max(1, int(timeout)),
         )
     except Exception:
         return None
@@ -3904,6 +3905,12 @@ class VideoToolDialog(QDialog):
         )
         self._btn_split.clicked.connect(lambda _checked: self._split_clip_at_playhead())
         tb.addWidget(self._btn_split)
+        self._btn_visual_browse = QPushButton("Visual Browse…")
+        self._btn_visual_browse.setAccessibleName("Browse video media visually")
+        self._btn_visual_browse.setToolTip(
+            "Preview and select supported videos and images for the timeline."
+        )
+        self._btn_visual_browse.clicked.connect(self._open_visual_browser)
         self._btn_extract_frame = QPushButton("Extract Frame…")
         self._btn_extract_frame.setAccessibleName("Extract current Video Builder frame")
         self._btn_extract_frame.setToolTip("Save the playhead frame as a PNG without changing the source.")
@@ -3915,6 +3922,10 @@ class VideoToolDialog(QDialog):
         )
         self._btn_extract_sequence.clicked.connect(self._extract_selected_sequence)
         left_layout.addLayout(tb)
+        browse_row = QHBoxLayout()
+        browse_row.addWidget(self._btn_visual_browse)
+        browse_row.addStretch(1)
+        left_layout.addLayout(browse_row)
         extract_row = QHBoxLayout()
         extract_row.addWidget(self._btn_extract_frame)
         extract_row.addWidget(self._btn_extract_sequence)
@@ -5219,6 +5230,7 @@ class VideoToolDialog(QDialog):
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_video, "video_media_add")
         mgr.register(self._btn_add_img, "video_media_add")
+        mgr.register(self._btn_visual_browse, "asset_browser_controls")
         mgr.register(self._btn_remove, "video_timeline")
         mgr.register(self._btn_split, "video_timeline")
         mgr.register(self._btn_extract_frame, "video_frame_extract")
@@ -6327,6 +6339,38 @@ class VideoToolDialog(QDialog):
             _format_extension_filter("Images", _IMAGE_EXTS),
         )
         self._load_image_paths(paths, insert_row=self._next_insert_row())
+
+    def _open_visual_browser(self) -> None:
+        if self.is_exporting():
+            return
+        from .shared_asset_browser import SharedAssetBrowserDialog
+
+        extensions = _VIDEO_EXTS | _IMAGE_EXTS
+        dialog = SharedAssetBrowserDialog(
+            self._workspace_settings,
+            extensions=extensions,
+            native_filter=_format_extension_filter("Media", extensions),
+            parent=self,
+            tooltip_mgr=getattr(self, "_tooltip_mgr", None),
+            location_key="video_asset_browser_location",
+        )
+        if dialog.exec():
+            paths = dialog.selected_paths()
+            if paths:
+                video_paths = [
+                    path for path in paths
+                    if Path(path).suffix.lower() in _VIDEO_EXTS
+                ]
+                image_paths = [
+                    path for path in paths
+                    if Path(path).suffix.lower() in _IMAGE_EXTS
+                ]
+                insert_row = self._next_insert_row()
+                if video_paths:
+                    self._load_video_paths(video_paths, insert_row=insert_row)
+                    insert_row = self._next_insert_row()
+                if image_paths:
+                    self._load_image_paths(image_paths, insert_row=insert_row)
 
     @_video_edit("Import images / GIFs")
     def _load_image_paths(self, paths: list[str], insert_row: Optional[int] = None) -> None:

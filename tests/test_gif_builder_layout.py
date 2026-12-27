@@ -65,6 +65,7 @@ def visible(builder, control):
 def test_primary_timeline_actions_have_explicit_accessible_names(builder):
     controls = {
         builder._btn_add: "Add media to GIF timeline",
+        builder._btn_visual_browse: "Browse GIF media visually",
         builder._btn_remove: "Remove selected frame",
         builder._btn_clear: "Clear GIF frame timeline",
         builder._btn_sprite_slice: "Slice current frame as sprite sheet",
@@ -79,6 +80,7 @@ def test_primary_timeline_actions_have_explicit_accessible_names(builder):
 def controls(builder):
     return [
         builder._btn_add, builder._btn_remove, builder._btn_clear,
+        builder._btn_visual_browse,
         builder._btn_duplicate, builder._btn_reverse, builder._btn_ping_pong,
         builder._btn_sprite_slice, builder._btn_sprite_export,
         builder._btn_undo,

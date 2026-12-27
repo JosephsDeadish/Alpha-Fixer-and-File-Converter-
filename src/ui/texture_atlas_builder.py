@@ -958,6 +958,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_extract_all, "atlas_extract_all"),
             (self._btn_replace_selected, "atlas_replace_selected"),
             (self._btn_replace_batch, "atlas_replace_batch"),
+            (self._btn_visual_replace_batch, "asset_browser_controls"),
             (self._replacement_options_btn, "atlas_replacement_options"),
             (self._replacement_alpha_mode, "atlas_replacement_alpha_mode"),
             (self._contour_editing, "atlas_contour_editing"),
@@ -3575,6 +3576,19 @@ class TextureAtlasBuilder(QWidget):
         self._btn_extract_selected = self._button("Extract selected…", self._extract_selected, layout)
         self._btn_replace_selected = self._button("Replace selected…", self._replace_selected, layout)
         self._btn_replace_batch = self._button("Batch replace by region name…", self._replace_batch, layout)
+        self._btn_visual_replace_batch = QPushButton(
+            "Visual Browse replacements…"
+        )
+        self._btn_visual_replace_batch.setAccessibleName(
+            "Browse batch replacement images visually"
+        )
+        self._btn_visual_replace_batch.setToolTip(
+            "Preview and select images for batch replacement by region name."
+        )
+        self._btn_visual_replace_batch.clicked.connect(
+            self._replace_batch_visually
+        )
+        layout.addWidget(self._btn_visual_replace_batch)
         self._replacement_options_btn = QPushButton("Alpha: Preserve original alpha")
         self._replacement_options_btn.setCheckable(True)
         self._replacement_options_btn.setAccessibleName("Show replacement alpha options")
@@ -7501,6 +7515,36 @@ class TextureAtlasBuilder(QWidget):
             self, "Batch Replace Regions", "",
             "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb)",
         )
+        if not paths:
+            return
+        self._replace_batch_paths(paths)
+
+    def _replace_batch_visually(self) -> None:
+        if not self._require_image() or not self._regions:
+            return
+        from .shared_asset_browser import SharedAssetBrowserDialog
+
+        extensions = {
+            ".png", ".tif", ".tiff", ".bmp", ".tga", ".webp",
+            ".jpg", ".jpeg", ".dds", ".tim", ".xnb",
+        }
+        dialog = SharedAssetBrowserDialog(
+            self._settings,
+            extensions=extensions,
+            native_filter=(
+                "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg "
+                "*.jpeg *.dds *.tim *.xnb);;All Files (*)"
+            ),
+            parent=self,
+            tooltip_mgr=self._tooltip_manager,
+            location_key="atlas_replacement_browser_location",
+        )
+        if dialog.exec():
+            paths = dialog.selected_paths()
+            if paths:
+                self._replace_batch_paths(paths)
+
+    def _replace_batch_paths(self, paths: list[str]) -> None:
         if not paths:
             return
         if len(paths) > len(self._regions):

@@ -5,7 +5,7 @@ from PIL import Image
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QImage
+from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget
 
@@ -172,6 +172,53 @@ def test_browser_preserves_multiselection_between_views_and_remembers_location(
     app.processEvents()
     assert dialog.selected_paths() == expected
     assert settings.get("asset_browser_location") == str(source_dir)
+
+
+def test_browser_keeps_tool_locations_independent(browser, tmp_path, app):
+    _dialog, settings, source_dir = browser
+    second_dir = tmp_path / "other-assets"
+    second_dir.mkdir()
+    third_dir = tmp_path / "gif-assets"
+    third_dir.mkdir()
+    settings.set("asset_browser_location", str(source_dir))
+    settings.set("atlas_replacement_browser_location", str(second_dir))
+
+    first = SharedAssetBrowserDialog(
+        settings, extensions={".png"}, location_key="gif_asset_browser_location",
+    )
+    second = SharedAssetBrowserDialog(
+        settings, extensions={".png"},
+        location_key="atlas_replacement_browser_location",
+    )
+    try:
+        assert first._location.text() == str(source_dir)
+        assert second._location.text() == str(second_dir)
+        first._set_location(str(third_dir))
+        assert settings.get("gif_asset_browser_location") == str(third_dir)
+        assert settings.get("atlas_replacement_browser_location") == str(second_dir)
+        assert settings.get("asset_browser_location") == str(source_dir)
+    finally:
+        for dialog in (first, second):
+            dialog.reject()
+            sip.delete(dialog)
+        app.processEvents()
+
+
+def test_browser_transparency_preview_composites_over_theme_checkerboard(
+        browser, app):
+    dialog, _settings, source_dir = browser
+    path = str(source_dir / "alpha.png")
+    dialog._selected_paths = {path}
+    image = QImage(16, 16, QImage.Format.Format_RGBA8888)
+    image.fill(QColor(0, 0, 0, 0))
+
+    dialog._preview_finished(
+        dialog._preview_generation, path, image, (16, 16, True), "",
+    )
+
+    pixmap = dialog._preview.pixmap()
+    assert pixmap is not None and not pixmap.isNull()
+    assert pixmap.toImage().pixelColor(0, 0).alpha() == 255
 
 
 def test_browser_tooltip_variants_preserve_accessible_names(browser):

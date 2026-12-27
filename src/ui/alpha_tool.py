@@ -1583,6 +1583,7 @@ class AlphaFixerTab(QWidget):
                 self, "_tooltip_mgr",
                 getattr(self.window(), "_tooltip_mgr", None),
             ),
+            location_key="alpha_asset_browser_location",
         )
         if dialog.exec():
             paths = dialog.selected_paths()

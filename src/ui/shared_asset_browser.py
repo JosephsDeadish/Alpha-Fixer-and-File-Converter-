@@ -10,7 +10,7 @@ from PyQt6.QtCore import (
     QObject, QItemSelectionModel, QRunnable, QThreadPool, QTimer, Qt,
     pyqtSignal, pyqtSlot,
 )
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtGui import QImage, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPushButton, QSplitter, QStackedWidget,
@@ -97,6 +97,37 @@ class _FilePreview(QRunnable):
         try:
             if self._cancel.is_set():
                 return
+            suffix = os.path.splitext(self._path)[1].lower()
+            from .video_tool import _VIDEO_EXTS, _probe_media_details
+
+            if suffix in _VIDEO_EXTS:
+                details = _probe_media_details(self._path, timeout=8)
+                if details:
+                    duration = float(details.get("duration") or 0)
+                    width = int(details.get("width") or 0)
+                    height = int(details.get("height") or 0)
+                    fps = float(details.get("fps") or 0)
+                    video = str(details.get("video_codec") or "unknown video")
+                    audio = str(details.get("audio_codec") or "no audio")
+                    format_name = str(details.get("format_name") or "unknown")
+                    error = (
+                        "Media metadata: "
+                        f"{format_name} · {duration:.1f} s · {video} "
+                        f"{width} × {height} at {fps:.2f} fps · audio: {audio}"
+                    )
+                else:
+                    error = "Media metadata unavailable"
+                qimage = QImage()
+                if not self._cancel.is_set():
+                    try:
+                        self._signals.finished.emit(
+                            self._generation, self._path, qimage,
+                            dimensions, error,
+                        )
+                    except RuntimeError:
+                        pass
+                return
+
             from src.core.file_converter import _open_image_for_preview
 
             try:
@@ -107,11 +138,14 @@ class _FilePreview(QRunnable):
             image = _open_image_for_preview(self._path, 320)
             image.thumbnail((320, 320), Image.Resampling.LANCZOS)
             rgba = image.convert("RGBA")
+            has_transparency = rgba.getchannel("A").getextrema()[0] < 255
             data = rgba.tobytes("raw", "RGBA")
             qimage = QImage(
                 data, rgba.width, rgba.height, QImage.Format.Format_RGBA8888,
             ).copy()
             rgba.close()
+            if dimensions:
+                dimensions = (*dimensions, has_transparency)
         except Exception as exc:
             qimage = QImage()
             error = str(exc).strip() or "Preview unavailable"
@@ -132,10 +166,15 @@ class SharedAssetBrowserDialog(QDialog):
 
     def __init__(
         self, settings, *, extensions=None, native_filter="All Files (*)",
-        parent=None, tooltip_mgr=None,
+        parent=None, tooltip_mgr=None, location_key="asset_browser_location",
     ):
         super().__init__(parent)
+        if settings is None:
+            from src.core.settings_manager import SettingsManager
+
+            settings = SettingsManager()
         self._settings = settings
+        self._location_key = str(location_key or "asset_browser_location")
         self._extensions = {
             (extension if extension.startswith(".") else f".{extension}").lower()
             for extension in (extensions or ())
@@ -292,7 +331,12 @@ class SharedAssetBrowserDialog(QDialog):
             self.register_tooltips(tooltip_mgr)
 
         self._change_view()
-        saved_location = self._settings.get("asset_browser_location", "")
+        saved_location = self._settings.get(self._location_key, "")
+        if (
+            not os.path.isdir(saved_location)
+            and self._location_key != "asset_browser_location"
+        ):
+            saved_location = self._settings.get("asset_browser_location", "")
         fallback = self._settings.get("last_input_dir", "")
         initial = saved_location if os.path.isdir(saved_location) else fallback
         if not os.path.isdir(initial):
@@ -386,7 +430,7 @@ class SharedAssetBrowserDialog(QDialog):
         self._scan_truncated = False
         self._scan_error = ""
         self._location.setText(absolute)
-        self._settings.set("asset_browser_location", absolute)
+        self._settings.set(self._location_key, absolute)
         self._status.setText("Loading files…")
         self._entries = []
         self._render_entries()
@@ -567,12 +611,35 @@ class SharedAssetBrowserDialog(QDialog):
                 or self._preview_cancel.is_set()
                 or path not in self._selected_paths):
             return
+        media_metadata = ""
         if isinstance(image, QImage) and not image.isNull():
             pixmap = QPixmap.fromImage(image)
+            if image.hasAlphaChannel() and len(dimensions) > 2 and dimensions[2]:
+                palette = self.palette()
+                base = palette.color(QPalette.ColorRole.Base)
+                alternate = palette.color(QPalette.ColorRole.AlternateBase)
+                if alternate == base:
+                    alternate = base.darker(115)
+                pixmap = QPixmap(image.size())
+                painter = QPainter(pixmap)
+                painter.fillRect(pixmap.rect(), base)
+                cell_size = 8
+                for y in range(0, image.height(), cell_size):
+                    for x in range(0, image.width(), cell_size):
+                        if (x // cell_size + y // cell_size) % 2:
+                            painter.fillRect(
+                                x, y, cell_size, cell_size, alternate,
+                            )
+                painter.drawImage(0, 0, image)
+                painter.end()
             self._preview.setPixmap(pixmap.scaled(
                 self._preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             ))
+        elif error and error.startswith("Media metadata: "):
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Video file")
+            media_metadata = error.removeprefix("Media metadata: ").strip()
         else:
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Preview unavailable")
@@ -589,7 +656,9 @@ class SharedAssetBrowserDialog(QDialog):
             ]
             if dimensions:
                 details.append(f"Dimensions: {dimensions[0]} × {dimensions[1]}")
-            if error:
+            if media_metadata:
+                details.append(f"Media: {media_metadata}")
+            elif error:
                 details.append(f"Preview: {error}")
             self._metadata.setText("\n".join(details))
         except OSError as exc:

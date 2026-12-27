@@ -16,6 +16,7 @@ MODES = ("Normal", "Beginner", "No Filter 🤬")
 CONTROLS = {
     "_capability_lbl": "runtime_capability",
     "_btn_add": "gif_media_add",
+    "_btn_visual_browse": "asset_browser_controls",
     "_btn_remove": "gif_frame_list",
     "_btn_clear": "gif_frame_list",
     "_btn_duplicate": "gif_duplicate_frames",

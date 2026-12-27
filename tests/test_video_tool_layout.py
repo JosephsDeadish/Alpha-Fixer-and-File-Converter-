@@ -61,6 +61,7 @@ def visible(video, control):
 def controls(video):
     return [
         video._btn_add_img, video._btn_remove, video._btn_split,
+        video._btn_visual_browse,
         video._btn_extract_frame, video._btn_extract_sequence,
         video._btn_undo, video._btn_clear,
         video._insert_mode_combo, video._import_detail_toggle_btn,
@@ -93,6 +94,7 @@ def test_primary_timeline_actions_have_explicit_accessible_names(video):
     controls = {
         video._btn_add_video: "Add video clip",
         video._btn_add_img: "Add images and GIFs",
+        video._btn_visual_browse: "Browse video media visually",
         video._btn_remove: "Remove selected clip",
         video._btn_split: "Split clip at playhead",
         video._btn_extract_frame: "Extract current Video Builder frame",

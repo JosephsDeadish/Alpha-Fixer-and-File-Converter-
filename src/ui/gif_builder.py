@@ -1071,6 +1071,16 @@ class GifBuilderDialog(QDialog):
         self._btn_clear.clicked.connect(self._clear_all)
         tb.addWidget(self._btn_clear, 1)
         left_layout.addLayout(tb)
+        self._btn_visual_browse = QPushButton("Visual Browse…")
+        self._btn_visual_browse.setAccessibleName("Browse GIF media visually")
+        self._btn_visual_browse.setToolTip(
+            "Preview and select supported images and videos for the GIF timeline."
+        )
+        self._btn_visual_browse.clicked.connect(self._open_visual_browser)
+        browse_row = QHBoxLayout()
+        browse_row.addWidget(self._btn_visual_browse)
+        browse_row.addStretch(1)
+        left_layout.addLayout(browse_row)
         edit_row = QHBoxLayout()
         self._btn_duplicate = QPushButton("Duplicate")
         self._btn_duplicate.setToolTip(
@@ -1514,6 +1524,31 @@ class GifBuilderDialog(QDialog):
         if paths:
             self._add_paths(paths)
 
+    def _open_visual_browser(self) -> None:
+        if self._editing_busy():
+            return
+        from .shared_asset_browser import SharedAssetBrowserDialog
+
+        dialog = SharedAssetBrowserDialog(
+            self._resolve_settings(),
+            extensions=_SUPPORTED_EXTS,
+            native_filter=(
+                "Media (*.png *.apng *.jpg *.jpeg *.jfif *.jpe *.webp *.bmp "
+                "*.tiff *.tif *.gif *.ico *.ppm *.pcx *.tga *.avif *.svgz "
+                "*.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm *.m4v *.mpg "
+                "*.mpeg *.3gp *.3g2 *.ts *.m2ts *.mts *.vob *.ogv *.ogg "
+                "*.rm *.rmvb *.divx *.asf *.f4v *.mxf *.dv *.pmf *.pss "
+                "*.str *.xa *.iso *.umd *.bin);;All Files (*)"
+            ),
+            parent=self,
+            tooltip_mgr=self._resolve_tooltip_mgr(),
+            location_key="gif_asset_browser_location",
+        )
+        if dialog.exec():
+            paths = dialog.selected_paths()
+            if paths:
+                self._add_paths(paths)
+
     def _add_paths(self, paths: list[str]) -> None:
         """Load image/video files and append their frames to the list."""
         if self._editing_busy():
@@ -1933,6 +1968,7 @@ class GifBuilderDialog(QDialog):
         self._tooltip_mgr = mgr
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add, "gif_media_add")
+        mgr.register(self._btn_visual_browse, "asset_browser_controls")
         mgr.register(self._btn_remove, "gif_frame_list")
         mgr.register(self._btn_clear, "gif_frame_list")
         mgr.register(self._btn_duplicate, "gif_duplicate_frames")
