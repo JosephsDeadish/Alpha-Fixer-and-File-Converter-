@@ -1387,8 +1387,21 @@ class TextureAtlasBuilder(QWidget):
         self._clothing_tab_index = self._inspector.addTab(
             self._build_clothing_panel(), "Clothing & Fabric"
         )
-        for index in range(self._inspector.count()):
-            self._inspector_context.addItem(self._inspector.tabText(index))
+        context_names = (
+            "Regions & Selection",
+            "Texture & Material Mapping",
+            "Seams",
+            "Tiling",
+            "Workspace & Export",
+            "Character & Skin",
+            "Brushes",
+            "Details & Retouching",
+            "Shading & Depth",
+            "Asset Library",
+            "Clothing & Fabric",
+        )
+        for index, name in enumerate(context_names):
+            self._inspector_context.addItem(name, index)
         self._inspector.tabBar().hide()
         self._inspector_guidance = QLabel()
         self._inspector_guidance.setObjectName("atlasInspectorGuidance")
@@ -1430,48 +1443,47 @@ class TextureAtlasBuilder(QWidget):
         index = self._inspector.currentIndex() if index is None else index
         guidance = {
             0: (
-                "Select, filter, create, and refine UV regions. Canvas selection and "
-                "contour edits change region geometry, not atlas pixels."
+                "Select, detect, or refine UV regions. Contour edits change geometry, "
+                "not atlas pixels."
             ),
             1: (
-                "Choose an editable region and a material. Preview is temporary; Apply "
-                "commits an undoable edit while preserving protected pixels and alpha."
+                "Material preview is temporary; Apply commits an undoable edit."
             ),
             2: (
-                "Link corresponding region edges, review the correction, then apply. "
-                "Locked and unrelated pixels remain protected."
+                "Link matching edges, review the correction, then apply. Locks protect "
+                "their pixels."
             ),
             3: (
-                "Inspect repeated or radial tile previews without changing the source; "
-                "restore the atlas view when comparison is complete."
+                "Preview repeated or radial tiles without changing the source; restore "
+                "the atlas view to continue editing."
             ),
             4: (
-                "Manage workspace members, recovery, reconstruction, and safe LOD exports. "
-                "Exports are separate copies and refuse existing destinations."
+                "Manage workspace, recovery, reconstruction, and LOD copies. Existing "
+                "export files are never overwritten."
             ),
             self._character_skin_tab_index: (
-                "Create or match a surface tone on unlocked regions. Review the preview "
-                "before applying; templates are editable suggestions, not detection."
+                "Preview complexion or reference matching before applying. Templates are "
+                "suggestions, not image detection."
             ),
             self._brush_tab_index: (
-                "Paint only the chosen base-atlas or detail-layer target. Select a source "
-                "before clone or adaptive-stamp work; strokes are undoable."
+                "Choose the base atlas or a detail layer. Select a source for clone or "
+                "adaptive-stamp strokes."
             ),
             self._details_tab_index: (
-                "Place and transform independent detail layers on the canvas. Masks, "
-                "region protection, and layer history remain separate from the base atlas."
+                "Place and transform detail layers on the canvas. Masks and layer history "
+                "are independent of the base atlas."
             ),
             self._shading_tab_index: (
                 "Build editable highlight and shadow layers. Capture a region to constrain "
-                "shading; the atlas pixels remain unchanged until reconstruction/export."
+                "shading; bake through reconstruction/export."
             ),
             self._asset_library_tab_index: (
-                "Browse or import reusable local assets, then explicitly apply a chosen "
-                "asset through its existing editing workflow."
+                "Browse or import local assets, then choose an editing workflow to apply "
+                "the selected asset."
             ),
             self._clothing_tab_index: (
-                "Choose an unlocked garment region, add fold guides if useful, then review "
-                "the fitted material preview before applying."
+                "Review the fitted material preview before applying. Add fold guides to "
+                "an unlocked garment region when useful."
             ),
         }.get(index, "Choose a workspace to edit the current atlas.")
         if self._working_image is None:
@@ -1489,7 +1501,7 @@ class TextureAtlasBuilder(QWidget):
             region = self._regions[self._selected]
             name = region.get("name") or f"Region {self._selected + 1}"
             state = "locked" if region.get("locked", False) else "editable"
-            region_context = f"Current region: {name} ({state}). "
+            region_context = f"{name} · {state}. "
         self._inspector_guidance.setText(region_context + guidance)
 
     @staticmethod

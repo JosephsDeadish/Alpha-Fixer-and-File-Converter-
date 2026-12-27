@@ -892,7 +892,7 @@ def test_workspace_context_selector_tracks_tabs_at_compact_size(atlas_builder, a
     assert context.width() >= 250
     assert builder._workspace.sizes()[0] >= builder._workspace.sizes()[1]
     assert builder._inspector_guidance.isVisible()
-    assert "Current region: Region 1 (editable)." in builder._inspector_guidance.text()
+    assert "Region 1 · editable." in builder._inspector_guidance.text()
 
 
 def test_atlas_context_guidance_explains_missing_and_locked_material_prerequisites(
@@ -902,8 +902,8 @@ def test_atlas_context_guidance_explains_missing_and_locked_material_prerequisit
     assert "Select or create a region first." in builder._inspector_guidance.text()
 
     builder._add_region_from_selection(2, 2, 8, 8)
-    assert "Current region: Region 1 (editable)." in builder._inspector_guidance.text()
-    assert "Preview is temporary" in builder._inspector_guidance.text()
+    assert "Region 1 · editable." in builder._inspector_guidance.text()
+    assert "Material preview is temporary" in builder._inspector_guidance.text()
 
     builder._region_locked.setChecked(True)
     assert "selected region is locked" in builder._inspector_guidance.text()
