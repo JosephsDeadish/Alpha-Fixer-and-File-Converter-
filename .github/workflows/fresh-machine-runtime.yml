@@ -113,6 +113,32 @@ jobs:
           python-version: "3.11"
           cache: pip
 
+      - name: Verify all cached public samples
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from src.core.runtime_validation import load_manifest_entries, materialize_manifest_entries
+
+          root = Path.cwd()
+          for name in ("public_disc_video_manifest.json", "public_dds_dx10_manifest.json",
+                       "public_format_matrix_manifest.json"):
+              entries = load_manifest_entries(str(root / "sample_manifests" / name))
+              if not entries:
+                  raise SystemExit(f"Empty or unreadable public manifest: {name}")
+              for entry in entries:
+                  if not entry.get("sha256"):
+                      raise SystemExit(f"Public sample has no SHA-256: {entry}")
+                  sample = materialize_manifest_entries(
+                      [entry], cache_dir=str(root / ".sample-cache"), allow_download=False,
+                  )[0]
+                  path = next((sample[k] for k in ("path", "input", "input_path", "source", "source_path")
+                               if sample.get(k)), "")
+                  if not path or not Path(path).is_file():
+                      raise SystemExit(f"Public sample missing from cache: {entry}")
+              print(f"Verified {len(entries)} cached entries in {name}")
+          PY
+
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: bash scripts/install_linux_deps.sh

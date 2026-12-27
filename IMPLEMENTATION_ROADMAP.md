@@ -268,6 +268,35 @@ working feature or focused test result does not complete a stage.
 
 ## Fresh-machine regression follow-up
 
+- [ ] Run
+  [52051097406](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52051097406)
+  at `564c118` failed all six jobs. All six logs and all 12 uploaded
+  artifacts were inspected. Ubuntu and Windows folder and one-file jobs passed
+  their build and offline generated-media checks, then failed public-manifest
+  checks because the materializer returned missing source paths whenever
+  downloads were disabled, without looking in the configured cache. The
+  previous cache verification permitted downloads and did not test that
+  offline branch. All 30 tracked cache files exist, and the 35 manifest
+  references match their SHA-256 values. Materialization now checks the
+  configured cache independently of download permission; corrupt cached
+  files fail checksum verification and missing samples remain missing.
+  New tests cover offline reuse, corrupt primary and companion files, missing
+  files, and all 35 public references. The workflow now preflights every
+  public fixture and checksum before building, and the exact preflight was
+  locally verified to fail for missing or corrupt samples. Converter and
+  packaged-verifier regression suites passed (274 passed, three skipped,
+  2,697 subtests). A source-process self-test with downloads disabled passed
+  all public manifest and group checks (sample limit six for aggregate
+  checks), but this is not packaged or hosted proof. The earlier Ubuntu
+  fourth-launch timeout did not recur in this run.
+- [ ] Both macOS jobs failed during the build-time packaged capability audit,
+  before the changed public-cache validation. The retained package's Homebrew
+  FFmpeg 9.1 executables load `@rpath` libraries from the bundle root, where
+  `libavcodec.63.dylib` and `libavutil.61.dylib` came from the PyQt wheel.
+  The reported missing `_av_bsf_graph_alloc` and `_av_gain_map_params_alloc`
+  symbols are absent from those packaged Qt libraries. This independent
+  FFmpeg/Qt library collision remains open; a fix needs targeted native macOS
+  execution and must preserve both Qt multimedia and FFmpeg functionality.
 - [x] Runs
   [52037854413](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52037854413)
   and
@@ -278,15 +307,10 @@ working feature or focused test result does not complete a stage.
   failure, not evidence of a packaged-runtime regression. The repository's
   tracked `.sample-cache` contains 30 fixtures covering all 35 references in
   the three public manifests, and every manifest SHA-256 matches. Hosted
-  validation now uses that verified cache while still executing every
-  required public-manifest check; unavailable or mismatched fixtures remain
-  failures rather than being skipped. The runtime manifest loader resolved and
-  checksum-verified all 35 entries from this cache with network access mocked
-  to fail, so no check was skipped. Fresh-machine public-manifest audits now
-  use this cache without permitting sample downloads; a missing or invalid
-  cached fixture therefore remains a hard validation failure instead of
-  depending on the external host. This local verification does not establish
-  a hosted workflow pass.
+  validation was configured to use that cache while requiring all manifest
+  checks. The earlier local cache test used download-enabled materialization
+  with network access mocked to fail, so it did not cover the disabled-download
+  path. The correction and its limits are described above.
 - [ ] The Ubuntu one-file packaged audit passed launches 1–3, then launch 4
   timed out at 75 seconds. The captured fourth launch logged `Starting
   FORMATOMANCER`, initialized Qt multimedia, and emitted PipeWire's missing
@@ -312,9 +336,9 @@ working feature or focused test result does not complete a stage.
   full-width compact workspace instead of extending focus-reveal margins. Its
   focused layout/focus/resize suite passed (58 tests). Hosted validation for
   this commit is not yet evidence.
-- [ ] Trigger fresh-machine hosted validation for this commit and confirm the
-  cached public-manifest checks and Converter/package jobs. The prior Ubuntu
-  one-file startup timeout remains unresolved until a new run provides evidence.
+- [ ] After targeted platform validation, rerun fresh-machine hosted validation
+  and confirm the cached public-manifest checks and Converter/package jobs.
+  The previously intermittent Ubuntu one-file startup timeout remains open.
 - [ ] macOS FFmpeg/ffprobe symbol resolution remains a separate packaging
   investigation and is not addressed by the sample-cache or Converter layout
   changes.
