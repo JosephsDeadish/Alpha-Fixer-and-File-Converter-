@@ -4,10 +4,11 @@ from unittest.mock import Mock, call, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
+from src.core.texture_atlas_asset_library import create_asset
 from src.ui.alpha_tool import AlphaFixerTab
 from src.ui.converter_tool import ConverterTab
 from src.ui.gif_builder import GifBuilderDialog, _SUPPORTED_EXTS
@@ -38,6 +39,7 @@ def settings(tmp_path, monkeypatch):
 
 class _FakeBrowser:
     selected = []
+    asset = None
     options = None
 
     def __init__(self, settings, **options):
@@ -50,13 +52,17 @@ class _FakeBrowser:
     def selected_paths(self):
         return list(type(self).selected)
 
+    def selected_asset(self):
+        return type(self).asset
 
-def _register_browser_tooltip(widget, button, settings):
+
+def _register_browser_tooltip(
+        widget, button, settings, key="asset_browser_controls"):
     manager = TooltipManager(settings)
     widget.register_tooltips(manager)
     accessible_name = button.accessibleName()
     assert accessible_name
-    assert manager._widget_keys[id(button)] == "asset_browser_controls"
+    assert manager._widget_keys[id(button)] == key
     for mode in ("Normal", "Beginner", "No Filter 🤬"):
         settings.set("tooltip_mode", mode)
         assert button.accessibleName() == accessible_name
@@ -226,6 +232,85 @@ def test_atlas_visual_and_native_batch_pickers_share_replacement_path(
         ):
             builder._replace_batch()
         replace_paths.assert_called_once_with(["/tmp/hat-native.png"])
+    finally:
+        sip.delete(builder)
+        app.processEvents()
+
+
+def test_atlas_catalog_browser_reviews_selection_before_applying(
+        app, settings, monkeypatch):
+    asset = create_asset("brush", "Soft brush", {"size": 12})
+    _FakeBrowser.asset = asset
+    _FakeBrowser.selected = []
+    monkeypatch.setattr(
+        "src.ui.shared_asset_browser.SharedAssetBrowserDialog", _FakeBrowser,
+    )
+    builder = TextureAtlasBuilder(settings)
+    builder._asset_library["assets"] = [asset]
+    builder._refresh_asset_library()
+    apply_asset = Mock()
+    builder._apply_library_asset = apply_asset
+    answers = iter((
+        QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.Yes,
+    ))
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_args: next(answers),
+    )
+    try:
+        _register_browser_tooltip(
+            builder, builder._btn_asset_browse, settings,
+            key="atlas_asset_library",
+        )
+        builder._browse_library_assets()
+        apply_asset.assert_not_called()
+        assert _FakeBrowser.options["catalog_assets"] == [asset]
+        assert _FakeBrowser.options["location_key"] == "atlas_asset_browser_location"
+
+        builder._browse_library_assets()
+        apply_asset.assert_called_once_with()
+    finally:
+        _FakeBrowser.asset = None
+        sip.delete(builder)
+        app.processEvents()
+
+
+def test_atlas_import_and_export_dialogs_remember_location_and_filename(
+        app, settings, monkeypatch, tmp_path):
+    builder = TextureAtlasBuilder(settings)
+    settings.set("atlas_asset_dialog_directory", str(tmp_path))
+    imported_path = str(tmp_path / "portrait.atlas-asset.json")
+    import_path = Mock()
+    builder._import_library_asset_path = import_path
+    open_dialog = Mock(return_value=(imported_path, "Atlas assets"))
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", open_dialog,
+    )
+    asset = create_asset("fabric", "Midnight weave", {"mapping": {}})
+    builder._selected_library_asset = lambda: asset
+    exported_path = str(tmp_path / "Midnight weave.atlas-asset.json")
+    save_path = Mock()
+
+    def get_save_file_name(*args):
+        save_path(*args)
+        return exported_path, "Atlas asset"
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", get_save_file_name)
+    monkeypatch.setattr(
+        "src.ui.texture_atlas_builder.save_asset_export", Mock(),
+    )
+    try:
+        builder._import_library_asset()
+        import_path.assert_called_once_with(imported_path)
+        assert open_dialog.call_args.args[2] == str(tmp_path)
+        assert settings.get("atlas_asset_dialog_directory") == str(tmp_path)
+
+        builder._export_library_asset()
+        assert save_path.call_args.args[2] == exported_path
+        from src.ui.texture_atlas_builder import save_asset_export
+
+        save_asset_export.assert_called_once_with(exported_path, asset)
+        assert settings.get("atlas_asset_dialog_directory") == str(tmp_path)
     finally:
         sip.delete(builder)
         app.processEvents()

@@ -818,7 +818,7 @@ class SharedAssetBrowserDialog(QDialog):
         self._select_button.setEnabled(bool(self._selected_paths))
         self._selected_catalog_asset = None
         self._update_favorite_button()
-        QTimer.singleShot(0, self._selection_changed)
+        self._selection_changed()
 
     def _selection_changed(self):
         if self._source is not None and self._source.currentData() == "catalog":

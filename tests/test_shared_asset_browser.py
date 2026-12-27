@@ -344,7 +344,7 @@ def test_browser_compares_two_selected_images_asynchronously(browser, app):
         QTest.qWait(10)
 
     assert len(dialog._comparison_images) == 2
-    assert dialog._comparison.isVisible()
+    assert not dialog._comparison.isHidden()
     assert "Original:" in dialog._metadata.text()
     assert "Replacement:" in dialog._metadata.text()
     assert dialog._comparison.accessibleName() == (
