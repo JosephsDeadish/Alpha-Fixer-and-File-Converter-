@@ -1044,6 +1044,11 @@ class ConverterTab(QWidget):
         splitter.addWidget(right_scroll)
         splitter.setSizes([440, 580])
         main_layout.addWidget(splitter, 1)
+        from .workspace_layout import SplitterLayoutMemory
+
+        self._workspace_layout_memory = SplitterLayoutMemory(
+            splitter, self._settings, "converter",
+        )
         self._responsive_rows = (
             (btn_row, [
                 self._btn_add_files, self._btn_asset_browser,
@@ -1314,7 +1319,9 @@ class ConverterTab(QWidget):
             "Export Report…" if compact else "Export Failure Report…"
         )
         orientation = Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
-        self._splitter.setOrientation(orientation)
+        if self._splitter.orientation() != orientation:
+            self._splitter.setOrientation(orientation)
+            self._workspace_layout_memory.restore_current()
         self._preview_row.setDirection(
             QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         )

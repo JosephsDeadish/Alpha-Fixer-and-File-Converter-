@@ -1425,6 +1425,11 @@ class GifBuilderDialog(QDialog):
 
         splitter.addWidget(right)
         splitter.setSizes([520, 340])
+        from .workspace_layout import SplitterLayoutMemory
+
+        self._workspace_layout_memory = SplitterLayoutMemory(
+            splitter, self._settings, "gif_builder",
+        )
         self._responsive_rows = (
             (tb, (self._btn_add, self._btn_remove, self._btn_clear)),
             (edit_row, (self._btn_duplicate, self._btn_reverse, self._btn_ping_pong)),
@@ -1465,7 +1470,9 @@ class GifBuilderDialog(QDialog):
             if required + self._splitter.handleWidth() <= available
             else Qt.Orientation.Vertical
         )
-        self._splitter.setOrientation(orientation)
+        if self._splitter.orientation() != orientation:
+            self._splitter.setOrientation(orientation)
+            self._workspace_layout_memory.restore_current()
         for layout, controls in self._responsive_rows:
             required = sum(control.minimumSizeHint().width() for control in controls)
             required += layout.spacing() * (len(controls) - 1)

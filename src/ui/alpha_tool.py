@@ -1123,6 +1123,11 @@ class AlphaFixerTab(QWidget):
         outer_splitter.addWidget(right_scroll)
         outer_splitter.setSizes([460, 580])
         main_layout.addWidget(outer_splitter, 1)
+        from .workspace_layout import SplitterLayoutMemory
+
+        self._workspace_layout_memory = SplitterLayoutMemory(
+            outer_splitter, self._settings, "alpha_adjuster",
+        )
         self._responsive_rows = (
             (btn_row, (
                 self._btn_add_files, self._btn_asset_browser,
@@ -1242,9 +1247,12 @@ class AlphaFixerTab(QWidget):
         available = self._content_scroll.viewport().width()
         compact = available < max(760, self.fontMetrics().height() * 38)
         self._grp_tune.setTitle("Alpha Settings" if compact else "Alpha Channel Settings")
-        self._splitter.setOrientation(
+        orientation = (
             Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
         )
+        if self._splitter.orientation() != orientation:
+            self._splitter.setOrientation(orientation)
+            self._workspace_layout_memory.restore_current()
         self._compare_row.setDirection(
             QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         )

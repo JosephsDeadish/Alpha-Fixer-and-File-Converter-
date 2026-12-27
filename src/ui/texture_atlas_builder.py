@@ -1247,6 +1247,11 @@ class TextureAtlasBuilder(QWidget):
         self._workspace.setStretchFactor(0, 1)
         self._workspace.setStretchFactor(1, 0)
         root.addWidget(self._workspace, 1)
+        from .workspace_layout import SplitterLayoutMemory
+
+        self._workspace_layout_memory = SplitterLayoutMemory(
+            self._workspace, self._settings, "texture_atlas",
+        )
 
         self._status = QLabel("Open a texture atlas to begin. Existing UV positions are never repacked.")
         self._status.setWordWrap(True)
