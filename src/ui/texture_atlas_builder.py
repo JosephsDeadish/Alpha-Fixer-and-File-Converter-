@@ -107,6 +107,8 @@ from .atlas_details import (
 
 logger = logging.getLogger(__name__)
 
+_MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
+
 
 def _dropped_image_path(mime_data):
     urls = mime_data.urls() if mime_data.hasUrls() else []
@@ -173,6 +175,8 @@ class AtlasCanvas(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setBackgroundBrush(QColor("#20242b"))
         self._pixmap_item = None
+        self._detection_candidate_preview = None
+        self._detection_candidate_preview_item = None
         self._selection_enabled = False
         self._selection_mode = "rectangle"
         self._selection_start: QPointF | None = None
@@ -245,7 +249,10 @@ class AtlasCanvas(QGraphicsView):
             Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.OpenHandCursor
         )
 
-    def set_image(self, image: Image.Image, regions: list[dict], selected: int = -1) -> None:
+    def set_image(
+        self, image: Image.Image, regions: list[dict], selected: int = -1, *,
+        candidate_preview: bool = True,
+    ) -> None:
         self._scene.clear()
         self._region_items.clear()
         self._material_handles.clear()
@@ -264,6 +271,11 @@ class AtlasCanvas(QGraphicsView):
         self._selection_path_item = None
         self._pixmap_item = self._scene.addPixmap(_pil_to_pixmap(image))
         self._pixmap_item.setZValue(0)
+        self._detection_candidate_preview_item = None
+        if not candidate_preview:
+            self.set_detection_candidate_preview(None)
+        else:
+            self._add_detection_candidate_preview_item()
         for index, region in enumerate(regions):
             rect = QRectF(region["x"], region["y"], region["width"], region["height"])
             color = QColor("#ffcf5a" if index == selected else "#52d6d0")
@@ -277,6 +289,53 @@ class AtlasCanvas(QGraphicsView):
             self._region_items.append(item)
         self._scene.setSceneRect(QRectF(0, 0, image.width, image.height))
         self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def set_detection_candidate_preview(
+        self, preview: Image.Image | QPainterPath | None,
+        origin: tuple[int, int] = (0, 0), *, bounds_only: bool = False,
+    ) -> None:
+        if self._detection_candidate_preview_item is not None:
+            self._scene.removeItem(self._detection_candidate_preview_item)
+            self._detection_candidate_preview_item = None
+        self._detection_candidate_preview = None
+        if isinstance(preview, Image.Image):
+            x, y = origin
+            self._detection_candidate_preview = (
+                "pixmap", _pil_to_pixmap(preview), x, y,
+            )
+        elif preview is not None:
+            self._detection_candidate_preview = (
+                "path", QPainterPath(preview), bounds_only,
+            )
+        else:
+            self._detection_candidate_preview = None
+        self._add_detection_candidate_preview_item()
+
+    def _add_detection_candidate_preview_item(self) -> None:
+        if self._detection_candidate_preview is None:
+            return
+        preview = self._detection_candidate_preview
+        if preview[0] == "pixmap":
+            _, pixmap, x, y = preview
+            item = self._scene.addPixmap(pixmap)
+            item.setOffset(x, y)
+        else:
+            _, path, bounds_only = preview
+            item = QGraphicsPathItem(path)
+            if bounds_only:
+                pen = QPen(QColor("#ffd166"), 0, Qt.PenStyle.DashLine)
+                item.setBrush(QColor(255, 209, 102, 24))
+            else:
+                pen = QPen(QColor(255, 174, 56, 160), 0)
+                item.setBrush(QColor(255, 174, 56, 112))
+            pen.setCosmetic(True)
+            item.setPen(pen)
+            self._scene.addItem(item)
+        self._detection_candidate_preview_item = item
+        self._detection_candidate_preview_item.setAcceptedMouseButtons(
+            Qt.MouseButton.NoButton
+        )
+        self._detection_candidate_preview_item.setZValue(1)
 
     def set_silhouette_triangles(self, triangles, origin: tuple[int, int]) -> None:
         """Show the active contour-constrained mapping topology over the preview."""
@@ -3034,7 +3093,10 @@ class TextureAtlasBuilder(QWidget):
             self._preview_image = composite
             composite = None
             self._preview_kind = "complexion"
-            self._canvas.set_image(self._preview_image, self._regions, self._selected)
+            self._canvas.set_image(
+                self._preview_image, self._regions, self._selected,
+                candidate_preview=False,
+            )
             self._set_status(
                 "Complexion preview is non-destructive; Apply records one undo step."
             )
@@ -3378,7 +3440,10 @@ class TextureAtlasBuilder(QWidget):
         layers[index].update(values)
         try:
             with _render_atlas(self._working_image, self._regions, layers, self._shading_layers) as composite:
-                self._canvas.set_image(composite, self._regions, self._selected)
+                self._canvas.set_image(
+                    composite, self._regions, self._selected,
+                    candidate_preview=False,
+                )
                 self._canvas.set_detail_handles(
                     layers, index,
                     enabled=self._inspector.currentIndex() == self._details_tab_index,
@@ -4036,8 +4101,10 @@ class TextureAtlasBuilder(QWidget):
             "Try border-seeded textured-background detection"
         )
         self._detect_border_seeded.setToolTip(
-            "Conservatively flood-fill background from the opaque atlas border across "
-            "local color changes. Ambiguous regions remain for manual correction."
+            "When enabled, try border-seeded textured-background detection first; if "
+            "it finds no candidate, fall back to the legacy flat-border detector. "
+            "Successful seeded floods include enclosed background-colored holes, "
+            "unlike flat matching. Ambiguous results may need manual correction."
         )
         self._detect_background_tolerance = QSpinBox()
         self._detect_background_tolerance.setRange(0, 255)
@@ -4099,9 +4166,16 @@ class TextureAtlasBuilder(QWidget):
         self._detection_review_list.setAccessibleName(
             "Detected candidate regions to accept or discard"
         )
+        self._detection_review_list.currentRowChanged.connect(
+            self._preview_detection_candidate
+        )
         review_layout.addWidget(self._detection_review_list)
         review_hint = QLabel(
-            "Uncheck false positives, then add checked regions or explicitly replace "
+            "Select a candidate to preview its mask on the atlas. Candidates "
+            "without an explicit mask are marked BOUNDS ONLY and show bounds, "
+            "not a detected mask. Very large masks may be marked too large to "
+            "preview. Uncheck false "
+            "positives, then add checked regions or explicitly replace "
             "unlocked regions. Detection is geometric, not semantic recognition; "
             "use manual selection for missed regions."
         )
@@ -5619,20 +5693,108 @@ class TextureAtlasBuilder(QWidget):
         candidates = self._pending_detection_candidates
         if candidates is not None:
             for index, region in enumerate(candidates):
+                bounds_only = not any(
+                    region.get(key) is not None
+                    for key in ("points", "contours", "mask_runs")
+                )
+                description = (
+                    " · BOUNDS ONLY" if bounds_only else " · MASK"
+                )
                 item = QListWidgetItem(
                     f"{region['name']} · {region['width']} × {region['height']} "
-                    f"at ({region['x']}, {region['y']})"
+                    f"at ({region['x']}, {region['y']}){description}"
                 )
                 item.setData(Qt.ItemDataRole.UserRole, index)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(Qt.CheckState.Checked)
+                item.setToolTip(
+                    "No explicit pixel mask was returned. This preview shows only "
+                    "the rectangular bounds, not a detected mask."
+                    if bounds_only else
+                    "This candidate has an explicit pixel mask; the atlas preview "
+                    "shows that mask."
+                )
                 self._detection_review_list.addItem(item)
+            if candidates:
+                self._detection_review_list.setCurrentRow(0)
+            else:
+                self._canvas.set_detection_candidate_preview(None)
+        else:
+            self._canvas.set_detection_candidate_preview(None)
         visible = candidates is not None
         self._detection_review_group.setVisible(visible)
         self._btn_accept_detection.setEnabled(
             visible and bool(candidates)
         )
         self._btn_replace_detection.setEnabled(visible and bool(candidates))
+
+    def _preview_detection_candidate(self, row: int) -> None:
+        candidates = self._pending_detection_candidates
+        if candidates is None or not 0 <= row < len(candidates):
+            self._canvas.set_detection_candidate_preview(None)
+            return
+        region = candidates[row]
+        if self._working_image is None:
+            self._canvas.set_detection_candidate_preview(None)
+            return
+        preview = None
+        mask = None
+        alpha = None
+        try:
+            width, height = region["width"], region["height"]
+            x, y = region["x"], region["y"]
+            if any(type(value) is not int for value in (x, y, width, height)):
+                raise ValueError("Invalid candidate bounds")
+            if (width < 1 or height < 1 or x < 0 or y < 0
+                    or x + width > self._working_image.width
+                    or y + height > self._working_image.height):
+                raise ValueError("Candidate bounds are outside the atlas")
+            shape_fields = [
+                key for key in ("points", "contours", "mask_runs")
+                if region.get(key) is not None
+            ]
+            if not shape_fields:
+                path = QPainterPath()
+                path.addRect(QRectF(x, y, width, height))
+                bounds_only = True
+            else:
+                if width * height > _MAX_DETECTION_PREVIEW_PIXELS:
+                    raise OverflowError("Candidate mask is too large to preview")
+                if len(shape_fields) != 1:
+                    raise ValueError("Candidate contains conflicting mask data")
+                mask = _region_shape_mask((width, height), region)
+                if mask is None:
+                    raise ValueError("Candidate mask could not be constructed")
+                preview = Image.new("RGBA", (width, height), (255, 174, 56, 0))
+                alpha = mask.point(lambda value: value * 112 // 255)
+                preview.putalpha(alpha)
+            if preview is None:
+                self._canvas.set_detection_candidate_preview(
+                    path, bounds_only=bounds_only
+                )
+            else:
+                self._canvas.set_detection_candidate_preview(preview, (x, y))
+        except (KeyError, TypeError, ValueError):
+            self._canvas.set_detection_candidate_preview(None)
+            item = self._detection_review_list.item(row)
+            if item is not None and " · MASK" in item.text():
+                item.setText(item.text().replace(" · MASK", " · MASK UNAVAILABLE"))
+                item.setToolTip("The candidate mask is invalid and cannot be previewed.")
+            return
+        except OverflowError:
+            self._canvas.set_detection_candidate_preview(None)
+            item = self._detection_review_list.item(row)
+            if item is not None:
+                item.setText(item.text().replace(" · MASK", " · MASK TOO COMPLEX"))
+                item.setToolTip(
+                    "This mask exceeds the 4,000,000-pixel canvas preview limit; "
+                    "no mask overlay is shown."
+                )
+            return
+        finally:
+            for resource in (mask, alpha, preview):
+                if resource is not None:
+                    resource.close()
 
     def _accept_detection_candidates(self, *, replace: bool = False) -> None:
         candidates = self._pending_detection_candidates
@@ -7670,7 +7832,10 @@ class TextureAtlasBuilder(QWidget):
                 self._preview_image.close()
             self._preview_image = preview
             self._preview_kind = "material"
-            self._canvas.set_image(preview, self._regions, self._selected)
+            self._canvas.set_image(
+                preview, self._regions, self._selected,
+                candidate_preview=False,
+            )
             if self._material_mapping.currentData() == "perspective":
                 region = self._regions[self._selected]
                 points = (tuple(tuple(spin.value() for spin in point)
@@ -7896,7 +8061,9 @@ class TextureAtlasBuilder(QWidget):
             self._preview_image = preview
             self._preview_kind = "tiling"
             preview = None
-            self._canvas.set_image(self._preview_image, [])
+            self._canvas.set_image(
+                self._preview_image, [], candidate_preview=False,
+            )
             self._canvas.set_selection_enabled(False)
             if self._tile_radial.isChecked():
                 description = f"radial symmetry · {self._tile_radial_segments.value()} sectors"
@@ -7924,6 +8091,10 @@ class TextureAtlasBuilder(QWidget):
             self._preview_image = None
         self._preview_kind = None
         self._refresh_canvas(refresh_preview=False)
+        if self._pending_detection_candidates is not None:
+            self._preview_detection_candidate(
+                self._detection_review_list.currentRow()
+            )
 
     def _extract_selected(self) -> None:
         if not self._require_image() or not 0 <= self._selected < len(self._regions):
@@ -11526,7 +11697,9 @@ class TextureAtlasBuilder(QWidget):
                 ) as composite:
                     self._canvas.set_image(composite, self._regions, self._selected)
             except Exception as error:
-                self._canvas.set_image(self._working_image, self._regions, self._selected)
+                self._canvas.set_image(
+                    self._working_image, self._regions, self._selected,
+                )
                 self._set_status(f"Detail preview unavailable: {error}")
             self._canvas.set_detail_handles(
                 self._detail_layers, self._detail_list.currentRow(),
@@ -11586,6 +11759,8 @@ class TextureAtlasBuilder(QWidget):
         for dialog in (self._linked_edge_dialog, self._continuous_material_dialog):
             if dialog is not None:
                 dialog.reject()
+        self._pending_detection_candidates = None
+        self._canvas.set_detection_candidate_preview(None)
         self._material_preview_timer.stop()
         if self._autosave_timer.isActive():
             self._autosave()

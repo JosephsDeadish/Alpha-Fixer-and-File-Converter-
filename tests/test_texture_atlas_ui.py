@@ -12,7 +12,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.core.settings_manager import SettingsManager
-from src.core.texture_atlas import load_project, save_project
+from src.core.texture_atlas import _region_shape_mask, load_project, save_project
 from src.core.texture_atlas_presets import MATERIAL_PRESET_DEFAULTS
 from src.core.texture_atlas_workspace import (
     read_workspace, read_workspace_links, read_workspace_layout_template,
@@ -518,6 +518,11 @@ def test_opaque_color_tolerance_control_changes_real_scan_results(
 def test_border_seeded_controls_detect_gradient_background_and_persist(
         atlas_builder, tmp_path, monkeypatch):
     builder = atlas_builder
+    seeded_tooltip = builder._detect_border_seeded.toolTip().lower()
+    assert "first" in seeded_tooltip
+    assert "fall back" in seeded_tooltip
+    assert "enclosed" in seeded_tooltip and "holes" in seeded_tooltip
+    assert "manual correction" in seeded_tooltip
     height, width = 24, 28
     y, x = np.indices((height, width))
     pixels = np.empty((height, width, 4), dtype=np.uint8)
@@ -668,6 +673,132 @@ def test_detection_review_corrects_false_positives_and_is_undoable(atlas_builder
     builder._detect_review_candidates.setChecked(False)
     builder._restore_project_settings(restored)
     assert builder._detect_review_candidates.isChecked()
+
+
+def test_detection_review_previews_selected_mask_without_changing_atlas(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 3, 3)
+    original_regions = copy.deepcopy(builder._regions)
+    original_image = builder._working_image.copy()
+    original_history = (builder._history_index, len(builder._history))
+    original_selected = builder._selected
+    candidates = [
+        {
+            "name": "Region 1", "x": 6, "y": 4, "width": 4, "height": 4,
+            "mask_runs": [[0, 0, 1], [1, 0, 3]],
+        },
+        {"name": "Region 2", "x": 14, "y": 4, "width": 3, "height": 3},
+    ]
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=copy.deepcopy(candidates)):
+        builder._detect()
+
+    assert builder._detection_review_list.currentRow() == 0
+    preview_item = builder._canvas._detection_candidate_preview_item
+    assert preview_item is not None
+    assert preview_item.offset().x() == 6 and preview_item.offset().y() == 4
+    preview = preview_item.pixmap().toImage()
+    assert preview.pixelColor(0, 0).alpha() == 112
+    assert preview.pixelColor(3, 0).alpha() == 0
+    assert builder._canvas._region_items
+    assert builder._regions == original_regions
+    assert builder._selected == original_selected
+    assert (builder._history_index, len(builder._history)) == original_history
+    assert np.array_equal(
+        np.asarray(builder._working_image), np.asarray(original_image)
+    )
+
+    builder._detection_review_list.setCurrentRow(1)
+    preview_item = builder._canvas._detection_candidate_preview_item
+    assert preview_item is not None
+    bounds = preview_item.path().boundingRect()
+    assert (bounds.x(), bounds.y(), bounds.width(), bounds.height()) == (14, 4, 3, 3)
+    bbox_item = builder._detection_review_list.item(1)
+    assert "BOUNDS ONLY" in bbox_item.text()
+    assert "not a detected mask" in bbox_item.toolTip()
+    builder._refresh_canvas()
+    assert builder._canvas._detection_candidate_preview_item is not None
+    assert len(builder._canvas._region_items) == 1
+
+    builder._show_tiling_preview()
+    assert builder._canvas._detection_candidate_preview is None
+    assert builder._canvas._detection_candidate_preview_item is None
+    builder._restore_atlas_view()
+    assert builder._canvas._detection_candidate_preview_item is not None
+
+    builder._discard_detection_candidates()
+    assert builder._canvas._detection_candidate_preview is None
+    assert builder._canvas._detection_candidate_preview_item is None
+    assert builder._regions == original_regions
+    assert (builder._history_index, len(builder._history)) == original_history
+
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=copy.deepcopy(candidates)):
+        builder._detect()
+    assert builder._canvas._detection_candidate_preview_item is not None
+    builder.undo()
+    assert builder._pending_detection_candidates is None
+    assert builder._canvas._detection_candidate_preview is None
+    assert builder._canvas._detection_candidate_preview_item is None
+    assert builder._regions == []
+    original_image.close()
+
+
+@pytest.mark.parametrize("shape", [
+    {"points": [[0, 0], [7, 0], [3, 6]]},
+    {"contours": [
+        [[0, 0], [8, 0], [8, 8], [0, 8]],
+        [[2, 2], [6, 2], [6, 6], [2, 6]],
+    ]},
+])
+def test_candidate_mask_preview_pixels_match_canonical_region_shape(
+        atlas_builder, shape):
+    builder = atlas_builder
+    region = {
+        "name": "Region 1", "x": 4, "y": 3, "width": 8, "height": 8,
+        **shape,
+    }
+    with patch(
+            "src.ui.texture_atlas_builder.detect_regions",
+            return_value=[region]):
+        builder._detect()
+
+    canonical = _region_shape_mask((8, 8), region)
+    try:
+        image = builder._canvas._detection_candidate_preview_item.pixmap().toImage()
+        actual = np.asarray([
+            [image.pixelColor(x, y).alpha() for x in range(8)]
+            for y in range(8)
+        ])
+        expected = np.asarray(canonical, dtype=np.uint16) * 112 // 255
+        assert np.array_equal(actual, expected)
+        if "contours" in shape:
+            assert actual[3, 3] == 0
+            assert actual[0, 0] == 112
+    finally:
+        canonical.close()
+
+
+def test_candidate_preview_is_cleared_on_atlas_replacement_and_close(
+        atlas_builder):
+    builder = atlas_builder
+    candidate = [{"name": "Region 1", "x": 2, "y": 2, "width": 4, "height": 4}]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidate):
+        builder._detect()
+    assert builder._canvas._detection_candidate_preview is not None
+
+    builder._load_atlas("replacement.png", Image.new("RGBA", (24, 20)))
+    assert builder._pending_detection_candidates is None
+    assert builder._canvas._detection_candidate_preview is None
+
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidate):
+        builder._detect()
+    assert builder._canvas._detection_candidate_preview is not None
+    builder.close()
+    assert builder._canvas._detection_candidate_preview is None
+    assert builder._canvas._detection_candidate_preview_item is None
 
 
 def test_detection_empty_character_texture_preserves_workspace_and_project(atlas_builder, tmp_path):

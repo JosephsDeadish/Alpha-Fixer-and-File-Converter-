@@ -1720,6 +1720,8 @@ class SelectiveAlphaCanvas(QWidget):
         result = np.clip(np.rint(updated), 0, 255).astype(np.uint8)
         # Value 1 is reserved for legacy binary masks, where it means full coverage.
         result[(result == 1) & (updated < 2)] = 2
+        if not erase:
+            result[(strength > 0) & (result == 0)] = 2
         region[:] = result
 
     def _paint_dynamic_line(self, mask: np.ndarray, x0: int, y0: int,

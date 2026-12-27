@@ -92,6 +92,76 @@ def test_import_counts_timeline_seek_and_edits(workspace, tmp_path):
     app.processEvents()
 
 
+def test_timeline_follows_transport_seek_playback_and_rewind(workspace, tmp_path):
+    app, _, create = workspace
+    paths = []
+    for index, color in enumerate(("red", "green", "blue", "yellow")):
+        path = tmp_path / f"follow-{index}.png"
+        Image.new("RGB", (40, 40), color).save(path)
+        paths.append(str(path))
+    dialog = create()
+    dialog.resize(480, 400)
+    dialog._load_image_paths(paths)
+    dialog._timeline_zoom.setValue(300)
+    for _ in range(20):
+        app.processEvents()
+
+    timeline = dialog._timeline
+    viewport = dialog._timeline_scroll.viewport()
+    bar = dialog._timeline_scroll.horizontalScrollBar()
+    assert bar.maximum() > 0
+
+    def assert_rendered_playhead():
+        app.processEvents()
+        x = 8 + int(dialog._scrubber.value() * timeline._scale())
+        position = timeline.mapTo(viewport, QPoint(x, 8))
+        assert viewport.rect().contains(position)
+        image = viewport.grab().toImage()
+        ratio = viewport.devicePixelRatioF()
+        color = image.pixelColor(round(position.x() * ratio), round(position.y() * ratio))
+        assert color.red() > 180 and color.green() < 120 and color.blue() < 120
+
+    QTest.keyClick(dialog._scrubber, Qt.Key.Key_Home)
+    for _ in range(35):
+        QTest.keyClick(dialog._scrubber, Qt.Key.Key_Right)
+    assert dialog._scrubber.value() == 35
+    assert bar.value() == 0
+    QTest.mouseClick(dialog._btn_play, Qt.MouseButton.LeftButton)
+    QTest.qWait(400)
+    QTest.mouseClick(dialog._btn_play, Qt.MouseButton.LeftButton)
+    assert 40 < dialog._scrubber.value() < 50
+    assert bar.value() > 0
+    assert_rendered_playhead()
+    preview = dialog._preview_lbl.grab().toImage().pixelColor(
+        dialog._preview_lbl.width() // 2, dialog._preview_lbl.height() // 2)
+    assert preview.green() > 100 and preview.red() < 50 and preview.blue() < 50
+
+    QTest.keyClick(dialog._scrubber, Qt.Key.Key_End)
+    assert dialog._scrubber.value() == dialog._scrubber.maximum()
+    assert bar.value() > 0
+    assert_rendered_playhead()
+    preview = dialog._preview_lbl.grab().toImage().pixelColor(
+        dialog._preview_lbl.width() // 2, dialog._preview_lbl.height() // 2)
+    assert preview.red() > 200 and preview.green() > 200 and preview.blue() < 50
+
+    QTest.mouseClick(dialog._btn_play, Qt.MouseButton.LeftButton)
+    QTest.qWait(200)
+    QTest.mouseClick(dialog._btn_play, Qt.MouseButton.LeftButton)
+    assert dialog._scrubber.value() < 25
+    assert_rendered_playhead()
+    preview = dialog._preview_lbl.grab().toImage().pixelColor(
+        dialog._preview_lbl.width() // 2, dialog._preview_lbl.height() // 2)
+    assert preview.red() > 200 and preview.green() < 50 and preview.blue() < 50
+
+    QTest.keyClick(dialog._scrubber, Qt.Key.Key_End)
+    QTest.mouseClick(dialog._btn_rewind, Qt.MouseButton.LeftButton)
+    assert dialog._scrubber.value() == 0
+    assert_rendered_playhead()
+    bar.setValue(bar.maximum())
+    dialog._filter_combo.setCurrentIndex(dialog._filter_combo.findData("invert"))
+    assert bar.value() == bar.maximum()
+
+
 def test_workspace_splitter_persistence_and_compact_visibility(workspace):
     app, parent, create = workspace
     dialog = create()

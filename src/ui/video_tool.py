@@ -7140,8 +7140,18 @@ class VideoToolDialog(QDialog):
         self._update_export_summary()
         self._update_preview()
 
+    def _follow_timeline_playhead(self) -> None:
+        if not self._clips or self._timeline._pressed_row is not None:
+            return
+        x = 8 + int(self._scrubber.value() * self._timeline._scale())
+        viewport = self._timeline_scroll.viewport()
+        visible_x = self._timeline.mapTo(viewport, QPoint(x, 0)).x()
+        if visible_x < 4 or visible_x >= viewport.width() - 4:
+            self._timeline_scroll.ensureVisible(x, 0, 20, 0)
+
     def _on_scrub(self, _value: int) -> None:
         self._update_preview()
+        self._follow_timeline_playhead()
 
     def _toggle_play(self) -> None:
         if self.is_exporting():
@@ -7192,6 +7202,7 @@ class VideoToolDialog(QDialog):
             self._scrubber.setValue(nxt)
             self._scrubber.blockSignals(False)
             self._update_preview()
+            self._follow_timeline_playhead()
             if wrapped:
                 self._sync_preview_audio(force=True)
         finally:
@@ -7200,6 +7211,7 @@ class VideoToolDialog(QDialog):
     def _rewind(self) -> None:
         self._scrubber.setValue(0)
         self._update_preview()
+        self._follow_timeline_playhead()
 
     def _reset_preview_clock(self) -> None:
         self._preview_anchor = self._preview_clock()

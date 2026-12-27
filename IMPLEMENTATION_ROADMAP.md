@@ -89,6 +89,61 @@ Preserve all existing requirements and use the owning sections below:
 
 #### Incremental correction evidence
 
+At `b42b831`, attempt 2 of
+[Windows build 52096122694](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52096122694)
+passed both package jobs and native Qt jobs at scales 1, 1.5 and 2. Attempt 2
+of [fresh-machine validation 52096122750](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52096122750)
+passed all six Windows, Ubuntu and macOS folder/onefile jobs. These are
+hosted checks, not proof of the remaining manual editing and visual acceptance.
+
+- **Regression follow-up — partial:** the Alpha tooltip inventory now checks
+  the previously omitted browser control in all modes and Off (26 inventory
+  and 58 tooltip-style tests passed). The GIF-builder fixture now supplies and
+  verifies Settings; two preview-queue tests explicitly handle and assert the
+  existing unsaved-changes confirmation. The preview-queue module passed 158
+  tests and 13 related GIF tests passed; the earlier modal-blocked runs timed
+  out before these corrections. Full-suite and native Windows acceptance are
+  still outstanding.
+
+- **Painter low-intensity repair — partial:** a 1% opacity / 1% flow brush dab
+  previously rounded to zero mask coverage. A non-erasing dab now retains the
+  minimum nonzero soft coverage. Two Linux offscreen real-pointer cases, with
+  effects off/on at 125% zoom, verified mask coverage, composite pixels, and
+  saved PNG alpha read-back. This is one reproducible zero-coverage cause,
+  not proof that it explains the Windows report; other tools and physical DPI
+  remain unverified. A post-fix combined run had two test-assertion failures;
+  after correcting the new test, only the focused two cases were rerun.
+- **Atlas review — partial:** reviewed candidates now show the canonical
+  mask on the canvas, distinguish bounding-box-only results, and cap mask
+  previews at four million pixels. Six focused tests passed (41 deselected),
+  including mask pixels and preview lifecycle. Larger masks and the broader
+  detection and editing acceptance remain open.
+- **Atlas opaque detection — partial:** explicitly enabled border-seeded
+  detection now runs before the existing flat-background detector, which
+  remains a fallback. Partially transparent pixels above the alpha threshold
+  remain candidate foreground. Sixty-five core tests passed with three
+  deselected; those three passed separately. Enclosed background-colored holes
+  differ between the methods; neither detects semantic body parts.
+- **Video timeline — partial:** transport seeks, playback and rewind follow the
+  playhead into view. Fourteen workspace tests passed; the audio-sync, timing
+  and layout run passed 48 and skipped eight. Native Windows and real-world
+  accessibility/visual acceptance remain open.
+- **Shared browser — partial:** large directory entries render in batches,
+  retaining logical selection, and video thumbnail/preview decoding is bounded
+  and cancellable. Forty focused browser tests passed, including a
+  generated video, cancellation and progressive-selection cases. An earlier intermediate
+  run crashed before the signal-lifetime fix; a combined run was stopped at
+  180 seconds without identifying the stalled test. Existing video metadata
+  probing is separately bounded but not yet cancellable and may access network
+  protocols. Drag behavior, Windows visual and large-folder acceptance remain
+  open.
+- **Theme/lifecycle — unresolved:** a combined run completed 163 tests but
+  timed out at 180 seconds; lifecycle-only completed six cases before a
+  75-second timeout, and the plateau test alone timed out at 40 seconds.
+  At 15 seconds its main thread was in `QApplication.setStyleSheet()`.
+  This does not establish a deadlock or explain the previously observed native
+  crash. No timeout or lifecycle assertions were relaxed.
+
 - **Painter — partial:** uniform-image loading had hidden zone highlights;
   they now default to visible. Canvas coordinate rounding and outside-image
   hits were corrected. Real-window mouse tests reproduced invisible paint,

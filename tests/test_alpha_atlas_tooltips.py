@@ -51,7 +51,7 @@ def test_alpha_adjuster_registered_controls_keep_complete_mode_variants():
     registered = _registered_keys(root / "src/ui/alpha_tool.py", "register_tooltips")
     expected = {
         "add_files", "add_folder", "clear_list", "process_btn", "stop_btn",
-        "alpha_folder_transfer", "runtime_capability",
+        "asset_browser_controls", "alpha_folder_transfer", "runtime_capability",
         "threshold_spin", "finetune_params_lbl", "clamp_min_spin",
         "clamp_max_spin", "invert_check", "binary_cut_check", "out_dir",
         "out_dir_browse", "suffix_edit", "recursive_check", "file_list",
@@ -74,7 +74,7 @@ def test_alpha_adjuster_registered_controls_keep_complete_mode_variants():
                    for key in registered)
 
 
-def test_alpha_advanced_controls_resolve_all_modes_and_off_accessibility(app, tmp_path):
+def test_alpha_controls_resolve_all_modes_and_off_accessibility(app, tmp_path):
     active_mode = ["Normal"]
     settings = Mock()
     settings.get.side_effect = lambda key, default=None: (
@@ -87,6 +87,7 @@ def test_alpha_advanced_controls_resolve_all_modes_and_off_accessibility(app, tm
                return_value=str(tmp_path / "alpha-settings.ini")):
         widget = AlphaFixerTab(PresetManager(settings), settings)
     keys = {
+        widget._btn_asset_browser: "asset_browser_controls",
         widget._capability_lbl: "runtime_capability",
         widget._alpha_profile_combo: "alpha_profile",
         widget._quick_range_combo: "alpha_quick_range",

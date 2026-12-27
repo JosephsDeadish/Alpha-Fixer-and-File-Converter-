@@ -312,6 +312,91 @@ def test_border_seeded_opaque_fallback_handles_gradient_texture_and_irregular_ed
         image.close()
 
 
+def test_border_seeded_detection_overrides_flat_border_and_preserves_partial_alpha():
+    height = width = 32
+    y, x = np.indices((height, width))
+    pixels = np.full((height, width, 4), (20, 30, 40, 255), dtype=np.uint8)
+    gradient = np.minimum.reduce((x, y, width - 1 - x, height - 1 - y))
+    pixels[:, :, :3] += (gradient // 2).clip(0, 7).astype(np.uint8)[:, :, None]
+    foreground = (
+        ((x >= 8) & (x < 22) & (y >= 8) & (y < 13))
+        | ((x >= 8) & (x < 13) & (y >= 13) & (y < 24))
+    )
+    pixels[foreground, :3] = (180, 90, 45)
+    pixels[8, 9] = (24, 34, 44, 96)
+    with Image.fromarray(pixels, "RGBA") as image:
+        regions = detect_regions(
+            image, opaque_background_seeded=True,
+            opaque_background_tolerance=24, opaque_gradient_tolerance=4,
+        )
+        assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+            (8, 8, 14, 16),
+        ]
+        assert "mask_runs" in regions[0]
+        with extract_region(image, regions[0]) as extracted:
+            assert extracted.getpixel((1, 0)) == (24, 34, 44, 96)
+            assert extracted.getpixel((13, 15))[3] == 0
+            with reconstruct_atlas(image, regions, {0: extracted}) as rebuilt:
+                assert np.array_equal(np.asarray(rebuilt), pixels)
+            with Image.new("RGBA", extracted.size, (1, 2, 3, 255)) as replacement:
+                with replace_region(image, regions[0], replacement) as changed:
+                    assert changed.getpixel((21, 23)) == image.getpixel((21, 23))
+                    assert changed.getpixel((9, 8)) == (1, 2, 3, 96)
+        thresholded = detect_regions(
+            image, alpha_threshold=100, opaque_background_seeded=True,
+            opaque_background_tolerance=24, opaque_gradient_tolerance=4,
+        )
+        with extract_region(image, thresholded[0]) as extracted:
+            assert extracted.getpixel((1, 0))[3] == 0
+        assert np.array_equal(np.asarray(image), pixels)
+
+
+def test_border_seeded_without_candidates_preserves_flat_detector_fallback():
+    height = width = 32
+    y, x = np.indices((height, width))
+    gradient = np.minimum.reduce((x, y, width - 1 - x, height - 1 - y))
+    pixels = np.full((height, width, 4), (20, 30, 40, 255), dtype=np.uint8)
+    pixels[:, :, :3] += (gradient // 2).clip(0, 7).astype(np.uint8)[:, :, None]
+    with Image.fromarray(pixels, "RGBA") as image:
+        legacy_regions = detect_regions(image)
+        assert legacy_regions
+        assert detect_regions(
+            image, opaque_background_seeded=True,
+            opaque_background_tolerance=24, opaque_gradient_tolerance=4,
+        ) == legacy_regions
+
+
+def test_border_seeded_rejected_border_preserves_flat_tolerance_fallback():
+    height = width = 32
+    y, x = np.indices((height, width))
+    gradient = np.minimum.reduce((x, y, width - 1 - x, height - 1 - y))
+    pixels = np.full((height, width, 4), (20, 30, 40, 255), dtype=np.uint8)
+    pixels[:, :, :3] += (gradient // 2).clip(0, 7).astype(np.uint8)[:, :, None]
+    pixels[0, 9, :3] = (21, 31, 41)
+    with Image.fromarray(pixels, "RGBA") as image:
+        legacy_regions = detect_regions(image, opaque_color_tolerance=4)
+        assert len(legacy_regions) == 1
+        assert "mask_runs" in legacy_regions[0]
+        assert detect_regions(
+            image, opaque_color_tolerance=4, opaque_background_seeded=True,
+            opaque_background_tolerance=0,
+        ) == legacy_regions
+
+
+def test_border_seeded_and_flat_detection_differ_for_enclosed_background_holes():
+    pixels = _opaque_irregular_atlas()
+    with Image.fromarray(pixels, "RGBA") as image:
+        flat = detect_regions(image)
+        seeded = detect_regions(
+            image, opaque_background_seeded=True,
+            opaque_background_tolerance=48, opaque_gradient_tolerance=8,
+        )
+        with extract_region(image, flat[0]) as flat_piece:
+            with extract_region(image, seeded[0]) as seeded_piece:
+                assert flat_piece.getpixel((1, 1))[3] == 0
+                assert seeded_piece.getpixel((1, 1))[3] == 255
+
+
 def test_border_seeded_fallback_rejects_ambiguous_border_and_respects_gradient_edge(monkeypatch):
     pixels = np.full((18, 18, 4), (20, 30, 40, 255), dtype=np.uint8)
     pixels[5:13, 5:13] = (140, 80, 35, 255)

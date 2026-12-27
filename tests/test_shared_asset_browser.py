@@ -124,6 +124,132 @@ def test_queued_thumbnail_results_cannot_replace_new_requests(browser, app):
     assert path not in files.get_thumbnail_failures()
 
 
+def test_large_render_preserves_unrendered_selection_and_cancels_stale_batches(
+        browser, app, monkeypatch):
+    dialog, _settings, source_dir = browser
+    monkeypatch.setattr("src.ui.shared_asset_browser._RENDER_BATCH_SIZE", 2)
+    entries = [
+        {"path": str(source_dir / f"{index}.png"), "name": f"{index}.png",
+         "suffix": ".png", "size": 1, "modified": 0, "is_dir": False}
+        for index in range(6)
+    ]
+    retained = entries[-1]["path"]
+    dialog._selected_paths = {retained}
+    dialog._render_entries(entries)
+    assert dialog._files.count() == 2
+    dialog._files.item(0).setSelected(True)
+    assert dialog.selected_paths() == sorted([entries[0]["path"], retained])
+    dialog._render_next_batch()
+    dialog._render_next_batch()
+    assert dialog.selected_paths() == sorted([entries[0]["path"], retained])
+    dialog.accept()
+    assert dialog.selected_paths() == sorted([entries[0]["path"], retained])
+
+    dialog._render_entries(entries)
+    dialog._render_entries(entries[:1])
+    app.processEvents()
+    assert dialog._files.count() == 1
+    assert dialog._files._path_for_item(dialog._files.item(0)) == entries[0]["path"]
+
+
+@pytest.mark.parametrize("view", ["thumbnails", "list", "details"])
+@pytest.mark.parametrize("modifier", [
+    Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier,
+])
+def test_progressive_click_respects_visible_and_hidden_selections(
+        browser, app, monkeypatch, view, modifier):
+    dialog, _settings, source_dir = browser
+    dialog.resize(920, 640)
+    dialog.show()
+    dialog._view.setCurrentIndex(dialog._view.findData(view))
+    app.processEvents()
+    monkeypatch.setattr("src.ui.shared_asset_browser._RENDER_BATCH_SIZE", 2)
+    entries = [
+        {"path": str(source_dir / f"{index}.png"), "name": f"{index}.png",
+         "suffix": ".png", "size": 1, "modified": 0, "is_dir": False}
+        for index in range(6)
+    ]
+    hidden = str(source_dir / "hidden.png")
+    unrendered = entries[-1]["path"]
+    dialog._selected_paths = {hidden, unrendered}
+    dialog._render_entries(entries)
+    widget = dialog._details if view == "details" else dialog._files
+    widget.doItemsLayout()
+    assert dialog._render_pending is not None
+    if view == "details":
+        position = widget.visualItemRect(widget.item(0, 0)).center()
+    else:
+        position = widget.visualItemRect(widget.item(0)).center()
+    QTest.mouseClick(widget.viewport(), Qt.MouseButton.LeftButton, modifier, position)
+    expected = {hidden, entries[0]["path"]}
+    if modifier == Qt.KeyboardModifier.ControlModifier:
+        expected.add(unrendered)
+    assert set(dialog.selected_paths()) == expected
+
+    while dialog._render_pending is not None:
+        dialog._render_next_batch()
+    assert set(dialog.selected_paths()) == expected
+    assert dialog._files.item(5).isSelected() == (unrendered in expected)
+    assert dialog._details.item(5, 0).isSelected() == (unrendered in expected)
+
+
+def test_progressive_plain_click_on_selected_item_clears_unrendered(browser, app, monkeypatch):
+    dialog, _settings, source_dir = browser
+    dialog.show()
+    app.processEvents()
+    monkeypatch.setattr("src.ui.shared_asset_browser._RENDER_BATCH_SIZE", 1)
+    entries = [
+        {"path": str(source_dir / f"{index}.png"), "name": f"{index}.png",
+         "suffix": ".png", "size": 1, "modified": 0, "is_dir": False}
+        for index in range(2)
+    ]
+    dialog._selected_paths = {entry["path"] for entry in entries}
+    dialog._render_entries(entries)
+    dialog._files.doItemsLayout()
+    position = dialog._files.visualItemRect(dialog._files.item(0)).center()
+    QTest.mouseClick(dialog._files.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert dialog.selected_paths() == [entries[0]["path"]]
+    dialog._render_next_batch()
+    assert not dialog._files.item(1).isSelected()
+
+
+def test_real_odd_width_thumbnail_preserves_pixels_and_alpha(browser, app):
+    dialog, _settings, source_dir = browser
+    from src.ui.drop_list import _ThumbRunnable, _ThumbSignals
+
+    path = source_dir / "odd.png"
+    with Image.new("P", (7, 5), 0) as image:
+        image.putpalette([21, 130, 220] + [0, 0, 0] * 255)
+        image.info["transparency"] = bytes([100] + [255] * 255)
+        image.save(path)
+    results = []
+    signals = _ThumbSignals()
+    signals.loaded.connect(lambda _path, image: results.append(image))
+    _ThumbRunnable(str(path), signals, threading.Event(), thumb_px=7).run()
+    assert len(results) == 1
+    pixel = results[0].pixelColor(3, 3)
+    assert abs(pixel.red() - 21) <= 2
+    assert abs(pixel.green() - 130) <= 2
+    assert abs(pixel.blue() - 220) <= 2
+    assert pixel.alpha() == 100
+
+
+def test_large_browser_keeps_visible_thumbnails_enabled(browser, app, monkeypatch):
+    dialog, _settings, source_dir = browser
+    monkeypatch.setattr("src.ui.drop_list._THUMB_AUTO_DISABLE", 1)
+    dialog.resize(920, 640)
+    dialog.show()
+    dialog._files._load_visible_thumbs()
+    path = str(source_dir / "alpha.png")
+    for _ in range(100):
+        app.processEvents()
+        if path in dialog._files._thumb_cache:
+            break
+        QTest.qWait(10)
+    assert path in dialog._files._thumb_cache
+    assert not dialog._files.get_thumbnail_summary()["auto_paused"]
+
+
 def test_folder_icons_are_not_counted_as_thumbnail_cache(browser, app):
     dialog, _settings, source_dir = browser
     for index in range(8):

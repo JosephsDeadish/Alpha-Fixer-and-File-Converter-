@@ -120,9 +120,13 @@ def detect_regions(
 ) -> list[dict]:
     """Detect grid cells first, then bounded alpha or opaque-background islands.
 
-    Opaque-background detection requires a uniform border within the configured
-    per-channel color tolerance; background-colored pixels inside objects cannot
-    be distinguished from holes.
+    The default opaque-background detector requires a flat border; pixels that
+    match it are treated as background. When border-seeded detection is enabled,
+    it first tries a bounded color-and-gradient flood, then falls back to the
+    flat-border detector if that finds no regions. The flood treats enclosed
+    background-colored areas as foreground, whereas the flat detector treats
+    them as holes. Neither method recognizes object semantics, and grid detection
+    still takes priority over both.
     """
     _validate_atlas(image)
     if (type(min_size) is not int or min_size < 1
@@ -153,13 +157,14 @@ def detect_regions(
                 and np.all(pixels[:, 0, 3] == 255)
                 and np.all(pixels[:, -1, 3] == 255)
                 and image.width * image.height <= MAX_ISLAND_PIXELS):
-            opaque_regions = _detect_opaque_background_islands(
-                pixels, min_size, alpha_threshold, opaque_color_tolerance,
-            )
-            if not opaque_regions and opaque_background_seeded:
+            if opaque_background_seeded:
                 opaque_regions = _detect_border_seeded_opaque_regions(
                     pixels, min_size, alpha_threshold,
                     opaque_background_tolerance, opaque_gradient_tolerance,
+                )
+            if not opaque_regions:
+                opaque_regions = _detect_opaque_background_islands(
+                    pixels, min_size, alpha_threshold, opaque_color_tolerance,
                 )
     finally:
         rgba.close()
@@ -188,8 +193,9 @@ def _detect_border_seeded_opaque_regions(
 
     All border pixels must be opaque and remain within the configured RGB range
     of the robust border median. A bounded four-connected flood then grows the
-    background from the border across local color steps. Unreached opaque pixels
-    become candidate foreground, preserving holes not connected to the border.
+    background from the border across local color steps. Pixels with partial
+    alpha above the threshold and opaque pixels unreached by the flood become
+    candidate foreground; enclosed background-colored areas remain foreground.
     """
     height, width = pixels.shape[:2]
     border = np.concatenate((
@@ -207,7 +213,7 @@ def _detect_border_seeded_opaque_regions(
 
     rgb = pixels[:, :, :3].astype(np.int16)
     eligible = (
-        (pixels[:, :, 3] > alpha_threshold)
+        (pixels[:, :, 3] == 255)
         & (np.max(np.abs(rgb - reference), axis=2) <= background_tolerance)
     )
     background = np.zeros((height, width), dtype=bool)

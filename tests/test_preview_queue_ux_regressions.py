@@ -913,7 +913,12 @@ def test_shared_clipboard_enables_regular_paste_and_resizes_across_images(painte
     assert pasted.shape == (8, 8)
     assert np.all(pasted[:4, :4] == 255)
     assert np.all(pasted[4:, :] == 0)
-    open_painter_image(painter, tmp_path, (12, 12))
+    with patch("src.ui.selective_alpha_tool.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes) as confirm:
+        open_painter_image(painter, tmp_path, (12, 12))
+    confirm.assert_called_once()
+    assert confirm.call_args.args[1] == "Discard unsaved changes?"
+    assert confirm.call_args.args[-1] == QMessageBox.StandardButton.No
     painter._on_ze_paste_mask()
     pasted = painter._canvas.get_mask_as_array(painter._ze_cur_idx)
     assert pasted.shape == (12, 12)
@@ -982,9 +987,14 @@ def test_failed_painter_load_preserves_existing_edits_and_save_target(painter, t
     bad = tmp_path / "bad.png"
     bad.write_bytes(b"not an image")
     with patch("src.ui.selective_alpha_tool.QFileDialog.getOpenFileName",
-               return_value=(str(bad), "")):
-        with patch("src.ui.selective_alpha_tool.QMessageBox.warning") as warning:
-            painter._on_open()
+               return_value=(str(bad), "")), \
+            patch("src.ui.selective_alpha_tool.QMessageBox.question",
+                  return_value=QMessageBox.StandardButton.Yes) as confirm, \
+            patch("src.ui.selective_alpha_tool.QMessageBox.warning") as warning:
+        painter._on_open()
+    confirm.assert_called_once()
+    assert confirm.call_args.args[1] == "Discard unsaved changes?"
+    assert confirm.call_args.args[-1] == QMessageBox.StandardButton.No
     warning.assert_called_once()
     assert painter._src_path == str(path)
     assert painter._btn_save.isEnabled()

@@ -8,20 +8,21 @@ from datetime import datetime
 
 from PIL import Image
 from PyQt6.QtCore import (
-    QObject, QItemSelectionModel, QRunnable, QThreadPool, QTimer, Qt,
+    QEvent, QObject, QItemSelectionModel, QRunnable, QThreadPool, QTimer, Qt,
     pyqtSignal, pyqtSlot,
 )
 from PyQt6.QtGui import QIcon, QImage, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
     QSplitter, QStackedWidget,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QStyle,
 )
 
-from .drop_list import DropFileList
+from .drop_list import DropFileList, _open_video_thumbnail
 
 _MAX_DIRECTORY_ENTRIES = 20_000
+_RENDER_BATCH_SIZE = 200
 _MAX_FAVORITES = 100
 _VIDEO_EXTENSIONS = {
     ".3g2", ".3gp", ".asf", ".avi", ".divx", ".dv", ".f4v", ".flv",
@@ -43,6 +44,7 @@ class _DirectoryScan(QRunnable):
         self._extensions = extensions
         self._cancel = cancel
         self._signals = signals
+        self._sorted_extensions = sorted(extensions, key=len, reverse=True)
 
     @pyqtSlot()
     def run(self):
@@ -61,9 +63,7 @@ class _DirectoryScan(QRunnable):
                         lowered_name = entry.name.lower()
                         matched_suffix = next(
                             (
-                                extension for extension in sorted(
-                                    self._extensions, key=len, reverse=True,
-                                )
+                                extension for extension in self._sorted_extensions
                                 if lowered_name.endswith(extension)
                             ),
                             None,
@@ -142,6 +142,19 @@ class _FilePreview(QRunnable):
                 else:
                     error = "Media metadata unavailable"
                 qimage = QImage()
+                try:
+                    image = _open_video_thumbnail(self._path, 320, self._cancel)
+                    rgba = image.convert("RGBA")
+                    try:
+                        data = rgba.tobytes("raw", "RGBA")
+                        qimage = QImage(
+                            data, rgba.width, rgba.height, rgba.width * 4,
+                            QImage.Format.Format_RGBA8888,
+                        ).copy()
+                    finally:
+                        rgba.close()
+                except Exception:
+                    pass
                 if not self._cancel.is_set():
                     try:
                         self._signals.finished.emit(
@@ -213,6 +226,16 @@ class SharedAssetBrowserDialog(QDialog):
         self._entries = []
         self._selected_paths = set()
         self._visible_paths = set()
+        self._rendered_paths = set()
+        self._render_generation = 0
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.timeout.connect(self._render_next_batch)
+        self._render_pending = None
+        self._deferred_plain_click = None
+        self._selection_timer = QTimer(self)
+        self._selection_timer.setSingleShot(True)
+        self._selection_timer.timeout.connect(self._selection_changed)
         self._native_paths = None
         self._scan_truncated = False
         self._scan_error = ""
@@ -221,9 +244,11 @@ class SharedAssetBrowserDialog(QDialog):
         self._preview_generation = 0
         self._preview_cancel = threading.Event()
         self._pool = QThreadPool.globalInstance()
-        self._scan_signals = _BrowserSignals(self)
+        # Workers retain these signal objects until they finish, even if the
+        # dialog is destroyed between their cancellation check and emit.
+        self._scan_signals = _BrowserSignals()
         self._scan_signals.finished.connect(self._scan_finished)
-        self._preview_signals = _PreviewSignals(self)
+        self._preview_signals = _PreviewSignals()
         self._preview_signals.finished.connect(self._preview_finished)
         self._favorites = self._load_favorites()
         self.setWindowTitle("Visual File Browser")
@@ -323,6 +348,9 @@ class SharedAssetBrowserDialog(QDialog):
                 self._details.item(item.row(), 0).data(Qt.ItemDataRole.UserRole)
             )
         )
+        for widget in (self._files, self._files.viewport(),
+                       self._details, self._details.viewport()):
+            widget.installEventFilter(self)
         self._views.addWidget(self._files)
         self._views.addWidget(self._details)
         self._catalog_list = QListWidget()
@@ -458,6 +486,56 @@ class SharedAssetBrowserDialog(QDialog):
                 if item.column() == 0
             }.intersection(self._visible_paths)
         return set(self._files.selected_paths()).intersection(self._visible_paths)
+
+    def eventFilter(self, watched, event):
+        if self._render_pending is not None:
+            modifiers = (
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.MetaModifier
+                | Qt.KeyboardModifier.ShiftModifier
+            )
+            viewport = watched in (self._files.viewport(), self._details.viewport())
+            plain_click = (
+                viewport
+                and event.type() == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+                and not event.modifiers() & modifiers
+            )
+            if viewport and event.type() == QEvent.Type.MouseButtonPress:
+                self._deferred_plain_click = None
+            if plain_click:
+                view = self._files if watched is self._files.viewport() else self._details
+                index = view.indexAt(event.position().toPoint())
+                if index.isValid() and view.selectionModel().isSelected(index):
+                    self._deferred_plain_click = (watched, event.position().toPoint())
+                    plain_click = False
+            if viewport and self._deferred_plain_click is not None:
+                original_view, position = self._deferred_plain_click
+                if (watched is original_view and event.type() == QEvent.Type.MouseMove
+                        and (event.position().toPoint() - position).manhattanLength()
+                        >= QApplication.startDragDistance()):
+                    self._deferred_plain_click = None
+                elif (watched is original_view
+                      and event.type() == QEvent.Type.MouseButtonRelease
+                      and event.button() == Qt.MouseButton.LeftButton):
+                    plain_click = not event.modifiers() & modifiers
+                    self._deferred_plain_click = None
+            plain_navigation = (
+                watched in (self._files, self._details)
+                and event.type() == QEvent.Type.KeyPress
+                and event.key() in (
+                    Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right,
+                    Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_PageUp,
+                    Qt.Key.Key_PageDown, Qt.Key.Key_Space,
+                )
+                and not event.modifiers() & modifiers
+            )
+            if plain_click or plain_navigation:
+                unrendered = self._visible_paths - self._rendered_paths
+                if self._selected_paths.intersection(unrendered):
+                    self._selected_paths.difference_update(unrendered)
+                    self._selection_changed()
+        return super().eventFilter(watched, event)
 
     def _activate_path(self, path):
         if any(entry["path"] == path and entry["is_dir"] for entry in self._entries):
@@ -731,49 +809,28 @@ class SharedAssetBrowserDialog(QDialog):
 
     def _render_entries(self, entries=None):
         entries = self._entries if entries is None else entries
-        paths = [entry["path"] for entry in entries]
+        self._render_generation += 1
+        self._render_timer.stop()
+        self._selection_timer.stop()
+        self._render_pending = None
+        self._deferred_plain_click = None
         self._visible_paths = {entry["path"] for entry in entries if not entry["is_dir"]}
+        self._rendered_paths = set()
         self._files.blockSignals(True)
         self._details.blockSignals(True)
-        self._details.setUpdatesEnabled(False)
         try:
-            self._files.add_browser_entries(
-                paths, favorite_paths=self._favorites,
-                directory_paths=(entry["path"] for entry in entries if entry["is_dir"]),
-            )
+            self._files.add_browser_entries([])
             self._details.setRowCount(0)
-            self._details.setRowCount(len(entries))
-            for row, entry in enumerate(entries):
-                if entry["is_dir"]:
-                    icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
-                    self._files.item(row).setIcon(icon)
-                values = (
-                    entry["name"], "Folder" if entry["is_dir"] else (
-                        entry["suffix"].lstrip(".").upper() or "File"
-                    ),
-                    "" if entry["is_dir"] else _format_size(entry["size"]),
-                    _format_modified(entry["modified"]),
-                )
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(value)
-                    if column == 0:
-                        item.setData(Qt.ItemDataRole.UserRole, entry["path"])
-                    self._details.setItem(row, column, item)
-                if entry["path"] in self._selected_paths:
-                    self._files.item(row).setSelected(True)
-                    self._details.selectionModel().select(
-                        self._details.model().index(row, 0),
-                        QItemSelectionModel.SelectionFlag.Select
-                        | QItemSelectionModel.SelectionFlag.Rows,
-                    )
         finally:
             self._files.blockSignals(False)
             self._details.blockSignals(False)
-            self._details.setUpdatesEnabled(True)
+        if entries:
+            self._render_pending = (self._render_generation, entries, 0)
+            self._render_next_batch()
         self._select_button.setEnabled(bool(self._selected_paths))
         self._update_favorite_button()
         if self._selected_paths.intersection(self._visible_paths):
-            QTimer.singleShot(0, self._selection_changed)
+            pass
         elif self._selected_paths:
             self._preview_cancel.set()
             self._preview_cancel = threading.Event()
@@ -796,6 +853,61 @@ class SharedAssetBrowserDialog(QDialog):
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Select a file to preview")
             self._metadata.setText("File information appears here.")
+
+    def _render_next_batch(self):
+        if self._render_pending is None:
+            return
+        generation, entries, start = self._render_pending
+        if generation != self._render_generation:
+            return
+        batch = entries[start:start + _RENDER_BATCH_SIZE]
+        self._files.blockSignals(True)
+        self._details.blockSignals(True)
+        self._details.setUpdatesEnabled(False)
+        try:
+            self._files.add_browser_entries(
+                [entry["path"] for entry in batch], append=True,
+                favorite_paths=self._favorites,
+                directory_paths=(entry["path"] for entry in batch if entry["is_dir"]),
+            )
+            self._details.setRowCount(start + len(batch))
+            folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+            for row, entry in enumerate(batch, start):
+                if entry["is_dir"]:
+                    self._files.item(row).setIcon(folder_icon)
+                values = (
+                    entry["name"], "Folder" if entry["is_dir"] else (
+                        entry["suffix"].lstrip(".").upper() or "File"
+                    ),
+                    "" if entry["is_dir"] else _format_size(entry["size"]),
+                    _format_modified(entry["modified"]),
+                )
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, entry["path"])
+                    self._details.setItem(row, column, item)
+                if entry["path"] in self._selected_paths:
+                    self._files.item(row).setSelected(True)
+                    self._details.selectionModel().select(
+                        self._details.model().index(row, 0),
+                        QItemSelectionModel.SelectionFlag.Select
+                        | QItemSelectionModel.SelectionFlag.Rows,
+                    )
+                if not entry["is_dir"]:
+                    self._rendered_paths.add(entry["path"])
+        finally:
+            self._files.blockSignals(False)
+            self._details.blockSignals(False)
+            self._details.setUpdatesEnabled(True)
+        end = start + len(batch)
+        if end < len(entries):
+            self._render_pending = (generation, entries, end)
+            self._render_timer.start(0)
+        else:
+            self._render_pending = None
+            if self._selected_paths.intersection(self._visible_paths):
+                self._selection_timer.start(0)
 
     def _change_view(self, *_args):
         if self._source is not None and self._source.currentData() == "catalog":
@@ -842,6 +954,7 @@ class SharedAssetBrowserDialog(QDialog):
             self._views.setCurrentWidget(self._files)
             self._files.blockSignals(True)
             try:
+                self._files.clearSelection()
                 for row in range(self._files.count()):
                     item = self._files.item(row)
                     if self._files._path_for_item(item) in self._selected_paths:
@@ -859,7 +972,7 @@ class SharedAssetBrowserDialog(QDialog):
         self._selected_catalog_asset = None
         self._native_paths = None
         active_paths = self._active_view_paths()
-        self._selected_paths.difference_update(self._visible_paths)
+        self._selected_paths.difference_update(self._rendered_paths)
         self._selected_paths.update(active_paths)
         paths = sorted(self._selected_paths)
         self._select_button.setEnabled(bool(paths))
@@ -932,7 +1045,8 @@ class SharedAssetBrowserDialog(QDialog):
                     "Divider, zoom, and pan are synchronized."
                 )
             return
-        media_metadata = ""
+        media_metadata = (error.removeprefix("Media metadata: ").strip()
+                          if error and error.startswith("Media metadata: ") else "")
         if isinstance(image, QImage) and not image.isNull():
             pixmap = QPixmap.fromImage(image)
             if image.hasAlphaChannel() and len(dimensions) > 2 and dimensions[2]:
@@ -960,7 +1074,6 @@ class SharedAssetBrowserDialog(QDialog):
         elif error and error.startswith("Media metadata: "):
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Video file")
-            media_metadata = error.removeprefix("Media metadata: ").strip()
         else:
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Preview unavailable")
@@ -1023,6 +1136,9 @@ class SharedAssetBrowserDialog(QDialog):
 
     def accept(self):
         if self._selected_catalog_asset is not None:
+            self._render_timer.stop()
+            self._selection_timer.stop()
+            self._render_pending = None
             self._scan_cancel.set()
             self._preview_cancel.set()
             super().accept()
@@ -1031,12 +1147,18 @@ class SharedAssetBrowserDialog(QDialog):
         if not paths:
             QMessageBox.information(self, "No files selected", "Select one or more files.")
             return
+        self._render_timer.stop()
+        self._selection_timer.stop()
+        self._render_pending = None
         self._selected_paths = set(paths)
         self._scan_cancel.set()
         self._preview_cancel.set()
         super().accept()
 
     def reject(self):
+        self._render_timer.stop()
+        self._selection_timer.stop()
+        self._render_pending = None
         self._scan_cancel.set()
         self._preview_cancel.set()
         super().reject()

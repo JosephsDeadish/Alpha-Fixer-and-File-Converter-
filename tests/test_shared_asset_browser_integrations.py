@@ -1,4 +1,6 @@
 import threading
+import subprocess
+import time
 from unittest.mock import Mock, call, patch
 
 import pytest
@@ -169,6 +171,81 @@ def test_video_preview_worker_includes_bounded_media_metadata(app, tmp_path):
     assert results[0][0:2] == (7, path)
     assert "640 × 360 at 24.00 fps" in results[0][4]
     assert "audio: aac" in results[0][4]
+
+
+def test_real_video_frame_is_rendered_in_thumbnail_and_preview(app, tmp_path):
+    from src.ui.drop_list import _ThumbRunnable, _ThumbSignals
+    from src.ui.video_tool import _get_ffmpeg_exe
+
+    executable = _get_ffmpeg_exe()
+    if not executable:
+        pytest.skip("ffmpeg unavailable")
+    still = tmp_path / "frame.png"
+    clip = tmp_path / "clip.mp4"
+    with Image.new("RGB", (40, 24), (210, 35, 40)) as image:
+        image.save(still)
+    subprocess.run(
+        [executable, "-v", "error", "-loop", "1", "-i", str(still),
+         "-t", "0.2", "-c:v", "mpeg4", "-threads", "1", str(clip)],
+        check=True, timeout=15, capture_output=True,
+    )
+    thumbs, previews = [], []
+    thumb_signals = _ThumbSignals()
+    thumb_signals.loaded.connect(lambda _path, image: thumbs.append(image))
+    preview_signals = _PreviewSignals()
+    preview_signals.finished.connect(lambda *args: previews.append(args))
+    _ThumbRunnable(str(clip), thumb_signals, threading.Event()).run()
+    _FilePreview(1, str(clip), threading.Event(), preview_signals).run()
+    assert len(thumbs) == 1
+    assert thumbs[0].pixelColor(28, 28).red() > 150
+    assert len(previews) == 1
+    assert not previews[0][2].isNull()
+    assert previews[0][2].pixelColor(10, 10).red() > 150
+
+
+def test_video_frame_decoder_kills_process_on_cancel(app, monkeypatch, tmp_path):
+    from src.ui.drop_list import _open_video_thumbnail
+
+    started = threading.Event()
+    cancel = threading.Event()
+
+    class Process:
+        returncode = None
+
+        def communicate(self, timeout=None):
+            if self.returncode is not None:
+                return b"", b""
+            started.set()
+            time.sleep(0.01)
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    process = Process()
+    monkeypatch.setattr("src.ui.video_tool._get_ffmpeg_exe", lambda: "ffmpeg")
+    popen = Mock(return_value=process)
+    monkeypatch.setattr("src.ui.drop_list.subprocess.Popen", popen)
+    errors = []
+
+    def run():
+        try:
+            _open_video_thumbnail(str(tmp_path / "video.mp4"), 56, cancel)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert started.wait(2)
+    cancel.set()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert process.returncode == -9
+    assert errors == ["Video preview cancelled"]
+    assert popen.call_args.args[0][3:5] == ["-protocol_whitelist", "file,pipe"]
 
 
 def test_image_preview_worker_preserves_transparency_metadata(app, tmp_path):

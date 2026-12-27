@@ -10,6 +10,9 @@ DropFileList – a QListWidget subclass that:
 import os
 import threading
 import logging
+import subprocess
+import time
+from io import BytesIO
 from collections import OrderedDict
 
 from PyQt6 import sip
@@ -45,12 +48,74 @@ except AttributeError:
 _THUMB_AUTO_DISABLE = 3000
 _BROWSER_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 _BROWSER_DIRECTORY_ROLE = Qt.ItemDataRole.UserRole + 2
+_VIDEO_DECODERS = threading.BoundedSemaphore(2)
 _BASE_TOOLTIP = (
     "Files queued for conversion.\n"
     "• Drag files/folders here from Explorer/Finder\n"
     "• Delete key or right-click → Remove Selected\n"
     "• Right-click → Thumbnails to toggle image previews"
 )
+
+
+def _open_video_thumbnail(path, size, cancel):
+    """Decode a bounded first frame without creating GUI objects off-thread."""
+    from PIL import Image
+    from .video_tool import _get_ffmpeg_exe
+    from src.core.runtime_validation import external_process_environment
+
+    executable = _get_ffmpeg_exe()
+    if not executable or cancel.is_set():
+        raise ValueError("Video preview unavailable: ffmpeg not found or cancelled")
+    deadline = time.monotonic() + 8
+    while not _VIDEO_DECODERS.acquire(timeout=0.1):
+        if cancel.is_set():
+            raise ValueError("Video preview cancelled")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Video preview timed out")
+    try:
+        if cancel.is_set():
+            raise ValueError("Video preview cancelled")
+        process = subprocess.Popen(
+            [executable, "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-i", path, "-map", "0:v:0", "-frames:v", "1", "-vf",
+             f"scale={size}:{size}:force_original_aspect_ratio=decrease",
+             "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=external_process_environment(),
+        )
+        try:
+            while True:
+                if cancel.is_set():
+                    raise ValueError("Video preview cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Video preview timed out")
+                try:
+                    data, _ = process.communicate(timeout=min(0.1, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if process.returncode:
+                raise ValueError("Video frame could not be decoded")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    finally:
+        _VIDEO_DECODERS.release()
+    if cancel.is_set():
+        raise ValueError("Video preview cancelled")
+    with Image.open(BytesIO(data)) as frame:
+        frame.load()
+        return frame.copy()
+
+
+def _open_thumbnail_image(path, size, cancel):
+    from .video_tool import _VIDEO_EXTS
+    if os.path.splitext(path)[1].lower() in _VIDEO_EXTS:
+        return _open_video_thumbnail(path, size, cancel)
+    from src.core.file_converter import _open_image_for_preview
+    return _open_image_for_preview(path, size)
 
 
 # ---------------------------------------------------------------------------
@@ -101,22 +166,14 @@ class _ThumbRunnable(QRunnable):
         img = None
         try:
             from PIL import Image
-            from src.core.file_converter import _open_image_for_preview
-            img = _open_image_for_preview(self._path, self._thumb_px)
+            img = _open_thumbnail_image(self._path, self._thumb_px, self._cancel)
             img.thumbnail((self._thumb_px, self._thumb_px), Image.LANCZOS)
-            if img.mode == "RGBA":
-                data = img.tobytes("raw", "RGBA")
-                qimg = QImage(data, img.width, img.height,
-                              QImage.Format.Format_RGBA8888)
-            else:
-                # Convert to RGB and track the new image so the finally block
-                # closes it; the original opened image (img) is reassigned.
-                converted = img.convert("RGB")
-                img.close()
-                img = converted
-                data = img.tobytes("raw", "RGB")
-                qimg = QImage(data, img.width, img.height,
-                              QImage.Format.Format_RGB888)
+            converted = img.convert("RGBA")
+            img.close()
+            img = converted
+            data = img.tobytes("raw", "RGBA")
+            qimg = QImage(data, img.width, img.height, img.width * 4,
+                          QImage.Format.Format_RGBA8888)
             # Scale the image to fit within the physical thumbnail cell while
             # preserving its aspect ratio, then letterbox it into an exact
             # _thumb_px square transparent QImage.
@@ -213,6 +270,7 @@ class DropFileList(QListWidget):
 
         # Thumbnail state
         self._thumb_enabled: bool = True
+        self._browser_entries = False
         self._thumb_cache: OrderedDict[str, QIcon] = OrderedDict()
         self._pending: set[str] = set()   # paths currently being loaded
         self._items_by_path: dict[str, QListWidgetItem] = {}
@@ -383,7 +441,7 @@ class DropFileList(QListWidget):
             "pending_count": len(self._pending),
             "failure_count": len(self._reported_thumb_failures),
             "loaded_count": len(self._thumb_cache),
-            "auto_paused": self.count() > _THUMB_AUTO_DISABLE,
+            "auto_paused": not self._browser_entries and self.count() > _THUMB_AUTO_DISABLE,
             "selected_count": len(self.selectedItems()),
             "failure_categories": self._thumbnail_failure_categories(),
             "failures": [
@@ -395,7 +453,8 @@ class DropFileList(QListWidget):
     def _emit_thumbnail_status_changed(self) -> None:
         try:
             self.thumbnail_status_changed.emit(
-                self._thumb_enabled and self.count() > _THUMB_AUTO_DISABLE,
+                self._thumb_enabled and not self._browser_entries
+                and self.count() > _THUMB_AUTO_DISABLE,
                 len(self._pending),
                 len(self._reported_thumb_failures),
                 len(self._thumb_cache),
@@ -409,7 +468,7 @@ class DropFileList(QListWidget):
             self._emit_thumbnail_status_changed()
             return
         # Auto-disable thumbnails when list is very large to prevent RAM spikes
-        if self.count() > _THUMB_AUTO_DISABLE:
+        if not self._browser_entries and self.count() > _THUMB_AUTO_DISABLE:
             self._load_tick.stop()
             try:
                 self.thumbnails_auto_paused.emit(self.count(), _THUMB_AUTO_DISABLE)
@@ -551,7 +610,7 @@ class DropFileList(QListWidget):
     def _thumbnail_mode_summary(self) -> str:
         if not self._thumb_enabled:
             return "🖼 Thumbnails off"
-        if self.count() > _THUMB_AUTO_DISABLE:
+        if not self._browser_entries and self.count() > _THUMB_AUTO_DISABLE:
             selected = len(self.selectedItems())
             selected_text = f"; {selected:,} selected" if selected else ""
             return (
@@ -599,7 +658,7 @@ class DropFileList(QListWidget):
             lines.extend(["", "⚠ Thumbnail preview unavailable", failure])
         elif not self._thumb_enabled:
             lines.extend(["", "🖼 Thumbnail previews are turned off for this list."])
-        elif self.count() > _THUMB_AUTO_DISABLE:
+        elif not self._browser_entries and self.count() > _THUMB_AUTO_DISABLE:
             lines.extend([
                 "",
                 "🖼 Thumbnail preview paused because this queue is above the auto-preview limit.",
@@ -688,9 +747,11 @@ class DropFileList(QListWidget):
         return added
 
     def add_browser_entries(self, paths: list[str], *, favorite_paths=(),
-                            directory_paths=()) -> None:
+                            directory_paths=(), append=False) -> None:
         """Show file paths by name while retaining full paths for preview work."""
-        self.clear()
+        if not append:
+            self.clear()
+        self._browser_entries = True
         self.setUpdatesEnabled(False)
         try:
             favorites = set(favorite_paths)
@@ -951,6 +1012,7 @@ class DropFileList(QListWidget):
 
     # Keep external callers and the Clear All action on the same cleanup path.
     def clear(self):
+        self._browser_entries = False
         self._import_generation += 1
         had_items = self.count() > 0
         self._thumb_cache.clear()

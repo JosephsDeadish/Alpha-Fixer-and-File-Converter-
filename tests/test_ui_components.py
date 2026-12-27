@@ -7852,9 +7852,10 @@ class TestBuilderHistoryPolish(unittest.TestCase):
         connected = []
 
         class _FakeDialog:
-            def __init__(self, parent=None, tooltip_mgr=None):
+            def __init__(self, parent=None, tooltip_mgr=None, settings=None):
                 self.parent = parent
                 self.tooltip_mgr = tooltip_mgr
+                self.settings = settings
                 self.added = []
                 self.shown = 0
                 self.raised = 0
@@ -7875,6 +7876,7 @@ class TestBuilderHistoryPolish(unittest.TestCase):
 
         fake_self = types.SimpleNamespace(
             _tooltip_mgr=object(),
+            _settings=object(),
             _gif_builder_dlg=None,
             _connect_builder_status=lambda dialog: connected.append(dialog),
         )
@@ -7884,6 +7886,9 @@ class TestBuilderHistoryPolish(unittest.TestCase):
             mw.MainWindow._open_or_focus_gif_builder(fake_self, ["/tmp/b.png"])
 
         self.assertEqual(len(created), 1)
+        self.assertIs(created[0].parent, fake_self)
+        self.assertIs(created[0].tooltip_mgr, fake_self._tooltip_mgr)
+        self.assertIs(created[0].settings, fake_self._settings)
         self.assertEqual(connected, [created[0]])
         self.assertEqual(created[0].added, [["/tmp/a.png"], ["/tmp/b.png"]])
         self.assertEqual(created[0].shown, 2)

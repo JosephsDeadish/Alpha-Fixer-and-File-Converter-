@@ -153,6 +153,45 @@ def test_zoom_mapping_and_empty_zone_copy(workspace):
     np.testing.assert_array_equal(canvas._masks[0], expected)
 
 
+def test_low_intensity_mouse_click_keeps_coverage_visible_and_applies_alpha(workspace):
+    painter, path = workspace
+    source = path / "low-intensity.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 255)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    canvas.zoom_by(1.25)
+    painter._ze_alpha_spin.setValue(0)
+    canvas.set_brush_size(1)
+    canvas.set_brush_dynamics(opacity=1, flow=1)
+    canvas.set_zone_color(0, 255, 0, 255)
+    painter._history_overlay._chk_highlight.setChecked(True)
+    painter._overlay_opacity_slider.setValue(255)
+    QTest.qWait(80)
+
+    point = image_point(canvas, 64, 64)
+    assert QApplication.widgetAt(canvas.mapToGlobal(point)) is canvas
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point)
+
+    assert canvas._masks[0][64, 64] > 0
+    coverage = int(np.count_nonzero(canvas._masks[0]))
+    assert coverage > 0
+    assert f"{coverage:,} / 16,384 pixels" in painter._zone_coverage_lbl.text()
+    composite = canvas._rebuild_composite()
+    assert composite.pixelColor(64, 64) != canvas._src_qimage.pixelColor(64, 64)
+    output = path / "low-intensity-output.png"
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._btn_save.click()
+    assert painter._result_img.getpixel((64, 64))[3] < 255
+    assert painter._result_img.getpixel((0, 0))[3] == 255
+    with Image.open(output) as exported:
+        assert exported.getpixel((64, 64))[3] == painter._result_img.getpixel((64, 64))[3]
+        assert exported.getpixel((0, 0))[3] == 255
+
+
 def test_paint_empty_zone_after_auto_detection(workspace):
     painter, path = workspace
     source = path / "zones.png"
