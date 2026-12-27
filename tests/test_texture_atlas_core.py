@@ -17,6 +17,7 @@ from src.core.texture_atlas import (
     extract_region,
     extract_regions,
     load_project,
+    mask_runs_from_image,
     mask_runs_to_contours,
     polygon_mask,
     reconstruct_atlas,
@@ -29,6 +30,15 @@ from src.core.texture_atlas import (
     split_region_by_seed,
     tiled_preview,
 )
+
+
+def test_fragmented_mask_refuses_before_allocating_run_index_arrays():
+    pixels = np.indices((256, 256)).sum(axis=0) % 2 * 255
+    with Image.fromarray(pixels.astype(np.uint8)) as mask, \
+            patch("src.core.texture_atlas.np.flatnonzero") as flatnonzero:
+        with pytest.raises(ValueError, match="run limit"):
+            mask_runs_from_image(mask)
+    flatnonzero.assert_not_called()
 
 
 def test_detection_extraction_and_reconstruction_keep_exact_rgba_and_uvs(tmp_path):

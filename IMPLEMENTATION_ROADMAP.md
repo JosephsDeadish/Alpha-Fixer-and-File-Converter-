@@ -2698,3 +2698,33 @@ relevant code and validation scope are unchanged.
   high-DPI visual acceptance and release gates remain open. Latest hosted
   runtime and Windows runs (`52169797269`, `52169797300`) ended
   `action_required` with zero jobs; these are not validation results.
+- **Atlas detection review and transparency refinement — partial:** checked
+  bounds-only detection candidates can now be refined into editable masks from
+  the current alpha threshold without changing atlas pixels or existing regions.
+  The operation preserves existing candidate masks, enforces a combined
+  16-million-pixel budget and the existing run limit, and commits no partial
+  review changes when refinement fails. Candidate checks now control action
+  availability and show a count; failed or empty rescans retain the pending
+  review and its checks. Large run-mask candidates use a bounded vector overlay
+  rather than losing their preview above four million pixels. Highly fragmented
+  masks are rejected before allocating large run-index arrays. The default
+  Atlas split now favors the canvas at compact widths while saved splitter
+  proportions still restore. On Linux/offscreen, 294 focused Atlas detection,
+  mask, project, undo, material, export and tooltip tests passed, including
+  a 4096×4096 synthetic run-mask preview and a refined mask carried through
+  PNG export and project reload. Synthetic populated review screenshots were
+  inspected at 1280×720 and 640×480, scale 1, default light style; the compact
+  inspector still requires scrolling and tabs remain crowded. This is not
+  semantic detection, opaque-material segmentation, 8192² acceptance, native
+  Windows validation, or the complete workspace redesign.
+- **Painter stroke compositing — partial:** brush, eraser and restore strokes
+  update bounded full-width strips of the live preview, with full rebuilds for
+  global changes, labels and coverage-presence transitions. Bounded coverage
+  counts avoid repeatedly scanning full masks during restore strokes. The
+  implementation agent reports 453 Linux/offscreen tests passed, with one
+  initial window failure passing on retry. Its synthetic 2048², one-zone
+  benchmark measured median incremental composition at 1.14 ms versus 78.16 ms
+  for a full rebuild; separate presence-check measurements are not end-to-end
+  interaction timings. Reference preparation, undo snapshots and full rebuilds
+  can still process the entire image. Native Windows painting, large-image
+  interactive acceptance and the wider Painter roadmap remain unverified.

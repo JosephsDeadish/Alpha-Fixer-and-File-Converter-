@@ -1095,10 +1095,10 @@ def mask_runs_from_image(mask: Image.Image) -> list[list[int]]:
         grayscale.close()
     padded = np.pad(pixels, ((0, 0), (1, 1)))
     changes = np.diff(padded.astype(np.int8), axis=1)
+    if np.count_nonzero(changes == 1) > MAX_ISLAND_RUNS:
+        raise ValueError("Region mask exceeds the configured run limit")
     starts = np.flatnonzero(changes == 1)
     ends = np.flatnonzero(changes == -1)
-    if len(starts) > MAX_ISLAND_RUNS:
-        raise ValueError("Region mask exceeds the configured run limit")
     stride = mask.width + 1
     return [
         [int(start // stride), int(start % stride), int(end % stride)]

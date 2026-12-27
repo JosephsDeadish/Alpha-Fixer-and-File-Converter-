@@ -493,7 +493,14 @@ class SelectiveAlphaCanvas(QWidget):
         # ── rendering cache ───────────────────────────────────────────
         self._composite_dirty:  bool = True
         self._composite_qimage: Optional[QImage] = None
+        self._composite_regions: list[tuple[int, int, int, int]] = []
+        self._composite_mask_presence = [False] * NUM_ZONES
+        self._composite_reference_presence = False
+        self._composite_mask_counts = [0] * NUM_ZONES
+        self._composite_reference_count = 0
+        self._composite_generation = 0
         self._reference_preview_args = None
+        self._reference_preview_region_args = None
         self._live_preview_error = False
         self._view_mode = "result"
         self._drag_preview:     Optional[QImage] = None  # line/rect/ellipse preview
@@ -514,8 +521,7 @@ class SelectiveAlphaCanvas(QWidget):
 
         # ── repaint throttle (item 86) ────────────────────────────────
         # Limit canvas redraws to ~30 fps during freehand/eraser strokes so
-        # _rebuild_composite() (a full numpy recompose) does not run on every
-        # mouse-move event, which caused noticeable drawing lag.
+        # composite updates do not run on every mouse-move event.
         self._repaint_pending: bool = False
         self._repaint_timer = QTimer(self)
         self._repaint_timer.setInterval(33)   # ~30 fps
@@ -791,6 +797,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._emit_undo_redo_state()
         self._composite_dirty = True
         self._composite_qimage = None
+        self._composite_regions.clear()
         self._drag_preview = None
         self._drawing = False
         self._last_img_pt = None
@@ -1139,48 +1146,53 @@ class SelectiveAlphaCanvas(QWidget):
 
     # ── rendering ─────────────────────────────────────────────────────────
 
-    def _rebuild_composite(self) -> QImage:
-        """Compose source image + visible zone overlays into a QImage."""
-        if not self.has_image():
-            qi = QImage(max(1, self.width()), max(1, self.height()),
-                        QImage.Format.Format_RGBA8888)
-            qi.fill(Qt.GlobalColor.black)
-            return qi
-
+    def _compose_region(self, box: tuple[int, int, int, int]) -> QImage:
+        """Render an image-space rectangle using the same operations as export."""
+        x0, y0, x1, y1 = box
+        full = box == (0, 0, self._img_w, self._img_h)
+        source = self._src_img if full else self._src_img.crop(box)
         try:
             masks = [
-                (mask if self._soft_coverage_zones[index] else mask.astype(bool))
-                if mask.any() else None
+                (region if self._soft_coverage_zones[index] else region.astype(bool))
+                if region.any() else None
                 for index, mask in enumerate(self._masks)
+                for region in (mask[y0:y1, x0:x1],)
             ]
-            reference = (
-                self._reference_preview_args(masks)
-                if self._reference_preview_args is not None else {}
+            callback = (self._reference_preview_args if full
+                        else self._reference_preview_region_args)
+            reference = callback(masks) if full and callback else (
+                callback(masks, box) if callback else {}
             )
             with apply_selective_alpha(
-                self._src_img, masks, self._zone_alphas,
+                source, masks, self._zone_alphas,
                 self._zone_output_enabled, self._zone_priorities, **reference,
             ) as result:
                 if self._view_mode == "original":
-                    composite = _pil_to_qimage(self._src_img)
+                    composite = _pil_to_qimage(source)
                 elif self._view_mode == "alpha":
                     with result.getchannel("A") as channel:
                         composite = _pil_to_qimage(channel)
                 else:
                     composite = _pil_to_qimage(result)
-            self._live_preview_error = False
+            if full:
+                self._live_preview_error = False
         except Exception:
+            if not full:
+                raise
             logger.exception("Could not render live alpha preview")
-            composite = _pil_to_qimage(self._src_img)
+            composite = _pil_to_qimage(source)
             self._live_preview_error = True
+        finally:
+            if not full:
+                source.close()
 
         painter = QPainter(composite)
         if self._view_mode == "split":
-            painter.setClipRect(0, 0, self._img_w // 2, self._img_h)
-            painter.drawImage(0, 0, self._src_qimage)
+            painter.setClipRect(0, 0, max(0, self._img_w // 2 - x0), y1 - y0)
+            painter.drawImage(-x0, -y0, self._src_qimage)
             painter.setClipping(False)
-            painter.setClipRect(self._img_w // 2, 0,
-                                self._img_w - self._img_w // 2, self._img_h)
+            split = max(0, self._img_w // 2 - x0)
+            painter.setClipRect(split, 0, max(0, x1 - x0 - split), y1 - y0)
         for i in range(NUM_ZONES):
             if self._view_mode in ("original", "alpha"):
                 break
@@ -1188,8 +1200,8 @@ class SelectiveAlphaCanvas(QWidget):
                 continue
             if not self._show_zero_alpha and self._zone_alphas[i] == 0:
                 continue
-            mask = self._masks[i]
-            if not mask.any():
+            mask = self._masks[i][y0:y1, x0:x1]
+            if not (mask.any() if full else self._composite_mask_presence[i]):
                 continue
             r, g, b, _ = self.get_zone_color(i)
             values = mask.astype(np.uint8, copy=False)
@@ -1198,7 +1210,7 @@ class SelectiveAlphaCanvas(QWidget):
             else:
                 strength = (values > 0).astype(np.float32) * 255.0
             where = strength > 0
-            overlay = np.zeros_like(self._src_arr)
+            overlay = np.zeros((y1 - y0, x1 - x0, 4), dtype=np.uint8)
             overlay[where, :3] = (r, g, b)
             overlay[where, 3] = np.rint(
                 strength[where] * self._overlay_alpha / 255.0
@@ -1208,16 +1220,38 @@ class SelectiveAlphaCanvas(QWidget):
         if (self._view_mode not in ("original", "alpha")
                 and self._reference_restore_brush_enabled
                 and self._reference_restore_mask is not None
-                and self._reference_restore_mask.any()):
-            reference_coverage = self._reference_restore_mask
+                and (self._reference_restore_mask.any() if full
+                     else self._composite_reference_presence)):
+            reference_coverage = self._reference_restore_mask[y0:y1, x0:x1]
             where = reference_coverage > 0
-            overlay = np.zeros_like(self._src_arr)
+            overlay = np.zeros((y1 - y0, x1 - x0, 4), dtype=np.uint8)
             overlay[where, :3] = (40, 230, 210)
             overlay[where, 3] = np.rint(
                 0.35 * reference_coverage[where]
             ).astype(np.uint8)
             painter.drawImage(0, 0, _np_to_qimage(overlay))
         painter.end()
+        return composite
+
+    def _rebuild_composite(self) -> QImage:
+        """Compose source image + visible zone overlays into a QImage."""
+        if not self.has_image():
+            qi = QImage(max(1, self.width()), max(1, self.height()),
+                        QImage.Format.Format_RGBA8888)
+            qi.fill(Qt.GlobalColor.black)
+            return qi
+
+        composite = self._compose_region((0, 0, self._img_w, self._img_h))
+        # Presence changes affect Qt's full-image overlay result. Keep exact
+        # counts so stroke updates only need to examine their modified dabs.
+        self._composite_mask_counts = [int(np.count_nonzero(mask)) for mask in self._masks]
+        self._composite_mask_presence = [count > 0 for count in self._composite_mask_counts]
+        self._composite_reference_count = (
+            int(np.count_nonzero(self._reference_restore_mask))
+            if self._reference_restore_mask is not None else 0
+        )
+        self._composite_reference_presence = self._composite_reference_count > 0
+        self._composite_generation += 1
 
         # Recompute label-point geometry (used by _draw_alpha_labels)
         self._zone_centroids    = [None] * NUM_ZONES
@@ -1242,6 +1276,81 @@ class SelectiveAlphaCanvas(QWidget):
                 self._zone_label_points[i] = pts[:40]
 
         return composite
+
+    def _mark_stroke_region(self, start: tuple[int, int],
+                            end: tuple[int, int], radius: int, *,
+                            zone_deltas: dict[int, int], reference_delta: int,
+                            generation: int | None) -> None:
+        """Queue conservative dab bounds, or retain an existing full invalidation."""
+        if (self._composite_dirty or self._composite_qimage is None
+                or self._live_preview_error or self._show_alpha_labels
+                or (self._reference_preview_args is not None
+                    and self._reference_preview_region_args is None)
+                or generation != self._composite_generation):
+            self._composite_dirty = True
+            return
+        for index, delta in zone_deltas.items():
+            self._composite_mask_counts[index] += delta
+        self._composite_reference_count += reference_delta
+        size = self._img_w * self._img_h
+        if (any(not 0 <= self._composite_mask_counts[i] <= size
+                or (self._composite_mask_counts[i] > 0) != self._composite_mask_presence[i]
+                for i in zone_deltas)
+                or not 0 <= self._composite_reference_count <= size
+                or (self._composite_reference_count > 0)
+                != self._composite_reference_presence):
+            self._composite_dirty = True
+            return
+        extent = math.ceil(max(radius * self._brush_hardness / 100.0 + 1.0,
+                               radius + self._brush_feather))
+        points = [(start, end)]
+        if self._brush_symmetry in ("vertical", "both"):
+            points.append(tuple((x, self._img_h - 1 - y) for x, y in (start, end)))
+        for (x0, y0), (x1, y1) in points:
+            # Qt's RGBA SourceOver rounding can depend on the raster span's
+            # horizontal alignment. Full-width strips preserve full-render bytes.
+            self._composite_regions.append((
+                0,
+                max(0, min(y0, y1) - extent),
+                self._img_w,
+                min(self._img_h, max(y0, y1) + extent + 1),
+            ))
+        merged = []
+        for _, top, _, bottom in sorted(self._composite_regions, key=lambda r: r[1]):
+            if merged and top <= merged[-1][3]:
+                previous = merged[-1]
+                merged[-1] = (0, previous[1], self._img_w, max(bottom, previous[3]))
+            else:
+                merged.append((0, top, self._img_w, bottom))
+        self._composite_regions = merged
+        area = sum((x1 - x0) * (y1 - y0)
+                   for x0, y0, x1, y1 in self._composite_regions)
+        if len(self._composite_regions) > 32 or area > self._img_w * self._img_h // 2:
+            self._composite_dirty = True
+
+    def _refresh_composite(self) -> None:
+        if not self._composite_dirty and self._composite_qimage is not None:
+            try:
+                for x0, y0, x1, y1 in self._composite_regions:
+                    patch = self._compose_region((x0, y0, x1, y1))
+                    # Copy raw RGBA bytes: SourceOver would retain stale transparent pixels.
+                    dst_bits = self._composite_qimage.bits()
+                    dst_bits.setsize(self._composite_qimage.sizeInBytes())
+                    dst = np.frombuffer(dst_bits, dtype=np.uint8).reshape(
+                        self._img_h, self._composite_qimage.bytesPerLine())
+                    src_bits = patch.constBits()
+                    src_bits.setsize(patch.sizeInBytes())
+                    src = np.frombuffer(src_bits, dtype=np.uint8).reshape(
+                        y1 - y0, patch.bytesPerLine())
+                    dst[y0:y1, x0 * 4:x1 * 4] = src[:, :(x1 - x0) * 4]
+            except Exception:
+                logger.exception("Could not update live alpha preview incrementally")
+                self._composite_dirty = True
+        if self._composite_dirty or self._composite_qimage is None:
+            self._composite_qimage = self._rebuild_composite()
+            self._composite_dirty = False
+        self._composite_regions.clear()
+        self._composite_generation += 1
 
     def _draw_alpha_labels(self, painter: QPainter) -> None:
         """Draw alpha-value text over each visible zone (in widget space).
@@ -1318,9 +1427,8 @@ class SelectiveAlphaCanvas(QWidget):
             )
             return
 
-        if self._composite_dirty or self._composite_qimage is None:
-            self._composite_qimage = self._rebuild_composite()
-            self._composite_dirty  = False
+        if self._composite_dirty or self._composite_qimage is None or self._composite_regions:
+            self._refresh_composite()
 
         dest = QRectF(
             self._pan_x, self._pan_y,
@@ -1508,6 +1616,12 @@ class SelectiveAlphaCanvas(QWidget):
         )
         self._drawing = True
         is_erase = self._tool == "eraser"
+        generation = (self._composite_generation
+                      if (not self._composite_dirty and self._composite_qimage is not None
+                          and mask is self._masks[self._active_zone])
+                      else None)
+        zone_deltas = {}
+        reference_delta = 0
 
         if self._tool == "fill":
             self._do_fill(mask, img_x, img_y)
@@ -1517,35 +1631,49 @@ class SelectiveAlphaCanvas(QWidget):
             if (self._reference_restore_brush_enabled
                     and getattr(self, "_reference_alpha_available", False)
                     and self._reference_restore_mask is not None):
-                self._stamp_brush(
+                reference_delta = self._stamp_brush(
                     self._reference_restore_mask, img_x, img_y,
-                    self._brush_size, erase=False,
+                    self._brush_size, erase=False, track_presence=generation is not None,
                 )
                 self._reference_alpha_stroke = True
             else:
                 for index, zone_mask in enumerate(self._masks):
                     if self._zone_locked[index]:
                         continue
+                    empty = (generation is not None and not self._composite_dirty
+                             and generation == self._composite_generation
+                             and self._composite_mask_counts[index] == 0)
                     if not self._soft_coverage_zones[index]:
-                        zone_mask[:] = np.where(zone_mask > 0, 255, 0).astype(np.uint8)
+                        if not empty:
+                            zone_mask[:] = np.where(zone_mask > 0, 255, 0).astype(np.uint8)
                         self._soft_coverage_zones[index] = True
-                    self._stamp_brush(
-                        zone_mask, img_x, img_y, self._brush_size, erase=True
-                    )
+                    if not empty:
+                        zone_deltas[index] = self._stamp_brush(
+                            zone_mask, img_x, img_y, self._brush_size, erase=True,
+                            track_presence=generation is not None,
+                        )
                     self.mask_changed.emit(index)
             self._last_img_pt = (img_x, img_y)
         else:
             if not self._soft_coverage_zones[self._active_zone]:
                 mask[:] = np.where(mask > 0, 255, 0).astype(np.uint8)
                 self._soft_coverage_zones[self._active_zone] = True
-            self._stamp_brush(
+            zone_deltas[self._active_zone] = self._stamp_brush(
                 mask, img_x, img_y,
                 self._eraser_size if is_erase else self._brush_size,
-                erase=is_erase,
+                erase=is_erase, track_presence=generation is not None,
             )
             self._last_img_pt = (img_x, img_y)
 
-        self._composite_dirty = True
+        if self._tool in ("freehand", "eraser", "restore"):
+            self._mark_stroke_region(
+                (img_x, img_y), (img_x, img_y),
+                self._eraser_size if is_erase else self._brush_size,
+                zone_deltas=zone_deltas, reference_delta=reference_delta,
+                generation=generation,
+            )
+        else:
+            self._composite_dirty = True
         self.mask_changed.emit(self._active_zone)
         self.update()
 
@@ -1584,6 +1712,12 @@ class SelectiveAlphaCanvas(QWidget):
         if self._tool in ("freehand", "eraser", "restore"):
             is_erase = self._tool == "eraser"
             sz = self._eraser_size if is_erase else self._brush_size
+            start = self._last_img_pt
+            generation = (self._composite_generation
+                          if not self._composite_dirty and self._composite_qimage is not None
+                          else None)
+            zone_deltas = {}
+            reference_delta = 0
             if self._last_img_pt is not None and self._brush_stabilization:
                 blend = 1.0 / (self._brush_stabilization + 1.0)
                 img_x = round(self._last_img_pt[0] + (img_x - self._last_img_pt[0]) * blend)
@@ -1593,28 +1727,39 @@ class SelectiveAlphaCanvas(QWidget):
                     if (self._reference_restore_brush_enabled
                             and getattr(self, "_reference_alpha_available", False)
                             and self._reference_restore_mask is not None):
-                        self._paint_dynamic_line(
+                        reference_delta = self._paint_dynamic_line(
                             self._reference_restore_mask,
                             self._last_img_pt[0], self._last_img_pt[1],
                             img_x, img_y, self._brush_size,
+                            track_presence=generation is not None,
                         )
                         self._reference_alpha_stroke = True
                     else:
                         for index, zone_mask in enumerate(self._masks):
                             if not self._zone_locked[index]:
-                                self._paint_dynamic_line(
-                                    zone_mask, self._last_img_pt[0],
-                                    self._last_img_pt[1], img_x, img_y,
-                                    self._brush_size, erase=True,
-                                )
+                                empty = (generation is not None and not self._composite_dirty
+                                         and generation == self._composite_generation
+                                         and self._composite_mask_counts[index] == 0)
+                                if not empty:
+                                    zone_deltas[index] = self._paint_dynamic_line(
+                                        zone_mask, self._last_img_pt[0],
+                                        self._last_img_pt[1], img_x, img_y,
+                                        self._brush_size, erase=True,
+                                        track_presence=generation is not None,
+                                    )
                                 self.mask_changed.emit(index)
                 else:
-                    self._paint_dynamic_line(
+                    zone_deltas[self._active_zone] = self._paint_dynamic_line(
                         mask, self._last_img_pt[0], self._last_img_pt[1],
                         img_x, img_y, sz, erase=is_erase,
+                        track_presence=generation is not None,
                     )
             self._last_img_pt     = (img_x, img_y)
-            self._composite_dirty = True
+            self._mark_stroke_region(
+                start or (img_x, img_y), (img_x, img_y), sz,
+                zone_deltas=zone_deltas, reference_delta=reference_delta,
+                generation=generation,
+            )
             self.mask_changed.emit(self._active_zone)
             self._schedule_repaint()   # throttled to ~30 fps (item 86)
 
@@ -1747,7 +1892,8 @@ class SelectiveAlphaCanvas(QWidget):
         mask[y0:y1, x0:x1][circle] = 0 if erase else 1
 
     def _stamp_brush(self, mask: np.ndarray, cx: int, cy: int,
-                     radius: int, *, erase: bool = False) -> None:
+                     radius: int, *, erase: bool = False,
+                     track_presence: bool = False) -> int:
         points = {(cx, cy)}
         if self._brush_symmetry in ("horizontal", "both"):
             points.add((self._img_w - 1 - cx, cy))
@@ -1755,11 +1901,16 @@ class SelectiveAlphaCanvas(QWidget):
             points.add((cx, self._img_h - 1 - cy))
         if self._brush_symmetry == "both":
             points.add((self._img_w - 1 - cx, self._img_h - 1 - cy))
+        delta = 0
         for px, py in points:
-            self._stamp_brush_dab(mask, px, py, radius, erase=erase)
+            delta += self._stamp_brush_dab(
+                mask, px, py, radius, erase=erase, track_presence=track_presence
+            )
+        return delta
 
     def _stamp_brush_dab(self, mask: np.ndarray, cx: int, cy: int,
-                         radius: int, *, erase: bool = False) -> None:
+                         radius: int, *, erase: bool = False,
+                         track_presence: bool = False) -> int:
         """Accumulate one feathered brush dab into an 8-bit coverage mask."""
         radius = max(1, int(radius))
         inner = radius * self._brush_hardness / 100.0
@@ -1769,15 +1920,16 @@ class SelectiveAlphaCanvas(QWidget):
         x0, x1 = max(0, cx - extent), min(w, cx + extent + 1)
         y0, y1 = max(0, cy - extent), min(h, cy + extent + 1)
         if x0 >= x1 or y0 >= y1:
-            return
+            return 0
         yy, xx = np.ogrid[y0:y1, x0:x1]
         distance = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
         shape = np.clip((outer - distance) / (outer - inner), 0.0, 1.0)
         shape[distance <= inner] = 1.0
         strength = shape * (self._brush_opacity / 100.0) * (self._brush_flow / 100.0)
         if not np.any(strength):
-            return
+            return 0
         region = mask[y0:y1, x0:x1]
+        old_count = int(np.count_nonzero(region)) if track_presence else 0
         current = np.where(
             (region == 1) | (region == 255), 255, region
         ).astype(np.float32)
@@ -1790,23 +1942,28 @@ class SelectiveAlphaCanvas(QWidget):
         result[(result == 1) & (updated < 2)] = 2
         if not erase:
             result[(strength > 0) & (result == 0)] = 2
+        delta = int(np.count_nonzero(result)) - old_count if track_presence else 0
         region[:] = result
+        return delta
 
     def _paint_dynamic_line(self, mask: np.ndarray, x0: int, y0: int,
                             x1: int, y1: int, radius: int,
-                            *, erase: bool = False) -> None:
+                            *, erase: bool = False,
+                            track_presence: bool = False) -> int:
         distance = math.hypot(x1 - x0, y1 - y0)
         spacing = max(1.0, max(1, radius) * self._brush_spacing / 100.0)
         steps = max(1, int(math.ceil(distance / spacing)))
+        delta = 0
         for index in range(steps + 1):
             fraction = index / steps
-            self._stamp_brush(
+            delta += self._stamp_brush(
                 mask,
                 int(round(x0 + (x1 - x0) * fraction)),
                 int(round(y0 + (y1 - y0) * fraction)),
                 radius,
-                erase=erase,
+                erase=erase, track_presence=track_presence,
             )
+        return delta
 
     def _paint_line(self, mask: np.ndarray,
                     x0: int, y0: int, x1: int, y1: int,
@@ -4421,6 +4578,7 @@ class SelectiveAlphaTool(QWidget):
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
         self._canvas._reference_preview_args = self._reference_output_args
+        self._canvas._reference_preview_region_args = self._reference_output_args
         self._view_mode_combo = QComboBox()
         self._view_mode_combo.setAccessibleName("Alpha Painter preview mode")
         self._view_mode_combo.setAccessibleDescription(
@@ -6732,19 +6890,25 @@ class SelectiveAlphaTool(QWidget):
         self._canvas._composite_dirty = True
         self._canvas.update()
 
-    def _reference_output_args(self, coverage_masks) -> dict:
+    def _reference_output_args(self, coverage_masks, box=None) -> dict:
         has_brush = (
             self._reference_brush_check.isChecked()
             and self._canvas._reference_restore_mask is not None
-            and bool(np.any(self._canvas._reference_restore_mask))
+            and (self._canvas._composite_reference_count > 0 if box is not None
+                 else bool(np.any(self._canvas._reference_restore_mask)))
         )
         if not self._use_shared_alpha.isChecked() and not has_brush:
             return {}
         reference_alpha = self._prepare_shared_alpha_for_canvas()
+        if box is None:
+            box = (0, 0, self._canvas._img_w, self._canvas._img_h)
+        x0, y0, x1, y1 = box
+        reference_alpha = reference_alpha[y0:y1, x0:x1]
         reference_mask = (
-            np.asarray(self._canvas._reference_restore_mask, dtype=np.uint8).copy()
+            np.asarray(self._canvas._reference_restore_mask[y0:y1, x0:x1],
+                       dtype=np.uint8).copy()
             if has_brush else np.zeros(
-                (self._canvas._img_h, self._canvas._img_w), dtype=np.uint8
+                (y1 - y0, x1 - x0), dtype=np.uint8
             )
         )
         if self._use_shared_alpha.isChecked():

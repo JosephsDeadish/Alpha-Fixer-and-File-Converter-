@@ -9510,6 +9510,21 @@ _VULGAR["atlas_detection_review"] = [
     "Uncheck junk, add the rest, or confirm replacement of unlocked regions.",
     "Undo changes if needed; locked and workspace-bound regions stay safe.",
 ]
+_NORMAL["atlas_detection_refine_alpha"] = [
+    "Derive masks for checked bounds-only candidates from pixels above the current alpha threshold.",
+    "Existing candidate masks and source pixels stay unchanged; review the new overlays before adding them.",
+    "Refinement is limited to 16 million candidate pixels at once; uncheck candidates to work in batches.",
+]
+_DUMBED["atlas_detection_refine_alpha"] = [
+    "Turn checked rectangular guesses into shapes using their visible alpha pixels.",
+    "The alpha threshold decides which pixels belong. Check the preview before adding the shapes.",
+    "Already masked candidates stay as they are; choose fewer rectangles if the selection is too large.",
+]
+_VULGAR["atlas_detection_refine_alpha"] = [
+    "Use alpha to cut transparent space out of checked rectangular guesses.",
+    "Existing masks and source pixels stay put; inspect the preview before accepting anything.",
+    "The 16-million-pixel budget means huge selections need smaller batches, not blind faith.",
+]
 _NORMAL["atlas_skin_scope"] = [
     "Use a selected unlocked region for localized complexion editing.",
     "All unlocked regions applies one tone to each region mask; locked overlaps remain protected.",

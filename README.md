@@ -55,6 +55,11 @@ and interactive height-map painting are not yet available in the inspector.
 - Detect grid cells and bounded alpha islands, refine selections manually, and
   edit polygon masks. Alpha-island masks preserve concavities and transparent
   holes during extraction, material application, replacement, and reconstruction.
+- In detection review, **Refine checked bounds from alpha** derives masks from
+  pixels above the selected alpha threshold. Review the overlay before adding
+  candidates; existing masks and atlas pixels are unchanged. Refinement is
+  limited to 16 million candidate pixels per operation and the existing mask
+  run limit. Fully opaque bounds need other selection tools for refinement.
 - **Select material by features** previews connected conservative, balanced,
   and exploratory candidates ranked by bounded color, local-pattern/texture,
   edge, and sensitivity-stability evidence. Adjust overall sensitivity and

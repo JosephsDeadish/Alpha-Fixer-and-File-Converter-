@@ -278,6 +278,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_detect_review_candidates", "_detection_review_list",
             "_btn_accept_detection", "_btn_replace_detection", "_btn_discard_detection",
         ),
+        "atlas_detection_refine_alpha": ("_btn_refine_detection_alpha",),
         "atlas_load_material": ("_btn_load_material",),
         "atlas_material_segmentation": ("_btn_segment_material",),
         "atlas_smart_apply": ("_btn_smart_apply",),

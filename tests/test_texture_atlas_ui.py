@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
@@ -673,6 +673,218 @@ def test_detection_review_corrects_false_positives_and_is_undoable(atlas_builder
     builder._detect_review_candidates.setChecked(False)
     builder._restore_project_settings(restored)
     assert builder._detect_review_candidates.isChecked()
+
+
+def test_detection_review_actions_follow_checked_candidates(atlas_builder):
+    builder = atlas_builder
+    candidates = [
+        {"name": "First", "x": 1, "y": 1, "width": 4, "height": 4},
+        {"name": "Second", "x": 8, "y": 1, "width": 4, "height": 4},
+    ]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._detect()
+    review = builder._detection_review_list
+    assert builder._detection_review_count.text() == "2 of 2 candidates checked"
+    review.item(0).setCheckState(Qt.CheckState.Unchecked)
+    review.item(1).setCheckState(Qt.CheckState.Unchecked)
+    assert builder._detection_review_count.text() == "0 of 2 candidates checked"
+    assert not builder._btn_accept_detection.isEnabled()
+    assert not builder._btn_replace_detection.isEnabled()
+    assert builder._btn_discard_detection.isEnabled()
+    review.item(1).setCheckState(Qt.CheckState.Checked)
+    assert builder._detection_review_count.text() == "1 of 2 candidates checked"
+    assert builder._btn_accept_detection.isEnabled()
+    assert builder._btn_replace_detection.isEnabled()
+
+
+def test_compact_atlas_default_splitter_favors_canvas_and_restores_preference(atlas_builder, app):
+    builder = atlas_builder
+    builder.resize(640, 480)
+    builder.show()
+    app.processEvents()
+    canvas_width, inspector_width = builder._workspace.sizes()
+    assert canvas_width >= inspector_width >= 270
+    builder._settings.set("workspace_splitter_texture_atlas_horizontal", [4000, 6000])
+    builder._workspace_layout_memory.restore_current()
+    restored_canvas, restored_inspector = builder._workspace.sizes()
+    assert restored_inspector > restored_canvas
+
+
+@pytest.mark.parametrize("outcome", [[], ValueError("broken")])
+def test_detection_retry_keeps_pending_review_on_empty_or_error(atlas_builder, outcome):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 4, 4)
+    candidates = [
+        {"name": "First", "x": 1, "y": 2, "width": 4, "height": 4},
+        {"name": "Second", "x": 8, "y": 2, "width": 4, "height": 4},
+    ]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._detect()
+    builder._detection_review_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+    builder._detection_review_list.setCurrentRow(1)
+    pending = copy.deepcopy(builder._pending_detection_candidates)
+    regions = copy.deepcopy(builder._regions)
+    history = (builder._history_index, len(builder._history))
+    preview = builder._canvas._detection_candidate_preview_item
+    with patch("src.ui.texture_atlas_builder.detect_regions") as detect, \
+            patch.object(builder, "_show_error") as error:
+        if isinstance(outcome, Exception):
+            detect.side_effect = outcome
+        else:
+            detect.return_value = outcome
+        builder._detect()
+    assert error.called == isinstance(outcome, Exception)
+    assert builder._pending_detection_candidates == pending
+    assert builder._detection_review_list.currentRow() == 1
+    assert builder._detection_review_list.item(0).checkState() == Qt.CheckState.Unchecked
+    assert builder._canvas._detection_candidate_preview_item is preview
+    assert builder._regions == regions
+    assert (builder._history_index, len(builder._history)) == history
+
+
+def test_refine_checked_detection_bounds_from_alpha_is_reviewable_and_undoable(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._working_image.putpixel((5, 5), (70, 90, 110, 0))
+    pixels = np.array(builder._working_image)
+    candidates = [
+        {"name": "First", "x": 1, "y": 1, "width": 10, "height": 10},
+        {"name": "Second", "x": 11, "y": 1, "width": 10, "height": 10},
+    ]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._detect()
+    builder._detection_review_list.item(1).setCheckState(Qt.CheckState.Unchecked)
+    builder._btn_refine_detection_alpha.click()
+    refined, untouched = builder._pending_detection_candidates
+    assert "mask_runs" in refined
+    assert "mask_runs" not in untouched
+    assert not builder._regions
+    assert "MASK" in builder._detection_review_list.item(0).text()
+    assert not builder._btn_refine_detection_alpha.isEnabled()
+    mask = _region_shape_mask((10, 10), refined)
+    try:
+        expected = pixels[1:11, 1:11, 3] > builder._detect_alpha.value()
+        np.testing.assert_array_equal(np.asarray(mask) > 0, expected)
+        assert mask.getpixel((4, 4)) == 0
+    finally:
+        mask.close()
+    preview = builder._canvas._detection_candidate_preview_item.pixmap().toImage()
+    assert preview.pixelColor(4, 4).alpha() == 0
+    assert preview.pixelColor(2, 2).alpha() == 112
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+    builder._btn_accept_detection.click()
+    assert len(builder._regions) == 1
+    assert builder._regions[0]["mask_runs"] == refined["mask_runs"]
+    builder.undo()
+    assert not builder._regions
+    builder.redo()
+    assert builder._regions[0]["mask_runs"] == refined["mask_runs"]
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+    builder._region_list.setCurrentRow(0)
+    builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    builder._material_shading.setChecked(False)
+    builder._apply_material()
+    assert builder._working_image.getpixel((3, 3)) == (220, 30, 40, 180)
+    assert builder._working_image.getpixel((5, 5)) == tuple(pixels[5, 5])
+    assert builder._working_image.getpixel((15, 5)) == tuple(pixels[5, 15])
+    output = tmp_path / "refined.png"
+    project = tmp_path / "refined.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG")):
+        builder._save_reconstruction()
+    with Image.open(output) as exported:
+        np.testing.assert_array_equal(np.asarray(exported), np.asarray(builder._working_image))
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog_impl(template=False)
+    builder._load_project(str(project))
+    assert builder._regions[0]["mask_runs"] == refined["mask_runs"]
+    with Image.open(output) as exported:
+        np.testing.assert_array_equal(np.asarray(exported), np.asarray(builder._working_image))
+
+
+def test_failed_detection_alpha_refinement_leaves_all_candidates_unchanged(atlas_builder):
+    builder = atlas_builder
+    candidates = [
+        {"name": "First", "x": 1, "y": 1, "width": 10, "height": 10},
+        {"name": "Second", "x": 11, "y": 1, "width": 10, "height": 10},
+    ]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._detect()
+    before = copy.deepcopy(builder._pending_detection_candidates)
+    with patch("src.ui.texture_atlas_builder.mask_runs_from_image",
+               side_effect=[[[0, 0, 1]], ValueError("too complex")]):
+        builder._btn_refine_detection_alpha.click()
+    assert builder._pending_detection_candidates == before
+    assert not builder._regions
+    assert "review unchanged" in builder._status.text()
+
+
+def test_detection_alpha_refinement_rejects_over_budget_without_changes(atlas_builder):
+    builder = atlas_builder
+    candidates = [{"name": "First", "x": 1, "y": 1, "width": 10, "height": 10}]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._detect()
+    before = copy.deepcopy(builder._pending_detection_candidates)
+    with patch("src.ui.texture_atlas_builder._MAX_DETECTION_ALPHA_REFINE_PIXELS", 99):
+        builder._btn_refine_detection_alpha.click()
+    assert builder._pending_detection_candidates == before
+    assert not builder._regions
+    assert "limit" in builder._status.text()
+
+
+def test_large_run_mask_preview_preserves_holes_and_exact_region(atlas_builder):
+    builder = atlas_builder
+    original_image = builder._working_image
+    large_image = Image.new("RGBA", (4096, 4096), (50, 80, 90, 255))
+    builder._working_image = large_image
+    region = {
+        "name": "Large", "x": 0, "y": 0, "width": 4096, "height": 4096,
+        "mask_runs": [[0, 0, 4096], [1, 0, 100], [1, 101, 4096],
+                      [4095, 4000, 4096]],
+    }
+    try:
+        builder._pending_detection_candidates = [copy.deepcopy(region)]
+        builder._refresh_detection_review()
+        item = builder._canvas._detection_candidate_preview_item
+        path = item.path()
+        assert path.contains(QPointF(0.5, 0.5))
+        assert path.contains(QPointF(99.5, 1.5))
+        assert not path.contains(QPointF(100.5, 1.5))
+        assert path.contains(QPointF(101.5, 1.5))
+        assert path.contains(QPointF(4095.5, 4095.5))
+        assert not path.contains(QPointF(0.5, 4095.5))
+        assert builder._pending_detection_candidates[0] == region
+        assert builder._detection_review_list.item(0).text().endswith(" · MASK")
+        builder._discard_detection_candidates()
+    finally:
+        builder._working_image = original_image
+        large_image.close()
+
+
+def test_large_run_overlay_renders_mask_pixels_without_fill_between_rows(atlas_builder):
+    builder = atlas_builder
+    region = {
+        "name": "Mask", "x": 3, "y": 2, "width": 8, "height": 8,
+        "mask_runs": [[0, 0, 8], [1, 0, 3], [1, 5, 8], [7, 7, 8]],
+    }
+    with patch("src.ui.texture_atlas_builder._MAX_DETECTION_PREVIEW_PIXELS", 4), \
+            patch("src.ui.texture_atlas_builder.detect_regions", return_value=[region]):
+        builder._detect()
+    item = builder._canvas._detection_candidate_preview_item
+    image = QImage(24, 20, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setPen(item.pen())
+    painter.setBrush(item.brush())
+    painter.drawPath(item.path())
+    painter.end()
+    assert image.pixelColor(3, 2).alpha() == 112
+    assert image.pixelColor(5, 3).alpha() == 112
+    assert image.pixelColor(6, 3).alpha() == 0
+    assert image.pixelColor(8, 3).alpha() == 112
+    assert image.pixelColor(3, 4).alpha() == 0
+    assert image.pixelColor(10, 9).alpha() == 112
 
 
 def test_detection_review_previews_selected_mask_without_changing_atlas(atlas_builder):
