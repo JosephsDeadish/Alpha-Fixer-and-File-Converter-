@@ -169,6 +169,12 @@ def test_queue_shows_multiple_files_and_precedes_output(app, alpha, size):
                for i in range(alpha._file_list.count())) >= 2
     assert alpha._file_list.mapTo(alpha._content, QPoint()).y() < alpha._grp_out.mapTo(
         alpha._content, QPoint()).y()
+    alpha._file_list.item(0).setSelected(True)
+    alpha._file_list.item(1).setSelected(True)
+    assert "2 selected" in alpha._file_count_lbl.text()
+    assert "2 selected" in alpha.get_queue_status_text()
+    alpha._file_list.clearSelection()
+    assert "selected" not in alpha._file_count_lbl.text()
 
 
 @pytest.mark.parametrize("size", [(480, 400), (2400, 1400)])

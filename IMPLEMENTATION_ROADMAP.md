@@ -1766,11 +1766,25 @@ remains the home for full atlas editing.
   have accessible names/descriptions and cycling tooltip variants in Normal,
   Beginner, and No Filter modes. Focused six-tool workspace, accessibility,
   and tooltip suites passed (430 tests).
+- [x] Diagnose the three native Windows Qt failures in
+  [run 52065121070](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52065121070).
+  Each DPI job stopped immediately after the same GIF native-drag test was
+  skipped, without a pytest failure summary; the matching focused offscreen
+  reproduction aborted during fixture teardown. The shared cause was an
+  unowned zero-delay splitter-restore callback outliving its splitter. The
+  restore now uses a splitter-owned timer, with a regression for destruction
+  before the event loop runs. The workflow's native Qt selection passed locally
+  offscreen (133 passed, 1 skipped); native Windows confirmation remains
+  pending.
+- [x] Make Alpha Fixer and Converter queue summaries contextual to multi-select:
+  the selected count appears while items are selected and clears on deselection.
+  Existing list context-menu actions, queue behavior, and compact-layout
+  assertions remain intact; focused queue tests passed (4 tests).
 - [ ] Continue contextual-toolbar and control-placement work across tools,
   using their existing tool-specific action rows and Painter's scalable vector
   icon engine; reduce scrolling without forcing identical layouts or replacing
   theme/customization systems. Improve batch queue presentation beyond the
-  already verified compact Converter queue positioning.
+  verified compact Converter placement and selection summaries.
 - [ ] Add a visual theme gallery, live customization, density choices, and
   named customization profiles by extending existing built-in/custom theme
   editing and live theme application; preserve current themes and saved
@@ -1786,6 +1800,9 @@ remains the home for full atlas editing.
   recovery, shortcuts, and undo systems instead of duplicating them. The
   shared file-selection browser is an initial implementation; the Atlas
   catalog and cross-tool handoff expansion remain open.
+- **Release gates:** macOS FFmpeg/ffprobe compatibility remains unresolved.
+  Packaged GUI acceptance is also not established by the Windows/Ubuntu
+  packaged-runtime baseline; keep both as separate release requirements.
 - [ ] Complete the remaining cross-tool review of naming, terminology,
   capitalization, icon consistency, shortcuts/shared actions, sizing, spacing,
   selection states, toolbars, dialogs, errors, and empty states.

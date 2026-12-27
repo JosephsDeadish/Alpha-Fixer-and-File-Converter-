@@ -1120,6 +1120,9 @@ class ConverterTab(QWidget):
         # DropFileList signals
         self._file_list.paths_dropped.connect(self._add_to_list)
         self._file_list.count_changed.connect(self._update_count)
+        self._file_list.itemSelectionChanged.connect(
+            lambda: self._update_count(self._file_list.count())
+        )
         self._file_list.file_removed.connect(self.files_removed)
         self._file_list.list_cleared.connect(self.list_cleared)
         self._file_list.list_cleared.connect(self._stop_collect_thread)
@@ -1673,6 +1676,9 @@ class ConverterTab(QWidget):
     @pyqtSlot(int)
     def _update_count(self, n: int):
         parts = [f"{n} file{'s' if n != 1 else ''}", "F5 to convert", "Esc to stop"]
+        selected = len(self._file_list.selectedItems())
+        if selected:
+            parts.append(f"{selected} selected")
         summary = self._file_list.get_thumbnail_summary()
         pending = int(summary.get("pending_count", 0) or 0)
         failed = int(summary.get("failure_count", 0) or 0)
@@ -1690,6 +1696,9 @@ class ConverterTab(QWidget):
         if count <= 0:
             return ""
         parts = [f"📁 {count} queued"]
+        selected = len(self._file_list.selectedItems())
+        if selected:
+            parts.append(f"{selected} selected")
         summary = self._file_list.get_thumbnail_summary()
         pending = int(summary.get("pending_count", 0) or 0)
         failed = int(summary.get("failure_count", 0) or 0)

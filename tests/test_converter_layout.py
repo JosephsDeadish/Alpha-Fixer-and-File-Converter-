@@ -633,6 +633,12 @@ def test_queue_shows_multiple_files_and_precedes_output(app, converter, size):
                for i in range(converter._file_list.count())) >= 2
     assert converter._file_list.mapTo(converter._content, QPoint()).y() < converter._grp_out.mapTo(
         converter._content, QPoint()).y()
+    converter._file_list.item(0).setSelected(True)
+    converter._file_list.item(1).setSelected(True)
+    assert "2 selected" in converter._file_count_lbl.text()
+    assert "2 selected" in converter.get_queue_status_text()
+    converter._file_list.clearSelection()
+    assert "selected" not in converter._file_count_lbl.text()
 
 
 def test_keyboard_settings_file_actions_and_report_save(app, converter):
