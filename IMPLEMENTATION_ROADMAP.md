@@ -2772,3 +2772,27 @@ relevant code and validation scope are unchanged.
   A 640×480 populated Atlas candidate review was checked by geometry and text
   measurements, not visually: controls required scrolling and longer button
   labels risk clipping. Compact visual acceptance remains open.
+- **Painter hit testing and Atlas navigation — partial:** the previously
+  reproduced compact-window failure was an actual Undo/Redo overlay button,
+  not merely its blank frame, covering the image. History, visibility and zoom
+  controls now occupy a horizontally scrollable action bar outside the canvas.
+  Keyboard focus reveals controls within that bar. Main-window click effects,
+  cursor trails and background overlays were inspected and remain mouse
+  transparent; the separately interactive toast retains its close button.
+  Linux/offscreen real-window tests exercised the formerly intercepted rectangle
+  coordinates with effects on and off, saved alpha 0 and untouched alpha 211,
+  and clicked Undo/Redo through the real hit target. A pointer-painted Panda
+  Dark screenshot at 792×626, scale 1, was inspected. Painter interaction,
+  workflow, tooltip and preview-queue tests passed (325). This does not establish
+  native Windows behavior, full overlay inventory or high-DPI acceptance.
+- The Atlas region inspector now starts with the existing region list, name and
+  lock-state filters, selection details and contextual actions; an explicit
+  workspace-context selector makes existing inspector tabs discoverable. Filters
+  keep underlying region indices and report a hidden selection instead of
+  changing it. The implementation agent reported 179 Atlas UI/tooltip tests and
+  five selected end-to-end workflows passed, with an earlier material-preview
+  failure passing on rerun. No populated Atlas screenshot was inspected in this
+  increment. General opaque segmentation, contour refinement, HD processing,
+  workspace redesign, shading/depth, materials, other tools and the complete
+  release acceptance remain open. An independent review reported no significant
+  findings. CodeQL availability and current-commit scan are recorded separately.

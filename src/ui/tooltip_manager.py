@@ -8654,7 +8654,7 @@ _REGISTERED_CONTROL_TIPS: dict[str, tuple[str, str, str]] = {
         "Pick the RGBA adjustment color here. 128 means neutral; lower or higher values change the channel. The wheel is not a mysterious portal.",
     ),
     "sa_zoom_overlay": (
-        "Use the overlay buttons to zoom the Alpha Painter canvas out, fit it to the window, or zoom in. Ctrl+scroll also changes zoom.",
+        "Use the canvas action buttons to zoom the Alpha Painter canvas out, fit it to the window, or zoom in. Ctrl+scroll also changes zoom.",
         "Zoom the Alpha Painter canvas out or in, or fit it to the window. Ctrl+scroll works too.",
         "Zoom the Alpha Painter canvas, or fit the whole thing in the window. Ctrl+scroll also works; no ceremonial button pressing required.",
     ),
