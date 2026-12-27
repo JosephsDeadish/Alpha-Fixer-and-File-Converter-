@@ -4813,12 +4813,9 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         """Route dropped files to the appropriate tool.
 
-        If the active tab is Alpha & RGBA Adjuster or Converter the files go
-        there directly.  If the active tab is Settings or History (tabs 2/3 in
-        the tab widget) a small dialog asks which tool to use.
-        Selective Alpha always asks because it handles only single images.
+        The active image tool receives the drop directly; other tabs ask
+        which tool should receive it. Alpha Painter accepts one image.
         """
-        from PyQt6.QtWidgets import QDialog, QDialogButtonBox
         mime = event.mimeData()
         if not mime.hasUrls():
             event.ignore()
@@ -4830,7 +4827,6 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
         active_widget = self._tabs.currentWidget()
-        # For Alpha / Converter tabs, route directly
         if active_widget is self._alpha_tab:
             self._alpha_tab._add_to_list(paths)
             return
@@ -4838,24 +4834,35 @@ class MainWindow(QMainWindow):
             self._converter_tab._add_to_list(paths)
             return
 
-        # For History, Settings, Selective Alpha tabs → ask the user
         from PyQt6.QtWidgets import QInputDialog
-        choices = ["Alpha Fixer", "Converter"]
-        choice, ok = QInputDialog.getItem(
-            self,
-            "Open With…",
-            f"You dropped {len(paths)} file(s) on the {self._tabs.tabText(self._tabs.currentIndex())} tab.\n"
-            "Which tool should receive the file(s)?",
-            choices, 0, False,
-        )
-        if not ok:
-            return
+        if active_widget is self._selective_alpha_tab:
+            choice = "Alpha Painter"
+        else:
+            choices = ["Alpha Fixer", "Converter", "Alpha Painter"]
+            choice, ok = QInputDialog.getItem(
+                self,
+                "Open With…",
+                f"You dropped {len(paths)} file(s) on the {self._tabs.tabText(self._tabs.currentIndex())} tab.\n"
+                "Which tool should receive the file(s)?",
+                choices, 0, False,
+            )
+            if not ok:
+                return
         if choice == "Alpha Fixer":
             self._tabs.setCurrentWidget(self._alpha_tab)
             self._alpha_tab._add_to_list(paths)
-        else:
+        elif choice == "Converter":
             self._tabs.setCurrentWidget(self._converter_tab)
             self._converter_tab._add_to_list(paths)
+        elif choice == "Alpha Painter":
+            if len(paths) != 1 or len(mime.urls()) != 1:
+                QMessageBox.information(
+                    self, "Alpha Painter",
+                    "Drop exactly one image into Alpha Painter at a time.",
+                )
+                return
+            if self._selective_alpha_tab.open_image_path(paths[0]):
+                self._tabs.setCurrentWidget(self._selective_alpha_tab)
 
     # ------------------------------------------------------------------
     # Lifecycle

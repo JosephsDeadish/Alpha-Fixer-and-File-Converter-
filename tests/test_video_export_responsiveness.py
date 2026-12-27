@@ -883,6 +883,30 @@ def test_import_frame_scan_terminates_process_when_cancelled():
     assert process.communicate.call_count == 2
 
 
+def test_gui_mixed_import_preserves_order_streams_and_undo(dialog):
+    dialog._release_clips()
+    video = vt._ClipEntry(
+        "movie.mp4", 3, vt._ImageFrameGetter(Image.new("RGBA", (2, 2))),
+        frame_size=(2, 2), has_audio=True, preferred_video_stream_index=4,
+        preferred_audio_stream_index=7, source_probe={"has_audio": True},
+    )
+    still = vt._ClipEntry(
+        "still.png", 1, vt._ImageFrameGetter(Image.new("RGBA", (2, 2))),
+        frame_size=(2, 2), clip_type="image",
+    )
+    with patch.object(vt, "_load_video_clip", return_value=video), \
+            patch.object(vt, "_load_image_as_clip", return_value=still):
+        dialog._start_dropped_import(["still.png", "movie.mp4"], 0)
+        pump_until(lambda: dialog._media_import_task is None)
+    assert dialog._clips == [still, video]
+    assert (video.has_audio, video.preferred_video_stream_index,
+            video.preferred_audio_stream_index) == (True, 4, 7)
+    dialog._undo()
+    assert dialog._clips == []
+    dialog._redo()
+    assert dialog._clips == [still, video]
+
+
 def test_close_during_import_discards_worker_result(video_app):
     entered, release, closed = Event(), Event(), Event()
     widget = vt.VideoToolDialog()

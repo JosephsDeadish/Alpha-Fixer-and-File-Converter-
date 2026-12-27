@@ -117,19 +117,22 @@ def test_main_window_help_and_shortcut_menus_use_mode_aware_registry(app, tmp_pa
         sip.delete(settings._qs)
 
 
-@pytest.mark.parametrize("choice", ["Alpha Fixer", "Converter"])
+@pytest.mark.parametrize("choice", ["Alpha Fixer", "Converter", "Alpha Painter"])
 def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
-        app, tmp_path, choice):
+        app, choice):
     active_tab = object()
     alpha_tab = Mock()
     converter_tab = Mock()
+    selective_tab = Mock()
+    selective_tab.open_image_path.return_value = True
     tabs = Mock()
     tabs.currentWidget.return_value = active_tab
     tabs.tabText.return_value = "History"
     window = SimpleNamespace(
         _tabs=tabs, _alpha_tab=alpha_tab, _converter_tab=converter_tab,
+        _selective_alpha_tab=selective_tab,
     )
-    source = tmp_path / "dropped.png"
+    source = "/example/dropped.png"
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(str(source))])
     event = QDropEvent(
@@ -141,15 +144,81 @@ def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
         MainWindow.dropEvent(window, event)
 
     assert event.isAccepted()
-    assert choose.call_args.args[3] == ["Alpha Fixer", "Converter"]
+    assert choose.call_args.args[3] == ["Alpha Fixer", "Converter", "Alpha Painter"]
     if choice == "Alpha Fixer":
         alpha_tab._add_to_list.assert_called_once_with([str(source)])
         tabs.setCurrentWidget.assert_called_once_with(alpha_tab)
         converter_tab._add_to_list.assert_not_called()
-    else:
+    elif choice == "Converter":
         converter_tab._add_to_list.assert_called_once_with([str(source)])
         tabs.setCurrentWidget.assert_called_once_with(converter_tab)
         alpha_tab._add_to_list.assert_not_called()
+    else:
+        selective_tab.open_image_path.assert_called_once_with(source)
+        tabs.setCurrentWidget.assert_called_once_with(selective_tab)
+        alpha_tab._add_to_list.assert_not_called()
+        converter_tab._add_to_list.assert_not_called()
+
+
+@pytest.mark.parametrize("paths,opened", [
+    (["/one/image.png"], True),
+    (["/one/image.png"], False),
+    (["/one/image.png", "/two/image.png"], False),
+])
+def test_drop_on_painter_uses_native_loader_and_rejects_multiple(
+        app, paths, opened):
+    painter = Mock()
+    painter.open_image_path.return_value = opened
+    tabs = Mock()
+    tabs.currentWidget.return_value = painter
+    window = SimpleNamespace(
+        _tabs=tabs, _alpha_tab=Mock(), _converter_tab=Mock(),
+        _selective_alpha_tab=painter,
+    )
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(path) for path in paths])
+    event = QDropEvent(
+        QPointF(0, 0), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    with patch("PyQt6.QtWidgets.QInputDialog.getItem") as choose, \
+            patch("src.ui.main_window.QMessageBox.information") as information:
+        MainWindow.dropEvent(window, event)
+
+    assert event.isAccepted()
+    choose.assert_not_called()
+    if len(paths) == 1:
+        painter.open_image_path.assert_called_once_with(paths[0])
+        information.assert_not_called()
+    else:
+        painter.open_image_path.assert_not_called()
+        information.assert_called_once()
+    if opened:
+        tabs.setCurrentWidget.assert_called_once_with(painter)
+    else:
+        tabs.setCurrentWidget.assert_not_called()
+
+
+def test_drop_on_painter_rejects_mixed_local_and_remote_urls(app):
+    painter = Mock()
+    tabs = Mock()
+    tabs.currentWidget.return_value = painter
+    window = SimpleNamespace(
+        _tabs=tabs, _alpha_tab=Mock(), _converter_tab=Mock(),
+        _selective_alpha_tab=painter,
+    )
+    mime = QMimeData()
+    mime.setUrls([
+        QUrl.fromLocalFile("/one/image.png"), QUrl("https://example.com/image.png"),
+    ])
+    event = QDropEvent(
+        QPointF(0, 0), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    with patch("src.ui.main_window.QMessageBox.information") as information:
+        MainWindow.dropEvent(window, event)
+    painter.open_image_path.assert_not_called()
+    information.assert_called_once()
 
 
 @pytest.mark.parametrize("auto_fill", [False, True])

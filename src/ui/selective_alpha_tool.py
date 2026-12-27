@@ -40,10 +40,6 @@ from typing import Optional
 # continue (the image is still loaded) or cancel; the result should be
 # saved as PNG to preserve the alpha channel.
 _NO_ALPHA_EXTS = frozenset({".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".gif"})
-_IMAGE_EXTS = frozenset({
-    ".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".tiff", ".tif",
-    ".webp", ".tga", ".gif", ".ico",
-})
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -6823,7 +6819,7 @@ class SelectiveAlphaTool(QWidget):
             self,
             "Open Image",
             "",
-            "Images (*.png *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif *.webp *.tga *.gif *.ico);;All Files (*)",
+            "Images (*.png *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif *.webp *.tga *.gif *.ico *.dds);;All Files (*)",
         )
         if path:
             self.open_image_path(path)
@@ -6865,10 +6861,11 @@ class SelectiveAlphaTool(QWidget):
     def open_image_path(self, path: str) -> bool:
         """Open one image, protecting the current unsaved painting."""
         path = os.fspath(path)
-        if not os.path.isfile(path) or Path(path).suffix.lower() not in _IMAGE_EXTS:
+        if (not os.path.isfile(path)
+                or Path(path).suffix.lower() not in Image.registered_extensions()):
             QMessageBox.warning(
                 self, "Open Image",
-                "Choose one supported local image (PNG, JPEG, BMP, TIFF, WebP, TGA, GIF or ICO).",
+                "Choose one supported local image, such as PNG, JPEG, TIFF, WebP or DDS.",
             )
             return False
         if (self._canvas.has_image()

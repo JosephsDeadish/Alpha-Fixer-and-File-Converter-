@@ -315,6 +315,7 @@ def test_browser_navigates_child_folders_without_selecting_them(browser, app, vi
     if view == "details":
         assert dialog._details.item(0, 1).text() == "Folder"
         dialog._details.selectRow(0)
+        assert dialog.selected_paths() == []
         dialog._details.itemActivated.emit(dialog._details.item(0, 1))
     else:
         item = dialog._files.item(0)
