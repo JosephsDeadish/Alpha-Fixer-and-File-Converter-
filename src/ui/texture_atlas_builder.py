@@ -1854,15 +1854,16 @@ class TextureAtlasBuilder(QWidget):
         except ValueError as error:
             self._set_status(f"Shading unchanged: {error}")
             self._refresh_shading(self._shading_list.currentRow())
-            return
+            return False
         if layers == self._shading_layers:
-            return
+            return True
         self._shading_layers = layers
         self._refresh_shading(index)
         self._push_history()
         self._restore_atlas_view()
         self._schedule_autosave()
         self._set_status("Shading updated; original atlas pixels are unchanged.")
+        return True
 
     def _shading_add_layer(self):
         if self._require_image():
@@ -1900,7 +1901,8 @@ class TextureAtlasBuilder(QWidget):
         if 0 <= index < len(self._shading_layers):
             layers = copy.deepcopy(self._shading_layers)
             layers[index][key] = value
-            self._shading_commit(layers, index)
+            return self._shading_commit(layers, index)
+        return False
 
     def _shading_fields_changed(self, *_):
         if self._updating_shading:
@@ -1942,8 +1944,8 @@ class TextureAtlasBuilder(QWidget):
                     raise ValueError("Depth map exceeds the supported pixel limit.")
                 with source.convert("L") as depth:
                     encoded = encode_shading_depth_map(depth)
-            self._shading_set_field("depth_map", encoded)
-            self._set_status("Depth map embedded in the selected shading layer.")
+            if self._shading_set_field("depth_map", encoded):
+                self._set_status("Depth map embedded in the selected shading layer.")
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             QMessageBox.warning(self, "Cannot load depth map", str(error))
 
@@ -1984,11 +1986,11 @@ class TextureAtlasBuilder(QWidget):
                 lightness = stack.enter_context(ImageOps.grayscale(self._working_image))
                 suggestion = stack.enter_context(Image.composite(lightness, flat, allowed))
                 encoded = encode_shading_depth_map(suggestion)
-            self._shading_set_field("depth_map", encoded)
-            self._set_status(
-                "Lightness-based depth suggestion added. Review and paint it; "
-                "lightness is not recognized geometry."
-            )
+            if self._shading_set_field("depth_map", encoded):
+                self._set_status(
+                    "Lightness-based depth suggestion added. Review and paint it; "
+                    "lightness is not recognized geometry."
+                )
         except (ValueError, MemoryError) as error:
             self._set_status(f"Cannot suggest depth: {error}")
 

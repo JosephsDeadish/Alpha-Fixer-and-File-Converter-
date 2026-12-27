@@ -296,6 +296,17 @@ def test_suggest_depth_is_explicit_masked_and_undoable(builder):
     assert builder._shading_layers[0]["depth_map"]
 
 
+def test_suggest_depth_reports_failed_project_validation(builder):
+    builder._shading_add.click()
+    before = copy.deepcopy(builder._shading_layers)
+    with patch("src.ui.texture_atlas_builder.validate_shading_layers",
+               side_effect=ValueError("budget exceeded")):
+        builder._shading_suggest_depth.click()
+    assert builder._shading_layers == before
+    assert "budget exceeded" in builder._status.text()
+    assert "suggestion added" not in builder._status.text().lower()
+
+
 def test_shading_tooltips_cycle_and_follow_mode_switches(builder):
     class Settings:
         mode = "Normal"
