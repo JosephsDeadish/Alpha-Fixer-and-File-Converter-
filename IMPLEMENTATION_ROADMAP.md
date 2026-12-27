@@ -282,23 +282,32 @@ working feature or focused test result does not complete a stage.
   required public-manifest check; unavailable or mismatched fixtures remain
   failures rather than being skipped. The runtime manifest loader resolved and
   checksum-verified all 35 entries from this cache with network access mocked
-  to fail, so no check was skipped. This local verification does not establish
+  to fail, so no check was skipped. Fresh-machine public-manifest audits now
+  use this cache without permitting sample downloads; a missing or invalid
+  cached fixture therefore remains a hard validation failure instead of
+  depending on the external host. This local verification does not establish
   a hosted workflow pass.
 - [ ] The Ubuntu one-file packaged audit passed launches 1–3, then launch 4
-  timed out at 75 seconds. Its output reached Qt multimedia/PipeWire optional
-  backend setup but did not reach `Main window shown`; capability and offline
-  self-tests passed and all packaged resource checks were ready. No diagnostic
-  identifies a leaked worker, temporary file, or extraction-path failure.
-  The verifier kills the process group on timeout and records captured output;
-  successful prior launches exited normally. The startup timeout remains
-  unresolved and needs a fresh hosted result before attributing it to cleanup
-  or application changes.
+  timed out at 75 seconds. The captured fourth launch logged `Starting
+  FORMATOMANCER`, initialized Qt multimedia, and emitted PipeWire's missing
+  `client.conf` warnings, but never logged `Main window shown`; launches 1–3
+  each showed the window and exited with code 0. Capability and offline
+  self-tests passed and all packaged resource checks were ready. The verifier
+  owns its capture and result paths in `TemporaryFile` /
+  `TemporaryDirectory` contexts and kills the launch process group on timeout.
+  Converter shutdown requests worker stops and applies bounded waits; selected
+  GIF frame files are kept only when a resumable journal references them.
+  None of these findings identifies a worker leak, temporary-file leak, or
+  extraction-path failure as the cause. Because the timeout occurs before the
+  main-window marker and no relevant worker/temp activity is logged, the
+  startup timeout remains unresolved pending a fresh hosted run.
 - [x] The Painter named-input failure was caused by its test fixture sharing
   the persistent Alpha Painter slot-store path across tests: earlier tests can
   fill a slot, making the initial “Paste All Zones” disabled assertion fail.
   The fixture now uses a per-test slot store; the assertions remain strict.
-  The complete preview/Painter regression module passed (158 tests), including
-  the named-input and max-zoom tests.
+  The preview/Painter, Converter layout, and MainWindow lifecycle regression
+  suites passed together locally (234 tests), including the named-input and
+  max-zoom tests.
 - [x] The compact Converter workspace moves Advanced settings into the
   full-width compact workspace instead of extending focus-reveal margins. Its
   focused layout/focus/resize suite passed (58 tests). Hosted validation for

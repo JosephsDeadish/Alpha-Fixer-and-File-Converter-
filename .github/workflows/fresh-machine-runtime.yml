@@ -267,7 +267,6 @@ jobs:
             --require-public-manifest-checks \
             --require-public-manifest-group-checks \
             --use-public-sample-manifests \
-            --allow-sample-downloads \
             --sample-cache-dir .sample-cache \
             --require-odd-probe-ready \
             --require-video-runtime \
@@ -319,7 +318,6 @@ jobs:
             --require-public-manifest-checks `
             --require-public-manifest-group-checks `
             --use-public-sample-manifests `
-            --allow-sample-downloads `
             --sample-cache-dir .sample-cache `
             --require-odd-probe-ready `
             --require-video-runtime `
