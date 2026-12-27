@@ -2667,6 +2667,14 @@ relevant code and validation scope are unchanged.
   alerts. Latest hosted runtime and Windows build runs (`52163058203`,
   `52163058209`) ended `action_required` with zero jobs; they are not validation
   results and no approval was requested.
+- **Atlas material-apply prerequisites — partial:** the Apply action is disabled
+  until an atlas, material source, and valid editable target are available. It
+  responds to region locks, mapping and target-scope changes; the material workspace
+  guidance identifies the missing prerequisite. UI regression coverage checks
+  enable/disable transitions. The integrated Atlas UI, material-mapping, and
+  editing workflow selection passed 164 tests with three existing Pillow
+  deprecation warnings. This does not establish the broader material mapping,
+  reconstruction, populated-layout, or Windows acceptance requirements.
 - **Painter live result and queue readability — partial:** the canvas formerly
   drew the source alpha rather than the current output alpha. It now uses the
   same zone priority, output enablement, soft coverage, and optional aligned

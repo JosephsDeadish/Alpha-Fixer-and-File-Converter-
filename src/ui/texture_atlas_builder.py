@@ -1486,9 +1486,9 @@ class TextureAtlasBuilder(QWidget):
                 "an unlocked garment region when useful."
             ),
         }.get(index, "Choose a workspace to edit the current atlas.")
-        if self._working_image is None:
+        if index != 1 and self._working_image is None:
             guidance = "Open an atlas to begin. " + guidance
-        elif index in (1, self._character_skin_tab_index, self._clothing_tab_index):
+        elif index in (self._character_skin_tab_index, self._clothing_tab_index):
             if not 0 <= self._selected < len(self._regions):
                 guidance = "Select or create a region first. " + guidance
             elif self._regions[self._selected].get("locked", False):
@@ -1502,6 +1502,15 @@ class TextureAtlasBuilder(QWidget):
             name = region.get("name") or f"Region {self._selected + 1}"
             state = "locked" if region.get("locked", False) else "editable"
             region_context = f"{name} · {state}. "
+        if index == 1:
+            if self._working_image is None:
+                region_context = "Open an atlas. "
+            elif not 0 <= self._selected < len(self._regions):
+                region_context = "Select or create a region. "
+            elif self._regions[self._selected].get("locked", False):
+                region_context = "Unlock or select an editable region. "
+            if self._material is None:
+                region_context += "Load or choose a material. "
         self._inspector_guidance.setText(region_context + guidance)
 
     @staticmethod
@@ -4744,9 +4753,15 @@ class TextureAtlasBuilder(QWidget):
         self._material_mesh_columns.valueChanged.connect(self._resize_mesh_grid)
         self._material_mesh_resolution.valueChanged.connect(self._set_mesh_resolution)
         self._material_mapping.currentIndexChanged.connect(self._material_mapping_changed)
+        self._material_mapping.currentIndexChanged.connect(
+            self._update_material_action_state
+        )
         self._material_mapping.currentIndexChanged.connect(self._refresh_sampling_mesh_visibility)
         self._material_mapping.currentIndexChanged.connect(self._update_radial_material_controls)
         self._material_scope.currentIndexChanged.connect(self._schedule_material_preview)
+        self._material_scope.currentIndexChanged.connect(
+            self._update_material_action_state
+        )
         self._material_scope.currentIndexChanged.connect(self._update_interior_sampling_controls)
         self._canvas.material_point_selected.connect(self._canvas_material_point_selected)
         self._material_repeat.toggled.connect(self._material_variation.setEnabled)
@@ -4755,6 +4770,7 @@ class TextureAtlasBuilder(QWidget):
         self._refresh_sampling_mesh_visibility()
         self._update_interior_sampling_controls()
         self._refresh_material_preset_list()
+        self._update_material_action_state()
         return page
 
     def _read_material_presets(self) -> list[dict]:
@@ -6423,6 +6439,7 @@ class TextureAtlasBuilder(QWidget):
         self._btn_extract_selected.setEnabled(active and self._working_image is not None)
         self._btn_replace_selected.setEnabled(editable and self._working_image is not None)
         self._refresh_clothing_guides()
+        self._update_material_action_state()
         self._update_inspector_guidance()
 
     def _commit_region_fields(self, *_args) -> None:
@@ -6584,6 +6601,8 @@ class TextureAtlasBuilder(QWidget):
             self._btn_workspace_material.setEnabled(
                 self._workspace_atlas_id is not None
             )
+            self._update_material_action_state()
+            self._update_inspector_guidance()
             self._set_status("Material loaded. Select an island to preview and apply.")
             self._schedule_material_preview()
             return True
@@ -8016,6 +8035,17 @@ class TextureAtlasBuilder(QWidget):
                     and any(not region.get("locked", False) for region in self._regions))
         return (0 <= self._selected < len(self._regions)
                 and not self._regions[self._selected].get("locked", False))
+
+    def _update_material_action_state(self, *_args) -> None:
+        button = getattr(self, "_btn_apply_material", None)
+        if button is None:
+            return
+        ready = (
+            self._working_image is not None
+            and self._material is not None
+            and self._material_targets_available()
+        )
+        button.setEnabled(ready)
 
     def _align_material_to_region(self) -> None:
         if not 0 <= self._selected < len(self._regions):

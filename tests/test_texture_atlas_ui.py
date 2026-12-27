@@ -899,14 +899,54 @@ def test_atlas_context_guidance_explains_missing_and_locked_material_prerequisit
         atlas_builder):
     builder = atlas_builder
     builder._inspector_context.setCurrentIndex(1)
-    assert "Select or create a region first." in builder._inspector_guidance.text()
+    assert "Select or create a region." in builder._inspector_guidance.text()
+    assert "Load or choose a material." in builder._inspector_guidance.text()
 
     builder._add_region_from_selection(2, 2, 8, 8)
     assert "Region 1 · editable." in builder._inspector_guidance.text()
+    assert "Load or choose a material." in builder._inspector_guidance.text()
     assert "Material preview is temporary" in builder._inspector_guidance.text()
 
     builder._region_locked.setChecked(True)
-    assert "selected region is locked" in builder._inspector_guidance.text()
+    assert "Unlock or select an editable region." in builder._inspector_guidance.text()
+
+
+def test_material_apply_requires_loaded_source_and_editable_targets(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    assert not builder._btn_apply_material.isEnabled()
+    working_image = builder._working_image
+    builder._working_image = None
+    builder._update_material_action_state()
+    assert not builder._btn_apply_material.isEnabled()
+    builder._working_image = working_image
+    builder._update_material_action_state()
+    builder._add_region_from_selection(2, 2, 8, 8)
+    assert not builder._btn_apply_material.isEnabled()
+
+    material_path = tmp_path / "material.png"
+    Image.new("RGBA", (4, 4), (220, 80, 40, 255)).save(material_path)
+    assert builder._load_material_path(str(material_path))
+    assert builder._btn_apply_material.isEnabled()
+
+    builder._regions[0]["locked"] = True
+    builder._update_region_controls()
+    assert not builder._btn_apply_material.isEnabled()
+    builder._regions[0]["locked"] = False
+    builder._update_region_controls()
+    assert builder._btn_apply_material.isEnabled()
+
+    builder._material_scope.setCurrentIndex(
+        builder._material_scope.findData("all")
+    )
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    assert not builder._btn_apply_material.isEnabled()
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("radial")
+    )
+    assert builder._btn_apply_material.isEnabled()
 
 
 @pytest.mark.parametrize("outcome", [[], ValueError("broken")])
