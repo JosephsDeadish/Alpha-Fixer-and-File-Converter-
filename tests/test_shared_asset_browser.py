@@ -300,6 +300,7 @@ def test_browser_catalog_filters_and_switching_clears_stale_preview(browser, app
     dialog = SharedAssetBrowserDialog(settings, catalog_assets=assets)
     try:
         dialog._source.setCurrentIndex(dialog._source.findData("catalog"))
+        assert not dialog._native_button.isEnabled()
         assert dialog._catalog_list.count() == 1
         dialog._filter.setText("leather")
         dialog._catalog_list.setCurrentRow(0)
@@ -308,6 +309,7 @@ def test_browser_catalog_filters_and_switching_clears_stale_preview(browser, app
         assert "Category: Leather" in dialog._metadata.text()
 
         dialog._source.setCurrentIndex(dialog._source.findData("files"))
+        assert dialog._native_button.isEnabled()
         assert dialog.selected_asset() is None
         assert dialog._preview.text() == "Select a file to preview"
         assert dialog._catalog_list.count() == 0 or (

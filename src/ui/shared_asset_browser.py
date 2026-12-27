@@ -772,7 +772,8 @@ class SharedAssetBrowserDialog(QDialog):
             self._views.setCurrentWidget(self._catalog_list)
             for widget in (
                 self._location, self._back_button, self._forward_button,
-                self._up_button, self._go_button,
+                self._up_button, self._go_button, self._native_button,
+                self._favorite_button, self._favorites_combo, self._view,
             ):
                 widget.setEnabled(False)
             self._comparison.hide()
@@ -782,7 +783,8 @@ class SharedAssetBrowserDialog(QDialog):
             return
         for widget in (
             self._location, self._back_button, self._forward_button,
-            self._up_button, self._go_button,
+            self._up_button, self._go_button, self._native_button,
+            self._favorite_button, self._favorites_combo, self._view,
         ):
             widget.setEnabled(True)
         if self._select_button.text() != "Add Selected":
@@ -973,6 +975,8 @@ class SharedAssetBrowserDialog(QDialog):
         )
 
     def _open_native_dialog(self):
+        if self._source is not None and self._source.currentData() == "catalog":
+            return
         self._selected_catalog_asset = None
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Select Files", self._location.text(), self._native_filter,
