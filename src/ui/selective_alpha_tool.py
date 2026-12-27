@@ -2185,6 +2185,46 @@ class SelectiveAlphaCanvas(QWidget):
             menu.deleteLater()
 
 
+class _CanvasActionBar(QScrollArea):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(False)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setAccessibleName("Painter canvas actions")
+        self._content = QWidget()
+        self._row = QHBoxLayout(self._content)
+        self._row.setContentsMargins(0, 0, 0, 0)
+        self._row.setSpacing(4)
+        self._row.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        self.setWidget(self._content)
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.timeout.connect(self._resize_to_content)
+        self._content.installEventFilter(self)
+
+    def addWidget(self, widget):
+        self._row.addWidget(widget)
+        for control in widget.findChildren(QWidget):
+            control.installEventFilter(self)
+        self._resize_timer.start(0)
+
+    def _resize_to_content(self):
+        self._row.activate()
+        self._content.adjustSize()
+        extent = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        self.setFixedHeight(self._content.height() + extent + 2 * self.frameWidth())
+
+    def eventFilter(self, obj, event):
+        if obj is self._content and event.type() in (
+            QEvent.Type.LayoutRequest, QEvent.Type.FontChange, QEvent.Type.StyleChange,
+        ):
+            self._resize_timer.start(0)
+        elif event.type() == QEvent.Type.FocusIn and isinstance(obj, QWidget):
+            self.ensureWidgetVisible(obj, 0, 0)
+        return super().eventFilter(obj, event)
+
+
 class _FloatingZoomOverlay(QFrame):
     """Themed floating overlay with Zoom In / Fit / Zoom Out buttons.
 
@@ -2193,8 +2233,9 @@ class _FloatingZoomOverlay(QFrame):
     ``resizeEvent`` to keep it pinned.
     """
 
-    def __init__(self, zoom_in_cb, zoom_out_cb, zoom_fit_cb, parent=None):
+    def __init__(self, zoom_in_cb, zoom_out_cb, zoom_fit_cb, parent=None, *, docked=False):
         super().__init__(parent)
+        self._docked = docked
         self.setObjectName("zoomOverlay")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         row = QGridLayout(self)
@@ -2231,7 +2272,7 @@ class _FloatingZoomOverlay(QFrame):
         self._position_timer = QTimer(self)
         self._position_timer.setSingleShot(True)
         self._position_timer.timeout.connect(self._refresh_position)
-        if parent is not None:
+        if parent is not None and not docked:
             parent.installEventFilter(self)
         self.refresh_icons()
         self.adjustSize()
@@ -2253,6 +2294,8 @@ class _FloatingZoomOverlay(QFrame):
 
     def reposition(self, parent_size) -> None:
         """Pin the overlay to the top-right corner of *parent_size*."""
+        if self._docked:
+            return
         margin = 6
         row = self.layout()
         margins = row.contentsMargins()
@@ -2310,8 +2353,9 @@ class _FloatingHistoryOverlay(QFrame):
     labels_toggled       = pyqtSignal(bool)
     all_zones_toggled    = pyqtSignal(bool)   # True = show all, False = hide all
 
-    def __init__(self, undo_cb, redo_cb, parent=None):
+    def __init__(self, undo_cb, redo_cb, parent=None, *, docked=False):
         super().__init__(parent)
+        self._docked = docked
         self.setObjectName("historyOverlay")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         outer = QVBoxLayout(self)
@@ -2320,10 +2364,11 @@ class _FloatingHistoryOverlay(QFrame):
         self._scroll_area = QScrollArea(self)
         self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll_area.setWidgetResizable(docked)
         self._scroll_content = QWidget()
         self._scroll_area.setWidget(self._scroll_content)
         outer.addWidget(self._scroll_area)
-        vlay = QVBoxLayout(self._scroll_content)
+        vlay = QHBoxLayout(self._scroll_content) if docked else QVBoxLayout(self._scroll_content)
         vlay.setContentsMargins(4, 3, 4, 3)
         vlay.setSpacing(3)
 
@@ -2393,7 +2438,7 @@ class _FloatingHistoryOverlay(QFrame):
         for control in (self._btn_undo, self._btn_redo, self._chk_highlight,
                         self._chk_labels, self._btn_all_vis):
             control.installEventFilter(self)
-        if parent is not None:
+        if parent is not None and not docked:
             parent.installEventFilter(self)
         self.raise_()
 
@@ -2404,6 +2449,12 @@ class _FloatingHistoryOverlay(QFrame):
             manager.register(self._btn_all_vis, key)
 
     def _refresh_position(self):
+        if self._docked:
+            self._scroll_content.layout().activate()
+            hint = self._scroll_content.sizeHint()
+            self._scroll_area.setFixedSize(hint)
+            self.adjustSize()
+            return
         parent = self.parentWidget()
         if parent is not None:
             zoom = parent.findChild(_FloatingZoomOverlay)
@@ -2501,6 +2552,9 @@ class _FloatingHistoryOverlay(QFrame):
 
     def reposition(self, parent_size) -> None:
         """Keep controls scrollable within the canvas, reserving room for zoom."""
+        if self._docked:
+            self._refresh_position()
+            return
         from PyQt6.QtWidgets import QBoxLayout
 
         margin = 6
@@ -4695,6 +4749,8 @@ class SelectiveAlphaTool(QWidget):
         rv = QVBoxLayout(right_widget)
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(2)
+        self._canvas_action_bar = _CanvasActionBar(right_widget)
+        rv.addWidget(self._canvas_action_bar)
         rv.addWidget(self._canvas, 1)
         self._status_lbl = QLabel("")
         self._status_lbl.setProperty("toolGuidance", True)
@@ -4759,19 +4815,24 @@ class SelectiveAlphaTool(QWidget):
             lambda _checked: self._save_settings()
         )
 
-        # ── Floating zoom overlay pinned to the top-right of the canvas ───
+        # Canvas actions are separate from the editing surface.
         self._zoom_overlay = _FloatingZoomOverlay(
-            self._zoom_in, self._zoom_out, self._zoom_reset, self._canvas
+            self._zoom_in, self._zoom_out, self._zoom_reset,
+            self._canvas_action_bar._content, docked=True,
         )
         self._zoom_overlay.adjustSize()
         # Keep the zoom percentage label in the overlay in sync with the canvas.
         self._canvas.zoom_changed.connect(self._zoom_overlay.set_zoom)
 
-        # ── Floating undo/redo overlay pinned to the top-left of the canvas ─
         self._history_overlay = _FloatingHistoryOverlay(
-            self._on_undo_mask, self._on_redo_mask, self._canvas
+            self._on_undo_mask, self._on_redo_mask,
+            self._canvas_action_bar._content, docked=True,
         )
         self._history_overlay.adjustSize()
+        self._history_overlay._refresh_position()
+        self._canvas_action_bar.addWidget(self._history_overlay)
+        self._canvas_action_bar.addWidget(self._zoom_overlay)
+        QWidget.setTabOrder(self._history_overlay._btn_all_vis, self._zoom_overlay._zoom_buttons[0])
         # Connect canvas undo/redo availability signals to the floating overlay.
         self._canvas.undo_available.connect(self._history_overlay.set_undo_enabled)
         self._canvas.redo_available.connect(self._history_overlay.set_redo_enabled)
@@ -4785,8 +4846,6 @@ class SelectiveAlphaTool(QWidget):
         self._history_overlay.all_zones_toggled.connect(self._on_all_zones_from_overlay)
         self._history_overlay.set_all_zones_visible(self._btn_show_highlights.isChecked())
 
-        # Install an event filter on the canvas so the overlays stay pinned
-        # whenever the canvas is resized.
         self._canvas.installEventFilter(self)
 
         # Sync initial tool to canvas
@@ -8265,11 +8324,6 @@ class SelectiveAlphaTool(QWidget):
                 self._last_workspace_focus_ref = weakref.ref(obj)
             if self._controls_scroll.widget().isAncestorOf(obj):
                 QTimer.singleShot(0, self._reveal_focused_control)
-        if obj is getattr(self, "_canvas", None) and event.type() == QEvent.Type.Resize:
-            self._zoom_overlay.reposition(event.size())
-            self._zoom_overlay.raise_()
-            self._history_overlay.reposition(event.size())
-            self._history_overlay.raise_()
         return False
 
     def _reveal_focused_control(self) -> None:

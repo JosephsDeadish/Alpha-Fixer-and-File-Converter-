@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -338,6 +340,53 @@ def test_zoom_mapping_and_empty_zone_copy(workspace):
     expected = np.zeros((128, 128), dtype=np.uint8)
     expected[50:71, 45:71] = 1
     np.testing.assert_array_equal(canvas._masks[0], expected)
+
+
+def test_docked_actions_leave_canvas_editable_and_undoable(workspace):
+    painter, path = workspace
+    source = path / "docked-source.png"
+    output = path / "docked-output.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 211)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._tool_btns["rect"].click()
+    painter._ze_alpha_spin.setValue(0)
+    canvas.zoom_by(1.25)
+    for coordinates in ((45, 50), (70, 70)):
+        point = image_point(canvas, *coordinates)
+        assert QApplication.widgetAt(canvas.mapToGlobal(point)) is canvas
+    gesture(canvas, (45, 50), (70, 70))
+    expected = canvas._masks[0].copy()
+    assert np.count_nonzero(expected) == 26 * 21
+    screenshot_dir = os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
+    if screenshot_dir:
+        screenshot = Path(screenshot_dir)
+        screenshot.mkdir(parents=True, exist_ok=True)
+        assert painter.grab().save(str(screenshot / "painter-docked-actions.png"))
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._on_save()
+    with Image.open(output) as exported:
+        assert exported.getpixel((45, 50))[3] == 0
+        assert exported.getpixel((44, 50))[3] == 211
+
+    bar = painter._canvas_action_bar
+    for button in (painter._history_overlay._btn_undo,
+                   painter._history_overlay._btn_redo):
+        button.setFocus()
+        QTest.qWait(20)
+        viewport = bar.viewport()
+        bounds = button.rect().translated(button.mapTo(viewport, QPoint()))
+        assert viewport.rect().contains(bounds)
+        target = QApplication.widgetAt(button.mapToGlobal(button.rect().center()))
+        assert target is button
+        QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+        if button is painter._history_overlay._btn_undo:
+            assert not canvas._masks[0].any()
+        else:
+            np.testing.assert_array_equal(canvas._masks[0], expected)
 
 
 def test_low_intensity_mouse_click_keeps_coverage_visible_and_applies_alpha(workspace):

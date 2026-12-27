@@ -210,7 +210,8 @@ def test_painter_zoom_overlay_avoids_history_and_updates_actual_canvas(painter, 
     for _ in range(15):
         app.processEvents()
     overlay = painter._zoom_overlay
-    assert painter._canvas.rect().contains(overlay.geometry())
+    assert painter._canvas_action_bar.isAncestorOf(overlay)
+    assert not painter._canvas.isAncestorOf(overlay)
     assert not overlay.geometry().intersects(painter._history_overlay.geometry())
     overlay._zoom_buttons[1].click()
     before = overlay._zoom_lbl.text()
@@ -344,13 +345,23 @@ def test_painter_short_actual_canvas_keeps_controls_and_masks(painter, app, tmp_
     masks = canvas.get_all_masks()
     history.set_undo_count(9999)
     history.set_redo_count(9999)
-    settle_painter_overlays(app, canvas, history, zoom)
+    for _ in range(25):
+        app.processEvents()
+    assert not history._position_timer.isActive()
+    assert not zoom._position_timer.isActive()
+    assert painter._canvas_action_bar.isAncestorOf(history)
+    assert painter._canvas_action_bar.isAncestorOf(zoom)
+    assert not canvas.isAncestorOf(history)
+    assert not canvas.isAncestorOf(zoom)
     for control, attribute in [
         (history._chk_highlight, "_show_zero_alpha"),
         (history._chk_labels, "_show_alpha_labels"),
     ]:
         before = getattr(canvas, attribute)
         focus_visible_history_control(app, history, control)
+        viewport = painter._canvas_action_bar.viewport()
+        bounds = control.rect().translated(control.mapTo(viewport, QPoint()))
+        assert viewport.rect().contains(bounds)
         QTest.keyClick(control, Qt.Key.Key_Space)
         assert getattr(canvas, attribute) != before
     focus_visible_history_control(app, history, history._btn_all_vis)
@@ -359,17 +370,25 @@ def test_painter_short_actual_canvas_keeps_controls_and_masks(painter, app, tmp_
     focus_visible_history_control(app, history, history._btn_undo)
     QTest.keyClick(history._btn_undo, Qt.Key.Key_Space)
     assert not canvas._masks[0].any()
-    settle_painter_overlays(app, canvas, history, zoom)
+    for _ in range(25):
+        app.processEvents()
     focus_visible_history_control(app, history, history._btn_redo)
     QTest.keyClick(history._btn_redo, Qt.Key.Key_Space)
     assert all(np.array_equal(before, after) for before, after in zip(masks, canvas.get_all_masks()))
     for button in zoom._zoom_buttons:
         button.setFocus()
+        app.processEvents()
         assert button.hasFocus()
+        viewport = painter._canvas_action_bar.viewport()
+        assert viewport.rect().contains(
+            button.rect().translated(button.mapTo(viewport, QPoint()))
+        )
         QTest.keyClick(button, Qt.Key.Key_Space)
-    settle_painter_overlays(app, canvas, history, zoom)
+    for _ in range(25):
+        app.processEvents()
     canvas.setFixedSize(900, 700)
-    settle_painter_overlays(app, canvas, history, zoom)
+    for _ in range(25):
+        app.processEvents()
     assert history._scroll_area.verticalScrollBar().maximum() == 0
     assert history._chk_highlight.text() == "Highlight transparent"
 

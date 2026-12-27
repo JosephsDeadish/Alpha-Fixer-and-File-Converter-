@@ -1344,8 +1344,18 @@ class TextureAtlasBuilder(QWidget):
         )
         self._canvas.region_vertex_drag_finished.connect(self._finish_region_vertex_drag)
         self._workspace.addWidget(self._canvas)
+        inspector_container = QWidget()
+        inspector_container.setMinimumWidth(270)
+        inspector_layout = QVBoxLayout(inspector_container)
+        inspector_layout.setContentsMargins(0, 0, 0, 0)
+        inspector_layout.setSpacing(4)
+        self._inspector_context = QComboBox()
+        self._inspector_context.setAccessibleName("Atlas workspace context")
+        self._inspector_context.setToolTip(
+            "Choose an editing context. The tabs below provide the same contexts."
+        )
+        inspector_layout.addWidget(self._inspector_context)
         self._inspector = QTabWidget()
-        self._inspector.setMinimumWidth(270)
         self._inspector.addTab(self._build_region_panel(), "Regions")
         self._inspector.addTab(self._build_material_panel(), "Materials & Wrapping")
         self._inspector.addTab(self._build_seam_panel(), "Seams")
@@ -1371,8 +1381,17 @@ class TextureAtlasBuilder(QWidget):
         self._clothing_tab_index = self._inspector.addTab(
             self._build_clothing_panel(), "Clothing & Fabric"
         )
+        for index in range(self._inspector.count()):
+            self._inspector_context.addItem(self._inspector.tabText(index))
+        self._inspector_context.currentIndexChanged.connect(
+            self._inspector.setCurrentIndex
+        )
+        self._inspector.currentChanged.connect(
+            self._inspector_context.setCurrentIndex
+        )
         self._inspector.currentChanged.connect(self._material_tab_changed)
-        self._workspace.addWidget(self._inspector)
+        inspector_layout.addWidget(self._inspector, 1)
+        self._workspace.addWidget(inspector_container)
         self._workspace.setStretchFactor(0, 1)
         self._workspace.setStretchFactor(1, 0)
         self._workspace.setSizes([7, 3])
@@ -1387,6 +1406,8 @@ class TextureAtlasBuilder(QWidget):
         self._status.setWordWrap(True)
         self._status.setAccessibleName("Texture Atlas Builder status")
         root.addWidget(self._status)
+        self._update_region_controls()
+        self._update_region_filter()
 
     @staticmethod
     def _page(title: str) -> tuple[QWidget, QVBoxLayout]:
@@ -3924,35 +3945,30 @@ class TextureAtlasBuilder(QWidget):
             self._detail_commit(target, "Detail layer order changed.")
 
     def _build_region_panel(self) -> QWidget:
-        page, layout = self._page("Detected or manually selected atlas regions.")
-        self._selection_mode = QComboBox()
-        for label, value in (
-            ("Rectangle", "rectangle"),
-            ("Polygon", "polygon"),
-            ("Freehand", "freehand"),
-        ):
-            self._selection_mode.addItem(label, value)
-        layout.addWidget(QLabel("Canvas selection shape"))
-        layout.addWidget(self._selection_mode)
-        selection_hint = QLabel("Double-click or right-click to finish polygon selection.")
-        selection_hint.setWordWrap(True)
-        layout.addWidget(selection_hint)
-        self._btn_seed_region = self._button(
-            "Select connected color region…", self._select_seed_color_region, layout,
-        )
-        self._btn_split_region = self._button(
-            "Split selected region by seed…", self._split_region_by_seed, layout,
-        )
-        self._contour_editing = QCheckBox("Edit region contours")
-        self._contour_editing.setToolTip(
-            "Drag contour handles to reshape polygon and detected mask regions. "
-            "Concavities and holes are retained; source alpha is unchanged."
-        )
-        self._contour_editing.toggled.connect(lambda _checked: self._refresh_canvas())
-        layout.addWidget(self._contour_editing)
+        page, layout = self._page("Regions · select an entry to edit its existing UV bounds.")
+        self._region_filter = QLineEdit()
+        self._region_filter.setPlaceholderText("Filter regions by name or group")
+        self._region_filter.setClearButtonEnabled(True)
+        self._region_filter.setAccessibleName("Filter regions by name or group")
+        self._region_filter.textChanged.connect(self._update_region_filter)
+        layout.addWidget(self._region_filter)
+        self._region_lock_filter = QComboBox()
+        self._region_lock_filter.setAccessibleName("Filter regions by lock state")
+        self._region_lock_filter.addItem("All regions", "all")
+        self._region_lock_filter.addItem("Unlocked regions", "unlocked")
+        self._region_lock_filter.addItem("Locked regions", "locked")
+        self._region_lock_filter.currentIndexChanged.connect(self._update_region_filter)
+        layout.addWidget(self._region_lock_filter)
+        self._region_filter_summary = QLabel()
+        self._region_filter_summary.setWordWrap(True)
+        self._region_filter_summary.setAccessibleName("Region filter summary")
+        layout.addWidget(self._region_filter_summary)
         self._region_list = QListWidget()
+        self._region_list.setAccessibleName("Atlas regions")
+        self._region_list.setMinimumHeight(100)
+        self._region_list.setMaximumHeight(180)
         self._region_list.currentRowChanged.connect(self._select_region)
-        layout.addWidget(self._region_list, 1)
+        layout.addWidget(self._region_list)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._region_name = QLineEdit()
@@ -3981,6 +3997,33 @@ class TextureAtlasBuilder(QWidget):
         layout.addLayout(row)
         self._btn_extract_selected = self._button("Extract selected…", self._extract_selected, layout)
         self._btn_replace_selected = self._button("Replace selected…", self._replace_selected, layout)
+
+        layout.addWidget(QLabel("Create or reshape regions"))
+        self._selection_mode = QComboBox()
+        for label, value in (
+            ("Rectangle", "rectangle"),
+            ("Polygon", "polygon"),
+            ("Freehand", "freehand"),
+        ):
+            self._selection_mode.addItem(label, value)
+        layout.addWidget(QLabel("Canvas selection shape"))
+        layout.addWidget(self._selection_mode)
+        selection_hint = QLabel("Double-click or right-click to finish polygon selection.")
+        selection_hint.setWordWrap(True)
+        layout.addWidget(selection_hint)
+        self._btn_seed_region = self._button(
+            "Select connected color region…", self._select_seed_color_region, layout,
+        )
+        self._btn_split_region = self._button(
+            "Split selected region by seed…", self._split_region_by_seed, layout,
+        )
+        self._contour_editing = QCheckBox("Edit region contours")
+        self._contour_editing.setToolTip(
+            "Drag contour handles to reshape polygon and detected mask regions. "
+            "Concavities and holes are retained; source alpha is unchanged."
+        )
+        self._contour_editing.toggled.connect(lambda _checked: self._refresh_canvas())
+        layout.addWidget(self._contour_editing)
         self._btn_replace_batch = self._button("Batch replace by region name…", self._replace_batch, layout)
         self._btn_visual_replace_batch = QPushButton(
             "Visual Browse replacements…"
@@ -6200,6 +6243,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _select_region(self, index: int) -> None:
         self._selected = index if 0 <= index < len(self._regions) else -1
+        self._update_region_filter()
         self._update_region_controls()
         self._refresh_interior_sampling_controls()
         self._refresh_canvas()
@@ -6216,11 +6260,41 @@ class TextureAtlasBuilder(QWidget):
                 label = "🔒 " + label
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, region["name"])
+            item.setToolTip(
+                f"{label}\n{region['width']} × {region['height']} at "
+                f"({region['x']}, {region['y']})"
+            )
             self._region_list.addItem(item)
         self._region_list.setCurrentRow(self._selected)
         self._region_list.blockSignals(False)
+        self._update_region_filter()
         self._update_region_controls()
         self._refresh_linked_region_choices()
+
+    def _update_region_filter(self, *_args) -> None:
+        query = self._region_filter.text().strip().casefold()
+        lock_filter = self._region_lock_filter.currentData()
+        visible = 0
+        selected_hidden = False
+        was_blocked = self._region_list.blockSignals(True)
+        for index, region in enumerate(self._regions):
+            name = region.get("name", "").casefold()
+            group = region.get("group", "").casefold()
+            locked = bool(region.get("locked", False))
+            matches = (
+                (not query or query in name or query in group)
+                and (lock_filter == "all"
+                     or (lock_filter == "locked") == locked)
+            )
+            self._region_list.item(index).setHidden(not matches)
+            visible += int(matches)
+            selected_hidden |= index == self._selected and not matches
+        self._region_list.setCurrentRow(self._selected)
+        self._region_list.blockSignals(was_blocked)
+        summary = f"{visible} of {len(self._regions)} regions shown"
+        if selected_hidden:
+            summary += " · selected region hidden by filter"
+        self._region_filter_summary.setText(summary)
 
     def _update_region_controls(self) -> None:
         active = 0 <= self._selected < len(self._regions)
@@ -6249,6 +6323,10 @@ class TextureAtlasBuilder(QWidget):
         for spin in self._region_spins.values():
             spin.setEnabled(editable)
         self._region_locked.setEnabled(active)
+        self._btn_duplicate.setEnabled(active)
+        self._btn_delete.setEnabled(editable)
+        self._btn_extract_selected.setEnabled(active and self._working_image is not None)
+        self._btn_replace_selected.setEnabled(editable and self._working_image is not None)
         self._refresh_clothing_guides()
 
     def _commit_region_fields(self, *_args) -> None:

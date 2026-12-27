@@ -406,7 +406,10 @@ def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
     assert painter._main_splitter.widget(0) is painter._central_workspace
     assert painter._main_splitter.widget(1) is painter._controls_scroll
     assert painter._palette_scroll.isAncestorOf(painter._tool_btns["freehand"])
-    assert painter._zoom_overlay.parentWidget() is painter._canvas
+    assert painter._canvas_action_bar.isAncestorOf(painter._zoom_overlay)
+    assert painter._canvas_action_bar.isAncestorOf(painter._history_overlay)
+    assert not painter._canvas.isAncestorOf(painter._zoom_overlay)
+    assert not painter._canvas.isAncestorOf(painter._history_overlay)
     assert painter._canvas.has_image()
     assert painter._context_toolbar.isVisible()
     assert painter._status_lbl.isVisible()

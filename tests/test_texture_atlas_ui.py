@@ -791,6 +791,106 @@ def test_compact_atlas_default_splitter_favors_canvas_and_restores_preference(at
     assert restored_inspector > restored_canvas
 
 
+def test_region_filter_keeps_original_indices_and_undoable_edits(atlas_builder, app):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 4, 4)
+    builder._add_region_from_selection(7, 1, 4, 4)
+    builder._add_region_from_selection(13, 1, 4, 4)
+    builder._region_list.setCurrentRow(0)
+    builder._region_group.setText("Body")
+    builder._region_group.editingFinished.emit()
+    builder._region_list.setCurrentRow(1)
+    builder._region_name.setText("Sleeve")
+    builder._region_name.editingFinished.emit()
+    builder._region_locked.setChecked(True)
+    builder._region_list.setCurrentRow(2)
+    builder._region_group.setText("BODY")
+    builder._region_group.editingFinished.emit()
+
+    builder.resize(1280, 720)
+    builder.show()
+    app.processEvents()
+    QTest.keyClicks(builder._region_filter, "body")
+    assert [builder._region_list.item(i).isHidden() for i in range(3)] == [
+        False, True, False,
+    ]
+    assert builder._region_filter_summary.text() == "2 of 3 regions shown"
+    QTest.mouseClick(
+        builder._region_list.viewport(), Qt.MouseButton.LeftButton,
+        pos=builder._region_list.visualItemRect(builder._region_list.item(0)).center(),
+    )
+    assert builder._selected == 0
+    QTest.keyClick(builder._region_list, Qt.Key.Key_Down)
+    assert builder._selected == 2
+    builder._region_name.setText("Boot")
+    builder._region_name.editingFinished.emit()
+    assert builder._regions[2]["name"] == "Boot"
+    assert builder._regions[1]["name"] == "Sleeve"
+    builder.undo()
+    assert builder._regions[2]["name"] == "Region 3"
+    builder.redo()
+    assert builder._regions[2]["name"] == "Boot"
+
+    builder._region_filter.setText("sleeve")
+    assert builder._selected == 2
+    assert "selected region hidden" in builder._region_filter_summary.text()
+    builder._region_list.setCurrentRow(1)
+    assert builder._selected == 1
+    assert not builder._btn_delete.isEnabled()
+    assert not builder._btn_replace_selected.isEnabled()
+    assert builder._btn_extract_selected.isEnabled()
+    builder._region_lock_filter.setCurrentIndex(
+        builder._region_lock_filter.findData("unlocked")
+    )
+    assert builder._region_filter_summary.text().startswith("0 of 3")
+    assert builder._selected == 1
+    builder._region_filter.clear()
+    builder._region_lock_filter.setCurrentIndex(0)
+    assert builder._region_list.currentRow() == 1
+    assert builder._region_locked.isChecked()
+
+
+def test_filtered_region_duplicate_delete_and_history_keep_row_identity(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 4, 4)
+    builder._add_region_from_selection(7, 1, 4, 4)
+    builder._region_filter.setText("Region 1")
+    builder._region_list.setCurrentRow(0)
+    builder._btn_duplicate.click()
+    assert [region["name"] for region in builder._regions] == [
+        "Region 1", "Region 2", "Region 1 copy",
+    ]
+    assert builder._selected == 2
+    assert builder._region_list.item(1).isHidden()
+    builder._btn_delete.click()
+    assert [region["name"] for region in builder._regions] == ["Region 1", "Region 2"]
+    assert builder._selected == 1
+    assert "selected region hidden" in builder._region_filter_summary.text()
+    builder.undo()
+    assert builder._regions[2]["name"] == "Region 1 copy"
+    builder.redo()
+    assert [region["name"] for region in builder._regions] == ["Region 1", "Region 2"]
+    builder._region_filter.clear()
+    assert builder._region_list.currentRow() == builder._selected
+
+
+def test_workspace_context_selector_tracks_tabs_at_compact_size(atlas_builder, app):
+    builder = atlas_builder
+    builder.resize(640, 480)
+    builder.show()
+    app.processEvents()
+    context = builder._inspector_context
+    assert context.count() == builder._inspector.count()
+    context.setFocus()
+    QTest.keyClick(context, Qt.Key.Key_End)
+    assert builder._inspector.currentIndex() == builder._clothing_tab_index
+    builder._inspector.setCurrentIndex(builder._shading_tab_index)
+    assert context.currentIndex() == builder._shading_tab_index
+    assert context.isVisible()
+    assert context.width() >= 250
+    assert builder._workspace.sizes()[0] >= builder._workspace.sizes()[1]
+
+
 @pytest.mark.parametrize("outcome", [[], ValueError("broken")])
 def test_detection_retry_keeps_pending_review_on_empty_or_error(atlas_builder, outcome):
     builder = atlas_builder
