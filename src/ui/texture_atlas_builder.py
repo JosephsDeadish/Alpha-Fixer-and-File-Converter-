@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QGroupBox, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
+    QGroupBox, QMenu, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..core.texture_atlas import (
@@ -161,6 +161,20 @@ def _dropped_image_path(mime_data):
     if Path(path).suffix.lower() not in SUPPORTED_READ or not Path(path).is_file():
         return None
     return path
+
+
+def _load_import_image(path, pixel_limit=MAX_ATLAS_PIXELS):
+    try:
+        with Image.open(path) as probe:
+            if probe.width * probe.height > pixel_limit:
+                raise ValueError(f"Image exceeds the {pixel_limit:,}-pixel working limit")
+    except Image.UnidentifiedImageError:
+        pass
+    image = load_image(path, pixel_limit=pixel_limit)
+    if image.width * image.height > pixel_limit:
+        image.close()
+        raise ValueError(f"Image exceeds the {pixel_limit:,}-pixel working limit")
+    return image
 
 
 def _render_atlas(base, regions, details, shading, *, include_details=True):
@@ -1357,6 +1371,33 @@ class TextureAtlasBuilder(QWidget):
                 button.setMinimumHeight(30)
                 toolbar.addWidget(button)
                 setattr(self, "_btn_" + key, button)
+                if key == "open_atlas":
+                    self._import_menu_button = QToolButton()
+                    self._import_menu_button.setText("Import…")
+                    self._import_menu_button.setAccessibleName("Import Atlas editing assets")
+                    self._import_menu_button.setToolTip(
+                        "Import a material, detail, reference, mask, or depth map. "
+                        "Open Atlas loads the original texture separately."
+                    )
+                    self._import_menu_button.setPopupMode(
+                        QToolButton.ToolButtonPopupMode.InstantPopup
+                    )
+                    menu = QMenu(self._import_menu_button)
+                    for label, slot_name in (
+                        ("Material / replacement texture…", "_load_material"),
+                        ("Detail layer…", "_import_detail"),
+                        ("Reference alpha image…", "_choose_reference_alpha"),
+                        ("Detail layer mask…", "_import_detail_mask"),
+                        ("Shading depth map…", "_shading_load_depth_map"),
+                        ("Offline asset library…", "_import_library_asset"),
+                    ):
+                        action = menu.addAction(label)
+                        action.triggered.connect(
+                            lambda checked=False, name=slot_name:
+                            self._start_import(name)
+                        )
+                    self._import_menu_button.setMenu(menu)
+                    toolbar.addWidget(self._import_menu_button)
             toolbar.addStretch(1)
             toolbar_scroll = QScrollArea()
             toolbar_scroll.setWidgetResizable(True)
@@ -1561,6 +1602,32 @@ class TextureAtlasBuilder(QWidget):
             if self._material is None:
                 region_context += "Load or choose a material. "
         self._inspector_guidance.setText(region_context + guidance)
+
+    def _start_import(self, name: str) -> None:
+        if name == "_load_material":
+            self._inspector.setCurrentIndex(1)
+        elif name == "_import_detail":
+            self._inspector.setCurrentIndex(self._details_tab_index)
+            if self._working_image is None:
+                self._set_status("Open an atlas before importing a detail layer.")
+                return
+        elif name == "_import_detail_mask":
+            self._inspector.setCurrentIndex(self._details_tab_index)
+            if not 0 <= self._detail_list.currentRow() < len(self._detail_layers):
+                self._set_status("Import and select a detail layer before importing its mask.")
+                return
+        elif name == "_shading_load_depth_map":
+            self._inspector.setCurrentIndex(self._shading_tab_index)
+            if self._working_image is None or not (
+                0 <= self._shading_list.currentRow() < len(self._shading_layers)
+            ):
+                self._set_status("Open an atlas and add or select a shading layer before importing a depth map.")
+                return
+        elif name == "_choose_reference_alpha":
+            self._inspector.setCurrentIndex(0)
+        elif name == "_import_library_asset":
+            self._inspector.setCurrentIndex(self._asset_library_tab_index)
+        getattr(self, name)()
 
     @staticmethod
     def _page(title: str) -> tuple[QWidget, QVBoxLayout]:
@@ -2340,6 +2407,8 @@ class TextureAtlasBuilder(QWidget):
         self._asset_list = QListWidget()
         self._asset_list.setIconSize(QPixmap(48, 48).size())
         self._asset_list.setAccessibleName("Searchable Atlas asset results")
+        self._asset_thumbnail_preview = QLabel()
+        self._asset_thumbnail_preview.setAccessibleName("Selected Atlas asset thumbnail")
         self._asset_preview = QLabel("Select an asset to preview its details.")
         self._asset_preview.setWordWrap(True)
         self._asset_preview.setMinimumHeight(70)
@@ -2348,6 +2417,7 @@ class TextureAtlasBuilder(QWidget):
         self._asset_status.setWordWrap(True)
         self._asset_status.setAccessibleName("Atlas asset library status")
         layout.addWidget(self._asset_list, 1)
+        layout.addWidget(self._asset_thumbnail_preview)
         layout.addWidget(self._asset_preview)
         layout.addWidget(self._asset_status)
 
@@ -2474,13 +2544,14 @@ class TextureAtlasBuilder(QWidget):
             button.setEnabled(enabled)
         if asset is None:
             self._asset_preview.setText("Select an asset to preview its details.")
-            self._asset_preview.setPixmap(QPixmap())
+            self._asset_thumbnail_preview.clear()
             return
+        self._asset_thumbnail_preview.clear()
         if asset["thumbnail"]:
             raw = base64.b64decode(asset["thumbnail"], validate=True)
             pixmap = QPixmap()
             if pixmap.loadFromData(raw, "PNG"):
-                self._asset_preview.setPixmap(
+                self._asset_thumbnail_preview.setPixmap(
                     pixmap.scaled(
                         64, 64, Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation,
@@ -2548,12 +2619,11 @@ class TextureAtlasBuilder(QWidget):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-            for index in range(self._asset_list.count()):
-                item = self._asset_list.item(index)
-                if item.data(Qt.ItemDataRole.UserRole) == asset["id"]:
-                    self._asset_list.setCurrentItem(item)
-                    self._apply_library_asset()
-                    return
+            if self._select_library_asset(asset["id"]):
+                self._apply_library_asset()
+            else:
+                self._set_status("The selected catalog asset is no longer available.")
+            return
         paths = dialog.selected_paths()
         if paths:
             for path in paths:
@@ -2668,7 +2738,7 @@ class TextureAtlasBuilder(QWidget):
         self._remember_asset_dialog_path(path)
         self._import_library_asset_path(path)
 
-    def _import_library_asset_path(self, path: str) -> None:
+    def _import_library_asset_path(self, path: str, *, image_kind=None):
         if len(self._asset_library["assets"]) >= MAX_ASSETS:
             self._set_status("The offline asset library is full; delete an asset first.")
             return
@@ -2692,7 +2762,7 @@ class TextureAtlasBuilder(QWidget):
                     category=self._asset_category.text(),
                 )
             else:
-                asset = self._import_library_image(path)
+                asset = self._import_library_image(path, kind=image_kind)
             document = copy.deepcopy(self._asset_library)
             document["assets"].append(asset)
             self._persist_asset_library(document)
@@ -2700,12 +2770,28 @@ class TextureAtlasBuilder(QWidget):
             self._show_error("Cannot import Atlas asset", error)
             return
         self._refresh_asset_library()
+        if self._select_library_asset(asset["id"]):
+            self._asset_list.scrollToItem(self._asset_list.currentItem())
         self._set_status(
             f"Imported “{asset['name']}” into the offline library; source file unchanged."
         )
+        return asset
 
-    def _import_library_image(self, path: str) -> dict:
-        kind = self._asset_type.currentData()
+    def _select_library_asset(self, asset_id: str) -> bool:
+        self._asset_search.clear()
+        self._asset_type_filter.setCurrentIndex(0)
+        self._asset_category_filter.setCurrentIndex(0)
+        self._asset_favorites_only.setChecked(False)
+        self._refresh_asset_library()
+        for index in range(self._asset_list.count()):
+            item = self._asset_list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == asset_id:
+                self._asset_list.setCurrentItem(item)
+                return True
+        return False
+
+    def _import_library_image(self, path: str, *, kind=None) -> dict:
+        kind = kind or self._asset_type.currentData()
         if kind not in ("material", "fabric", "detail", "mask"):
             raise ValueError(
                 "Image imports support Material, Fabric, Details, or Mask assets."
@@ -2720,7 +2806,7 @@ class TextureAtlasBuilder(QWidget):
                 thumbnail=thumbnail,
             )
         limit = MAX_ATLAS_PIXELS
-        with load_image(path, pixel_limit=limit) as source:
+        with _load_import_image(path, pixel_limit=limit) as source:
             image = (
                 source.convert("L") if kind == "mask"
                 else source.convert("RGBA")
@@ -4752,8 +4838,30 @@ class TextureAtlasBuilder(QWidget):
         return page
 
     def _build_material_panel(self) -> QWidget:
-        page, layout = self._page("Fit an imported material to a selected UV island; transparency is preserved.")
+        page, layout = self._page(
+            "1. Open an atlas and select a region.  2. Import a replacement texture.  "
+            "3. Preview, then apply. The original atlas alpha is preserved."
+        )
         layout.setContentsMargins(7, 8, 7, 8)
+        self._btn_load_material = self._button(
+            "Import material / replacement texture…", self._load_material, layout,
+        )
+        self._material_name = QLabel("No material loaded")
+        self._material_name.setWordWrap(True)
+        layout.addWidget(self._material_name)
+        preview_row = QHBoxLayout()
+        self._btn_quick_material_preview = QPushButton("Preview")
+        self._btn_quick_material_preview.setAccessibleName("Preview material on selected scope")
+        self._btn_quick_material_preview.clicked.connect(self._preview_material_from_toolbar)
+        self._btn_quick_material_cancel = QPushButton("Cancel preview")
+        self._btn_quick_material_cancel.setAccessibleName("Cancel material preview")
+        self._btn_quick_material_cancel.clicked.connect(self._cancel_material_preview)
+        preview_row.addWidget(self._btn_quick_material_preview)
+        preview_row.addWidget(self._btn_quick_material_cancel)
+        layout.addLayout(preview_row)
+        self._btn_apply_material = self._button(
+            "Apply material to scope", self._apply_material, layout,
+        )
         self._btn_segment_material = self._button(
             "Select material by features…",
             lambda: self._select_seed_color_region(material_candidate=True),
@@ -4781,13 +4889,6 @@ class TextureAtlasBuilder(QWidget):
         self._btn_continuous_material.setToolTip(
             "Open a separate two-image preview and PNG-copy export. "
             "It does not edit this atlas or its undo history."
-        )
-        self._btn_load_material = self._button("Load material…", self._load_material, layout)
-        self._material_name = QLabel("No material loaded")
-        self._material_name.setWordWrap(True)
-        layout.addWidget(self._material_name)
-        self._btn_apply_material = self._button(
-            "Apply material to scope", self._apply_material, layout,
         )
         self._btn_workspace_material = self._button(
             "Apply to workspace regions…",
@@ -7028,17 +7129,24 @@ class TextureAtlasBuilder(QWidget):
         self._after_region_change("Removed region metadata; atlas pixels were not changed.")
 
     def _load_material(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Load Material Texture", "", "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Material / Replacement Texture", self._asset_dialog_start(),
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb);;All files (*)",
+        )
         if not path:
             return
-        self._load_material_path(path)
+        self._remember_asset_dialog_path(path)
+        if self._load_material_path(path):
+            asset = self._import_library_asset_path(path, image_kind="material")
+            if asset is not None:
+                self._set_status(
+                    f"Material “{asset['name']}” loaded and added to Asset Library. "
+                    "Select an unlocked region, preview, and apply."
+                )
 
     def _load_material_path(self, path: str) -> bool:
         try:
-            with Image.open(path) as image:
-                if image.width * image.height > MAX_ATLAS_PIXELS:
-                    raise ValueError("Material texture exceeds the pixel working limit")
-                image.load()
+            with _load_import_image(path) as image:
                 material = image.convert("RGBA")
             if self._material is not None:
                 self._material.close()
@@ -8495,6 +8603,20 @@ class TextureAtlasBuilder(QWidget):
             and self._material_targets_available()
         )
         button.setEnabled(ready)
+        if hasattr(self, "_btn_quick_material_preview"):
+            self._btn_quick_material_preview.setEnabled(ready)
+
+    def _preview_material_from_toolbar(self) -> None:
+        self._material_live_preview.setChecked(True)
+        self._material_preview_timer.stop()
+        self._show_material_preview()
+
+    def _cancel_material_preview(self) -> None:
+        self._material_live_preview.setChecked(False)
+        self._material_preview_timer.stop()
+        if self._preview_kind == "material":
+            self._restore_atlas_view()
+        self._set_status("Material preview cancelled; atlas pixels are unchanged.")
 
     def _align_material_to_region(self) -> None:
         if not 0 <= self._selected < len(self._regions):
@@ -9033,14 +9155,15 @@ class TextureAtlasBuilder(QWidget):
                         "Replacement filenames must have distinct, nonempty region names."
                     )
                     return
-                with Image.open(path) as probe:
-                    total_pixels += probe.width * probe.height
+                image = _load_import_image(path, pixel_limit=MAX_ATLAS_PIXELS - total_pixels)
+                loaded.append(image)
+                total_pixels += image.width * image.height
                 if total_pixels > MAX_ATLAS_PIXELS:
                     self._set_status(
                         "Combined replacement images exceed the pixel working limit."
                     )
                     return
-                path_by_name[key] = path
+                path_by_name[key] = image
             matched_names = set()
             for region in self._regions:
                 if region.get("locked", False):
@@ -9058,10 +9181,8 @@ class TextureAtlasBuilder(QWidget):
                 if region.get("locked", False):
                     continue
                 key = re.sub(r"[^a-z0-9]", "", region["name"].casefold())
-                path = path_by_name.get(key)
-                if path is not None:
-                    replacement = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
-                    loaded.append(replacement)
+                replacement = path_by_name.get(key)
+                if replacement is not None:
                     replacements[index] = replacement
             if not replacements:
                 self._set_status("No selected files matched unlocked region names.")

@@ -714,9 +714,20 @@ class SharedAssetBrowserDialog(QDialog):
         else:
             selected = len(self._selected_paths)
             selection = f" · {selected} selected" if selected else ""
-            self._status.setText(
+            status = (
                 f"{len(visible):,} of {len(self._entries):,} folders and supported files{selection}"
             )
+            if not any(not entry["is_dir"] for entry in visible):
+                if query:
+                    status += " · No files match this filter; clear it or choose another folder."
+                else:
+                    status += (
+                        " · No supported files in this folder. Open a folder, enter "
+                        "another location, or use Native dialog."
+                    )
+                    if self._extensions:
+                        status += " Supported: " + ", ".join(sorted(self._extensions))
+            self._status.setText(status)
 
     def _render_catalog(self, query=""):
         selected_id = (
@@ -760,9 +771,14 @@ class SharedAssetBrowserDialog(QDialog):
                 if item.data(Qt.ItemDataRole.UserRole) == selected_id:
                     self._catalog_list.setCurrentItem(item)
                     break
-        self._status.setText(
-            f"{self._catalog_list.count()} of {len(self._catalog_assets)} Atlas assets"
-        )
+        status = f"{self._catalog_list.count()} of {len(self._catalog_assets)} Atlas assets"
+        if not self._catalog_list.count():
+            status += (
+                " · Clear the filter or choose Files to browse folders."
+                if query else
+                " · Catalog is empty; choose Files to browse and import assets."
+            )
+        self._status.setText(status)
         self._select_button.setEnabled(self._selected_catalog_asset is not None)
 
     def _catalog_selection_changed(self):
