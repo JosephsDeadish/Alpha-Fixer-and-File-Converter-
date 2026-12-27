@@ -1483,6 +1483,32 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   screenshot and before/after were inspected: the current effect is a global
   color tint, not verified anatomical or environmental volume. This does
   not satisfy representative rendered-quality acceptance.
+- [ ] Continue that shared shading/depth engine: a selected shading layer can
+  now create a flat 128-valued depth map or explicitly suggest one from source
+  lightness within editable selected-region and captured-layer masks. This is
+  a manual starting point, not recognition or recovered geometry. Raise,
+  lower, flatten, smooth and zero-to-target gradient strokes edit the embedded
+  map on the atlas canvas; a separate grayscale canvas view displays the map.
+  Strokes respect selected regions, locks, layer masks and transparent atlas
+  pixels. Edits use existing shading history, recovery and project state;
+  encoded depth data now counts against the history budget. Fabric, masonry,
+  wood, metal and terrain color-layer profiles are editable starting tints,
+  not material recognition or material-specific reconstruction. Height PNG
+  exports retain atlas alpha; normal PNG uses red +X, green +image-down Y,
+  blue +Z and retains the original alpha. Existing destinations are not
+  overwritten. Linux/offscreen real-pointer tests verify a painted map,
+  locked/transparent pixels, lighting output, undo/redo, project reopening
+  and PNG channel values. The integrated Atlas shading, UI, material, Details,
+  brush, workflow, core and tooltip selection passed **453 tests** (eight
+  existing Pillow warnings). An existing public DDS photograph was inspected
+  as lit output at 1440×900 and as a depth view at 960×720, default light style,
+  scale 1. This is not representative character/fabric acceptance; the compact
+  inspector still requires scrolling and the source-lightness heuristic can
+  produce an unrealistic tinted result. Synchronous stroke, encoding, lighting
+  and export remain capped at 16,777,216 pixels; cancellation, measured
+  8192² support, brush cursors/live stroke feedback, reference-based relighting,
+  contact shadows, AO/cavity, edge highlights, neutralization, richer contours,
+  realistic profiles and cross-tool/lifecycle requirements remain open.
 - [ ] Add texture-based silhouette compensation for unwanted modeled
   features using Neutralize, Blend, Repurpose, Counter-shade and Redesign.
   Support footwear, sandals, boots, sleeves/cuffs, clothing and armor edges,
@@ -1499,9 +1525,10 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   do not prove these specialized refinements or rendered quality.
 - [ ] Add editable virtual height maps, raise/lower brushes, smoothing,
   bevels, directional lighting, baked shading and optional height/normal-map
-  export while preserving original alpha and pixel placement. A core-only
-  8-bit height-map constructor and tiled directional-light mask are initial
-  primitives; editing, saving, baking and export are not integrated.
+  export while preserving original alpha and pixel placement. The shared
+  shading workflow now provides embedded 8-bit depth editing, directional
+  lighting and PNG height/normal export as described above; bevels and broader
+  non-destructive relighting/acceptance remain incomplete.
 - [ ] Refine fold-aware fabric replacement, weave direction, continuity,
   stitching preservation, stretch and surface shading. Existing user-authored
   fold guides do not identify garments or automatically preserve stitching.
