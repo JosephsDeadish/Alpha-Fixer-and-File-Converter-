@@ -12,10 +12,11 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from threading import Event
 import uuid
 
 from PIL import Image, ImageChops, ImageOps
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
@@ -28,7 +29,8 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, MAX_REGIONS, apply_material, apply_material_regions,
+    AtlasDetectionCancelled, MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, MAX_REGIONS,
+    apply_material, apply_material_regions,
     build_fold_guided_sampling_mesh, build_silhouette_mapping_triangles,
     correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
@@ -111,6 +113,40 @@ logger = logging.getLogger(__name__)
 
 _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
+_ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
+
+
+class _AtlasDetectionWorker(QThread):
+    """Run expensive atlas detection on an immutable image snapshot."""
+
+    result_ready = pyqtSignal(int, object, str, bool)
+
+    def __init__(self, generation, image, options, parent=None):
+        super().__init__(parent)
+        self._generation = generation
+        self._image = image
+        self._options = options
+        self._cancel_event = Event()
+
+    def cancel(self):
+        self._cancel_event.set()
+
+    def run(self):
+        regions = None
+        error = ""
+        cancelled = False
+        try:
+            regions = detect_regions(
+                self._image, **self._options, cancel_event=self._cancel_event,
+            )
+            cancelled = self._cancel_event.is_set()
+        except AtlasDetectionCancelled:
+            cancelled = True
+        except Exception as exception:
+            error = str(exception)
+        finally:
+            self._image.close()
+        self.result_ready.emit(self._generation, regions, error, cancelled)
 
 
 def _dropped_image_path(mime_data):
@@ -953,6 +989,11 @@ class TextureAtlasBuilder(QWidget):
         self._seam_links: list[tuple[int, str, int, str, bool]] = []
         self._selected = -1
         self._pending_detection_candidates = None
+        self._detection_generation = 0
+        self._detection_worker = None
+        self._detection_worker_options = None
+        self._detection_cancel_message = ""
+        self._close_after_detection = False
         self._contour_sampling_records = []
         self._interior_sampling_records = []
         self._contour_sampling_vertices = []
@@ -1014,8 +1055,11 @@ class TextureAtlasBuilder(QWidget):
             self._detect_gradient_tolerance,
         ):
             control.valueChanged.connect(self._schedule_autosave)
+            control.valueChanged.connect(self._cancel_stale_detection)
         self._detect_opaque_gutters.toggled.connect(self._schedule_autosave)
         self._detect_border_seeded.toggled.connect(self._schedule_autosave)
+        self._detect_opaque_gutters.toggled.connect(self._cancel_stale_detection)
+        self._detect_border_seeded.toggled.connect(self._cancel_stale_detection)
         self._material_mapping.currentIndexChanged.connect(self._schedule_autosave)
         self._material_mesh_custom.toggled.connect(self._schedule_autosave)
         self._material_mesh_rows.valueChanged.connect(self._schedule_autosave)
@@ -4305,6 +4349,15 @@ class TextureAtlasBuilder(QWidget):
         )
         layout.addWidget(self._detect_advanced_group)
         layout.addWidget(self._detect_advanced_content)
+        self._btn_cancel_detection = QPushButton("Cancel background detection")
+        self._btn_cancel_detection.setAccessibleName("Cancel Atlas region detection")
+        self._btn_cancel_detection.setToolTip(
+            "Stop the current high-resolution detection pass. Existing regions and "
+            "candidate review are left unchanged."
+        )
+        self._btn_cancel_detection.clicked.connect(self._cancel_detection)
+        self._btn_cancel_detection.hide()
+        layout.addWidget(self._btn_cancel_detection)
         self._detect_review_candidates = QCheckBox(
             "Review candidates before adding regions"
         )
@@ -5792,6 +5845,8 @@ class TextureAtlasBuilder(QWidget):
         except Exception:
             source_image.close()
             raise
+        self._invalidate_detection_request()
+        self._detection_cancel_message = ""
         self._clear_queued_seam_links(record_history=False)
         self._clear_brush_source()
         self._clear_history()
@@ -5842,40 +5897,125 @@ class TextureAtlasBuilder(QWidget):
             return False
         return True
 
+    def _detection_options(self) -> dict:
+        return {
+            "min_size": self._detect_min.value(),
+            "alpha_threshold": self._detect_alpha.value(),
+            "seam_tolerance": self._detect_tolerance.value() / 100,
+            "opaque_gutters": self._detect_opaque_gutters.isChecked(),
+            "opaque_color_tolerance": self._detect_color_tolerance.value(),
+            "opaque_background_seeded": self._detect_border_seeded.isChecked(),
+            "opaque_background_tolerance": self._detect_background_tolerance.value(),
+            "opaque_gradient_tolerance": self._detect_gradient_tolerance.value(),
+        }
+
+    def _cancel_stale_detection(self, *_args) -> None:
+        worker = self._detection_worker
+        if (worker is not None and worker.isRunning()
+                and self._detection_options() != self._detection_worker_options):
+            self._invalidate_detection_request(
+                "Detection settings changed; the previous result was discarded."
+            )
+
+    def _invalidate_detection_request(self, message="") -> None:
+        self._detection_generation += 1
+        worker = self._detection_worker
+        if worker is not None and worker.isRunning():
+            self._detection_cancel_message = message
+            worker.cancel()
+
+    def _cancel_detection(self) -> None:
+        worker = self._detection_worker
+        if worker is None or not worker.isRunning():
+            return
+        self._invalidate_detection_request(
+            "Detection cancelled; existing regions and pending review were preserved."
+        )
+        self._btn_cancel_detection.setEnabled(False)
+        self._set_status("Cancelling Atlas detection…")
+
+    def _detection_completed(
+        self, generation: int, regions, error: str, cancelled: bool,
+    ) -> None:
+        if self._close_after_detection:
+            return
+        if generation != self._detection_generation:
+            if self._detection_cancel_message:
+                self._set_status(self._detection_cancel_message)
+                self._detection_cancel_message = ""
+            return
+        if self._working_image is None:
+            return
+        if cancelled:
+            self._set_status(
+                "Detection cancelled; existing regions and pending review were preserved."
+            )
+            return
+        if error:
+            self._show_error("Atlas detection failed", RuntimeError(error))
+            return
+        self._review_detection_regions(regions or [])
+
+    def _detection_worker_finished(self) -> None:
+        worker = self._detection_worker
+        self._detection_worker = None
+        self._detection_worker_options = None
+        self._btn_cancel_detection.hide()
+        self._btn_cancel_detection.setEnabled(True)
+        self._btn_detect.setEnabled(True)
+        if worker is not None:
+            worker.deleteLater()
+        if self._close_after_detection:
+            self.close()
+
+    def _review_detection_regions(self, regions: list[dict]) -> None:
+        for region in regions:
+            region.update(group="", locked=False)
+        if not regions:
+            self._set_status(
+                "No candidate regions detected; existing regions, pending review "
+                "and history are unchanged. Try manual selection or adjust "
+                "detection settings."
+            )
+            return
+        self._pending_detection_candidates = regions
+        self._refresh_detection_review()
+        if self._detect_review_candidates.isChecked():
+            self._set_status(
+                f"Review {len(regions)} candidate regions; current regions "
+                "and history are unchanged until you accept."
+            )
+            return
+        self._accept_detection_candidates()
+
     def _detect(self) -> None:
         if not self._require_image():
             return
-        try:
-            regions = detect_regions(
-                self._working_image, min_size=self._detect_min.value(),
-                alpha_threshold=self._detect_alpha.value(),
-                seam_tolerance=self._detect_tolerance.value() / 100,
-                opaque_gutters=self._detect_opaque_gutters.isChecked(),
-                opaque_color_tolerance=self._detect_color_tolerance.value(),
-                opaque_background_seeded=self._detect_border_seeded.isChecked(),
-                opaque_background_tolerance=self._detect_background_tolerance.value(),
-                opaque_gradient_tolerance=self._detect_gradient_tolerance.value(),
+        if self._detection_worker is not None and self._detection_worker.isRunning():
+            return
+        self._detection_generation += 1
+        generation = self._detection_generation
+        options = self._detection_options()
+        if self._working_image.width * self._working_image.height >= _ASYNC_ATLAS_DETECTION_PIXELS:
+            snapshot = self._working_image.copy()
+            worker = _AtlasDetectionWorker(generation, snapshot, options, self)
+            self._detection_worker = worker
+            self._detection_worker_options = options
+            self._detection_cancel_message = ""
+            worker.result_ready.connect(self._detection_completed)
+            worker.finished.connect(self._detection_worker_finished)
+            self._btn_detect.setEnabled(False)
+            self._btn_cancel_detection.setEnabled(True)
+            self._btn_cancel_detection.show()
+            self._set_status(
+                f"Detecting regions in the background ({snapshot.width:,} × "
+                f"{snapshot.height:,}); existing regions remain editable."
             )
-            for region in regions:
-                region.update(group="", locked=False)
-            if not regions:
-                self._set_status(
-                    "No candidate regions detected; existing regions, pending review "
-                    "and history are unchanged. Try manual selection or adjust "
-                    "detection settings."
-                )
-                return
-            if self._detect_review_candidates.isChecked():
-                self._pending_detection_candidates = regions
-                self._refresh_detection_review()
-                self._set_status(
-                    f"Review {len(regions)} candidate regions; current regions "
-                    "and history are unchanged until you accept."
-                )
-                return
-            self._pending_detection_candidates = regions
-            self._refresh_detection_review()
-            self._accept_detection_candidates()
+            worker.start()
+            return
+        try:
+            regions = detect_regions(self._working_image, **options)
+            self._review_detection_regions(regions)
         except Exception as error:
             self._show_error("Atlas detection failed", error)
 
@@ -12113,6 +12253,14 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        worker = self._detection_worker
+        if worker is not None and worker.isRunning():
+            self._close_after_detection = True
+            self._invalidate_detection_request()
+            self._set_status("Cancelling detection before closing…")
+            self._btn_cancel_detection.setEnabled(False)
+            event.ignore()
+            return
         for dialog in (self._linked_edge_dialog, self._continuous_material_dialog):
             if dialog is not None:
                 dialog.reject()

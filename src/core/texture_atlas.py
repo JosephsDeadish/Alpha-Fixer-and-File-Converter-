@@ -39,6 +39,15 @@ MESH_MAX_BOUNDING_AREA_FRAMES = 16.0
 MESH_MAX_PIXEL_TESTS = 72_000_000
 
 
+class AtlasDetectionCancelled(Exception):
+    """Raised when a cooperative Atlas detection request is cancelled."""
+
+
+def _check_detection_cancel(cancel_event) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AtlasDetectionCancelled("Atlas detection was cancelled")
+
+
 def _validate_atlas(image: Image.Image) -> None:
     if image.width < 1 or image.height < 1 or image.width * image.height > MAX_ATLAS_PIXELS:
         raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
@@ -117,6 +126,7 @@ def detect_regions(
     opaque_background_seeded: bool = False,
     opaque_background_tolerance: int = 48,
     opaque_gradient_tolerance: int = 16,
+    cancel_event=None,
 ) -> list[dict]:
     """Detect grid cells first, then bounded alpha or opaque-background islands.
 
@@ -140,6 +150,7 @@ def detect_regions(
             or type(opaque_gradient_tolerance) is not int
             or not 0 <= opaque_gradient_tolerance <= 255):
         raise ValueError("Invalid atlas detection settings")
+    _check_detection_cancel(cancel_event)
     rgba = image.convert("RGBA")
     try:
         pixels = np.asarray(rgba)
@@ -150,6 +161,7 @@ def detect_regions(
             seam_tolerance=seam_tolerance,
             rgb=pixels[:, :, :3] if opaque_gutters else None,
         )
+        _check_detection_cancel(cancel_event)
         opaque_regions = []
         if (not boxes and opaque_gutters and alpha_threshold < 255
                 and np.all(pixels[0, :, 3] == 255)
@@ -161,10 +173,12 @@ def detect_regions(
                 opaque_regions = _detect_border_seeded_opaque_regions(
                     pixels, min_size, alpha_threshold,
                     opaque_background_tolerance, opaque_gradient_tolerance,
+                    cancel_event=cancel_event,
                 )
             if not opaque_regions:
                 opaque_regions = _detect_opaque_background_islands(
                     pixels, min_size, alpha_threshold, opaque_color_tolerance,
+                    cancel_event=cancel_event,
                 )
     finally:
         rgba.close()
@@ -174,8 +188,10 @@ def detect_regions(
             for index, (x, y, width, height) in enumerate(boxes[:MAX_REGIONS])
         ]
 
+    _check_detection_cancel(cancel_event)
     regions = opaque_regions or detect_islands(
-        image, min_size=min_size, alpha_threshold=alpha_threshold
+        image, min_size=min_size, alpha_threshold=alpha_threshold,
+        cancel_event=cancel_event,
     )
     for index, region in enumerate(regions):
         region["name"] = f"Region {index + 1}"
@@ -188,6 +204,8 @@ def _detect_border_seeded_opaque_regions(
     alpha_threshold: int,
     background_tolerance: int,
     gradient_tolerance: int,
+    *,
+    cancel_event=None,
 ) -> list[dict]:
     """Segment foreground only when a bounded color field reaches every border.
 
@@ -236,6 +254,8 @@ def _detect_border_seeded_opaque_regions(
 
     head = 0
     while head < tail:
+        if head % 8192 == 0:
+            _check_detection_cancel(cancel_event)
         position = int(queue[head])
         head += 1
         row, column = divmod(position, width)
@@ -263,6 +283,7 @@ def _detect_border_seeded_opaque_regions(
         foreground_image.putalpha(foreground_alpha)
         return detect_islands(
             foreground_image, min_size=min_size, alpha_threshold=0,
+            cancel_event=cancel_event,
         )
     finally:
         foreground_image.close()
@@ -274,6 +295,8 @@ def _detect_opaque_background_islands(
     min_size: int,
     alpha_threshold: int,
     color_tolerance: int = 0,
+    *,
+    cancel_event=None,
 ) -> list[dict]:
     """Find components against a flat, optionally noisy opaque image border."""
     border = np.concatenate((
@@ -292,6 +315,7 @@ def _detect_opaque_background_islands(
         & ((color_distance > color_tolerance) | (pixels[:, :, 3] != 255))
     )
     count = int(np.count_nonzero(foreground))
+    _check_detection_cancel(cancel_event)
     if not count:
         return []
     run_count = (np.count_nonzero(foreground[:, 0])
@@ -303,7 +327,10 @@ def _detect_opaque_background_islands(
     mask_image = Image.new("RGBA", alpha.size)
     try:
         mask_image.putalpha(alpha)
-        regions = detect_islands(mask_image, min_size=min_size, alpha_threshold=0)
+        regions = detect_islands(
+            mask_image, min_size=min_size, alpha_threshold=0,
+            cancel_event=cancel_event,
+        )
     finally:
         mask_image.close()
         alpha.close()
@@ -316,6 +343,7 @@ def detect_islands(
     *,
     min_size: int = 4,
     alpha_threshold: int = 8,
+    cancel_event=None,
 ) -> list[dict]:
     """Return bounded 4-connected alpha-component boxes, not polygon masks.
 
@@ -327,6 +355,7 @@ def detect_islands(
             or type(alpha_threshold) is not int
             or not 0 <= alpha_threshold <= 255):
         raise ValueError("Invalid atlas island detection settings")
+    _check_detection_cancel(cancel_event)
 
     if (alpha_threshold == 255
             or (image.mode in ("1", "L", "RGB", "CMYK", "YCbCr")
@@ -357,6 +386,7 @@ def detect_islands(
     changes = np.diff(padded.astype(np.int8), axis=1)
     starts = np.flatnonzero(changes == 1)
     ends = np.flatnonzero(changes == -1)
+    _check_detection_cancel(cancel_event)
     if len(starts) > MAX_ISLAND_RUNS:
         raise ValueError(
             f"Alpha island detection exceeds the {MAX_ISLAND_RUNS:,}-run complexity limit; "
@@ -375,6 +405,8 @@ def detect_islands(
     current = 0
     previous_y = -2
     while current < len(starts):
+        if current % 4096 == 0:
+            _check_detection_cancel(cancel_event)
         y = int(starts[current] // stride)
         end = current
         while end < len(starts) and starts[end] // stride == y:
@@ -411,6 +443,8 @@ def detect_islands(
 
     islands = []
     for left, top, right, bottom, runs in bounds.values():
+        if len(islands) % 4096 == 0:
+            _check_detection_cancel(cancel_event)
         box_width, box_height = right - left, bottom - top
         if box_width >= min_size and box_height >= min_size:
             islands.append({
