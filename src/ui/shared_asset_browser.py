@@ -57,8 +57,17 @@ class _DirectoryScan(QRunnable):
                     try:
                         if not entry.is_file():
                             continue
-                        suffix = os.path.splitext(entry.name)[1].lower()
-                        if self._extensions and suffix not in self._extensions:
+                        lowered_name = entry.name.lower()
+                        suffix = next(
+                            (
+                                extension for extension in sorted(
+                                    self._extensions, key=len, reverse=True,
+                                )
+                                if lowered_name.endswith(extension)
+                            ),
+                            os.path.splitext(entry.name)[1].lower(),
+                        )
+                        if self._extensions and not lowered_name.endswith(suffix):
                             continue
                         stat = entry.stat()
                     except OSError:
@@ -244,7 +253,6 @@ class SharedAssetBrowserDialog(QDialog):
         self._native_button = QPushButton("Native dialog…")
         self._native_button.setAccessibleName("Open the native file dialog")
         self._filter = QLineEdit()
-        self._filter.setAccessibleName("Filter files by name")
         self._filter.setAccessibleName("Filter files by name and metadata")
         self._filter.setPlaceholderText("Filter by name, type, size, or date")
         self._view = QComboBox()
@@ -537,6 +545,8 @@ class SharedAssetBrowserDialog(QDialog):
         self._scan_error = ""
         self._location.setText(path)
         self._update_navigation_buttons()
+        self._settings.set(self._location_key, path)
+        self._update_favorite_button()
         self._status.setText("Loading files…")
         self._entries = []
         self._render_entries()
@@ -803,8 +813,7 @@ class SharedAssetBrowserDialog(QDialog):
         self._select_button.setEnabled(bool(self._selected_paths))
         self._selected_catalog_asset = None
         self._update_favorite_button()
-        if self._selected_paths:
-            QTimer.singleShot(0, self._selection_changed)
+        QTimer.singleShot(0, self._selection_changed)
 
     def _selection_changed(self):
         if self._source is not None and self._source.currentData() == "catalog":
