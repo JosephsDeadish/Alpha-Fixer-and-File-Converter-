@@ -356,23 +356,30 @@ def test_browser_new_controls_keep_tooltip_cycles_and_accessible_names(browser):
     dialog, settings, _source_dir = browser
     manager = TooltipManager(settings)
     dialog.register_tooltips(manager)
+    catalog_dialog = SharedAssetBrowserDialog(settings, catalog_assets=[])
+    catalog_dialog.register_tooltips(manager)
     controls = (
         dialog._back_button, dialog._forward_button, dialog._comparison,
+        catalog_dialog._source, catalog_dialog._catalog_list,
     )
     accessible_names = {widget: widget.accessibleName() for widget in controls}
     event = QHelpEvent(
         QEvent.Type.ToolTip, QPoint(0, 0), QPoint(0, 0),
     )
-    for mode in ("Normal", "Beginner", "No Filter 🤬"):
-        settings.set("tooltip_mode", mode)
-        manager._cycle["asset_browser_controls"] = 0
-        manager._last_shown_key = None
-        for expected_index in range(3):
+    try:
+        for mode in ("Normal", "Beginner", "No Filter 🤬"):
+            settings.set("tooltip_mode", mode)
+            manager._cycle["asset_browser_controls"] = 0
             manager._last_shown_key = None
-            assert manager._show_tip_for_key(
-                dialog._back_button, event, "asset_browser_controls",
+            for expected_index in range(3):
+                manager._last_shown_key = None
+                assert manager._show_tip_for_key(
+                    dialog._back_button, event, "asset_browser_controls",
+                )
+                assert manager._shown_idx["asset_browser_controls"] == expected_index
+            assert {widget: widget.accessibleName() for widget in controls} == (
+                accessible_names
             )
-            assert manager._shown_idx["asset_browser_controls"] == expected_index
-        assert {widget: widget.accessibleName() for widget in controls} == (
-            accessible_names
-        )
+    finally:
+        catalog_dialog.reject()
+        sip.delete(catalog_dialog)

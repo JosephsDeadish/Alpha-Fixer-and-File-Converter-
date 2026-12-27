@@ -422,6 +422,7 @@ class SharedAssetBrowserDialog(QDialog):
             self._up_button, self._go_button,
             self._favorite_button, self._favorites_combo, self._filter,
             self._view, self._native_button, self._files, self._details,
+            self._catalog_list,
             self._select_button, self._cancel_button,
         ):
             manager.register(widget, "asset_browser_controls")

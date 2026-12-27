@@ -4,6 +4,8 @@ from unittest.mock import Mock, call, patch
 import pytest
 from PIL import Image
 from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QPoint
+from PyQt6.QtGui import QHelpEvent
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from src.core.presets import PresetManager
@@ -63,9 +65,17 @@ def _register_browser_tooltip(
     accessible_name = button.accessibleName()
     assert accessible_name
     assert manager._widget_keys[id(button)] == key
+    event = QHelpEvent(
+        QEvent.Type.ToolTip, QPoint(0, 0), QPoint(0, 0),
+    )
     for mode in ("Normal", "Beginner", "No Filter 🤬"):
         settings.set("tooltip_mode", mode)
         assert button.accessibleName() == accessible_name
+        manager._cycle[key] = 0
+        for expected_index in range(3):
+            manager._last_shown_key = None
+            assert manager._show_tip_for_key(button, event, key)
+            assert manager._shown_idx[key] == expected_index
 
 
 def test_gif_visual_browser_uses_existing_import_path_and_native_picker(
