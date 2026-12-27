@@ -7,8 +7,9 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from PIL import Image
+from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QGroupBox, QScrollArea
 
 from src.core.continuous_material import apply_continuous_material
 from src.ui.continuous_material_dialog import ContinuousMaterialDialog
@@ -82,6 +83,31 @@ def test_preview_uses_regions_origins_preserves_alpha_and_invalidates(dialog):
     finally:
         for image in expected.values():
             image.close()
+
+
+def test_narrow_dialog_sections_and_accessible_region_controls(dialog, app):
+    dialog.resize(520, 620)
+    dialog.show()
+    app.processEvents()
+
+    scroll = dialog.findChild(QScrollArea)
+    assert scroll is not None
+    assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    assert dialog.origin_x["first"].accessibleName() == "First shared origin X"
+    assert dialog.region_width["second"].accessibleName() == "Second region width"
+    assert (
+        dialog.clear_mask_buttons["region"]["first"].accessibleName()
+        == "Clear first source silhouette mask"
+    )
+    assert (
+        dialog.clear_mask_buttons["protected"]["second"].accessibleName()
+        == "Clear second source protected mask"
+    )
+    assert dialog.findChild(QGroupBox, "first_source_group") is not None
+    assert dialog.findChild(QGroupBox, "shared_material_group") is not None
+    assert dialog.findChild(QGroupBox, "mapping_group") is not None
+    assert dialog.findChild(QGroupBox, "surface_options_group") is not None
+    assert dialog.minimumWidth() <= 520
 
 
 def test_save_copy_is_png_only_atomic_and_does_not_replace(dialog):

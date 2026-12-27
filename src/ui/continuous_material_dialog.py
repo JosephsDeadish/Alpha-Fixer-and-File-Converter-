@@ -9,8 +9,8 @@ from PyQt6.QtCore import Qt, QTimer, QSignalBlocker
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox,
-    QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+    QSpinBox, QVBoxLayout, QWidget,
 )
 
 from src.core.atomic_output import staged_output_path
@@ -36,6 +36,7 @@ class ContinuousMaterialDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Continuous Planar Material")
+        self.resize(760, 820)
         self._images = {}
         self._paths = {}
         self._material = None
@@ -75,10 +76,12 @@ class ContinuousMaterialDialog(QDialog):
         scroll.setWidget(content)
         dialog_layout.addWidget(scroll)
         root = QVBoxLayout(content)
-        columns = QHBoxLayout()
         for slot in self._SLOTS:
-            column = QVBoxLayout()
+            source_group = QGroupBox(f"{slot.title()} source and region")
+            source_group.setObjectName(f"{slot}_source_group")
+            column = QVBoxLayout(source_group)
             load = QPushButton(f"Load {slot} source image…")
+            load.setAccessibleName(f"Load {slot} source image")
             load.clicked.connect(lambda checked=False, selected=slot: self._choose_source(selected))
             column.addWidget(load)
             path = QLabel("No image loaded")
@@ -87,7 +90,7 @@ class ContinuousMaterialDialog(QDialog):
             self.path_labels[slot] = path
             preview = QLabel("Source preview")
             preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            preview.setMinimumSize(220, 160)
+            preview.setMinimumSize(160, 100)
             column.addWidget(preview)
             self.preview_labels[slot] = preview
 
@@ -98,6 +101,15 @@ class ContinuousMaterialDialog(QDialog):
             self.region_y[slot] = self._integer_control(0, 0)
             self.region_width[slot] = self._integer_control(1, 1)
             self.region_height[slot] = self._integer_control(1, 1)
+            for control, name in (
+                (self.origin_x[slot], f"{slot.title()} shared origin X"),
+                (self.origin_y[slot], f"{slot.title()} shared origin Y"),
+                (self.region_x[slot], f"{slot.title()} region X"),
+                (self.region_y[slot], f"{slot.title()} region Y"),
+                (self.region_width[slot], f"{slot.title()} region width"),
+                (self.region_height[slot], f"{slot.title()} region height"),
+            ):
+                control.setAccessibleName(name)
             form.addRow("Shared origin X", self.origin_x[slot])
             form.addRow("Shared origin Y", self.origin_y[slot])
             form.addRow("Region X", self.region_x[slot])
@@ -114,6 +126,9 @@ class ContinuousMaterialDialog(QDialog):
                 )
                 row.addWidget(load_mask)
                 clear_mask = QPushButton("Clear")
+                clear_mask.setAccessibleName(
+                    f"Clear {slot} source {title.lower()} mask"
+                )
                 clear_mask.setEnabled(False)
                 clear_mask.clicked.connect(
                     lambda checked=False, selected=slot, mask_kind=kind:
@@ -131,10 +146,14 @@ class ContinuousMaterialDialog(QDialog):
             save.clicked.connect(lambda checked=False, selected=slot: self._choose_save(selected))
             column.addWidget(save)
             self.save_buttons[slot] = save
-            columns.addLayout(column)
+            save.setAccessibleName(f"Save {slot} source PNG copy")
+            root.addWidget(source_group)
 
-        material_column = QVBoxLayout()
+        material_group = QGroupBox("Shared material")
+        material_group.setObjectName("shared_material_group")
+        material_column = QVBoxLayout(material_group)
         load_material = QPushButton("Load material image…")
+        load_material.setAccessibleName("Load shared material image")
         load_material.clicked.connect(self._choose_material)
         material_column.addWidget(load_material)
         self.material_path_label = QLabel("No material loaded")
@@ -142,13 +161,13 @@ class ContinuousMaterialDialog(QDialog):
         material_column.addWidget(self.material_path_label)
         self.material_preview = QLabel("Material preview")
         self.material_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.material_preview.setMinimumSize(220, 160)
+        self.material_preview.setMinimumSize(160, 100)
         material_column.addWidget(self.material_preview)
-        columns.addLayout(material_column)
-        root.addLayout(columns)
+        root.addWidget(material_group)
 
-        option_columns = QHBoxLayout()
-        options = QFormLayout()
+        mapping_group = QGroupBox("Mapping and material transform")
+        mapping_group.setObjectName("mapping_group")
+        options = QFormLayout(mapping_group)
         self.mapping_box = QComboBox()
         self.mapping_box.addItems(("Repeat planar material", "Fit material once"))
         options.addRow("Planar mapping", self.mapping_box)
@@ -182,8 +201,11 @@ class ContinuousMaterialDialog(QDialog):
         self.opacity_box.setSingleStep(0.1)
         self.opacity_box.setValue(1)
         options.addRow("Opacity", self.opacity_box)
-        option_columns.addLayout(options)
-        advanced = QFormLayout()
+        root.addWidget(mapping_group)
+
+        advanced_group = QGroupBox("Surface and tile options")
+        advanced_group.setObjectName("surface_options_group")
+        advanced = QFormLayout(advanced_group)
         self.shading_box = QCheckBox("Preserve source shading")
         self.shading_box.setChecked(True)
         advanced.addRow("Shading", self.shading_box)
@@ -208,8 +230,7 @@ class ContinuousMaterialDialog(QDialog):
             control.setSingleStep(0.1)
         advanced.addRow("Bend X", self.bend_x)
         advanced.addRow("Bend Y", self.bend_y)
-        option_columns.addLayout(advanced)
-        root.addLayout(option_columns)
+        root.addWidget(advanced_group)
         self.live_preview_box = QCheckBox("Live preview")
         self.live_preview_box.setChecked(True)
         root.addWidget(self.live_preview_box)

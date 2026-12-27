@@ -111,12 +111,13 @@ def test_locked_zone_and_transparent_highlight(workspace):
     Image.new("RGBA", (128, 128), (40, 50, 60, 0)).save(source)
     assert painter.open_image_path(str(source))
     canvas = painter._canvas
+    assert painter._history_overlay._chk_highlight.isChecked()
+    assert canvas._show_zero_alpha
     canvas.set_zone_locked(0, True)
     gesture(canvas, (90, 75), (105, 75))
     assert not canvas._masks[0].any()
     canvas.set_zone_locked(0, False)
     painter._ze_alpha_spin.setValue(0)
-    painter._history_overlay._chk_highlight.setChecked(True)
     gesture(canvas, (90, 75), (105, 75))
     assert canvas._masks[0].any()
     assert canvas._rebuild_composite().pixelColor(90, 75).alpha() > 0
@@ -127,6 +128,20 @@ def test_locked_zone_and_transparent_highlight(workspace):
     assert painter._result_img.getpixel((0, 0)) == (40, 50, 60, 0)
     canvas.undo_mask()
     assert not canvas._masks[0].any()
+
+
+def test_checkerboard_is_visible_behind_transparent_canvas_pixels(workspace):
+    painter, path = workspace
+    source = path / "checker.png"
+    Image.new("RGBA", (32, 32), (0, 0, 0, 0)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    canvas._zoom, canvas._pan_x, canvas._pan_y = 1, 0, 0
+    canvas.show()
+    QTest.qWait(30)
+    image = canvas.grab().toImage()
+    assert image.pixelColor(2, 2).alpha() == 255
+    assert image.pixelColor(2, 2) != image.pixelColor(14, 2)
 
 
 def test_zoom_mapping_and_empty_zone_copy(workspace):

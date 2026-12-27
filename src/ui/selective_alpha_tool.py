@@ -462,7 +462,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._refine_radius = 12
         self._refine_threshold = 25
         self._autocorrect:        bool = False
-        self._show_zero_alpha:    bool = False
+        self._show_zero_alpha:    bool = True
         self._show_alpha_labels:  bool = False
         self._alpha_label_size: int = 10
         self._alpha_label_background: bool = False
@@ -1291,6 +1291,20 @@ class SelectiveAlphaCanvas(QWidget):
             self._pan_x, self._pan_y,
             self._img_w * self._zoom, self._img_h * self._zoom,
         )
+        checker_size = 12
+        checker_bounds = dest.toAlignedRect().intersected(self.rect())
+        light = QColor(205, 205, 205)
+        dark = QColor(145, 145, 145)
+        left = checker_bounds.left() - (checker_bounds.left() % checker_size)
+        top = checker_bounds.top() - (checker_bounds.top() % checker_size)
+        for y in range(top, checker_bounds.bottom() + 1, checker_size):
+            for x in range(left, checker_bounds.right() + 1, checker_size):
+                color = light if ((x // checker_size) + (y // checker_size)) % 2 == 0 else dark
+                painter.fillRect(
+                    QRectF(x, y, checker_size, checker_size).toAlignedRect()
+                    .intersected(checker_bounds),
+                    color,
+                )
         painter.drawImage(dest, self._composite_qimage)
 
         # Drag-tool preview (line / rect / ellipse while mouse held)
@@ -2101,10 +2115,11 @@ class _FloatingHistoryOverlay(QFrame):
         # Row 2: Highlight transparent pixels checkbox
         self._chk_highlight = QCheckBox("Highlight transparent")
         self._chk_highlight.setAccessibleName("Highlight transparent Painter pixels")
-        self._chk_highlight.setChecked(False)
+        self._chk_highlight.setChecked(True)
         self._chk_highlight.setToolTip(
-            "Show highlights for zones whose target alpha is 0, including\n"
-            "on fully transparent source pixels. This affects the preview only."
+            "By default, show painted zones whose target alpha is 0, including on "
+            "fully transparent source pixels. This preview overlay is independent "
+            "of the checkerboard and exported alpha."
         )
         self._chk_highlight.toggled.connect(self.highlight_toggled)
         vlay.addWidget(self._chk_highlight)
@@ -5090,9 +5105,9 @@ class SelectiveAlphaTool(QWidget):
             self._autocorrect_chk.setChecked(bool(self._settings.get("sa_autocorrect", False)))
             # Restore show-zero-alpha toggle (now in history overlay)
             self._history_overlay.set_highlight_checked(
-                bool(self._settings.get("sa_show_zero_alpha", False))
+                bool(self._settings.get("sa_show_zero_alpha", True))
             )
-            self._canvas.set_show_zero_alpha(bool(self._settings.get("sa_show_zero_alpha", False)))
+            self._canvas.set_show_zero_alpha(bool(self._settings.get("sa_show_zero_alpha", True)))
             # Restore show-alpha-labels toggle (now in history overlay)
             self._history_overlay.set_labels_checked(
                 bool(self._settings.get("sa_show_alpha_labels", False))
