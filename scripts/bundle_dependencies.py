@@ -89,6 +89,28 @@ def validate_executable(executable: Path, name: str):
         raise RuntimeError(f"Mandatory {name} runtime is not executable: {executable}")
 
 
+def macos_ffmpeg_runtime_libraries(executable: Path) -> list[Path]:
+    """Return FFmpeg's version-matched dylibs for its isolated child-process path."""
+    if sys.platform != "darwin":
+        return []
+    library_dir = executable.parent.parent / "lib"
+    libraries = sorted({
+        path
+        for pattern in ("libav*.dylib", "libsw*.dylib", "libpostproc*.dylib")
+        for path in library_dir.glob(pattern)
+        if path.is_file()
+    })
+    required = ("libavcodec.", "libavformat.", "libavutil.")
+    missing = [prefix[:-1] for prefix in required
+               if not any(path.name.startswith(prefix) for path in libraries)]
+    if missing:
+        raise RuntimeError(
+            "Mandatory macOS FFmpeg runtime libraries not found beside "
+            f"{executable}: {', '.join(missing)}"
+        )
+    return libraries
+
+
 def relocate_libtool_descriptor(descriptor: Path, output: Path) -> Path:
     """Prevent IM's libltdl loader from preferring absolute build-host paths."""
     generated = output / "coders" / descriptor.name
@@ -288,6 +310,14 @@ def collect_release_dependencies(output: Path = Path("build/runtime-resources"))
         executable = find_executable(name)
         validate_executable(executable, name)
         binaries.append((str(executable), "imageio_ffmpeg/binaries"))
+        if name == "ffmpeg":
+            # Keep Homebrew's versioned libav* set beside its CLI executables.
+            # PyInstaller otherwise merges same-named FFmpeg and Qt dylibs into
+            # one bundle-root destination, which can mix incompatible versions.
+            binaries.extend(
+                (str(library), "imageio_ffmpeg/binaries")
+                for library in macos_ffmpeg_runtime_libraries(executable)
+            )
     binaries.extend((str(p), "imagemagick/modules/coders") for p in coders if p.suffix != ".la")
     datas = []
     for descriptor in (p for p in coders if p.suffix == ".la"):

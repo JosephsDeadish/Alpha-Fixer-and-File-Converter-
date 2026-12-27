@@ -1201,6 +1201,7 @@ class GifBuilderDialog(QDialog):
         self._frame_list.order_changed.connect(self._sync_frames_from_list)
         self._frame_list.currentRowChanged.connect(self._on_selection_changed)
         self._frame_list.itemSelectionChanged.connect(self._finish_delay_gesture)
+        self._frame_list.itemSelectionChanged.connect(self._update_count)
         self._frame_list.frame_context_requested.connect(self._show_frame_context_menu)
         self._frame_order_hint = QLabel(
             "Drag frames to reorder, or select one and use ↑ / ↓."
@@ -2524,6 +2525,9 @@ class GifBuilderDialog(QDialog):
         if n <= 0:
             return ""
         parts = [f"{n} frame{'s' if n != 1 else ''}"]
+        selected_count = len(self._frame_list.selectedItems())
+        if selected_count:
+            parts.append(f"{selected_count} selected")
         if source_count:
             parts.append(f"{source_count} source{'s' if source_count != 1 else ''}")
         return "🎞 GIF Builder: " + "  •  ".join(parts)

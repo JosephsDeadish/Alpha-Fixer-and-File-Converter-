@@ -77,6 +77,21 @@ def test_primary_timeline_actions_have_explicit_accessible_names(builder):
         assert control.accessibleName() == expected_name
 
 
+def test_frame_queue_summary_tracks_multi_selection_and_deselection(app, builder):
+    builder._frame_list.clearSelection()
+    builder._frame_list.item(0).setSelected(True)
+    builder._frame_list.item(2).setSelected(True)
+    settle(app)
+
+    assert builder._frame_count_lbl.text() == "3 frames  •  3 sources"
+    assert "2 selected" in builder.get_queue_status_text()
+
+    builder._frame_list.clearSelection()
+    settle(app)
+    assert builder._frame_count_lbl.text() == "3 frames  •  3 sources"
+    assert "selected" not in builder.get_queue_status_text()
+
+
 def controls(builder):
     return [
         builder._btn_add, builder._btn_remove, builder._btn_clear,

@@ -342,6 +342,37 @@ working feature or focused test result does not complete a stage.
 - [ ] macOS FFmpeg/ffprobe symbol resolution remains a separate packaging
   investigation and is not addressed by the sample-cache or Converter layout
   changes.
+- [x] Record the hosted baseline at `ffb49f7`: all five jobs in
+  [Windows build 52071025649](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52071025649)
+  passed, including both Windows package audits and native Qt acceptance at
+  1×, 1.5×, and 2×. In
+  [fresh-machine runtime run 52071025667](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52071025667),
+  Windows folder/onefile and Ubuntu folder jobs passed. Together these are
+  eight passing jobs; the run's Ubuntu onefile and two macOS jobs are separate
+  failures, not part of that pass count.
+- [ ] Ubuntu onefile diagnosis from run `52071025667`: offline checks, bundled
+  capability validation, and the first repeated launch passed; launch 2 then
+  timed out at 75 seconds after logging Qt multimedia initialization but
+  before the then-existing `Main window shown` marker. This matches
+  the previously observed intermittent pre-window startup hang, with a
+  different launch index; inspected logs provide no evidence of leaked
+  workers, temporary files, or extraction state. The timeout and all strict
+  acceptance checks remain unchanged. New settings/window phase markers will
+  localize the next occurrence; the Ubuntu onefile launch gate remains
+  unresolved. Startup now logs module loading, settings creation/completion,
+  main-window creation/completion, and the show request so another occurrence
+  can be distinguished without changing launch budgets.
+- [ ] The same run's macOS folder and onefile logs report `_av_bsf_graph_alloc`
+  and `_av_gain_map_params_alloc` missing-symbol errors. Inspection of the
+  uploaded folder package confirms Homebrew FFmpeg 9.1 executables and Qt's
+  FFmpeg 9.0.2 libraries occupy colliding bundle-root names, yielding an
+  incompatible mixed dependency set. The collector now stages Homebrew's
+  `libav*`, `libsw*`, and `libpostproc*` dylibs beside the FFmpeg executables,
+  where the existing frozen-child `DYLD_LIBRARY_PATH` points. Collector tests
+  verify the isolated placement and fail if the required FFmpeg dylib set is
+  absent. The focused collector/environment/GIF suite passed (44 tests), but
+  the fix still requires native macOS package/self-check confirmation; macOS
+  compatibility remains a separate release gate.
 - [ ] Run `52053708941` one-file diagnosis: the Windows folder audit and Ubuntu
   one-file audit passed. The Windows one-file executable was built, then its
   first packaged launch showed the window, requested the 1.5-second smoke
@@ -1780,6 +1811,12 @@ remains the home for full atlas editing.
   the selected count appears while items are selected and clears on deselection.
   Existing list context-menu actions, queue behavior, and compact-layout
   assertions remain intact; focused queue tests passed (4 tests).
+- [x] Extend the contextual selection count to GIF Builder's multi-select frame
+  queue, preserving its existing reorder and edit actions. The frame summary
+  and cross-tool status now report selected frames and clear that context on
+  deselection; the compact frame header retains its existing width. Focused
+  dependency/environment/GIF layout regressions passed (44 tests), and adjacent
+  GIF lifecycle plus Alpha/Converter layout suites passed (105 tests).
 - [ ] Continue contextual-toolbar and control-placement work across tools,
   using their existing tool-specific action rows and Painter's scalable vector
   icon engine; reduce scrolling without forcing identical layouts or replacing

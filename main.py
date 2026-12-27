@@ -2239,6 +2239,7 @@ def main():
 
     # Import application modules.  Any ImportError here typically means a
     # required library (numpy, Pillow, etc.) is not installed.  Log clearly.
+    logger.info("Loading application startup modules.")
     try:
         from src.core.settings_manager import SettingsManager
         from src.ui.main_window import MainWindow
@@ -2268,7 +2269,9 @@ def main():
         )
         sys.exit(1)
 
+    logger.info("Creating application settings.")
     settings = SettingsManager()
+    logger.info("Application settings loaded.")
 
     # Apply the user's saved font-size preference before the main window
     # appears so every widget (including the splash) inherits the correct size.
@@ -2286,7 +2289,9 @@ def main():
         app.processEvents()
 
     try:
+        logger.info("Creating main window.")
         window = MainWindow(settings)
+        logger.info("Main window created.")
     except Exception as exc:
         tb_str = traceback.format_exc()
         sysinfo = _collect_sysinfo()
@@ -2317,6 +2322,7 @@ def main():
         QTimer.singleShot(2800, lambda: splash.finish_and_close(window))
 
     window.show()
+    logger.info("Main window show requested.")
     if gui_acceptance_out := os.environ.get("ALPHA_FIXER_GUI_ACCEPTANCE_OUT"):
         from src.core.gui_acceptance import run_gui_acceptance
         QTimer.singleShot(1000, lambda: run_gui_acceptance(app, window, gui_acceptance_out))

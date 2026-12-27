@@ -249,7 +249,16 @@ def test_collector_preserves_versioned_config_layout(tmp_path, monkeypatch):
         copy_metadata=copy_metadata,
     ))
     monkeypatch.setitem(sys.modules, "PyQt6", SimpleNamespace(QtCore=None, QtGui=None, QtSvg=None, QtWidgets=None))
-    monkeypatch.setattr(bundle, "find_executable", lambda name: tmp_path / name)
+    ffmpeg_prefix = tmp_path / "ffmpeg-prefix"
+    ffmpeg_bin = ffmpeg_prefix / "bin"
+    ffmpeg_lib = ffmpeg_prefix / "lib"
+    for name in ("ffmpeg", "ffprobe"):
+        make_file(ffmpeg_bin / name)
+    make_file(ffmpeg_lib / "libavutil.61.3.100.dylib")
+    (ffmpeg_lib / "libavutil.61.dylib").symlink_to("libavutil.61.3.100.dylib")
+    for name in ("libavcodec.63.dylib", "libavformat.63.dylib", "libswscale.10.dylib"):
+        make_file(ffmpeg_lib / name)
+    monkeypatch.setattr(bundle, "find_executable", lambda name: ffmpeg_bin / name)
     monkeypatch.setattr(bundle, "validate_executable", lambda *a: None)
     extension = make_file(tmp_path / "vtracer/vtracer.native.so")
     monkeypatch.setattr(bundle, "vtracer_native_extension", lambda: extension)
@@ -264,6 +273,13 @@ def test_collector_preserves_versioned_config_layout(tmp_path, monkeypatch):
     assert (str(config), "imagemagick/config/nested") in datas
     assert (str(coder), "imagemagick/modules/coders") in binaries
     assert (str(library), "lib") in binaries
+    assert {
+        (str(ffmpeg_lib / name), "imageio_ffmpeg/binaries")
+        for name in (
+            "libavutil.61.dylib", "libavcodec.63.dylib",
+            "libavformat.63.dylib", "libswscale.10.dylib",
+        )
+    }.issubset(binaries)
     layout = json.loads((output / "runtime-layout.json").read_text())
     assert layout["imagemagick_config"] == ["imagemagick/config/nested"]
     assert layout["ffprobe"] == "ffprobe"
@@ -273,6 +289,14 @@ def test_collector_preserves_versioned_config_layout(tmp_path, monkeypatch):
     assert "PyQt6" in metadata
     assert "PyQt6" not in collected_data
     assert "PyQt6" not in collected_binaries
+
+
+def test_macos_ffmpeg_requires_its_versioned_runtime_libraries(tmp_path, monkeypatch):
+    monkeypatch.setattr(bundle.sys, "platform", "darwin")
+    executable = make_file(tmp_path / "ffmpeg-prefix/bin/ffmpeg")
+
+    with pytest.raises(RuntimeError, match="Mandatory macOS FFmpeg runtime libraries"):
+        bundle.macos_ffmpeg_runtime_libraries(executable)
 
 
 def test_linux_wand_can_find_native_libraries_without_host_discovery(tmp_path, monkeypatch):
