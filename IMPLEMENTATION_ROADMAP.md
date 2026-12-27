@@ -2728,3 +2728,35 @@ relevant code and validation scope are unchanged.
   interaction timings. Reference preparation, undo snapshots and full rebuilds
   can still process the entire image. Native Windows painting, large-image
   interactive acceptance and the wider Painter roadmap remain unverified.
+- **Atlas review and Painter coverage follow-up — partial:** the prior Atlas
+  detection-review and Painter incremental-compositing work is committed and
+  was confirmed on the remote at `67d3862`; independent reviews found no
+  significant defects in that commit. Checked detection candidates can now be
+  merged as one pending editable mask without changing the atlas or existing
+  regions. Unchecked candidates remain pending; holes and disconnected areas
+  remain excluded. Bounds-only candidates contribute their entire rectangle,
+  and existing atlas-pixel and mask-run limits apply. The implementing agent
+  reports 161 Atlas core/UI/tooltip tests passed, including opaque detection,
+  merge, preview, material application, undo/redo and exported PNG pixels;
+  six additional tooltip-mode tests passed after registration.
+  This is manual review, not automatic material segmentation or HD acceptance.
+- Painter polygon completion previously flattened existing fractional brush
+  coverage across the zone, and could write to a newly selected or newly locked
+  zone. It now preserves prior coverage and cancels pending polygons on zone
+  switches or locking. Gradient accumulation now respects the legacy mask
+  value 1 as full coverage and represents newly generated fractional value 1
+  by the minimum supported soft value 2. Restore Alpha also displays the brush
+  cursor. Linux/offscreen Painter coverage, incremental compositing, workflow
+  and label tests passed (146); 14 selected real-window cases passed, including
+  pointer edits, PNG alpha, polygon undo/redo and cursor rendering. A broader
+  Painter run reported 159 passed and two failures: in the compact offscreen
+  workspace the history overlay intercepted the zoomed rectangle test's
+  starting point. The case subsequently passed in one theme and failed in
+  the other on isolated rerun; this input-interception issue remains open and
+  its assertions were not weakened. An actual pointer-painted synthetic
+  screenshot at 796×796, Panda Dark, scale 1 was inspected; the canvas and
+  inspector still require layout refinement.
+  Secret scanning found no secrets. The required post-commit CodeQL run timed
+  out without an alert result and explicitly instructed not to retry. Native
+  Windows painting, full-suite stability, high-DPI visual acceptance, 4096² /
+  8192² selection, and the remaining cross-tool and Atlas roadmap are open.
