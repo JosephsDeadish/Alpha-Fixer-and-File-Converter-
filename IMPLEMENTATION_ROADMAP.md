@@ -89,6 +89,39 @@ Preserve all existing requirements and use the owning sections below:
 
 #### Incremental correction evidence
 
+- **Atlas import and material workflow — partial, Linux/offscreen evidence:**
+  added a primary Import menu for material, detail, reference alpha, detail
+  mask, shading depth and offline assets, with prerequisite messages. The
+  material workspace now puts import, preview, cancel and apply before its
+  advanced controls. Material imports and material drops load the existing
+  editing workflow and add a thumbnail-bearing asset to the existing offline
+  library; dropping onto an open atlas asks whether to import material or
+  replace the atlas. Opening another atlas now confirms before discarding
+  current work. A selected catalog asset can be used even if inspector filters
+  previously hid it; empty file/catalog views explain filters, supported
+  extensions and filesystem/native-dialog alternatives. Batch replacement
+  now decodes supported formats using the shared image loader, including a real
+  TIM file that Pillow alone cannot identify. A new default inspector size
+  addresses clipped primary material controls without overriding a saved
+  splitter preference.
+  `QT_QPA_PLATFORM=offscreen python -m pytest -q
+  tests/test_texture_atlas_ui.py tests/test_texture_atlas_material_mapping_ui.py
+  tests/test_shared_asset_browser.py tests/test_shared_asset_browser_integrations.py
+  tests/test_texture_atlas_workflows_e2e.py tests/test_texture_atlas_asset_library.py
+  tests/test_alpha_atlas_tooltips.py tests/test_texture_atlas_workspace.py`
+  passed 271 tests. New coverage uses a canvas pointer gesture, a TGA material,
+  preview/cancel/apply, undo/redo and PNG pixel readback, plus TIM replacement
+  and drag/drop. Synthetic populated standalone workspace screenshots were
+  inspected at 1280×720 dark, 1920×1080 light and 2560×1440 dark, and dark at
+  simulated 1.5×/2× (1280×720 logical); these are not native Windows or
+  physical mixed-DPI acceptance. An offscreen main-window capture was limited
+  by its 800-pixel virtual screen. The exact reported Windows empty-browser
+  cause remains unconfirmed. Detail/reference/mask/depth imports do not yet
+  automatically populate a project-scoped library; adding an atlas to an
+  existing linked workspace, a unified project/region/layer browser, direct
+  region-targeted drops, and full workspace redesign remain open. Keep all
+  advanced Atlas and optional 3D requirements and release gates open.
+
 At `b42b831`, attempt 2 of
 [Windows build 52096122694](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52096122694)
 passed both package jobs and native Qt jobs at scales 1, 1.5 and 2. Attempt 2
