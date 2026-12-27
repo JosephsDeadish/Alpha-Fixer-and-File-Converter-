@@ -509,6 +509,8 @@ class ConverterTab(QWidget):
         la_layout.addWidget(self._file_count_lbl)
 
         lv.addWidget(list_area, 1)
+        self._file_list_area = list_area
+        self._left_layout = lv
         lv.addWidget(grp_out)
 
         # Wrap controls + file-list in a scroll area so they remain
@@ -1278,6 +1280,18 @@ class ConverterTab(QWidget):
     def _reflow_controls(self):
         available = self._content_scroll.viewport().width()
         compact = self._is_compact_layout()
+        if compact and self._workspace_layout.indexOf(self._file_list_area) < 0:
+            self._left_layout.removeWidget(self._file_list_area)
+            self._workspace_layout.insertWidget(
+                self._workspace_layout.indexOf(self._splitter),
+                self._file_list_area,
+            )
+        elif not compact and self._left_layout.indexOf(self._file_list_area) < 0:
+            self._workspace_layout.removeWidget(self._file_list_area)
+            output_index = self._left_layout.indexOf(self._grp_out)
+            self._left_layout.insertWidget(
+                max(0, output_index), self._file_list_area, 1,
+            )
         if compact and self._workspace_layout.indexOf(self._advanced_group) < 0:
             self._right_layout.removeWidget(self._advanced_group)
             self._workspace_layout.insertWidget(3, self._advanced_group)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import threading
+import base64
 from datetime import datetime
 
 from PIL import Image
@@ -10,10 +11,11 @@ from PyQt6.QtCore import (
     QObject, QItemSelectionModel, QRunnable, QThreadPool, QTimer, Qt,
     pyqtSignal, pyqtSlot,
 )
-from PyQt6.QtGui import QImage, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import QIcon, QImage, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QSplitter, QStackedWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+    QSplitter, QStackedWidget,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
 )
 
@@ -21,6 +23,12 @@ from .drop_list import DropFileList
 
 _MAX_DIRECTORY_ENTRIES = 20_000
 _MAX_FAVORITES = 100
+_VIDEO_EXTENSIONS = {
+    ".3g2", ".3gp", ".asf", ".avi", ".divx", ".dv", ".f4v", ".flv",
+    ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mxf",
+    ".mts", ".ogv", ".pss", ".rm", ".rmvb", ".str", ".ts", ".vob",
+    ".webm", ".wmv", ".xa",
+}
 
 
 class _BrowserSignals(QObject):
@@ -167,6 +175,7 @@ class SharedAssetBrowserDialog(QDialog):
     def __init__(
         self, settings, *, extensions=None, native_filter="All Files (*)",
         parent=None, tooltip_mgr=None, location_key="asset_browser_location",
+        catalog_assets=None,
     ):
         super().__init__(parent)
         if settings is None:
@@ -180,6 +189,11 @@ class SharedAssetBrowserDialog(QDialog):
             for extension in (extensions or ())
         }
         self._native_filter = native_filter
+        self._catalog_assets = list(catalog_assets or ())
+        self._has_catalog = catalog_assets is not None
+        self._selected_catalog_asset = None
+        self._comparison_paths = ()
+        self._comparison_images = {}
         self._entries = []
         self._selected_paths = set()
         self._visible_paths = set()
@@ -206,7 +220,15 @@ class SharedAssetBrowserDialog(QDialog):
         self._location.setAccessibleName("Current file browser location")
         self._location.setPlaceholderText("Folder path")
         location_row = QHBoxLayout()
+        self._back_button = QPushButton("Back")
+        self._back_button.setAccessibleName("Return to previous folder")
+        self._back_button.setEnabled(False)
+        self._forward_button = QPushButton("Forward")
+        self._forward_button.setAccessibleName("Open next folder in history")
+        self._forward_button.setEnabled(False)
         location_row.addWidget(self._location, 1)
+        location_row.addWidget(self._back_button)
+        location_row.addWidget(self._forward_button)
         self._up_button = QPushButton("Up")
         self._up_button.setAccessibleName("Open parent folder")
         self._go_button = QPushButton("Go")
@@ -223,7 +245,8 @@ class SharedAssetBrowserDialog(QDialog):
         self._native_button.setAccessibleName("Open the native file dialog")
         self._filter = QLineEdit()
         self._filter.setAccessibleName("Filter files by name")
-        self._filter.setPlaceholderText("Filter by name")
+        self._filter.setAccessibleName("Filter files by name and metadata")
+        self._filter.setPlaceholderText("Filter by name, type, size, or date")
         self._view = QComboBox()
         self._view.addItem("Thumbnails", "thumbnails")
         self._view.addItem("List", "list")
@@ -279,6 +302,15 @@ class SharedAssetBrowserDialog(QDialog):
         self._details.itemSelectionChanged.connect(self._selection_changed)
         self._views.addWidget(self._files)
         self._views.addWidget(self._details)
+        self._catalog_list = QListWidget()
+        self._catalog_list.setAccessibleName("Atlas asset catalog results")
+        self._catalog_list.setAccessibleDescription(
+            "Select one offline Atlas asset to review and apply."
+        )
+        self._catalog_list.itemSelectionChanged.connect(
+            self._catalog_selection_changed
+        )
+        self._views.addWidget(self._catalog_list)
         self._splitter.addWidget(self._views)
 
         info = QWidget()
@@ -287,6 +319,19 @@ class SharedAssetBrowserDialog(QDialog):
         self._preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._preview.setMinimumSize(150, 120)
         self._preview.setAccessibleName("Selected file preview")
+        from .preview_pane import BeforeAfterWidget
+
+        self._comparison = BeforeAfterWidget()
+        self._comparison.setAccessibleName("Original and replacement comparison")
+        self._comparison.setAccessibleDescription(
+            "Compare the first selected image as Original with the second as "
+            "Replacement. Zoom and pan are synchronized within this divider."
+        )
+        self._comparison.setToolTip(
+            "The first selected image is Original; the second is Replacement. "
+            "Use the divider, zoom, and pan controls to compare them."
+        )
+        self._comparison.hide()
         self._metadata = QLabel("File information appears here.")
         self._metadata.setWordWrap(True)
         self._metadata.setTextInteractionFlags(
@@ -294,6 +339,7 @@ class SharedAssetBrowserDialog(QDialog):
         )
         self._metadata.setAccessibleName("Selected file metadata")
         info_layout.addWidget(self._preview, 1)
+        info_layout.addWidget(self._comparison, 1)
         info_layout.addWidget(self._metadata)
         self._splitter.addWidget(info)
         self._splitter.setStretchFactor(0, 3)
@@ -313,11 +359,21 @@ class SharedAssetBrowserDialog(QDialog):
         self._select_button.setObjectName("accent")
         self._select_button.setAccessibleName("Add selected files")
         self._select_button.setEnabled(False)
+        if self._has_catalog:
+            self._source = QComboBox()
+            self._source.addItem("Files", "files")
+            self._source.addItem("Atlas catalog", "catalog")
+            self._source.setAccessibleName("Choose files or Atlas catalog")
+            root.insertWidget(2, self._source)
+        else:
+            self._source = None
         buttons.addWidget(self._cancel_button)
         buttons.addWidget(self._select_button)
         root.addLayout(buttons)
 
         self._up_button.clicked.connect(self._go_up)
+        self._back_button.clicked.connect(self._go_back)
+        self._forward_button.clicked.connect(self._go_forward)
         self._go_button.clicked.connect(self._open_location)
         self._location.returnPressed.connect(self._open_location)
         self._favorite_button.clicked.connect(self._toggle_favorite)
@@ -325,6 +381,8 @@ class SharedAssetBrowserDialog(QDialog):
         self._native_button.clicked.connect(self._open_native_dialog)
         self._filter.textChanged.connect(self._apply_filter)
         self._view.currentIndexChanged.connect(self._change_view)
+        if self._source is not None:
+            self._source.currentIndexChanged.connect(self._change_view)
         self._cancel_button.clicked.connect(self.reject)
         self._select_button.clicked.connect(self.accept)
         if tooltip_mgr is not None:
@@ -347,17 +405,26 @@ class SharedAssetBrowserDialog(QDialog):
 
     def register_tooltips(self, manager):
         for widget in (
-            self._location, self._up_button, self._go_button,
+            self._location, self._back_button, self._forward_button,
+            self._up_button, self._go_button,
             self._favorite_button, self._favorites_combo, self._filter,
             self._view, self._native_button, self._files, self._details,
             self._select_button, self._cancel_button,
         ):
             manager.register(widget, "asset_browser_controls")
+        if self._source is not None:
+            manager.register(self._source, "asset_browser_controls")
+        manager.register(self._comparison, "asset_browser_controls")
 
     def selected_paths(self):
+        if self._selected_catalog_asset is not None:
+            return []
         if self._native_paths is not None:
             return list(self._native_paths)
         return sorted(self._selected_paths)
+
+    def selected_asset(self):
+        return self._selected_catalog_asset
 
     def _active_view_paths(self):
         if self._view.currentData() == "details":
@@ -379,6 +446,7 @@ class SharedAssetBrowserDialog(QDialog):
             self._splitter.setSizes([3, 1])
         compact = self.width() < 680
         for widget in (
+            self._back_button, self._forward_button,
             self._favorite_button, self._favorites_combo, self._filter,
             self._view, self._native_button,
         ):
@@ -422,6 +490,13 @@ class SharedAssetBrowserDialog(QDialog):
         absolute = os.path.abspath(os.path.expanduser(path))
         if not os.path.isdir(absolute):
             return
+        history = getattr(self, "_location_history", [])
+        history_index = getattr(self, "_location_history_index", -1)
+        if not history or history[history_index] != absolute:
+            history = history[:history_index + 1]
+            history.append(absolute)
+            self._location_history = history
+            self._location_history_index = len(history) - 1
         self._scan_cancel.set()
         self._scan_cancel = threading.Event()
         self._scan_generation += 1
@@ -430,6 +505,7 @@ class SharedAssetBrowserDialog(QDialog):
         self._scan_truncated = False
         self._scan_error = ""
         self._location.setText(absolute)
+        self._update_navigation_buttons()
         self._settings.set(self._location_key, absolute)
         self._status.setText("Loading files…")
         self._entries = []
@@ -439,6 +515,41 @@ class SharedAssetBrowserDialog(QDialog):
             self._scan_cancel, self._scan_signals,
         )
         self._pool.start(worker)
+
+    def _update_navigation_buttons(self):
+        index = getattr(self, "_location_history_index", -1)
+        history = getattr(self, "_location_history", [])
+        self._back_button.setEnabled(index > 0)
+        self._forward_button.setEnabled(index >= 0 and index < len(history) - 1)
+
+    def _navigate_history(self, index):
+        history = getattr(self, "_location_history", [])
+        if not 0 <= index < len(history):
+            return
+        self._location_history_index = index
+        path = history[index]
+        self._scan_cancel.set()
+        self._scan_cancel = threading.Event()
+        self._scan_generation += 1
+        self._selected_paths.clear()
+        self._native_paths = None
+        self._scan_truncated = False
+        self._scan_error = ""
+        self._location.setText(path)
+        self._update_navigation_buttons()
+        self._status.setText("Loading files…")
+        self._entries = []
+        self._render_entries()
+        self._pool.start(_DirectoryScan(
+            self._scan_generation, path, self._extensions,
+            self._scan_cancel, self._scan_signals,
+        ))
+
+    def _go_back(self):
+        self._navigate_history(getattr(self, "_location_history_index", 0) - 1)
+
+    def _go_forward(self):
+        self._navigate_history(getattr(self, "_location_history_index", -1) + 1)
 
     def _open_location(self):
         path = self._location.text().strip()
@@ -473,9 +584,16 @@ class SharedAssetBrowserDialog(QDialog):
 
     def _apply_filter(self, *_args):
         query = self._filter.text().strip().casefold()
+        if self._source is not None and self._source.currentData() == "catalog":
+            self._render_catalog(query)
+            return
         visible = [
             entry for entry in self._entries
-            if query in entry["name"].casefold()
+            if query in " ".join((
+                entry["name"], entry["suffix"],
+                _format_size(entry["size"]),
+                _format_modified(entry["modified"]),
+            )).casefold()
         ]
         self._render_entries(visible)
         if self._scan_error:
@@ -491,6 +609,95 @@ class SharedAssetBrowserDialog(QDialog):
             self._status.setText(
                 f"{len(visible):,} of {len(self._entries):,} supported files{selection}"
             )
+
+    def _render_catalog(self, query=""):
+        selected_id = (
+            self._selected_catalog_asset.get("id")
+            if self._selected_catalog_asset is not None else None
+        )
+        self._catalog_list.clear()
+        for asset in self._catalog_assets:
+            searchable = " ".join((
+                str(asset.get("name", "")),
+                str(asset.get("type", "")),
+                str(asset.get("category", "")),
+                "favorite" if asset.get("favorite") else "",
+            )).casefold()
+            if query and query not in searchable:
+                continue
+            title = ("★ " if asset.get("favorite") else "") + str(
+                asset.get("name", "Unnamed asset")
+            )
+            details = " · ".join(
+                value for value in (
+                    str(asset.get("type", "")).replace("_", " ").title(),
+                    str(asset.get("category", "")),
+                ) if value
+            )
+            item = QListWidgetItem(f"{title}\n{details}" if details else title)
+            item.setData(Qt.ItemDataRole.UserRole, asset.get("id"))
+            thumbnail = asset.get("thumbnail", "")
+            if thumbnail:
+                try:
+                    image_data = base64.b64decode(thumbnail, validate=True)
+                    pixmap = QPixmap()
+                    if pixmap.loadFromData(image_data, "PNG"):
+                        item.setIcon(QIcon(pixmap))
+                except (ValueError, TypeError):
+                    pass
+            self._catalog_list.addItem(item)
+        if selected_id is not None:
+            for index in range(self._catalog_list.count()):
+                item = self._catalog_list.item(index)
+                if item.data(Qt.ItemDataRole.UserRole) == selected_id:
+                    self._catalog_list.setCurrentItem(item)
+                    break
+        self._status.setText(
+            f"{self._catalog_list.count()} of {len(self._catalog_assets)} Atlas assets"
+        )
+        self._select_button.setEnabled(self._selected_catalog_asset is not None)
+
+    def _catalog_selection_changed(self):
+        item = self._catalog_list.currentItem()
+        identity = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self._selected_catalog_asset = next(
+            (asset for asset in self._catalog_assets if asset.get("id") == identity),
+            None,
+        )
+        self._selected_paths.clear()
+        self._native_paths = None
+        asset = self._selected_catalog_asset
+        if asset is None:
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Select an Atlas asset to preview")
+            self._metadata.setText("Atlas asset information appears here.")
+            self._select_button.setEnabled(False)
+            return
+        thumbnail = asset.get("thumbnail", "")
+        pixmap = QPixmap()
+        if thumbnail:
+            try:
+                pixmap.loadFromData(base64.b64decode(thumbnail, validate=True), "PNG")
+            except (ValueError, TypeError):
+                pass
+        if pixmap.isNull():
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Asset has no image preview")
+        else:
+            self._preview.setPixmap(pixmap.scaled(
+                self._preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
+            self._preview.setText("")
+        self._metadata.setText(
+            f"Name: {asset.get('name', '')}\n"
+            f"Type: {str(asset.get('type', '')).replace('_', ' ').title()}\n"
+            f"Category: {asset.get('category', '') or 'Uncategorized'}\n"
+            f"Favorite: {'Yes' if asset.get('favorite') else 'No'}"
+        )
+        self._select_button.setText("Use Selected Asset")
+        self._select_button.setAccessibleName("Use selected Atlas asset")
+        self._select_button.setEnabled(True)
 
     def _render_entries(self, entries=None):
         entries = self._entries if entries is None else entries
@@ -545,6 +752,26 @@ class SharedAssetBrowserDialog(QDialog):
             self._metadata.setText("File information appears here.")
 
     def _change_view(self, *_args):
+        if self._source is not None and self._source.currentData() == "catalog":
+            self._views.setCurrentWidget(self._catalog_list)
+            for widget in (
+                self._location, self._back_button, self._forward_button,
+                self._up_button, self._go_button,
+            ):
+                widget.setEnabled(False)
+            self._comparison.hide()
+            self._preview.show()
+            self._render_catalog(self._filter.text().strip().casefold())
+            self._catalog_selection_changed()
+            return
+        for widget in (
+            self._location, self._back_button, self._forward_button,
+            self._up_button, self._go_button,
+        ):
+            widget.setEnabled(True)
+        if self._select_button.text() != "Add Selected":
+            self._select_button.setText("Add Selected")
+            self._select_button.setAccessibleName("Add selected files")
         view = self._view.currentData()
         if view == "details":
             self._views.setCurrentWidget(self._details)
@@ -574,11 +801,15 @@ class SharedAssetBrowserDialog(QDialog):
             finally:
                 self._files.blockSignals(False)
         self._select_button.setEnabled(bool(self._selected_paths))
+        self._selected_catalog_asset = None
         self._update_favorite_button()
         if self._selected_paths:
             QTimer.singleShot(0, self._selection_changed)
 
     def _selection_changed(self):
+        if self._source is not None and self._source.currentData() == "catalog":
+            return
+        self._selected_catalog_asset = None
         self._native_paths = None
         active_paths = self._active_view_paths()
         self._selected_paths.difference_update(self._visible_paths)
@@ -587,6 +818,9 @@ class SharedAssetBrowserDialog(QDialog):
         self._select_button.setEnabled(bool(paths))
         self._update_favorite_button()
         if not active_paths:
+            self._comparison.hide()
+            self._comparison.clear()
+            self._preview.show()
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Selection is hidden by the current filter"
                                   if paths else "Select a file to preview")
@@ -595,21 +829,56 @@ class SharedAssetBrowserDialog(QDialog):
                 if paths else "File information appears here."
             )
             return
-        path = sorted(active_paths)[0]
+        ordered_paths = sorted(active_paths)
+        path = ordered_paths[0]
+        comparison_paths = (
+            tuple(ordered_paths[:2])
+            if len(ordered_paths) > 1
+            and all(os.path.splitext(value)[1].lower() not in _VIDEO_EXTENSIONS
+                    for value in ordered_paths[:2])
+            else ()
+        )
+        self._comparison_paths = comparison_paths
+        self._comparison_images = {}
+        if comparison_paths:
+            self._preview.hide()
+            self._comparison.show()
+            self._comparison.clear()
+        else:
+            self._comparison.hide()
+            self._comparison.clear()
+            self._preview.show()
         self._preview_cancel.set()
         self._preview_cancel = threading.Event()
         self._preview_generation += 1
         generation = self._preview_generation
         self._preview.setText("Loading preview…")
         self._metadata.setText(f"Name: {os.path.basename(path)}\nLoading metadata…")
-        self._pool.start(_FilePreview(
-            generation, path, self._preview_cancel, self._preview_signals,
-        ))
+        paths_to_preview = comparison_paths or (path,)
+        for preview_path in paths_to_preview:
+            self._pool.start(_FilePreview(
+                generation, preview_path, self._preview_cancel,
+                self._preview_signals,
+            ))
 
     def _preview_finished(self, generation, path, image, dimensions, error):
         if (generation != self._preview_generation
                 or self._preview_cancel.is_set()
                 or path not in self._selected_paths):
+            return
+        if path in self._comparison_paths:
+            if isinstance(image, QImage) and not image.isNull():
+                self._comparison_images[path] = image
+                if path == self._comparison_paths[0]:
+                    self._comparison.set_before(image)
+                else:
+                    self._comparison.set_after(image)
+            if len(self._comparison_images) == 2:
+                self._metadata.setText(
+                    f"Original: {os.path.basename(self._comparison_paths[0])}\n"
+                    f"Replacement: {os.path.basename(self._comparison_paths[1])}\n"
+                    "Divider, zoom, and pan are synchronized."
+                )
             return
         media_metadata = ""
         if isinstance(image, QImage) and not image.isNull():
@@ -689,6 +958,7 @@ class SharedAssetBrowserDialog(QDialog):
         )
 
     def _open_native_dialog(self):
+        self._selected_catalog_asset = None
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Select Files", self._location.text(), self._native_filter,
         )
@@ -698,6 +968,11 @@ class SharedAssetBrowserDialog(QDialog):
             self.accept()
 
     def accept(self):
+        if self._selected_catalog_asset is not None:
+            self._scan_cancel.set()
+            self._preview_cancel.set()
+            super().accept()
+            return
         paths = self.selected_paths() or sorted(self._selected_paths)
         if not paths:
             QMessageBox.information(self, "No files selected", "Select one or more files.")

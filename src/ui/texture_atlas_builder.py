@@ -1110,6 +1110,7 @@ class TextureAtlasBuilder(QWidget):
             (self._btn_asset_import, "atlas_asset_library"),
             (self._btn_asset_save_current, "atlas_asset_library"),
             (self._btn_asset_apply, "atlas_asset_library"),
+            (self._btn_asset_browse, "atlas_asset_library"),
             (self._btn_asset_favorite, "atlas_asset_library"),
             (self._btn_asset_export, "atlas_asset_library"),
             (self._btn_asset_delete, "atlas_asset_library"),
@@ -1558,6 +1559,14 @@ class TextureAtlasBuilder(QWidget):
         self._btn_asset_save_current.clicked.connect(self._save_current_library_asset)
         self._btn_asset_apply = QPushButton("Use selected")
         self._btn_asset_apply.clicked.connect(self._apply_library_asset)
+        self._btn_asset_browse = QPushButton("Browse assets visually…")
+        self._btn_asset_browse.setAccessibleName(
+            "Browse the offline Atlas asset catalog visually"
+        )
+        self._btn_asset_browse.setToolTip(
+            "Review offline Atlas assets with the shared visual browser before applying one."
+        )
+        self._btn_asset_browse.clicked.connect(self._browse_library_assets)
         self._btn_asset_favorite = QPushButton("Toggle favorite")
         self._btn_asset_favorite.clicked.connect(self._toggle_library_asset_favorite)
         self._btn_asset_export = QPushButton("Export selected…")
@@ -1566,7 +1575,8 @@ class TextureAtlasBuilder(QWidget):
         self._btn_asset_delete.clicked.connect(self._delete_library_asset)
         for index, button in enumerate((
             self._btn_asset_import, self._btn_asset_save_current,
-            self._btn_asset_apply, self._btn_asset_favorite,
+            self._btn_asset_apply, self._btn_asset_browse,
+            self._btn_asset_favorite,
             self._btn_asset_export, self._btn_asset_delete,
         )):
             actions.addWidget(button, index // 2, index % 2)
@@ -1694,6 +1704,62 @@ class TextureAtlasBuilder(QWidget):
         self._asset_library = document
         self._asset_library_error = ""
 
+    def _asset_dialog_start(self, filename: str = "") -> str:
+        directory = (
+            self._settings.get("atlas_asset_dialog_directory", "")
+            if self._settings is not None else ""
+        )
+        if directory and os.path.isdir(directory):
+            return str(Path(directory) / filename) if filename else directory
+        return filename
+
+    def _remember_asset_dialog_path(self, path: str) -> None:
+        if self._settings is not None:
+            self._settings.set("atlas_asset_dialog_directory", str(Path(path).parent))
+
+    def _browse_library_assets(self) -> None:
+        from .shared_asset_browser import SharedAssetBrowserDialog
+
+        dialog = SharedAssetBrowserDialog(
+            self._settings,
+            extensions={
+                ".atlas-asset.json", ".atlas-body-layout.json", ".json",
+                ".png", ".tif", ".tiff", ".bmp", ".webp", ".jpg", ".jpeg",
+            },
+            native_filter=(
+                "Atlas assets and images (*.atlas-asset.json "
+                "*.atlas-body-layout.json *.json *.png *.tif *.tiff *.bmp "
+                "*.webp *.jpg *.jpeg);;All files (*)"
+            ),
+            parent=self,
+            tooltip_mgr=self._tooltip_manager,
+            location_key="atlas_asset_browser_location",
+            catalog_assets=self._asset_library["assets"],
+        )
+        if not dialog.exec():
+            return
+        asset = dialog.selected_asset()
+        if asset is not None:
+            answer = QMessageBox.question(
+                self, "Review Atlas asset",
+                f"Apply “{asset['name']}” ({asset['type'].replace('_', ' ')}) "
+                "to the active Atlas Builder panel?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            for index in range(self._asset_list.count()):
+                item = self._asset_list.item(index)
+                if item.data(Qt.ItemDataRole.UserRole) == asset["id"]:
+                    self._asset_list.setCurrentItem(item)
+                    self._apply_library_asset()
+                    return
+        paths = dialog.selected_paths()
+        if paths:
+            for path in paths:
+                self._import_library_asset_path(path)
+
     def _asset_thumbnail(self, image) -> str:
         thumbnail = image.copy()
         try:
@@ -1794,12 +1860,16 @@ class TextureAtlasBuilder(QWidget):
 
     def _import_library_asset(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import Offline Atlas Asset", "",
+            self, "Import Offline Atlas Asset", self._asset_dialog_start(),
             "Atlas assets and images (*.atlas-asset.json *.atlas-body-layout.json "
             "*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg);;All files (*)",
         )
         if not path:
             return
+        self._remember_asset_dialog_path(path)
+        self._import_library_asset_path(path)
+
+    def _import_library_asset_path(self, path: str) -> None:
         if len(self._asset_library["assets"]) >= MAX_ASSETS:
             self._set_status("The offline asset library is full; delete an asset first.")
             return
@@ -1883,11 +1953,13 @@ class TextureAtlasBuilder(QWidget):
         if asset is None:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export Atlas Asset", f"{asset['name']}.atlas-asset.json",
+            self, "Export Atlas Asset",
+            self._asset_dialog_start(f"{asset['name']}.atlas-asset.json"),
             "Atlas asset (*.atlas-asset.json);;JSON files (*.json)",
         )
         if not path:
             return
+        self._remember_asset_dialog_path(path)
         if not path.lower().endswith(".json"):
             path += ".atlas-asset.json"
         try:
