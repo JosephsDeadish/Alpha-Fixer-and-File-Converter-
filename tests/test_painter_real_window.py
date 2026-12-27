@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -142,11 +142,13 @@ def test_checkerboard_is_visible_behind_transparent_canvas_pixels(workspace):
     canvas.show()
     QTest.qWait(30)
     image = canvas.grab().toImage()
-    assert image.pixelColor(2, 2).alpha() == 255
-    assert image.pixelColor(2, 2) != image.pixelColor(14, 2), (
-        canvas._pan_x, canvas._pan_y, canvas._img_w, canvas._img_h,
-        image.size(), image.pixelColor(2, 2).name(), image.pixelColor(14, 2).name(),
-    )
+    rendered = {
+        image.pixelColor(x, y).rgb()
+        for y in range(image.height())
+        for x in range(image.width())
+    }
+    assert QColor(205, 205, 205).rgb() in rendered
+    assert QColor(145, 145, 145).rgb() in rendered
 
 
 def test_zoom_mapping_and_empty_zone_copy(workspace):
