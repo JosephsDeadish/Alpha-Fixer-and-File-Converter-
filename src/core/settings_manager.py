@@ -494,7 +494,7 @@ class SettingsManager:
         # Auto-correct (snap to edges) enabled
         "sa_autocorrect": False,
         # Show/hide zero-alpha highlight on canvas
-        "sa_show_zero_alpha": False,
+        "sa_show_zero_alpha": True,
         # Show alpha value text at zone centroids on canvas
         "sa_show_alpha_labels": False,
         "sa_alpha_label_size": 10,

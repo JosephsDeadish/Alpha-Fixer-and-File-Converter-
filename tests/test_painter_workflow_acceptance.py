@@ -1025,9 +1025,13 @@ def test_canvas_visibility_control_and_persistent_workspace_status(painter, app,
     app.processEvents()
     assert all(painter._canvas._zone_visible)
     assert not overlay._btn_all_vis.isChecked()
-    overlay._chk_highlight.click()
-    overlay._chk_labels.click()
+    assert overlay._chk_highlight.isChecked()
     assert painter._canvas._show_zero_alpha
+    overlay._chk_highlight.click()
+    assert not painter._canvas._show_zero_alpha
+    overlay._chk_highlight.click()
+    assert painter._canvas._show_zero_alpha
+    overlay._chk_labels.click()
     assert painter._canvas._show_alpha_labels
 
 
