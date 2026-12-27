@@ -43,6 +43,7 @@ except AttributeError:
 # Thumbnail mode is disabled when the list has more items than this limit, to
 # avoid excessive memory use.  The user can still toggle it off manually.
 _THUMB_AUTO_DISABLE = 3000
+_BROWSER_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 _BASE_TOOLTIP = (
     "Files queued for conversion.\n"
     "• Drag files/folders here from Explorer/Finder\n"
@@ -404,26 +405,35 @@ class DropFileList(QListWidget):
             return
 
         rect = self.viewport().rect()
-        x = max(0, rect.left() + 1)
-        first = self.indexAt(QPoint(x, rect.top() + 1)).row()
-        last = self.indexAt(QPoint(x, rect.bottom() - 1)).row()
-        if first < 0:
-            first = last
-        if last < 0:
-            last = first
-        if first < 0 or last < first:
-            self._load_tick.stop()
-            self._emit_thumbnail_status_changed()
-            return
+        if self.viewMode() == QListWidget.ViewMode.IconMode:
+            cell = self.gridSize()
+            cell_width = max(1, cell.width())
+            cell_height = max(1, cell.height())
+            rows = set()
+            for y in range(cell_height // 2, rect.height(), cell_height):
+                for x in range(cell_width // 2, rect.width(), cell_width):
+                    index = self.indexAt(QPoint(x, y))
+                    if index.isValid():
+                        rows.add(index.row())
+            rows = sorted(rows)
+        else:
+            x = max(0, rect.left() + 1)
+            first = self.indexAt(QPoint(x, rect.top() + 1)).row()
+            last = self.indexAt(QPoint(x, rect.bottom() - 1)).row()
+            if first < 0:
+                first = last
+            if last < 0:
+                last = first
+            rows = range(first, last + 1) if 0 <= first <= last else ()
         loaded_any = False
         batch = 0
-        for row in range(first, last + 1):
+        for row in rows:
             if batch >= _BATCH_PER_TICK:
                 break
             item = self.item(row)
             if item is None:
                 continue
-            path = item.text()
+            path = self._path_for_item(item)
             if not path or path in self._pending:
                 continue
             if path in self._thumb_cache:
@@ -534,17 +544,24 @@ class DropFileList(QListWidget):
     def _find_item_by_path(self, path: str):
         return self._items_by_path.get(path)
 
+    @staticmethod
+    def _path_for_item(item) -> str:
+        if item is None:
+            return ""
+        return item.data(_BROWSER_PATH_ROLE) or item.text()
+
     def _index_inserted_rows(self, _parent, first: int, last: int) -> None:
         for row in range(first, last + 1):
             item = self.item(row)
             if item is not None:
-                self._items_by_path[item.text()] = item
+                self._items_by_path[self._path_for_item(item)] = item
 
     def _unindex_removed_rows(self, _parent, first: int, last: int) -> None:
         for row in range(first, last + 1):
             item = self.item(row)
-            if item is not None and self._items_by_path.get(item.text()) is item:
-                self._items_by_path.pop(item.text(), None)
+            path = self._path_for_item(item) if item is not None else ""
+            if item is not None and self._items_by_path.get(path) is item:
+                self._items_by_path.pop(path, None)
 
     def _clear_item_index(self) -> None:
         self._items_by_path.clear()
@@ -568,7 +585,7 @@ class DropFileList(QListWidget):
         for row in range(self.count()):
             item = self.item(row)
             if item:
-                item.setToolTip(self._build_item_tooltip(item.text()))
+                item.setToolTip(self._build_item_tooltip(self._path_for_item(item)))
 
     def _update_dynamic_tooltip(self) -> None:
         summary = self._thumbnail_status_summary()
@@ -589,7 +606,7 @@ class DropFileList(QListWidget):
         frequency are automatically scaled up to reduce overhead while still
         keeping the Stop button responsive.
         """
-        existing = {self.item(i).text() for i in range(self.count())}
+        existing = {self._path_for_item(self.item(i)) for i in range(self.count())}
         seen = set(existing)
         new_paths: list[str] = []
         for path in paths:
@@ -643,6 +660,46 @@ class DropFileList(QListWidget):
         except RuntimeError:
             pass
         return added
+
+    def add_browser_entries(self, paths: list[str], *, favorite_paths=()) -> None:
+        """Show file paths by name while retaining full paths for preview work."""
+        self.clear()
+        self.setUpdatesEnabled(False)
+        try:
+            favorites = set(favorite_paths)
+            for path in paths:
+                name = os.path.basename(path) or path
+                label = f"★ {name}" if path in favorites else name
+                item = QListWidgetItem(label)
+                item.setData(_BROWSER_PATH_ROLE, path)
+                item.setToolTip(self._build_item_tooltip(path))
+                self.addItem(item)
+        finally:
+            self.setUpdatesEnabled(True)
+        if paths and self._thumb_enabled:
+            self._scroll_timer.start()
+
+    def selected_paths(self) -> list[str]:
+        """Return selected full paths for normal queues and browser entries."""
+        return [self._path_for_item(item) for item in self.selectedItems()]
+
+    def set_browser_view_mode(self, mode: str) -> None:
+        """Switch between the existing lazy-thumbnail list and icon-grid views."""
+        if mode == "thumbnails":
+            self.setViewMode(QListWidget.ViewMode.IconMode)
+            self.setFlow(QListWidget.Flow.LeftToRight)
+            self.setWrapping(True)
+            self.setResizeMode(QListWidget.ResizeMode.Adjust)
+            self.setGridSize(QSize(148, 126))
+            self.setIconSize(QSize(88, 88))
+        else:
+            self.setViewMode(QListWidget.ViewMode.ListMode)
+            self.setFlow(QListWidget.Flow.TopToBottom)
+            self.setWrapping(False)
+            self.setResizeMode(QListWidget.ResizeMode.Fixed)
+            self.setGridSize(QSize())
+            self.setIconSize(QSize(48, 48))
+        self._load_visible_thumbs()
 
     # ------------------------------------------------------------------
     # Drag-and-drop
@@ -732,7 +789,9 @@ class DropFileList(QListWidget):
         if len(selected) == 1:
             menu.addSeparator()
             act_open = QAction("📂  Open Containing Folder", menu)
-            act_open.triggered.connect(lambda: self._open_containing_folder(selected[0].text()))
+            act_open.triggered.connect(
+                lambda: self._open_containing_folder(self._path_for_item(selected[0]))
+            )
             menu.addAction(act_open)
 
         menu.addSeparator()
@@ -767,7 +826,7 @@ class DropFileList(QListWidget):
         for row in range(self.count()):
             item = self.item(row)
             if item:
-                item.setToolTip(self._build_item_tooltip(item.text()))
+                item.setToolTip(self._build_item_tooltip(self._path_for_item(item)))
                 item.setForeground(QColor())
         self._update_dynamic_tooltip()
         self._emit_thumbnail_status_changed()
@@ -813,7 +872,7 @@ class DropFileList(QListWidget):
             item = self.item(row)
             if item is None:
                 continue
-            path = item.text()
+            path = self._path_for_item(item)
             self._thumb_cache.pop(path, None)
             self._pending.discard(path)
             self._reported_thumb_failures.discard(path)

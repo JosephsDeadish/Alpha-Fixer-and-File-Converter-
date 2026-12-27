@@ -161,6 +161,11 @@ _NORMAL: dict[str, list[str]] = {
         "You found it! Now click it. Files are waiting to be added. Don't keep them waiting.",
         "Yes, it really is that simple. Click. Files. List. Process. You've got this.",
     ],
+    "asset_browser_controls": [
+        "Browse supported files with thumbnails, a simple list, or file details.",
+        "Filter names, save favorite files or folders, and select multiple files.",
+        "Previews load asynchronously for visible files; use Native dialog to switch pickers.",
+    ],
     "add_folder": [
         "Click to add an entire folder of images at once.",
         "Enable 'Include subfolders' to recurse into nested directories.",
@@ -3211,6 +3216,11 @@ _DUMBED: dict[str, list[str]] = {
         "You found it! Now click it. Files are waiting to be added. Don't keep them waiting.",
         "Yes, it really is that simple. Click. Files. List. Process. You've got this.",
     ],
+    "asset_browser_controls": [
+        "Pick thumbnails, a simple list, or file details. All your selected files stay yours.",
+        "Filter by name and save favorite locations or files for later.",
+        "Previews load in the background, and you can still switch to the native file dialog.",
+    ],
     "add_folder": [
         "It's like Add Files but for a WHOLE FOLDER. Mind = blown.",
         "A folder. You know, that thing with the yellow icon. Yeah, that.",
@@ -5747,6 +5757,11 @@ _VULGAR: dict[str, list[str]] = {
         "SVGs are now supported! Throw those vector art bastards right in here along with all your PNGs.",
         "Ctrl+O still works. The world has enough mouse-clickers. Be a keyboard person occasionally.",
         "You can add the same file twice if you're determined to be inefficient. The app'll deduplicate. You're fine.",
+    ],
+    "asset_browser_controls": [
+        "Thumbnails, list, or details: browse your files without moving or changing them.",
+        "Filter names, favorite files or folders, and select as many as you need.",
+        "Preview work is asynchronous; hit Native dialog if you prefer the system picker.",
     ],
     "add_folder": [
         "Add a whole fucking folder at once. Because clicking one file at a time is for suckers.",

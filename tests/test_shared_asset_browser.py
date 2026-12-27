@@ -1,0 +1,137 @@
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget
+
+from src.core.settings_manager import SettingsManager
+from src.ui.shared_asset_browser import SharedAssetBrowserDialog
+from src.ui.tooltip_manager import TooltipManager
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def browser(app, tmp_path):
+    with patch(
+        "src.core.settings_manager._settings_ini_path",
+        return_value=str(tmp_path / "settings.ini"),
+    ):
+        settings = SettingsManager()
+    source_dir = tmp_path / "assets"
+    source_dir.mkdir()
+    with Image.new("RGBA", (31, 19), (25, 80, 170, 140)) as image:
+        image.save(source_dir / "alpha.png")
+    (source_dir / "beta.jpg").write_bytes(b"not a jpeg")
+    (source_dir / "ignore.txt").write_text("ignored", encoding="utf-8")
+    dialog = SharedAssetBrowserDialog(
+        settings,
+        extensions={".png", ".jpg"},
+        native_filter="Images (*.png *.jpg);;All Files (*)",
+    )
+    dialog._set_location(str(source_dir))
+    for _ in range(100):
+        app.processEvents()
+        if "Loading files" not in dialog._status.text():
+            break
+        QTest.qWait(10)
+    assert dialog._status.text() != "Loading files…"
+    try:
+        yield dialog, settings, source_dir
+    finally:
+        dialog.reject()
+        sip.delete(dialog)
+        settings.sync()
+        sip.delete(settings._qs)
+        app.processEvents()
+
+
+def test_browser_filters_files_and_reuses_lazy_thumbnail_list(browser):
+    dialog, _settings, source_dir = browser
+    expected = str(source_dir / "alpha.png")
+    assert dialog._files.count() == 2
+    assert dialog._files.item(0).text() == "alpha.png"
+    assert dialog._files._path_for_item(dialog._files.item(0)) == expected
+    assert dialog._files._items_by_path[expected] is dialog._files.item(0)
+    assert dialog._files.viewMode() == QListWidget.ViewMode.IconMode
+
+    dialog._filter.setText("alpha")
+    assert dialog._files.count() == 1
+    dialog._files.item(0).setSelected(True)
+    assert dialog.selected_paths() == [expected]
+    dialog._view.setCurrentIndex(dialog._view.findData("list"))
+    assert dialog._files.viewMode() == QListWidget.ViewMode.ListMode
+    assert dialog.selected_paths() == [expected]
+    dialog._view.setCurrentIndex(dialog._view.findData("details"))
+    assert dialog.selected_paths() == [expected]
+
+
+def test_browser_details_and_selected_preview_expose_file_metadata(browser, app):
+    dialog, _settings, source_dir = browser
+    expected = str(source_dir / "alpha.png")
+    dialog._view.setCurrentIndex(dialog._view.findData("details"))
+    dialog._details.selectRow(0)
+    app.processEvents()
+    assert dialog.selected_paths() == [expected]
+    assert dialog._details.item(0, 1).text() == "PNG"
+    assert "B" in dialog._details.item(0, 2).text()
+    for _ in range(100):
+        app.processEvents()
+        if "Dimensions:" in dialog._metadata.text() or "Preview:" in dialog._metadata.text():
+            break
+        QTest.qWait(10)
+    assert "Dimensions: 31 × 19" in dialog._metadata.text()
+
+
+def test_browser_favorites_remember_and_native_dialog_remains_available(
+        browser, monkeypatch):
+    dialog, settings, source_dir = browser
+    expected = str(source_dir / "alpha.png")
+    dialog._files.item(0).setSelected(True)
+    dialog._toggle_favorite()
+    assert expected in settings.get("asset_browser_favorites", [])
+    assert dialog._favorites_combo.findData(expected) >= 0
+
+    selected = [str(source_dir / "beta.jpg")]
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileNames",
+        lambda *_args: (selected, "Images (*.png *.jpg)"),
+    )
+    dialog._open_native_dialog()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selected_paths() == selected
+
+
+def test_browser_tooltip_variants_preserve_accessible_names(browser):
+    dialog, settings, _source_dir = browser
+    manager = TooltipManager(settings)
+    dialog.register_tooltips(manager)
+    controls = (
+        dialog._favorite_button, dialog._filter, dialog._view,
+        dialog._native_button, dialog._files, dialog._details,
+    )
+    accessible_names = {widget: widget.accessibleName() for widget in controls}
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        settings.set("tooltip_mode", mode)
+        for widget in controls:
+            assert manager._widget_keys[id(widget)] == "asset_browser_controls"
+            assert widget.accessibleName() == accessible_names[widget]
+
+
+def test_browser_layout_stacks_on_compact_width_and_splits_when_wide(browser, app):
+    dialog, _settings, _source_dir = browser
+    dialog.show()
+    dialog.resize(520, 420)
+    app.processEvents()
+    assert dialog._splitter.orientation() == Qt.Orientation.Vertical
+    dialog.resize(920, 640)
+    app.processEvents()
+    assert dialog._splitter.orientation() == Qt.Orientation.Horizontal
+    dialog.close()

@@ -1,0 +1,612 @@
+"""Shared, responsive file browser for image and media selections."""
+from __future__ import annotations
+
+import os
+import threading
+from datetime import datetime
+
+from PIL import Image
+from PyQt6.QtCore import (
+    QObject, QRunnable, QThreadPool, Qt, pyqtSignal, pyqtSlot,
+)
+from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import (
+    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QSplitter, QStackedWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
+)
+
+from .drop_list import DropFileList
+
+_MAX_DIRECTORY_ENTRIES = 20_000
+_MAX_FAVORITES = 100
+
+
+class _BrowserSignals(QObject):
+    finished = pyqtSignal(int, list, bool, str)
+
+
+class _DirectoryScan(QRunnable):
+    def __init__(self, generation, path, extensions, cancel, signals):
+        super().__init__()
+        self._generation = generation
+        self._path = path
+        self._extensions = extensions
+        self._cancel = cancel
+        self._signals = signals
+
+    @pyqtSlot()
+    def run(self):
+        entries = []
+        truncated = False
+        error = ""
+        try:
+            with os.scandir(self._path) as iterator:
+                for entry in iterator:
+                    if self._cancel.is_set():
+                        return
+                    try:
+                        if not entry.is_file():
+                            continue
+                        suffix = os.path.splitext(entry.name)[1].lower()
+                        if self._extensions and suffix not in self._extensions:
+                            continue
+                        stat = entry.stat()
+                    except OSError:
+                        continue
+                    entries.append({
+                        "path": entry.path,
+                        "name": entry.name,
+                        "suffix": suffix,
+                        "size": stat.st_size,
+                        "modified": stat.st_mtime,
+                    })
+                    if len(entries) >= _MAX_DIRECTORY_ENTRIES:
+                        truncated = True
+                        break
+            entries.sort(key=lambda record: record["name"].casefold())
+        except OSError as exc:
+            error = str(exc)
+        if not self._cancel.is_set():
+            try:
+                self._signals.finished.emit(
+                    self._generation, entries, truncated, error,
+                )
+            except RuntimeError:
+                pass
+
+
+class _PreviewSignals(QObject):
+    finished = pyqtSignal(int, str, object, tuple, str)
+
+
+class _FilePreview(QRunnable):
+    def __init__(self, generation, path, cancel, signals):
+        super().__init__()
+        self._generation = generation
+        self._path = path
+        self._cancel = cancel
+        self._signals = signals
+
+    @pyqtSlot()
+    def run(self):
+        image = None
+        dimensions = ()
+        error = ""
+        try:
+            if self._cancel.is_set():
+                return
+            from src.core.file_converter import _open_image_for_preview
+
+            try:
+                with Image.open(self._path) as source:
+                    dimensions = source.size
+            except Exception:
+                dimensions = ()
+            image = _open_image_for_preview(self._path, 320)
+            image.thumbnail((320, 320), Image.Resampling.LANCZOS)
+            rgba = image.convert("RGBA")
+            data = rgba.tobytes("raw", "RGBA")
+            qimage = QImage(
+                data, rgba.width, rgba.height, QImage.Format.Format_RGBA8888,
+            ).copy()
+            rgba.close()
+        except Exception as exc:
+            qimage = QImage()
+            error = str(exc).strip() or "Preview unavailable"
+        finally:
+            if image is not None:
+                image.close()
+        if not self._cancel.is_set():
+            try:
+                self._signals.finished.emit(
+                    self._generation, self._path, qimage, dimensions, error,
+                )
+            except RuntimeError:
+                pass
+
+
+class SharedAssetBrowserDialog(QDialog):
+    """Choose files with asynchronous previews, metadata, and saved locations."""
+
+    def __init__(
+        self, settings, *, extensions=None, native_filter="All Files (*)",
+        parent=None, tooltip_mgr=None,
+    ):
+        super().__init__(parent)
+        self._settings = settings
+        self._extensions = {
+            (extension if extension.startswith(".") else f".{extension}").lower()
+            for extension in (extensions or ())
+        }
+        self._native_filter = native_filter
+        self._entries = []
+        self._selected_paths = set()
+        self._native_paths = None
+        self._scan_truncated = False
+        self._scan_error = ""
+        self._scan_generation = 0
+        self._scan_cancel = threading.Event()
+        self._preview_generation = 0
+        self._preview_cancel = threading.Event()
+        self._pool = QThreadPool.globalInstance()
+        self._scan_signals = _BrowserSignals(self)
+        self._scan_signals.finished.connect(self._scan_finished)
+        self._preview_signals = _PreviewSignals(self)
+        self._preview_signals.finished.connect(self._preview_finished)
+        self._favorites = self._load_favorites()
+        self.setWindowTitle("Visual File Browser")
+        self.setAccessibleName("Visual File Browser")
+        self.setMinimumSize(480, 360)
+        self.resize(920, 640)
+
+        root = QVBoxLayout(self)
+        self._location = QLineEdit()
+        self._location.setAccessibleName("Current file browser location")
+        self._location.setPlaceholderText("Folder path")
+        location_row = QHBoxLayout()
+        location_row.addWidget(self._location, 1)
+        self._up_button = QPushButton("Up")
+        self._up_button.setAccessibleName("Open parent folder")
+        self._go_button = QPushButton("Go")
+        self._go_button.setAccessibleName("Open entered folder")
+        location_row.addWidget(self._up_button)
+        location_row.addWidget(self._go_button)
+        root.addLayout(location_row)
+
+        self._favorite_button = QPushButton("☆ Favorite")
+        self._favorite_button.setAccessibleName("Favorite selected files or current folder")
+        self._favorites_combo = QComboBox()
+        self._favorites_combo.setAccessibleName("Favorite locations and files")
+        self._native_button = QPushButton("Native dialog…")
+        self._native_button.setAccessibleName("Open the native file dialog")
+        self._filter = QLineEdit()
+        self._filter.setAccessibleName("Filter files by name")
+        self._filter.setPlaceholderText("Filter by name")
+        self._view = QComboBox()
+        self._view.addItem("Thumbnails", "thumbnails")
+        self._view.addItem("List", "list")
+        self._view.addItem("Details", "details")
+        self._view.setAccessibleName("File browser view")
+        toolbar = QVBoxLayout()
+        favorite_row = QHBoxLayout()
+        favorite_row.addWidget(self._favorite_button)
+        favorite_row.addWidget(self._favorites_combo, 1)
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(self._filter, 1)
+        filter_row.addWidget(self._view)
+        filter_row.addWidget(self._native_button)
+        toolbar.addLayout(favorite_row)
+        toolbar.addLayout(filter_row)
+        root.addLayout(toolbar)
+
+        self._splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._views = QStackedWidget()
+        self._files = DropFileList()
+        self._files.setAccessibleName("Selectable files")
+        self._files.setAccessibleDescription(
+            "Choose one or more files. Thumbnail work is asynchronous and limited "
+            "to visible rows."
+        )
+        self._files.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self._files.itemSelectionChanged.connect(self._selection_changed)
+        self._details = QTableWidget(0, 4)
+        self._details.setHorizontalHeaderLabels(
+            ["Name", "Type", "Size", "Modified"]
+        )
+        header = self._details.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, self._details.columnCount()):
+            header.setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents,
+            )
+        self._details.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self._details.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self._details.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self._details.setAccessibleName("File details")
+        self._details.setAccessibleDescription(
+            "Select one or more files by name, type, size, and modified time."
+        )
+        self._details.itemSelectionChanged.connect(self._selection_changed)
+        self._views.addWidget(self._files)
+        self._views.addWidget(self._details)
+        self._splitter.addWidget(self._views)
+
+        info = QWidget()
+        info_layout = QVBoxLayout(info)
+        self._preview = QLabel("Select a file to preview")
+        self._preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._preview.setMinimumSize(150, 120)
+        self._preview.setAccessibleName("Selected file preview")
+        self._metadata = QLabel("File information appears here.")
+        self._metadata.setWordWrap(True)
+        self._metadata.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._metadata.setAccessibleName("Selected file metadata")
+        info_layout.addWidget(self._preview, 1)
+        info_layout.addWidget(self._metadata)
+        self._splitter.addWidget(info)
+        self._splitter.setStretchFactor(0, 3)
+        self._splitter.setStretchFactor(1, 1)
+        root.addWidget(self._splitter, 1)
+
+        self._status = QLabel()
+        self._status.setWordWrap(True)
+        self._status.setAccessibleName("File browser status")
+        root.addWidget(self._status)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self._cancel_button = QPushButton("Cancel")
+        self._cancel_button.setAccessibleName("Cancel file selection")
+        self._select_button = QPushButton("Add Selected")
+        self._select_button.setObjectName("accent")
+        self._select_button.setAccessibleName("Add selected files")
+        self._select_button.setEnabled(False)
+        buttons.addWidget(self._cancel_button)
+        buttons.addWidget(self._select_button)
+        root.addLayout(buttons)
+
+        self._up_button.clicked.connect(self._go_up)
+        self._go_button.clicked.connect(self._open_location)
+        self._location.returnPressed.connect(self._open_location)
+        self._favorite_button.clicked.connect(self._toggle_favorite)
+        self._favorites_combo.activated.connect(self._open_favorite)
+        self._native_button.clicked.connect(self._open_native_dialog)
+        self._filter.textChanged.connect(self._apply_filter)
+        self._view.currentIndexChanged.connect(self._change_view)
+        self._cancel_button.clicked.connect(self.reject)
+        self._select_button.clicked.connect(self.accept)
+        if tooltip_mgr is not None:
+            self.register_tooltips(tooltip_mgr)
+
+        self._change_view()
+        saved_location = self._settings.get("asset_browser_location", "")
+        fallback = self._settings.get("last_input_dir", "")
+        initial = saved_location if os.path.isdir(saved_location) else fallback
+        if not os.path.isdir(initial):
+            initial = os.path.expanduser("~")
+        self._set_favorite_options()
+        self._set_location(initial)
+        self._update_favorite_button()
+
+    def register_tooltips(self, manager):
+        for widget in (
+            self._location, self._up_button, self._go_button,
+            self._favorite_button, self._favorites_combo, self._filter,
+            self._view, self._native_button, self._files, self._details,
+            self._select_button, self._cancel_button,
+        ):
+            manager.register(widget, "asset_browser_controls")
+
+    def selected_paths(self):
+        if self._native_paths is not None:
+            return list(self._native_paths)
+        if self._view.currentData() == "details":
+            paths = {
+                item.data(Qt.ItemDataRole.UserRole)
+                for item in self._details.selectedItems()
+                if item.column() == 0
+            }
+        else:
+            paths = set(self._files.selected_paths())
+        return sorted(paths or self._selected_paths)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        orientation = (
+            Qt.Orientation.Horizontal if self.width() >= 760
+            else Qt.Orientation.Vertical
+        )
+        if self._splitter.orientation() != orientation:
+            self._splitter.setOrientation(orientation)
+            self._splitter.setSizes([3, 1])
+        compact = self.width() < 680
+        for widget in (
+            self._favorite_button, self._favorites_combo, self._filter,
+            self._view, self._native_button,
+        ):
+            widget.setMinimumWidth(0 if compact else 80)
+
+    def _load_favorites(self):
+        values = self._settings.get("asset_browser_favorites", [])
+        if not isinstance(values, (list, tuple)):
+            return []
+        result = []
+        for value in values:
+            if isinstance(value, str) and os.path.exists(value) and value not in result:
+                result.append(value)
+            if len(result) >= _MAX_FAVORITES:
+                break
+        return result
+
+    def _set_favorite_options(self):
+        current = self._favorites_combo.currentData()
+        self._favorites_combo.blockSignals(True)
+        self._favorites_combo.clear()
+        self._favorites_combo.addItem("Favorites…", "")
+        for path in self._favorites:
+            self._favorites_combo.addItem(
+                f"★ {os.path.basename(path) or path}", path,
+            )
+            self._favorites_combo.setItemData(
+                self._favorites_combo.count() - 1, path,
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        index = self._favorites_combo.findData(current)
+        self._favorites_combo.setCurrentIndex(max(0, index))
+        self._favorites_combo.blockSignals(False)
+
+    def _persist_favorites(self):
+        self._settings.set("asset_browser_favorites", self._favorites[:_MAX_FAVORITES])
+        self._set_favorite_options()
+        self._apply_filter()
+
+    def _set_location(self, path):
+        absolute = os.path.abspath(os.path.expanduser(path))
+        if not os.path.isdir(absolute):
+            return
+        self._scan_cancel.set()
+        self._scan_cancel = threading.Event()
+        self._scan_generation += 1
+        self._selected_paths.clear()
+        self._native_paths = None
+        self._location.setText(absolute)
+        self._settings.set("asset_browser_location", absolute)
+        self._status.setText("Loading files…")
+        self._entries = []
+        self._render_entries()
+        worker = _DirectoryScan(
+            self._scan_generation, absolute, self._extensions,
+            self._scan_cancel, self._scan_signals,
+        )
+        self._pool.start(worker)
+
+    def _open_location(self):
+        path = self._location.text().strip()
+        if not os.path.isdir(path):
+            self._status.setText("Choose an existing folder.")
+            return
+        self._set_location(path)
+
+    def _go_up(self):
+        path = os.path.dirname(self._location.text().rstrip(os.sep))
+        if path and os.path.isdir(path):
+            self._set_location(path)
+
+    def _open_favorite(self, index):
+        path = self._favorites_combo.itemData(index)
+        if not path:
+            return
+        if os.path.isdir(path):
+            self._set_location(path)
+            return
+        self._set_location(os.path.dirname(path))
+        self._selected_paths = {path}
+
+    def _scan_finished(self, generation, entries, truncated, error):
+        if generation != self._scan_generation:
+            return
+        self._entries = entries
+        self._scan_truncated = truncated
+        self._scan_error = error
+        self._apply_filter()
+
+    def _apply_filter(self, *_args):
+        query = self._filter.text().strip().casefold()
+        visible = [
+            entry for entry in self._entries
+            if query in entry["name"].casefold()
+        ]
+        self._render_entries(visible)
+        if self._scan_error:
+            self._status.setText(f"Could not read this folder: {self._scan_error}")
+        elif self._scan_truncated:
+            self._status.setText(
+                f"{len(visible):,} shown; limited to the first "
+                f"{_MAX_DIRECTORY_ENTRIES:,} supported files."
+            )
+        else:
+            self._status.setText(
+                f"{len(visible):,} of {len(self._entries):,} supported files"
+            )
+
+    def _render_entries(self, entries=None):
+        entries = self._entries if entries is None else entries
+        paths = [entry["path"] for entry in entries]
+        self._selected_paths.intersection_update(paths)
+        self._files.clear()
+        self._files.add_browser_entries(paths, favorite_paths=set(self._favorites))
+        self._details.setRowCount(0)
+        self._details.setRowCount(len(entries))
+        self._details.setUpdatesEnabled(False)
+        self._files.blockSignals(True)
+        self._details.blockSignals(True)
+        try:
+            for row, entry in enumerate(entries):
+                values = (
+                    entry["name"], entry["suffix"].lstrip(".").upper() or "File",
+                    _format_size(entry["size"]),
+                    datetime.fromtimestamp(entry["modified"]).strftime("%Y-%m-%d %H:%M"),
+                )
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, entry["path"])
+                    self._details.setItem(row, column, item)
+                if entry["path"] in self._selected_paths:
+                    self._files.item(row).setSelected(True)
+                    self._details.selectRow(row)
+        finally:
+            self._files.blockSignals(False)
+            self._details.blockSignals(False)
+            self._details.setUpdatesEnabled(True)
+        self._select_button.setEnabled(bool(self.selected_paths()))
+        self._update_favorite_button()
+        self._preview.setPixmap(QPixmap())
+        self._preview.setText("Select a file to preview")
+        self._metadata.setText("File information appears here.")
+
+    def _change_view(self, *_args):
+        view = self._view.currentData()
+        if view == "details":
+            self._views.setCurrentWidget(self._details)
+            self._details.blockSignals(True)
+            try:
+                for row in range(self._details.rowCount()):
+                    item = self._details.item(row, 0)
+                    if item and item.data(Qt.ItemDataRole.UserRole) in self._selected_paths:
+                        self._details.selectRow(row)
+            finally:
+                self._details.blockSignals(False)
+        else:
+            self._files.set_browser_view_mode(view)
+            self._views.setCurrentWidget(self._files)
+            self._files.blockSignals(True)
+            try:
+                for row in range(self._files.count()):
+                    item = self._files.item(row)
+                    if self._files._path_for_item(item) in self._selected_paths:
+                        item.setSelected(True)
+            finally:
+                self._files.blockSignals(False)
+        self._select_button.setEnabled(bool(self._selected_paths))
+        self._update_favorite_button()
+
+    def _selection_changed(self):
+        self._native_paths = None
+        paths = self.selected_paths()
+        self._selected_paths = set(paths)
+        self._select_button.setEnabled(bool(paths))
+        self._update_favorite_button()
+        if not paths:
+            return
+        path = paths[0]
+        self._preview_cancel.set()
+        self._preview_cancel = threading.Event()
+        self._preview_generation += 1
+        generation = self._preview_generation
+        self._preview.setText("Loading preview…")
+        self._metadata.setText(f"Name: {os.path.basename(path)}\nLoading metadata…")
+        self._pool.start(_FilePreview(
+            generation, path, self._preview_cancel, self._preview_signals,
+        ))
+
+    def _preview_finished(self, generation, path, image, dimensions, error):
+        if (generation != self._preview_generation
+                or self._preview_cancel.is_set()
+                or path not in self._selected_paths):
+            return
+        if isinstance(image, QImage) and not image.isNull():
+            pixmap = QPixmap.fromImage(image)
+            self._preview.setPixmap(pixmap.scaled(
+                self._preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
+        else:
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Preview unavailable")
+        try:
+            size = os.path.getsize(path)
+            modified = datetime.fromtimestamp(os.path.getmtime(path)).strftime(
+                "%Y-%m-%d %H:%M"
+            )
+            details = [
+                f"Name: {os.path.basename(path)}",
+                f"Type: {os.path.splitext(path)[1].lstrip('.').upper() or 'File'}",
+                f"Size: {_format_size(size)}",
+                f"Modified: {modified}",
+            ]
+            if dimensions:
+                details.append(f"Dimensions: {dimensions[0]} × {dimensions[1]}")
+            if error:
+                details.append(f"Preview: {error}")
+            self._metadata.setText("\n".join(details))
+        except OSError as exc:
+            self._metadata.setText(f"{os.path.basename(path)}\nMetadata unavailable: {exc}")
+
+    def _toggle_favorite(self):
+        paths = self.selected_paths() or [self._location.text()]
+        if paths and all(path in self._favorites for path in paths):
+            self._favorites = [path for path in self._favorites if path not in paths]
+        else:
+            for path in paths:
+                if path not in self._favorites and len(self._favorites) < _MAX_FAVORITES:
+                    self._favorites.append(path)
+        self._persist_favorites()
+        self._status.setText(
+            f"{len(self._favorites):,} favorite locations/files saved"
+        )
+
+    def _update_favorite_button(self):
+        paths = self.selected_paths() or [self._location.text()]
+        is_favorite = bool(paths) and all(path in self._favorites for path in paths)
+        self._favorite_button.setText(
+            "★ Unfavorite" if is_favorite else "☆ Favorite"
+        )
+        self._favorite_button.setAccessibleName(
+            "Remove favorite files or folder" if is_favorite
+            else "Favorite selected files or current folder"
+        )
+
+    def _open_native_dialog(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Select Files", self._location.text(), self._native_filter,
+        )
+        if paths:
+            self._selected_paths = set(paths)
+            self._native_paths = list(paths)
+            self.accept()
+
+    def accept(self):
+        paths = self.selected_paths() or sorted(self._selected_paths)
+        if not paths:
+            QMessageBox.information(self, "No files selected", "Select one or more files.")
+            return
+        self._selected_paths = set(paths)
+        self._scan_cancel.set()
+        self._preview_cancel.set()
+        super().accept()
+
+    def reject(self):
+        self._scan_cancel.set()
+        self._preview_cancel.set()
+        super().reject()
+
+
+def _format_size(size):
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} B"

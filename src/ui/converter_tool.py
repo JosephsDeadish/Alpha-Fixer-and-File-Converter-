@@ -399,11 +399,14 @@ class ConverterTab(QWidget):
         btn_row = QHBoxLayout()
         self._btn_add_files = QPushButton("Add Files")
         self._btn_add_files.setAccessibleName("Add files to conversion queue")
+        self._btn_asset_browser = QPushButton("Visual Browse…")
+        self._btn_asset_browser.setAccessibleName("Browse files visually")
         self._btn_add_folder = QPushButton("Add Folder")
         self._btn_add_folder.setAccessibleName("Add folder to conversion queue")
         self._btn_clear = QPushButton("Clear")
         self._btn_clear.setAccessibleName("Clear conversion queue")
         btn_row.addWidget(self._btn_add_files)
+        btn_row.addWidget(self._btn_asset_browser)
         btn_row.addWidget(self._btn_add_folder)
         btn_row.addWidget(self._btn_clear)
         lv.addLayout(btn_row)
@@ -724,17 +727,23 @@ class ConverterTab(QWidget):
         self._advanced_toggle = QPushButton("▶  Advanced")
         self._advanced_toggle.setCheckable(True)
         self._advanced_toggle.installEventFilter(self)
-        rv.addWidget(self._advanced_toggle)
+        advanced_group = QWidget()
+        advanced_layout = QVBoxLayout(advanced_group)
+        advanced_layout.setContentsMargins(0, 0, 0, 0)
+        advanced_layout.setSpacing(4)
+        advanced_layout.addWidget(self._advanced_toggle)
         self._advanced_hint = QLabel(
             "Collapsing only hides controls; enabled settings still apply."
         )
         self._advanced_hint.setWordWrap(True)
         self._advanced_hint.setProperty("toolGuidance", True)
-        rv.addWidget(self._advanced_hint)
+        advanced_layout.addWidget(self._advanced_hint)
         self._advanced_status = QLabel()
         self._advanced_status.setWordWrap(True)
         self._advanced_status.setProperty("toolGuidance", True)
-        rv.addWidget(self._advanced_status)
+        advanced_layout.addWidget(self._advanced_status)
+        self._advanced_group = advanced_group
+        rv.addWidget(advanced_group)
         self._grp_encoding = QGroupBox("Encoding & Metadata")
         self._grp_encoding_full_title = self._grp_encoding.title()
         ge_layout = QGridLayout(self._grp_encoding)
@@ -1033,7 +1042,10 @@ class ConverterTab(QWidget):
         splitter.setSizes([440, 580])
         main_layout.addWidget(splitter, 1)
         self._responsive_rows = (
-            (btn_row, [self._btn_add_files, self._btn_add_folder, self._btn_clear]),
+            (btn_row, [
+                self._btn_add_files, self._btn_asset_browser,
+                self._btn_add_folder, self._btn_clear,
+            ]),
             (run_row, [self._btn_run, self._btn_stop, self._btn_resume_batch]),
             (log_btn_row, [self._failure_actions_lbl, self._btn_retry_failed,
                            self._btn_keep_failed, self._btn_skip_failed,
@@ -1044,6 +1056,7 @@ class ConverterTab(QWidget):
             ]),
             (source_root_row, [self._recipe_source_root_edit, self._btn_recipe_source_root]),
         )
+        self._right_layout = rv
         self._responsive_grids = (
             (go_layout, [(lbl_out, self._out_dir_edit, self._btn_out_dir),
                          (lbl_suffix, self._suffix_edit),
@@ -1072,6 +1085,7 @@ class ConverterTab(QWidget):
 
         # ---- Connections ----
         self._btn_add_files.clicked.connect(self._add_files)
+        self._btn_asset_browser.clicked.connect(self._open_asset_browser)
         self._btn_add_folder.clicked.connect(self._add_folder)
         self._btn_clear.clicked.connect(self._clear_files)
         self._btn_run.clicked.connect(self._run)
@@ -1263,6 +1277,10 @@ class ConverterTab(QWidget):
     def _reflow_controls(self):
         available = self._content_scroll.viewport().width()
         compact = self._is_compact_layout()
+        self._right_layout.removeWidget(self._advanced_group)
+        self._right_layout.insertWidget(
+            3 if compact else 4, self._advanced_group,
+        )
         self._grp_fmt.setTitle(
             "Format" if compact else self._grp_fmt_full_title
         )
@@ -1414,6 +1432,7 @@ class ConverterTab(QWidget):
         mgr.register(self._btn_resume_batch, "conv_resume_batch")
         mgr.register(self._advanced_status, "conv_advanced_status")
         mgr.register(self._btn_add_files, "add_files")
+        mgr.register(self._btn_asset_browser, "asset_browser_controls")
         mgr.register(self._btn_add_folder, "add_folder")
         mgr.register(self._btn_clear, "clear_list")
         mgr.register(self._btn_run, "convert_btn")
@@ -1506,6 +1525,23 @@ class ConverterTab(QWidget):
         if paths:
             self._settings.set("last_input_dir", os.path.dirname(paths[0]))
             self._add_to_list(paths)
+
+    def _open_asset_browser(self):
+        from .shared_asset_browser import SharedAssetBrowserDialog
+
+        extensions = self._supported_input_exts()
+        dialog = SharedAssetBrowserDialog(
+            self._settings,
+            extensions=extensions,
+            native_filter=self._input_file_dialog_filter(),
+            parent=self,
+            tooltip_mgr=getattr(self.window(), "_tooltip_mgr", None),
+        )
+        if dialog.exec():
+            paths = dialog.selected_paths()
+            if paths:
+                self._settings.set("last_input_dir", os.path.dirname(paths[0]))
+                self._add_to_list(paths)
 
     def _selected_target_format(self) -> str:
         fmt_data = self._fmt_combo.currentData()

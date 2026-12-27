@@ -89,6 +89,7 @@ def visible(widget, control):
 def test_primary_queue_actions_have_explicit_accessible_names(converter):
     controls = {
         converter._btn_add_files: "Add files to conversion queue",
+        converter._btn_asset_browser: "Browse files visually",
         converter._btn_add_folder: "Add folder to conversion queue",
         converter._btn_clear: "Clear conversion queue",
         converter._btn_out_dir: "Choose output folder",
@@ -476,7 +477,8 @@ def test_recipe_import_and_export_round_trip(converter, monkeypatch, tmp_path):
 
 def controls(widget):
     return [
-        widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
+        widget._btn_add_files, widget._btn_asset_browser,
+        widget._btn_add_folder, widget._btn_clear,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._collision_policy_combo, widget._compare, widget._btn_run,
         widget._fmt_combo, widget._advanced_toggle,
@@ -502,6 +504,7 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
     settle(app)
     assert (converter.width(), converter.height()) == size
     assert converter._splitter.orientation() == Qt.Orientation.Vertical
+    assert converter._right_layout.indexOf(converter._advanced_group) == 3
     assert converter._grp_fmt.title() == "Format"
     assert converter._grp_encoding.title() == "Encoding"
     for scroll in (converter._content_scroll, converter._left_scroll, converter._right_scroll):
@@ -533,6 +536,7 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
     converter.resize(2400, 1400)
     settle(app)
     assert converter._splitter.orientation() == Qt.Orientation.Horizontal
+    assert converter._right_layout.indexOf(converter._advanced_group) == 4
     assert converter._grp_fmt.title() == converter._grp_fmt_full_title
     assert converter._grp_encoding.title() == converter._grp_encoding_full_title
     converter.resize(*size)

@@ -80,7 +80,8 @@ def visible(widget, control):
 
 def controls(widget):
     return [
-        widget._btn_add_files, widget._btn_add_folder, widget._btn_clear,
+        widget._btn_add_files, widget._btn_asset_browser,
+        widget._btn_add_folder, widget._btn_clear,
         widget._btn_transfer_folder_alpha,
         widget._recursive_check, widget._file_list, widget._out_dir_edit, widget._btn_out_dir,
         widget._suffix_edit, widget._alpha_vis_check,

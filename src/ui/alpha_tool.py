@@ -475,9 +475,12 @@ class AlphaFixerTab(QWidget):
 
         btn_row = QHBoxLayout()
         self._btn_add_files = QPushButton("Add Files")
+        self._btn_asset_browser = QPushButton("Visual Browse…")
+        self._btn_asset_browser.setAccessibleName("Browse files visually")
         self._btn_add_folder = QPushButton("Add Folder")
         self._btn_clear = QPushButton("Clear")
         btn_row.addWidget(self._btn_add_files)
+        btn_row.addWidget(self._btn_asset_browser)
         btn_row.addWidget(self._btn_add_folder)
         btn_row.addWidget(self._btn_clear)
         lv.addLayout(btn_row)
@@ -1121,7 +1124,10 @@ class AlphaFixerTab(QWidget):
         outer_splitter.setSizes([460, 580])
         main_layout.addWidget(outer_splitter, 1)
         self._responsive_rows = (
-            (btn_row, (self._btn_add_files, self._btn_add_folder, self._btn_clear)),
+            (btn_row, (
+                self._btn_add_files, self._btn_asset_browser,
+                self._btn_add_folder, self._btn_clear,
+            )),
             (run_row, (self._btn_run, self._btn_stop)),
         )
         self._responsive_grids = (
@@ -1168,6 +1174,7 @@ class AlphaFixerTab(QWidget):
         # Connections
         # ==============================================================
         self._btn_add_files.clicked.connect(self._add_files)
+        self._btn_asset_browser.clicked.connect(self._open_asset_browser)
         self._btn_add_folder.clicked.connect(self._add_folder)
         self._btn_clear.clicked.connect(self._clear_files)
         self._btn_run.clicked.connect(self._run)
@@ -1485,6 +1492,7 @@ class AlphaFixerTab(QWidget):
         """Register tab widgets with the TooltipManager for cycling tips."""
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_files, "add_files")
+        mgr.register(self._btn_asset_browser, "asset_browser_controls")
         mgr.register(self._btn_add_folder, "add_folder")
         mgr.register(self._btn_clear, "clear_list")
         mgr.register(self._btn_run, "process_btn")
@@ -1557,6 +1565,26 @@ class AlphaFixerTab(QWidget):
         if paths:
             self._settings.set("last_input_dir", os.path.dirname(paths[0]))
             self._add_to_list(paths)
+
+    def _open_asset_browser(self):
+        from .shared_asset_browser import SharedAssetBrowserDialog
+
+        dialog = SharedAssetBrowserDialog(
+            self._settings,
+            extensions=SUPPORTED_READ,
+            native_filter=(
+                "Images (*.png *.dds *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif "
+                "*.webp *.tga *.ico *.gif *.ppm *.pcx *.avif *.qoi *.svg *.svgz *.jp2);;"
+                "All Files (*)"
+            ),
+            parent=self,
+            tooltip_mgr=getattr(self.window(), "_tooltip_mgr", None),
+        )
+        if dialog.exec():
+            paths = dialog.selected_paths()
+            if paths:
+                self._settings.set("last_input_dir", os.path.dirname(paths[0]))
+                self._add_to_list(paths)
 
     def _add_folder(self):
         last_dir = self._settings.get("last_input_dir", "")

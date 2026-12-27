@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NEW_CONTROLS = {
     "_capability_lbl": "runtime_capability",
     "_btn_resume_batch": "conv_resume_batch",
+    "_btn_asset_browser": "asset_browser_controls",
     "_advanced_status": "conv_advanced_status",
     "_advanced_toggle": "conv_advanced_toggle",
     "_dds_variant_combo": "conv_dds_variant",
