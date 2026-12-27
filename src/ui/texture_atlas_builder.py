@@ -1351,9 +1351,15 @@ class TextureAtlasBuilder(QWidget):
         inspector_layout.setSpacing(4)
         self._inspector_context = QComboBox()
         self._inspector_context.setAccessibleName("Atlas workspace context")
-        self._inspector_context.setToolTip(
-            "Choose an editing context. The tabs below provide the same contexts."
+        self._inspector_context.setAccessibleDescription(
+            "Choose the inspector workspace. All editing pages are available here; "
+            "the atlas canvas remains visible."
         )
+        self._inspector_context.setToolTip(
+            "Choose an editing workspace. The canvas stays visible while the "
+            "inspector changes context."
+        )
+        inspector_layout.addWidget(QLabel("Editing workspace"))
         inspector_layout.addWidget(self._inspector_context)
         self._inspector = QTabWidget()
         self._inspector.addTab(self._build_region_panel(), "Regions")
@@ -1383,12 +1389,20 @@ class TextureAtlasBuilder(QWidget):
         )
         for index in range(self._inspector.count()):
             self._inspector_context.addItem(self._inspector.tabText(index))
+        self._inspector.tabBar().hide()
+        self._inspector_guidance = QLabel()
+        self._inspector_guidance.setObjectName("atlasInspectorGuidance")
+        self._inspector_guidance.setAccessibleName("Atlas workspace guidance")
+        self._inspector_guidance.setWordWrap(True)
+        self._inspector_guidance.setMinimumWidth(0)
+        inspector_layout.addWidget(self._inspector_guidance)
         self._inspector_context.currentIndexChanged.connect(
             self._inspector.setCurrentIndex
         )
         self._inspector.currentChanged.connect(
             self._inspector_context.setCurrentIndex
         )
+        self._inspector.currentChanged.connect(self._update_inspector_guidance)
         self._inspector.currentChanged.connect(self._material_tab_changed)
         inspector_layout.addWidget(self._inspector, 1)
         self._workspace.addWidget(inspector_container)
@@ -1408,6 +1422,75 @@ class TextureAtlasBuilder(QWidget):
         root.addWidget(self._status)
         self._update_region_controls()
         self._update_region_filter()
+
+    def _update_inspector_guidance(self, index: int | None = None) -> None:
+        """Explain the active workspace and its current editing prerequisites."""
+        if not hasattr(self, "_inspector_guidance"):
+            return
+        index = self._inspector.currentIndex() if index is None else index
+        guidance = {
+            0: (
+                "Select, filter, create, and refine UV regions. Canvas selection and "
+                "contour edits change region geometry, not atlas pixels."
+            ),
+            1: (
+                "Choose an editable region and a material. Preview is temporary; Apply "
+                "commits an undoable edit while preserving protected pixels and alpha."
+            ),
+            2: (
+                "Link corresponding region edges, review the correction, then apply. "
+                "Locked and unrelated pixels remain protected."
+            ),
+            3: (
+                "Inspect repeated or radial tile previews without changing the source; "
+                "restore the atlas view when comparison is complete."
+            ),
+            4: (
+                "Manage workspace members, recovery, reconstruction, and safe LOD exports. "
+                "Exports are separate copies and refuse existing destinations."
+            ),
+            self._character_skin_tab_index: (
+                "Create or match a surface tone on unlocked regions. Review the preview "
+                "before applying; templates are editable suggestions, not detection."
+            ),
+            self._brush_tab_index: (
+                "Paint only the chosen base-atlas or detail-layer target. Select a source "
+                "before clone or adaptive-stamp work; strokes are undoable."
+            ),
+            self._details_tab_index: (
+                "Place and transform independent detail layers on the canvas. Masks, "
+                "region protection, and layer history remain separate from the base atlas."
+            ),
+            self._shading_tab_index: (
+                "Build editable highlight and shadow layers. Capture a region to constrain "
+                "shading; the atlas pixels remain unchanged until reconstruction/export."
+            ),
+            self._asset_library_tab_index: (
+                "Browse or import reusable local assets, then explicitly apply a chosen "
+                "asset through its existing editing workflow."
+            ),
+            self._clothing_tab_index: (
+                "Choose an unlocked garment region, add fold guides if useful, then review "
+                "the fitted material preview before applying."
+            ),
+        }.get(index, "Choose a workspace to edit the current atlas.")
+        if self._working_image is None:
+            guidance = "Open an atlas to begin. " + guidance
+        elif index in (1, self._character_skin_tab_index, self._clothing_tab_index):
+            if not 0 <= self._selected < len(self._regions):
+                guidance = "Select or create a region first. " + guidance
+            elif self._regions[self._selected].get("locked", False):
+                guidance = (
+                    "The selected region is locked; unlock it or choose an editable "
+                    "region. " + guidance
+                )
+        region_context = ""
+        if 0 <= self._selected < len(self._regions):
+            region = self._regions[self._selected]
+            name = region.get("name") or f"Region {self._selected + 1}"
+            state = "locked" if region.get("locked", False) else "editable"
+            region_context = f"Current region: {name} ({state}). "
+        self._inspector_guidance.setText(region_context + guidance)
 
     @staticmethod
     def _page(title: str) -> tuple[QWidget, QVBoxLayout]:
@@ -6328,6 +6411,7 @@ class TextureAtlasBuilder(QWidget):
         self._btn_extract_selected.setEnabled(active and self._working_image is not None)
         self._btn_replace_selected.setEnabled(editable and self._working_image is not None)
         self._refresh_clothing_guides()
+        self._update_inspector_guidance()
 
     def _commit_region_fields(self, *_args) -> None:
         if self._updating_region_fields or not 0 <= self._selected < len(self._regions):

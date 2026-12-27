@@ -876,11 +876,13 @@ def test_filtered_region_duplicate_delete_and_history_keep_row_identity(atlas_bu
 
 def test_workspace_context_selector_tracks_tabs_at_compact_size(atlas_builder, app):
     builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 6, 6)
     builder.resize(640, 480)
     builder.show()
     app.processEvents()
     context = builder._inspector_context
     assert context.count() == builder._inspector.count()
+    assert not builder._inspector.tabBar().isVisible()
     context.setFocus()
     QTest.keyClick(context, Qt.Key.Key_End)
     assert builder._inspector.currentIndex() == builder._clothing_tab_index
@@ -889,6 +891,22 @@ def test_workspace_context_selector_tracks_tabs_at_compact_size(atlas_builder, a
     assert context.isVisible()
     assert context.width() >= 250
     assert builder._workspace.sizes()[0] >= builder._workspace.sizes()[1]
+    assert builder._inspector_guidance.isVisible()
+    assert "Current region: Region 1 (editable)." in builder._inspector_guidance.text()
+
+
+def test_atlas_context_guidance_explains_missing_and_locked_material_prerequisites(
+        atlas_builder):
+    builder = atlas_builder
+    builder._inspector_context.setCurrentIndex(1)
+    assert "Select or create a region first." in builder._inspector_guidance.text()
+
+    builder._add_region_from_selection(2, 2, 8, 8)
+    assert "Current region: Region 1 (editable)." in builder._inspector_guidance.text()
+    assert "Preview is temporary" in builder._inspector_guidance.text()
+
+    builder._region_locked.setChecked(True)
+    assert "selected region is locked" in builder._inspector_guidance.text()
 
 
 @pytest.mark.parametrize("outcome", [[], ValueError("broken")])
