@@ -21,7 +21,9 @@ from PyQt6.QtCore import (
     QObject, pyqtSlot,
 )
 from PyQt6.QtGui import QAction, QIcon, QPixmap, QImage, QPainter, QColor, QFont
-from PyQt6.QtWidgets import QListWidget, QListWidgetItem, QMenu, QApplication
+from PyQt6.QtWidgets import (
+    QListWidget, QListWidgetItem, QMenu, QApplication, QStyledItemDelegate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +236,19 @@ class _ThumbRunnable(QRunnable):
 # DropFileList
 # ---------------------------------------------------------------------------
 
+class _QueueItemDelegate(QStyledItemDelegate):
+    """Display queue filenames without changing the paths used by callers."""
+
+    def initStyleOption(self, option, index):  # noqa: N802
+        super().initStyleOption(option, index)
+        if index.data(_BROWSER_PATH_ROLE) is None:
+            path = index.data(Qt.ItemDataRole.DisplayRole)
+            if isinstance(path, str):
+                name = os.path.basename(path) or path
+                parent = os.path.basename(os.path.dirname(path))
+                option.text = f"{name} — {parent}" if parent else name
+
+
 class DropFileList(QListWidget):
     """QListWidget with built-in file drag-drop, remove support, and lazy
     thumbnails.  Tested up to 50,000 entries without UI lag."""
@@ -258,6 +273,8 @@ class DropFileList(QListWidget):
         self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setUniformItemSizes(True)   # critical for scroll performance
+        self.setItemDelegate(_QueueItemDelegate(self))
+        self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.setMinimumHeight(160)
         self.setToolTip(_BASE_TOOLTIP)
 

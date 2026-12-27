@@ -493,6 +493,9 @@ class SelectiveAlphaCanvas(QWidget):
         # ── rendering cache ───────────────────────────────────────────
         self._composite_dirty:  bool = True
         self._composite_qimage: Optional[QImage] = None
+        self._reference_preview_args = None
+        self._live_preview_error = False
+        self._view_mode = "result"
         self._drag_preview:     Optional[QImage] = None  # line/rect/ellipse preview
 
         # ── cursor circle for brush size indicator ─────────────────────
@@ -564,6 +567,12 @@ class SelectiveAlphaCanvas(QWidget):
         self._show_zero_alpha = bool(v)
         self._composite_dirty = True
         self.update()
+
+    def set_view_mode(self, mode: str) -> None:
+        if mode in ("original", "result", "alpha", "split"):
+            self._view_mode = mode
+            self._composite_dirty = True
+            self.update()
 
     def set_show_alpha_labels(self, v: bool) -> None:
         self._show_alpha_labels = bool(v)
@@ -655,14 +664,20 @@ class SelectiveAlphaCanvas(QWidget):
     def set_zone_output_enabled(self, idx: int, enabled: bool) -> None:
         if 0 <= idx < NUM_ZONES:
             self._zone_output_enabled[idx] = bool(enabled)
+            self._composite_dirty = True
+            self.update()
 
     def set_zone_priority(self, idx: int, priority: int) -> None:
         if 0 <= idx < NUM_ZONES:
             self._zone_priorities[idx] = max(1, min(NUM_ZONES, int(priority)))
+            self._composite_dirty = True
+            self.update()
 
     def set_zone_locked(self, idx: int, locked: bool) -> None:
         if 0 <= idx < NUM_ZONES:
             self._zone_locked[idx] = bool(locked)
+            self._composite_dirty = True
+            self.update()
 
     def is_zone_locked(self, idx: int) -> bool:
         return 0 <= idx < NUM_ZONES and self._zone_locked[idx]
@@ -1132,10 +1147,43 @@ class SelectiveAlphaCanvas(QWidget):
             qi.fill(Qt.GlobalColor.black)
             return qi
 
-        src_arr = self._src_arr.copy() if self._src_arr is not None else np.array(self._src_img, dtype=np.uint8).copy()
+        try:
+            masks = [
+                (mask if self._soft_coverage_zones[index] else mask.astype(bool))
+                if mask.any() else None
+                for index, mask in enumerate(self._masks)
+            ]
+            reference = (
+                self._reference_preview_args(masks)
+                if self._reference_preview_args is not None else {}
+            )
+            with apply_selective_alpha(
+                self._src_img, masks, self._zone_alphas,
+                self._zone_output_enabled, self._zone_priorities, **reference,
+            ) as result:
+                if self._view_mode == "original":
+                    composite = _pil_to_qimage(self._src_img)
+                elif self._view_mode == "alpha":
+                    with result.getchannel("A") as channel:
+                        composite = _pil_to_qimage(channel)
+                else:
+                    composite = _pil_to_qimage(result)
+            self._live_preview_error = False
+        except Exception:
+            logger.exception("Could not render live alpha preview")
+            composite = _pil_to_qimage(self._src_img)
+            self._live_preview_error = True
 
-        blend = self._overlay_alpha / 255.0
+        painter = QPainter(composite)
+        if self._view_mode == "split":
+            painter.setClipRect(0, 0, self._img_w // 2, self._img_h)
+            painter.drawImage(0, 0, self._src_qimage)
+            painter.setClipping(False)
+            painter.setClipRect(self._img_w // 2, 0,
+                                self._img_w - self._img_w // 2, self._img_h)
         for i in range(NUM_ZONES):
+            if self._view_mode in ("original", "alpha"):
+                break
             if not self._zone_visible[i]:
                 continue
             if not self._show_zero_alpha and self._zone_alphas[i] == 0:
@@ -1150,39 +1198,26 @@ class SelectiveAlphaCanvas(QWidget):
             else:
                 strength = (values > 0).astype(np.float32) * 255.0
             where = strength > 0
-            blend_map = (blend * strength[where] / 255.0)[:, None]
-            src_arr[where, 0] = np.clip(
-                src_arr[where, 0] * (1.0 - blend_map[:, 0]) + r * blend_map[:, 0],
-                0, 255).astype(np.uint8)
-            src_arr[where, 1] = np.clip(
-                src_arr[where, 1] * (1.0 - blend_map[:, 0]) + g * blend_map[:, 0],
-                0, 255).astype(np.uint8)
-            src_arr[where, 2] = np.clip(
-                src_arr[where, 2] * (1.0 - blend_map[:, 0]) + b * blend_map[:, 0],
-                0, 255).astype(np.uint8)
-            alpha_values = src_arr[where, 3]
-            transparent = alpha_values == 0
-            if transparent.any():
-                alpha_values[transparent] = np.maximum(
-                    alpha_values[transparent],
-                    np.rint(blend_map[transparent, 0] * 255).astype(np.uint8),
-                )
-                src_arr[where, 3] = alpha_values
+            overlay = np.zeros_like(self._src_arr)
+            overlay[where, :3] = (r, g, b)
+            overlay[where, 3] = np.rint(
+                strength[where] * self._overlay_alpha / 255.0
+            ).astype(np.uint8)
+            painter.drawImage(0, 0, _np_to_qimage(overlay))
 
-        if (self._reference_restore_brush_enabled
+        if (self._view_mode not in ("original", "alpha")
+                and self._reference_restore_brush_enabled
                 and self._reference_restore_mask is not None
                 and self._reference_restore_mask.any()):
             reference_coverage = self._reference_restore_mask
             where = reference_coverage > 0
-            blend_map = (
-                0.35 * reference_coverage[where].astype(np.float32) / 255.0
-            )[:, None]
-            reference_color = np.array((40, 230, 210), dtype=np.float32)
-            src_arr[where, :3] = np.clip(
-                src_arr[where, :3].astype(np.float32) * (1.0 - blend_map)
-                + reference_color * blend_map,
-                0, 255,
+            overlay = np.zeros_like(self._src_arr)
+            overlay[where, :3] = (40, 230, 210)
+            overlay[where, 3] = np.rint(
+                0.35 * reference_coverage[where]
             ).astype(np.uint8)
+            painter.drawImage(0, 0, _np_to_qimage(overlay))
+        painter.end()
 
         # Recompute label-point geometry (used by _draw_alpha_labels)
         self._zone_centroids    = [None] * NUM_ZONES
@@ -1206,7 +1241,7 @@ class SelectiveAlphaCanvas(QWidget):
                             pts.append((sx, sy))
                 self._zone_label_points[i] = pts[:40]
 
-        return _np_to_qimage(src_arr)
+        return composite
 
     def _draw_alpha_labels(self, painter: QPainter) -> None:
         """Draw alpha-value text over each visible zone (in widget space).
@@ -1306,6 +1341,15 @@ class SelectiveAlphaCanvas(QWidget):
                     color,
                 )
         painter.drawImage(dest, self._composite_qimage)
+        if self._live_preview_error:
+            painter.fillRect(QRectF(0, self.height() - 28, self.width(), 28),
+                             QColor(100, 0, 0, 230))
+            painter.setPen(Qt.GlobalColor.white)
+            painter.drawText(
+                self.rect().adjusted(6, self.height() - 28, -6, 0),
+                Qt.AlignmentFlag.AlignVCenter,
+                "Live alpha preview unavailable; displayed image is original.",
+            )
 
         # Drag-tool preview (line / rect / ellipse while mouse held)
         if self._drag_preview is not None and self._drawing:
@@ -1316,7 +1360,17 @@ class SelectiveAlphaCanvas(QWidget):
             self._paint_polygon_preview(painter)
 
         # Alpha-value labels
-        self._draw_alpha_labels(painter)
+        if self._view_mode in ("result", "split"):
+            if self._view_mode == "split":
+                painter.save()
+                painter.setClipRect(QRectF(
+                    self._pan_x + (self._img_w // 2) * self._zoom,
+                    self._pan_y, (self._img_w - self._img_w // 2) * self._zoom,
+                    self._img_h * self._zoom,
+                ))
+            self._draw_alpha_labels(painter)
+            if self._view_mode == "split":
+                painter.restore()
 
         # Brush/eraser size cursor ring
         self._draw_cursor_ring(painter)
@@ -4366,6 +4420,27 @@ class SelectiveAlphaTool(QWidget):
             control.installEventFilter(self)
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
+        self._canvas._reference_preview_args = self._reference_output_args
+        self._view_mode_combo = QComboBox()
+        self._view_mode_combo.setAccessibleName("Alpha Painter preview mode")
+        self._view_mode_combo.setAccessibleDescription(
+            "Choose live Result, Original, Alpha Channel, or a split Original and Result view. "
+            "Zone highlights appear over Result and do not change saved alpha."
+        )
+        self._view_mode_combo.setToolTip(self._view_mode_combo.accessibleDescription())
+        self._view_mode_combo.addItem("Result", "result")
+        self._view_mode_combo.addItem("Original", "original")
+        self._view_mode_combo.addItem("Alpha Channel", "alpha")
+        self._view_mode_combo.addItem("Before / After", "split")
+        self._view_mode_combo.currentIndexChanged.connect(
+            lambda _index: self._canvas.set_view_mode(self._view_mode_combo.currentData())
+        )
+        toolbar_main.insertWidget(toolbar_main.indexOf(self._canvas_only_btn), self._view_mode_combo)
+        self._use_shared_alpha.toggled.connect(self._invalidate_live_preview)
+        self._reference_alpha_placement.currentIndexChanged.connect(self._invalidate_live_preview)
+        self._reference_alpha_resampling.currentIndexChanged.connect(self._invalidate_live_preview)
+        self._reference_alpha_offset_x.valueChanged.connect(self._invalidate_live_preview)
+        self._reference_alpha_offset_y.valueChanged.connect(self._invalidate_live_preview)
         self._canvas.files_dropped.connect(self._on_canvas_files_dropped)
         self._zone_coverage_counts = [None] * NUM_ZONES
         self._zone_coverage_timer = QTimer(self)
@@ -6582,6 +6657,7 @@ class SelectiveAlphaTool(QWidget):
             )
             return
         self._shared_alpha_channel = np.array(alpha_channel, dtype=np.uint8, copy=True)
+        self._invalidate_live_preview()
         self._canvas._reference_alpha_available = True
         self._use_shared_alpha.setEnabled(True)
         self._reference_brush_check.setEnabled(True)
@@ -6650,6 +6726,41 @@ class SelectiveAlphaTool(QWidget):
                 ),
             ) as aligned:
                 return np.asarray(aligned, dtype=np.uint8).copy()
+
+    def _invalidate_live_preview(self, *_args) -> None:
+        self._canvas._composite_dirty = True
+        self._canvas.update()
+
+    def _reference_output_args(self, coverage_masks) -> dict:
+        has_brush = (
+            self._reference_brush_check.isChecked()
+            and self._canvas._reference_restore_mask is not None
+            and bool(np.any(self._canvas._reference_restore_mask))
+        )
+        if not self._use_shared_alpha.isChecked() and not has_brush:
+            return {}
+        reference_alpha = self._prepare_shared_alpha_for_canvas()
+        reference_mask = (
+            np.asarray(self._canvas._reference_restore_mask, dtype=np.uint8).copy()
+            if has_brush else np.zeros(
+                (self._canvas._img_h, self._canvas._img_w), dtype=np.uint8
+            )
+        )
+        if self._use_shared_alpha.isChecked():
+            locked_coverage = np.zeros_like(reference_mask, dtype=bool)
+            for index, mask in enumerate(coverage_masks):
+                if mask is None or not self._canvas._zone_output_enabled[index]:
+                    continue
+                values = np.asarray(mask, dtype=np.uint8)
+                strength = np.where(
+                    (values == 1) | (values == 255), 255, values
+                ).astype(np.uint8)
+                if self._canvas._zone_locked[index]:
+                    locked_coverage |= strength > 0
+                    continue
+                reference_mask = np.maximum(reference_mask, strength)
+            reference_mask[locked_coverage] = 0
+        return {"reference_alpha": reference_alpha, "reference_mask": reference_mask}
 
     def _preview_reference_alpha_difference(self) -> None:
         if not self._canvas.has_image() or self._shared_alpha_channel is None:
@@ -7165,43 +7276,15 @@ class SelectiveAlphaTool(QWidget):
             pass
 
         result = None
-        reference_alpha = None
         try:
             src_img = self._canvas.get_source_image()
-            reference_mask = None
-            if self._use_shared_alpha.isChecked() or has_reference_brush:
-                if self._shared_alpha_channel is None:
-                    raise ValueError("No reference alpha channel has been received.")
-                reference_alpha = self._prepare_shared_alpha_for_canvas()
-                reference_mask = (
-                    np.asarray(self._canvas._reference_restore_mask, dtype=np.uint8).copy()
-                    if has_reference_brush else np.zeros(
-                        (self._canvas._img_h, self._canvas._img_w), dtype=np.uint8
-                    )
-                )
-                if self._use_shared_alpha.isChecked():
-                    locked_coverage = np.zeros_like(reference_mask, dtype=bool)
-                    for index, mask in enumerate(coverage_masks):
-                        if (mask is None
-                                or not self._canvas._zone_output_enabled[index]):
-                            continue
-                        values = np.asarray(mask, dtype=np.uint8)
-                        strength = np.where(
-                            (values == 1) | (values == 255), 255, values
-                        ).astype(np.uint8)
-                        if self._canvas._zone_locked[index]:
-                            locked_coverage |= strength > 0
-                            continue
-                        reference_mask = np.maximum(reference_mask, strength)
-                    reference_mask[locked_coverage] = 0
             result = apply_selective_alpha(
                 src_img,
                 coverage_masks,
                 zone_alphas,
                 self._canvas._zone_output_enabled,
                 self._canvas._zone_priorities,
-                reference_alpha=reference_alpha,
-                reference_mask=reference_mask,
+                **self._reference_output_args(coverage_masks),
             )
             if self._result_img is not None:
                 self._result_history.append(self._result_img)
@@ -7225,9 +7308,6 @@ class SelectiveAlphaTool(QWidget):
                 result.close()
             QMessageBox.critical(self, "Apply Error", str(exc))
             return False
-        finally:
-            if reference_alpha is not None:
-                del reference_alpha
 
     def _offer_delete_original(self, src_path: str) -> None:
         """Ask the user whether to delete the original source file (item 33)."""

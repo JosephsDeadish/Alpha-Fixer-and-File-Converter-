@@ -151,6 +151,48 @@ def test_checkerboard_is_visible_behind_transparent_canvas_pixels(workspace):
     assert QColor(145, 145, 145).rgb() in rendered
 
 
+def test_live_alpha_matches_export_after_pointer_paint_and_undo(workspace):
+    painter, path = workspace
+    source = path / "live-source.png"
+    output = path / "live-output.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 128)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._tool_btns["rect"].click()
+    painter._ze_alpha_spin.setValue(0)
+    gesture(canvas, (45, 50), (55, 60))
+    painter._active_zone_combo.setCurrentIndex(1)
+    painter._ze_alpha_spin.setValue(255)
+    gesture(canvas, (75, 50), (85, 60))
+    for zone in range(len(canvas._masks)):
+        canvas.set_zone_visible(zone, False)
+    preview = canvas._rebuild_composite()
+    assert preview.pixelColor(50, 55).alpha() == 0
+    assert preview.pixelColor(80, 55).alpha() == 255
+    assert preview.pixelColor(65, 55).alpha() == 128
+    painter._view_mode_combo.setCurrentIndex(1)
+    assert canvas._rebuild_composite().pixelColor(50, 55).alpha() == 128
+    painter._view_mode_combo.setCurrentIndex(2)
+    alpha_preview = canvas._rebuild_composite()
+    assert alpha_preview.pixelColor(50, 55).getRgb() == (0, 0, 0, 255)
+    assert alpha_preview.pixelColor(80, 55).getRgb() == (255, 255, 255, 255)
+    painter._view_mode_combo.setCurrentIndex(3)
+    split = canvas._rebuild_composite()
+    assert split.pixelColor(50, 55).alpha() == 128
+    assert split.pixelColor(80, 55).alpha() == 255
+    painter._view_mode_combo.setCurrentIndex(0)
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._on_save()
+    with Image.open(output) as exported:
+        for x in (50, 65, 80):
+            assert exported.getpixel((x, 55))[3] == preview.pixelColor(x, 55).alpha()
+    canvas.undo_mask()
+    assert canvas._rebuild_composite().pixelColor(80, 55).alpha() == 128
+
+
 def test_zoom_mapping_and_empty_zone_copy(workspace):
     painter, path = workspace
     source = path / "source.png"

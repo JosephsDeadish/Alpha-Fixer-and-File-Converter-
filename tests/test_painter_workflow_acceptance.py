@@ -352,6 +352,25 @@ def test_external_reference_brush_restores_only_undoable_coverage(
     )
 
 
+def test_live_preview_matches_reference_output_and_output_toggle(painter, app, tmp_path):
+    open_image(painter, tmp_path, size=(32, 24))
+    canvas = painter._canvas
+    mask = np.zeros((24, 32), dtype=np.uint8)
+    mask[4:12, 4:12] = 255
+    assert canvas.set_mask_from_array(0, mask)
+    canvas.set_zone_alpha_label(0, 0)
+    canvas.set_zone_visible(0, False)
+    painter.receive_shared_alpha_channel(np.full((24, 32), 77, dtype=np.uint8))
+    painter._use_shared_alpha.setChecked(True)
+    assert canvas._rebuild_composite().pixelColor(6, 6).alpha() == 77
+    assert painter._on_apply()
+    assert painter._result_img.getpixel((6, 6))[3] == 77
+    canvas.set_zone_locked(0, True)
+    assert canvas._rebuild_composite().pixelColor(6, 6).alpha() == 0
+    canvas.set_zone_output_enabled(0, False)
+    assert canvas._rebuild_composite().pixelColor(6, 6).alpha() == 255
+
+
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
 def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
         painter, app, tmp_path, size):

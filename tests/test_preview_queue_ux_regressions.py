@@ -8,7 +8,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt6.QtTest import QTest
 from PyQt6.QtGui import QAction, QImage, QColor, QPalette
-from PyQt6.QtWidgets import QApplication, QMenu, QLabel, QMessageBox, QWidget
+from PyQt6.QtWidgets import QApplication, QMenu, QLabel, QMessageBox, QStyleOptionViewItem, QWidget
 
 from src.core.presets import PresetManager
 from src.core.settings_manager import SettingsManager
@@ -296,7 +296,7 @@ def test_painter_short_history_scrolls_and_restores(app, width, pixels, with_zoo
                 assert controls[index + 1].hasFocus()
         undo.assert_called_once()
         redo.assert_called_once()
-        highlight.assert_called_once_with(True)
+        highlight.assert_called_once_with(False)
         labels.assert_called_once_with(True)
         zones.assert_called_once_with(False)
         if scrollbar.maximum():
@@ -586,6 +586,27 @@ def queue(app):
     widget.clear()
     sip.delete(widget)
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_queue_displays_filename_and_parent_without_changing_paths(queue, tmp_path):
+    paths = [str(tmp_path / name / "matching-long-name.png")
+             for name in ("first", "second")]
+    queue.add_paths_batch(paths)
+    labels = []
+    for row, path in enumerate(paths):
+        item = queue.item(row)
+        option = QStyleOptionViewItem()
+        queue.itemDelegate().initStyleOption(option, queue.model().index(row, 0))
+        labels.append(option.text)
+        assert item.text() == path
+        assert path in item.toolTip()
+        item.setSelected(True)
+    assert labels == ["matching-long-name.png — first", "matching-long-name.png — second"]
+    assert queue.selected_paths() == paths
+    queue.add_browser_entries(paths[:1])
+    option = QStyleOptionViewItem()
+    queue.itemDelegate().initStyleOption(option, queue.model().index(0, 0))
+    assert option.text == "matching-long-name.png"
 
 
 @pytest.mark.parametrize("method", ["clear", "_clear_all"])
