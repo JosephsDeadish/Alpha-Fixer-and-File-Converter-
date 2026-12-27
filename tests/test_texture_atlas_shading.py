@@ -101,6 +101,20 @@ def test_shading_profiles_are_independent_editable_renderer_layers():
         create_shading_profile("not-a-profile")
 
 
+@pytest.mark.parametrize("profile", [
+    "fabric_folds", "stone_masonry", "wood_furniture", "metal_armor", "terrain",
+])
+def test_material_profiles_are_editable_color_starting_points(profile):
+    layers = create_shading_profile(profile)
+    assert [layer["kind"] for layer in layers] == ["highlight", "shadow"]
+    with Image.new("RGBA", (2, 1), (100, 100, 100, 73)) as base:
+        with render_shading_layers(base, layers) as result:
+            assert result.getpixel((0, 0)) != base.getpixel((0, 0))
+            assert result.getpixel((0, 0))[3] == 73
+    layers[0]["strength"] = 0
+    assert create_shading_profile(profile)[0]["strength"] > 0
+
+
 @pytest.mark.parametrize(("profile", "expected"), [
     ("character_soft_volume", (122, 115, 109, 255)),
     ("woodland_canopy", (102, 106, 96, 255)),

@@ -1660,11 +1660,22 @@ class TextureAtlasBuilder(QWidget):
         )
         self._shading_create_depth.clicked.connect(self._shading_create_depth_map)
         depth_layout.addWidget(self._shading_create_depth)
+        self._shading_suggest_depth = tip(
+            QPushButton("Suggest from source lightness"), "suggest_depth",
+            "Suggest depth from source lightness",
+        )
+        self._shading_suggest_depth.clicked.connect(self._shading_suggest_depth_map)
+        depth_layout.addWidget(self._shading_suggest_depth)
         self._depth_paint = tip(
             QCheckBox("Paint depth on canvas"), "paint_depth", "Paint depth on canvas",
         )
         self._depth_paint.toggled.connect(self._material_tab_changed)
         depth_layout.addWidget(self._depth_paint)
+        self._depth_preview = tip(
+            QCheckBox("View depth map on canvas"), "preview_depth", "View depth map on canvas",
+        )
+        self._depth_preview.toggled.connect(self._depth_preview_changed)
+        depth_layout.addWidget(self._depth_preview)
         depth_brush_form = QFormLayout()
         self._depth_mode = tip(QComboBox(), "depth_mode", "Depth brush operation")
         for label, mode in (
@@ -1720,6 +1731,7 @@ class TextureAtlasBuilder(QWidget):
             "Paint respects visible atlas pixels, selected unlocked regions, locks, "
             "and this layer's captured mask. Gradient runs from zero to the target "
             "along the stroke. Normal PNG uses +X red, +image-down Y green and +Z blue. "
+            "Lightness-based depth is only a starting suggestion, not surface recognition. "
             f"Shading currently supports up to {MAX_SHADING_PIXELS:,} pixels "
             "(4096 × 4096). This is a 2D lighting illusion, not model geometry."
         )
@@ -1730,6 +1742,12 @@ class TextureAtlasBuilder(QWidget):
         self._shading_profile = tip(QComboBox(), "profile", "Shading profile")
         self._shading_profile.addItem("Character soft volume", "character_soft_volume")
         self._shading_profile.addItem("Woodland canopy", "woodland_canopy")
+        for label, profile in (
+            ("Fabric folds", "fabric_folds"), ("Stone / masonry", "stone_masonry"),
+            ("Wood / furniture", "wood_furniture"), ("Metal / armor", "metal_armor"),
+            ("Terrain", "terrain"),
+        ):
+            self._shading_profile.addItem(label, profile)
         self._shading_apply_profile = tip(QPushButton("Add profile"), "apply_profile", "Add shading profile")
         layout.addWidget(self._shading_profile)
         layout.addWidget(self._shading_apply_profile)
@@ -1747,6 +1765,7 @@ class TextureAtlasBuilder(QWidget):
         self._shading_region.clicked.connect(self._shading_capture_region)
         self._shading_clear_region.clicked.connect(lambda: self._shading_set_field("mask", None))
         self._shading_apply_profile.clicked.connect(self._shading_add_profile)
+        self._shading_list.currentRowChanged.connect(self._depth_preview_changed)
         self._shading_selection_changed(-1)
         return page
 
@@ -1784,9 +1803,12 @@ class TextureAtlasBuilder(QWidget):
                 self._shading_load_depth.setEnabled(True)
                 self._shading_clear_depth.setEnabled(has_depth)
                 self._shading_create_depth.setEnabled(not has_depth)
+                self._shading_suggest_depth.setEnabled(not has_depth)
                 self._depth_paint.setEnabled(has_depth)
+                self._depth_preview.setEnabled(has_depth)
                 if not has_depth:
                     self._depth_paint.setChecked(False)
+                    self._depth_preview.setChecked(False)
                 for control in (self._depth_mode, self._depth_size, self._depth_strength,
                                 self._depth_target, self._depth_export_height,
                                 self._depth_export_normal):
@@ -1801,8 +1823,11 @@ class TextureAtlasBuilder(QWidget):
                 self._shading_load_depth.setEnabled(False)
                 self._shading_clear_depth.setEnabled(False)
                 self._shading_create_depth.setEnabled(False)
+                self._shading_suggest_depth.setEnabled(False)
                 self._depth_paint.setChecked(False)
-                for control in (self._depth_paint, self._depth_mode, self._depth_size,
+                self._depth_preview.setChecked(False)
+                for control in (self._depth_paint, self._depth_preview,
+                                self._depth_mode, self._depth_size,
                                 self._depth_strength, self._depth_target,
                                 self._depth_export_height, self._depth_export_normal):
                     control.setEnabled(False)
@@ -1932,6 +1957,40 @@ class TextureAtlasBuilder(QWidget):
                 self._shading_set_field("depth_map", encode_shading_depth_map(depth))
         except ValueError as error:
             self._set_status(f"Cannot create depth map: {error}")
+
+    def _depth_preview_changed(self, *_args):
+        if hasattr(self, "_inspector") and self._working_image is not None:
+            self._refresh_canvas()
+
+    def _shading_suggest_depth_map(self):
+        index = self._shading_list.currentRow()
+        if (self._working_image is None or not 0 <= index < len(self._shading_layers)
+                or self._shading_layers[index].get("depth_map") is not None):
+            return
+        try:
+            with ExitStack() as stack:
+                flat = stack.enter_context(create_height_map(self._working_image.size, 128))
+                layer = stack.enter_context(materialize_shading_layers(
+                    [self._shading_layers[index]], self._working_image.size
+                ))[0]
+                alpha = stack.enter_context(self._working_image.getchannel("A"))
+                allowed = stack.enter_context(alpha.point(lambda value: 255 if value else 0))
+                region_mask = self._brush_allowed_mask()
+                if region_mask is not None:
+                    stack.enter_context(region_mask)
+                    allowed = stack.enter_context(ImageChops.multiply(allowed, region_mask))
+                if layer["mask"] is not None:
+                    allowed = stack.enter_context(ImageChops.multiply(allowed, layer["mask"]))
+                lightness = stack.enter_context(ImageOps.grayscale(self._working_image))
+                suggestion = stack.enter_context(Image.composite(lightness, flat, allowed))
+                encoded = encode_shading_depth_map(suggestion)
+            self._shading_set_field("depth_map", encoded)
+            self._set_status(
+                "Lightness-based depth suggestion added. Review and paint it; "
+                "lightness is not recognized geometry."
+            )
+        except (ValueError, MemoryError) as error:
+            self._set_status(f"Cannot suggest depth: {error}")
 
     def _shading_paint_depth(self, points):
         index = self._shading_list.currentRow()
@@ -12170,7 +12229,7 @@ class TextureAtlasBuilder(QWidget):
                 for layers in self._history_details for layer in layers
             )
             shading_bytes = sum(
-                len(layer.get("mask") or "")
+                len(layer.get("mask") or "") + len(layer.get("depth_map") or "")
                 for layers in self._history_shading for layer in layers
             )
             return atlas_bytes + details_bytes + shading_bytes
@@ -12435,12 +12494,27 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._working_image is not None:
             try:
-                with _render_atlas(
-                    self._working_image, self._regions, self._detail_layers,
-                    [] if self._detail_before_after.isChecked() else self._shading_layers,
-                    include_details=not self._detail_before_after.isChecked(),
-                ) as composite:
-                    self._canvas.set_image(composite, self._regions, self._selected)
+                index = self._shading_list.currentRow()
+                show_depth = (
+                    self._inspector.currentIndex() == self._shading_tab_index
+                    and self._depth_preview.isChecked()
+                    and 0 <= index < len(self._shading_layers)
+                    and self._shading_layers[index].get("depth_map") is not None
+                )
+                if show_depth:
+                    with materialize_shading_layers(
+                        [self._shading_layers[index]], self._working_image.size
+                    ) as layers, layers[0]["depth_map"].copy() as depth:
+                        with self._working_image.getchannel("A") as alpha:
+                            depth.putalpha(alpha)
+                        self._canvas.set_image(depth, self._regions, self._selected)
+                else:
+                    with _render_atlas(
+                        self._working_image, self._regions, self._detail_layers,
+                        [] if self._detail_before_after.isChecked() else self._shading_layers,
+                        include_details=not self._detail_before_after.isChecked(),
+                    ) as composite:
+                        self._canvas.set_image(composite, self._regions, self._selected)
             except Exception as error:
                 self._canvas.set_image(
                     self._working_image, self._regions, self._selected,

@@ -200,6 +200,7 @@ def test_pointer_depth_stroke_protection_history_project_and_map_exports(builder
     builder._depth_size.setValue(12)
     builder._depth_strength.setValue(80)
     builder._depth_paint.setChecked(True)
+    builder._depth_preview.setChecked(True)
     QApplication.processEvents()
     assert builder._canvas._brush_enabled
     start = builder._canvas.mapFromScene(24, 30)
@@ -216,6 +217,11 @@ def test_pointer_depth_stroke_protection_history_project_and_map_exports(builder
         assert depth.getpixel((32, 30)) == 128
         assert depth.getpixel((10, 10)) == 128
         depth_bytes = depth.tobytes()
+    preview = builder._canvas._pixmap_item.pixmap().toImage()
+    assert preview.pixelColor(25, 30).red() == pytest.approx(208, abs=1)
+    assert preview.pixelColor(30, 30).red() == pytest.approx(128, abs=1)
+    assert preview.pixelColor(32, 30).alpha() == 0
+    builder._depth_preview.setChecked(False)
     with rendered(builder) as result:
         assert result.getpixel((30, 30)) == (100, 100, 100, 123)
         assert result.getpixel((32, 30)) == (10, 20, 30, 0)
@@ -254,6 +260,40 @@ def test_pointer_depth_stroke_protection_history_project_and_map_exports(builder
     builder._shading_remove.click()
     assert builder._load_project(str(project))
     assert builder._shading_layers[0]["depth_map"] == layer["depth_map"]
+
+
+def test_depth_history_bytes_participate_in_history_limit(builder):
+    builder._shading_add.click()
+    builder._shading_create_depth.click()
+    assert len(builder._shading_layers[0]["depth_map"]) > 64
+    with patch("src.ui.texture_atlas_builder.MAX_ATLAS_PIXELS", 25):
+        for value in (10, 20, 30):
+            builder._shading_strength.setValue(value)
+    assert len(builder._history) == 2
+    assert len(builder._history_shading) == 2
+    assert builder._history_index == 1
+    builder.undo()
+    assert builder._shading_layers[0]["strength"] == 20
+
+
+def test_suggest_depth_is_explicit_masked_and_undoable(builder):
+    builder._working_image.putpixel((0, 0), (40, 40, 40, 123))
+    builder._working_image.putpixel((1, 0), (230, 230, 230, 123))
+    builder._working_image.putpixel((2, 0), (220, 220, 220, 0))
+    builder._shading_add.click()
+    builder._shading_suggest_depth.click()
+    assert "suggestion" in builder._status.text().lower()
+    assert not builder._shading_suggest_depth.isEnabled()
+    with materialize_shading_layers(builder._shading_layers, (4, 2)) as layers:
+        depth = layers[0]["depth_map"]
+        assert depth.getpixel((0, 0)) == 40
+        assert depth.getpixel((1, 0)) == 128
+        assert depth.getpixel((2, 0)) == 128
+        assert depth.getpixel((3, 0)) == 128
+    builder.undo()
+    assert builder._shading_layers[0].get("depth_map") is None
+    builder.redo()
+    assert builder._shading_layers[0]["depth_map"]
 
 
 def test_shading_tooltips_cycle_and_follow_mode_switches(builder):

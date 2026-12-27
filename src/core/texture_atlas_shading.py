@@ -34,17 +34,44 @@ _SHADING_PROFILES = {
             "color": (45, 76, 50), "blend_mode": "multiply",
         },
     ),
+    "fabric_folds": (
+        {"kind": "highlight", "strength": 20, "visible": True,
+         "color": (240, 230, 215), "blend_mode": "screen"},
+        {"kind": "shadow", "strength": 20, "visible": True,
+         "color": (100, 92, 92), "blend_mode": "multiply"},
+    ),
+    "stone_masonry": (
+        {"kind": "highlight", "strength": 18, "visible": True,
+         "color": (220, 214, 200), "blend_mode": "screen"},
+        {"kind": "shadow", "strength": 26, "visible": True,
+         "color": (75, 70, 65), "blend_mode": "multiply"},
+    ),
+    "wood_furniture": (
+        {"kind": "highlight", "strength": 18, "visible": True,
+         "color": (245, 212, 165), "blend_mode": "screen"},
+        {"kind": "shadow", "strength": 22, "visible": True,
+         "color": (90, 60, 40), "blend_mode": "multiply"},
+    ),
+    "metal_armor": (
+        {"kind": "highlight", "strength": 32, "visible": True,
+         "color": (235, 240, 245), "blend_mode": "screen"},
+        {"kind": "shadow", "strength": 26, "visible": True,
+         "color": (65, 75, 85), "blend_mode": "multiply"},
+    ),
+    "terrain": (
+        {"kind": "highlight", "strength": 16, "visible": True,
+         "color": (225, 215, 180), "blend_mode": "screen"},
+        {"kind": "shadow", "strength": 22, "visible": True,
+         "color": (80, 78, 60), "blend_mode": "multiply"},
+    ),
 }
 
 
 def create_shading_profile(name: str) -> list[dict]:
     """Return editable renderer layers for a named starting preset.
 
-    ``character_soft_volume`` adds restrained warm screen highlights and
-    multiply shadows; ``woodland_canopy`` adds muted green highlights and
-    shadows. These are global color-layer starting points, not anatomical or
-    environmental detection. Every call returns independent layer dictionaries
-    that callers can tune or add masks to before rendering.
+    Profiles are global color-layer starting points, not anatomical or
+    material detection. Every call returns independent editable dictionaries.
     """
     if type(name) is not str or name not in _SHADING_PROFILES:
         raise ValueError("Unknown shading profile")
