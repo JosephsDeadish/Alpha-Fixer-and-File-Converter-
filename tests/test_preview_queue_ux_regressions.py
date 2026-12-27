@@ -217,7 +217,15 @@ def test_painter_zoom_overlay_avoids_history_and_updates_actual_canvas(painter, 
     overlay._zoom_buttons[2].click()
     for _ in range(15):
         app.processEvents()
+    assert overlay._zoom_lbl.text() == before
+    overlay._zoom_buttons[0].click()
+    for _ in range(15):
+        app.processEvents()
     assert overlay._zoom_lbl.text() != before
+    overlay._zoom_buttons[2].click()
+    for _ in range(15):
+        app.processEvents()
+    assert overlay._zoom_lbl.text() == before
     assert not overlay._position_timer.isActive()
     overlay._zoom_buttons[1].click()
     assert overlay._zoom_lbl.text() == before

@@ -380,6 +380,7 @@ class ConverterTab(QWidget):
         self._next_step_lbl.clear()
         self._next_step_lbl.hide()
 
+        self._workspace_layout = main_layout
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self._splitter = splitter
         splitter.setChildrenCollapsible(False)
@@ -1277,10 +1278,12 @@ class ConverterTab(QWidget):
     def _reflow_controls(self):
         available = self._content_scroll.viewport().width()
         compact = self._is_compact_layout()
-        self._right_layout.removeWidget(self._advanced_group)
-        self._right_layout.insertWidget(
-            3 if compact else 4, self._advanced_group,
-        )
+        if compact and self._workspace_layout.indexOf(self._advanced_group) < 0:
+            self._right_layout.removeWidget(self._advanced_group)
+            self._workspace_layout.insertWidget(3, self._advanced_group)
+        elif not compact and self._right_layout.indexOf(self._advanced_group) < 0:
+            self._workspace_layout.removeWidget(self._advanced_group)
+            self._right_layout.insertWidget(4, self._advanced_group)
         self._grp_fmt.setTitle(
             "Format" if compact else self._grp_fmt_full_title
         )

@@ -504,7 +504,8 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
     settle(app)
     assert (converter.width(), converter.height()) == size
     assert converter._splitter.orientation() == Qt.Orientation.Vertical
-    assert converter._right_layout.indexOf(converter._advanced_group) == 3
+    assert converter._workspace_layout.indexOf(converter._advanced_group) == 3
+    assert converter._right_layout.indexOf(converter._advanced_group) == -1
     assert converter._grp_fmt.title() == "Format"
     assert converter._grp_encoding.title() == "Encoding"
     for scroll in (converter._content_scroll, converter._left_scroll, converter._right_scroll):
@@ -536,11 +537,13 @@ def test_compact_geometry_focus_resize_preserves_preview(app, converter, theme, 
     converter.resize(2400, 1400)
     settle(app)
     assert converter._splitter.orientation() == Qt.Orientation.Horizontal
+    assert converter._workspace_layout.indexOf(converter._advanced_group) == -1
     assert converter._right_layout.indexOf(converter._advanced_group) == 4
     assert converter._grp_fmt.title() == converter._grp_fmt_full_title
     assert converter._grp_encoding.title() == converter._grp_encoding_full_title
     converter.resize(*size)
     settle(app)
+    assert converter._workspace_layout.indexOf(converter._advanced_group) == 3
     visible(converter, converter._btn_export_failures)
     assert snapshot == (converter._current_preview_path, converter._width_spin.value(),
                         converter._height_spin.value(), converter._preview_request_id,
