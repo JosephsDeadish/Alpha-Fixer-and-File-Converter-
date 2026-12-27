@@ -764,8 +764,15 @@ def test_context_menu_actions_are_released_between_openings(queue):
 
 @pytest.fixture
 def painter(app, tmp_path):
-    with patch("src.core.settings_manager._settings_ini_path",
-               return_value=str(tmp_path / "painter-settings.ini")):
+    with (
+        patch("src.core.settings_manager._settings_ini_path",
+              return_value=str(tmp_path / "painter-settings.ini")),
+        patch.object(
+            SelectiveAlphaTool,
+            "_slot_store_path",
+            return_value=tmp_path / "alpha-painter-slots.json",
+        ),
+    ):
         manager = SettingsManager()
         widget = SelectiveAlphaTool(manager)
         yield widget

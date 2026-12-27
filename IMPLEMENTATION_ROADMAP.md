@@ -266,6 +266,50 @@ working feature or focused test result does not complete a stage.
   the new brand. Remaining surfaces, Windows metadata, and data migration are
   still incomplete.
 
+## Fresh-machine regression follow-up
+
+- [x] Runs
+  [52037854413](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52037854413)
+  and
+  [52037854323](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52037854323)
+  were on `b137ba1`. Windows folder and one-file packaging audits completed,
+  but their online public-manifest checks failed on transient HTTP 503
+  `Backend.max_conn reached` responses; this is a sample-host availability
+  failure, not evidence of a packaged-runtime regression. The repository's
+  tracked `.sample-cache` contains 30 fixtures covering all 35 references in
+  the three public manifests, and every manifest SHA-256 matches. Hosted
+  validation now uses that verified cache while still executing every
+  required public-manifest check; unavailable or mismatched fixtures remain
+  failures rather than being skipped. The runtime manifest loader resolved and
+  checksum-verified all 35 entries from this cache with network access mocked
+  to fail, so no check was skipped. This local verification does not establish
+  a hosted workflow pass.
+- [ ] The Ubuntu one-file packaged audit passed launches 1–3, then launch 4
+  timed out at 75 seconds. Its output reached Qt multimedia/PipeWire optional
+  backend setup but did not reach `Main window shown`; capability and offline
+  self-tests passed and all packaged resource checks were ready. No diagnostic
+  identifies a leaked worker, temporary file, or extraction-path failure.
+  The verifier kills the process group on timeout and records captured output;
+  successful prior launches exited normally. The startup timeout remains
+  unresolved and needs a fresh hosted result before attributing it to cleanup
+  or application changes.
+- [x] The Painter named-input failure was caused by its test fixture sharing
+  the persistent Alpha Painter slot-store path across tests: earlier tests can
+  fill a slot, making the initial “Paste All Zones” disabled assertion fail.
+  The fixture now uses a per-test slot store; the assertions remain strict.
+  The complete preview/Painter regression module passed (158 tests), including
+  the named-input and max-zoom tests.
+- [x] The compact Converter workspace moves Advanced settings into the
+  full-width compact workspace instead of extending focus-reveal margins. Its
+  focused layout/focus/resize suite passed (58 tests). Hosted validation for
+  this commit is not yet evidence.
+- [ ] Trigger fresh-machine hosted validation for this commit and confirm the
+  cached public-manifest checks and Converter/package jobs. The prior Ubuntu
+  one-file startup timeout remains unresolved until a new run provides evidence.
+- [ ] macOS FFmpeg/ffprobe symbol resolution remains a separate packaging
+  investigation and is not addressed by the sample-cache or Converter layout
+  changes.
+
 ## Stages
 
 ### 1. Stability, layout, performance, and regression baseline
