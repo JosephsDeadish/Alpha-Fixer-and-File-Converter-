@@ -343,6 +343,15 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+      - name: Upload failed macOS package for Mach-O inspection
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-failed-package-${{ matrix.bundle_kind }}
+          path: dist/FORMATOMANCER
+          retention-days: 7
+          if-no-files-found: warn
+
       - name: Upload runtime validation report
         if: always()
         uses: actions/upload-artifact@v4

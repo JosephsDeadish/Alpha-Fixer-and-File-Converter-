@@ -79,8 +79,18 @@ def run_gui_acceptance(app, window, output_directory: str) -> None:
         settle()
         assert app.focusWidget() is control, control.accessibleName()
         viewport = tab._content_scroll.viewport()
-        assert viewport.rect().contains(control.mapTo(viewport, QPoint()))
-        assert viewport.rect().contains(control.mapTo(viewport, control.rect().bottomRight()))
+        top_left = control.mapTo(viewport, QPoint())
+        bottom_right = control.mapTo(viewport, control.rect().bottomRight())
+        details = (
+            f"control={control.accessibleName()!r}, viewport={viewport.rect()}, "
+            f"top_left={top_left}, bottom_right={bottom_right}, "
+            f"outer_scroll=({tab._content_scroll.horizontalScrollBar().value()}, "
+            f"{tab._content_scroll.verticalScrollBar().value()}), "
+            f"inner_scroll=({tab._right_scroll.horizontalScrollBar().value()}, "
+            f"{tab._right_scroll.verticalScrollBar().value()})"
+        )
+        assert viewport.rect().contains(top_left), details
+        assert viewport.rect().contains(bottom_right), details
         assert control.width() >= control.minimumSizeHint().width()
         assert control.height() >= control.minimumSizeHint().height()
 
@@ -181,6 +191,12 @@ def run_gui_acceptance(app, window, output_directory: str) -> None:
         report["gui_assertions_passed"] = True
     except Exception:
         report["error"] = traceback.format_exc()
+        try:
+            screenshot = "failure.png"
+            if window.grab().save(str(output / screenshot)):
+                report["failure_screenshot"] = screenshot
+        except Exception:
+            report["screenshot_error"] = traceback.format_exc()
     finally:
         try:
             window._settings.set_theme(original_theme)

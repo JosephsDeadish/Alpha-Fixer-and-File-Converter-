@@ -55,9 +55,14 @@ def test_requested_window_geometry_is_fitted_to_screen():
 def test_failed_gui_assertion_reports_before_close(directory):
     exits = []
     settings = SimpleNamespace(get_theme=lambda: {}, set_theme=lambda _: None)
+    def save_screenshot(path):
+        Path(path).write_bytes(b"test screenshot")
+        return True
+
     window = SimpleNamespace(
         devicePixelRatioF=lambda: 2, winId=lambda: 1, isVisible=lambda: False,
         _settings=settings, _apply_theme=lambda: None,
+        grab=lambda: SimpleNamespace(save=save_screenshot),
     )
 
     def close():
@@ -66,6 +71,8 @@ def test_failed_gui_assertion_reports_before_close(directory):
         assert saved["overall_acceptance"] == "failed_gui_assertions"
         assert "AssertionError" in saved["error"]
         assert "passed" not in saved
+        assert saved["failure_screenshot"] == "failure.png"
+        assert (directory / saved["failure_screenshot"]).read_bytes() == b"test screenshot"
 
     window.close = close
     app = SimpleNamespace(platformName=lambda: "test", exit=exits.append)

@@ -366,6 +366,29 @@ working feature or focused test result does not complete a stage.
   [fresh-machine validation 52025467664](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52025467664)
   are `action_required` with zero jobs on commit `d2e338c`; repository-owner
   approval and execution are required to verify the fixes.
+- 2026-12-27 follow-up: attempt 2 of
+  [Windows build 52025467670](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52025467670)
+  passed all three native Qt DPI jobs, including the Atlas mesh assertions.
+  Attempt 2 of
+  [fresh-machine validation 52025467664](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52025467664)
+  passed Windows and Ubuntu folder/onefile runtime jobs. These seven passes
+  apply to commit `d2e338c`; do not treat the other four jobs as passed.
+  Both Windows package modes still fail at scale 1 in the light/compact
+  Converter case: `focus_visible` finds the Advanced toggle's bottom-right
+  corner outside the outer viewport after focus. The earlier margin increase
+  did not fix that failure. Both uploaded reports stop at the same assertion;
+  neither contains a screenshot of that failing state. The acceptance report
+  now records the viewport coordinates and scrollbar positions in that
+  assertion and saves a screenshot on failure, without relaxing the check.
+  Both macOS package modes still fail FFmpeg and ffprobe self-checks with
+  missing `_av_bsf_graph_alloc` and `_av_gain_map_params_alloc`, respectively;
+  the narrowed DYLD search was not sufficient. Their uploaded artifacts contain
+  only audit logs, not the packaged executables or libraries. Consequently the
+  actual Mach-O load commands, library versions, symbol providers, and dyld
+  resolution in those failed bundles cannot be determined from those artifacts.
+  Failed macOS builds now upload their package for direct inspection. A new
+  approved run is needed before diagnosing the exact library conflict or making
+  a non-speculative macOS fix; neither remaining issue is marked resolved.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
