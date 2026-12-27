@@ -6,7 +6,7 @@ import copy
 import math
 
 import numpy as np
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 MAX_SHADING_PIXELS = 16_777_216
 MAX_SHADING_LAYERS = 16
@@ -136,7 +136,9 @@ def render_shading_layers(
     Layers contain ``kind``, ``strength``, ``visible`` and an optional L-mode
     ``mask``. Optional ``opacity`` (0–100), RGB ``color``, and ``blend_mode``
     (normal, multiply, screen, overlay, or add) provide soft, configurable
-    shading. Masks and inputs remain caller-owned; the result is a new image.
+    shading. A matching grayscale ``depth_map`` gates highlights or shadows
+    through its directional illumination; ``softness`` feathers the final mask
+    in pixels. Masks and inputs remain caller-owned; the result is a new image.
     """
     if (not isinstance(base, Image.Image) or base.mode != "RGBA"
             or base.width < 1 or base.height < 1
@@ -152,6 +154,7 @@ def render_shading_layers(
         if (type(layer) is not dict
                 or set(layer) - {
                     "kind", "strength", "visible", "mask", "opacity", "color", "blend_mode",
+                    "depth_map", "azimuth", "elevation", "ambient", "softness",
                 }
                 or layer.get("kind") not in ("highlight", "shadow")
                 or type(layer.get("strength")) is not int
@@ -160,7 +163,15 @@ def render_shading_layers(
                 or type(layer.get("opacity", 100)) is not int
                 or not 0 <= layer.get("opacity", 100) <= 100
                 or type(layer.get("blend_mode", "normal")) is not str
-                or layer.get("blend_mode", "normal") not in _BLEND_MODES):
+                or layer.get("blend_mode", "normal") not in _BLEND_MODES
+                or type(layer.get("azimuth", 315)) is not int
+                or not 0 <= layer.get("azimuth", 315) <= 359
+                or type(layer.get("elevation", 45)) is not int
+                or not 0 <= layer.get("elevation", 45) <= 90
+                or type(layer.get("ambient", 20)) is not int
+                or not 0 <= layer.get("ambient", 20) <= 100
+                or type(layer.get("softness", 0)) is not int
+                or not 0 <= layer.get("softness", 0) <= 64):
             raise ValueError("Invalid shading layer")
         color = layer.get("color")
         if color is not None and (
@@ -172,6 +183,11 @@ def render_shading_layers(
                 not isinstance(mask, Image.Image)
                 or mask.mode != "L" or mask.size != base.size):
             raise ValueError("Shading layer mask must match the atlas")
+        depth_map = layer.get("depth_map")
+        if depth_map is not None and (
+                not isinstance(depth_map, Image.Image)
+                or depth_map.mode != "L" or depth_map.size != base.size):
+            raise ValueError("Shading depth map must match the atlas")
 
     result = base.copy()
     try:
@@ -210,6 +226,30 @@ def render_shading_layers(
                     if layer.get("mask") is not None:
                         mask = layer_stack.enter_context(
                             ImageChops.multiply(mask, layer["mask"])
+                        )
+                    if layer.get("depth_map") is not None:
+                        illumination = layer_stack.enter_context(
+                            directional_lighting_mask(
+                                layer["depth_map"],
+                                azimuth=layer.get("azimuth", 315),
+                                elevation=layer.get("elevation", 45),
+                                ambient=layer.get("ambient", 20) / 100,
+                            )
+                        )
+                        if layer["kind"] == "shadow":
+                            illumination = layer_stack.enter_context(
+                                ImageOps.invert(illumination)
+                            )
+                        mask = layer_stack.enter_context(
+                            ImageChops.multiply(mask, illumination)
+                        )
+                    softness = layer.get("softness", 0)
+                    if softness:
+                        softened = layer_stack.enter_context(
+                            mask.filter(ImageFilter.GaussianBlur(radius=softness))
+                        )
+                        mask = layer_stack.enter_context(
+                            ImageChops.multiply(allowed, softened)
                         )
                     opacity = layer.get("opacity", 100)
                     if opacity != 100:

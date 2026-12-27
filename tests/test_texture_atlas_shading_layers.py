@@ -4,9 +4,12 @@ import json
 import pytest
 from PIL import Image
 
-from src.core.texture_atlas_shading import MAX_SHADING_LAYERS, create_shading_profile
+from src.core.texture_atlas_shading import (
+    MAX_SHADING_LAYERS, create_shading_profile, render_shading_layers,
+)
 from src.core.texture_atlas_shading_layers import (
-    materialize_shading_layers, shading_region_mask, validate_shading_layers,
+    encode_shading_depth_map, materialize_shading_layers, resize_shading_layers,
+    shading_region_mask, validate_shading_layers,
 )
 from src.ui.atlas_details import render_details
 
@@ -100,6 +103,42 @@ def test_optional_renderer_fields_roundtrip_with_legacy_defaults():
                 assert result.tobytes() != colored
     assert layers[0] == legacy
     assert restored == layers
+
+
+def test_depth_map_directional_render_roundtrip_resize_and_protection():
+    with Image.new("L", (4, 2)) as depth:
+        for x, value in enumerate((0, 64, 128, 255)):
+            for y in range(depth.height):
+                depth.putpixel((x, y), value)
+        layer = {
+            "kind": "highlight", "strength": 100, "visible": True,
+            "depth_map": encode_shading_depth_map(depth),
+            "azimuth": 0, "elevation": 30, "ambient": 10, "softness": 0,
+        }
+    serialized = json.loads(json.dumps([layer]))
+    assert validate_shading_layers(serialized, (4, 2)) == [layer]
+    resized = resize_shading_layers(serialized, (4, 2), (8, 4))
+    assert validate_shading_layers(resized, (8, 4)) == resized
+
+    with Image.new("RGBA", (4, 2), (80, 100, 120, 123)) as base:
+        base.putpixel((0, 1), (80, 100, 120, 0))
+        with Image.new("L", base.size, 255) as permitted:
+            permitted.putpixel((3, 0), 0)
+            with materialize_shading_layers(serialized, base.size) as materialized:
+                with render_shading_layers(
+                    base, materialized, permitted_mask=permitted,
+                ) as from_right:
+                    right_value = from_right.getpixel((2, 0))[0]
+                materialized[0]["azimuth"] = 180
+                with render_shading_layers(
+                    base, materialized, permitted_mask=permitted,
+                ) as from_left:
+                    assert from_left.getpixel((2, 0))[0] != right_value
+                    assert from_left.getpixel((3, 0)) == base.getpixel((3, 0))
+                    assert from_left.getpixel((0, 1)) == base.getpixel((0, 1))
+                    with from_left.getchannel("A") as alpha:
+                        with base.getchannel("A") as original_alpha:
+                            assert alpha.tobytes() == original_alpha.tobytes()
 
 
 @pytest.mark.parametrize("blend_mode", ["normal", "multiply", "screen", "overlay", "add"])

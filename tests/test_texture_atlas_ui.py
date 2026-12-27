@@ -491,16 +491,22 @@ def test_hd_detection_runs_off_ui_thread_and_preserves_review_until_completion(
         assert options["cancel_event"] is not None
         return [{"name": "Review me", "x": 12, "y": 14, "width": 24, "height": 18}]
 
-    with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=delayed_detection):
-        builder._detect()
-        assert started.wait(1)
-        assert not builder._btn_detect.isEnabled()
-        assert builder._btn_cancel_detection.isVisible()
-        assert builder._regions == original_regions
-        assert builder._pending_detection_candidates is None
-        assert builder._working_image.tobytes() == original_pixels
+    try:
+        with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=delayed_detection):
+            builder._detect()
+            assert started.wait(1)
+            assert not builder._btn_detect.isEnabled()
+            assert not builder._btn_cancel_detection.isHidden()
+            assert builder._regions == original_regions
+            assert builder._pending_detection_candidates is None
+            assert builder._working_image.tobytes() == original_pixels
+            release.set()
+            assert _wait_for_detection(app, builder)
+    finally:
         release.set()
-        assert _wait_for_detection(app, builder)
+        if builder._detection_worker is not None:
+            builder._invalidate_detection_request()
+            assert _wait_for_detection(app, builder)
 
     assert builder._regions == original_regions
     assert builder._pending_detection_candidates[0]["name"] == "Review me"
@@ -524,11 +530,16 @@ def test_hd_detection_settings_change_cancels_stale_candidates(app, atlas_builde
             pass
         raise AtlasDetectionCancelled()
 
-    with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=cancellable_detection):
-        builder._detect()
-        assert started.wait(1)
-        builder._detect_min.setValue(builder._detect_min.value() + 1)
-        assert _wait_for_detection(app, builder)
+    try:
+        with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=cancellable_detection):
+            builder._detect()
+            assert started.wait(1)
+            builder._detect_min.setValue(builder._detect_min.value() + 1)
+            assert _wait_for_detection(app, builder)
+    finally:
+        if builder._detection_worker is not None:
+            builder._invalidate_detection_request()
+            assert _wait_for_detection(app, builder)
 
     assert builder._regions == original_regions
     assert builder._pending_detection_candidates is None
@@ -551,19 +562,50 @@ def test_hd_detection_atlas_replacement_discards_old_snapshot_result(
             pass
         raise AtlasDetectionCancelled()
 
-    with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=cancellable_detection):
-        builder._detect()
-        assert started.wait(1)
-        builder._load_atlas(
-            str(tmp_path / "replacement.png"),
-            Image.new("RGBA", (64, 48), (60, 70, 80, 255)),
-        )
-        assert _wait_for_detection(app, builder)
+    try:
+        with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=cancellable_detection):
+            builder._detect()
+            assert started.wait(1)
+            builder._load_atlas(
+                str(tmp_path / "replacement.png"),
+                Image.new("RGBA", (64, 48), (60, 70, 80, 255)),
+            )
+            assert _wait_for_detection(app, builder)
+    finally:
+        if builder._detection_worker is not None:
+            builder._invalidate_detection_request()
+            assert _wait_for_detection(app, builder)
 
     assert builder._working_image.size == (64, 48)
     assert builder._pending_detection_candidates is None
     assert builder._status.text().startswith("Loaded replacement.png")
     assert builder._btn_detect.isEnabled()
+
+
+def test_closing_builder_cancels_and_drains_hd_detection(app, atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._load_atlas(
+        str(tmp_path / "hd.png"), Image.new("RGBA", (1024, 1024), (20, 30, 40, 255))
+    )
+    started = Event()
+
+    def cancellable_detection(_image, **options):
+        started.set()
+        options["cancel_event"].wait(2)
+        raise AtlasDetectionCancelled()
+
+    try:
+        with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=cancellable_detection):
+            builder._detect()
+            assert started.wait(1)
+            assert builder.close() is False
+            assert builder._working_image is not None
+            assert _wait_for_detection(app, builder)
+        assert builder._working_image is None
+    finally:
+        if builder._detection_worker is not None:
+            builder._invalidate_detection_request()
+            assert _wait_for_detection(app, builder)
 
 
 def test_detection_thresholds_change_real_scan_results(atlas_builder):

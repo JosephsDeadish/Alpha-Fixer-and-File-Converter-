@@ -9510,6 +9510,18 @@ _VULGAR["atlas_detection_review"] = [
     "Uncheck junk, add the rest, or confirm replacement of unlocked regions.",
     "Undo changes if needed; locked and workspace-bound regions stay safe.",
 ]
+_NORMAL["atlas_detection_cancel"] = [
+    "Cancel the current high-resolution detection pass without changing regions or pending review.",
+    "The worker releases its image snapshot before closing; wait for the cancellation status.",
+]
+_DUMBED["atlas_detection_cancel"] = [
+    "Stop high-resolution detection. Your regions and current review stay unchanged.",
+    "The app waits for the background scan to release its image before closing.",
+]
+_VULGAR["atlas_detection_cancel"] = [
+    "Cancel the HD scan; it won't sneak candidates into your region list.",
+    "The worker must unwind and release its snapshot before the Builder can close.",
+]
 _NORMAL["atlas_detection_refine_alpha"] = [
     "Derive masks for checked bounds-only candidates from pixels above the current alpha threshold.",
     "Existing candidate masks and source pixels stay unchanged; review the new overlays before adding them.",
@@ -11396,6 +11408,12 @@ _SHADING_HELP = {
     "clear_color": ("Restore the selected layer's default shading color.", "Use the normal highlight or shadow color again.", "Ditch the custom color and use the default."),
     "region": ("Capture the selected unlocked region as a mask snapshot.", "Limit this layer to a copy of the selected region.", "Grab the selected unlocked region as this layer's mask."),
     "clear_region": ("Remove the selected layer's region mask snapshot.", "Remove this layer's saved region limit; locks still apply.", "Drop the captured region mask; locks still rule."),
+    "load_depth": ("Embed a single-frame grayscale map matching the atlas dimensions.", "Load a grayscale depth image the same size as the atlas.", "Load a matching grayscale depth map; dimensions must line up."),
+    "clear_depth": ("Remove this layer's embedded depth map.", "Clear this layer's depth image.", "Remove the depth map from this layer."),
+    "azimuth": ("Set the light direction around the image plane in degrees.", "Turn the light around the atlas.", "Aim the directional light around the image."),
+    "elevation": ("Set the directional light's height above the image plane.", "Raise or lower the light angle.", "Set how high the light shines from."),
+    "ambient": ("Set the minimum directional illumination retained in shadow.", "Raise or lower the baseline light.", "Control the baseline light in the shadows."),
+    "softness": ("Feather the permitted shading mask in pixels.", "Soften the shading edges.", "Blur the layer's shading boundary in pixels."),
     "profile": ("Select a preset color-shading profile.", "Choose a starting shading style.", "Pick a shading starting point, not magic lighting."),
     "apply_profile": ("Append the selected profile as editable layers.", "Add the chosen shading style to the list.", "Drop the chosen profile into the layer stack."),
 }

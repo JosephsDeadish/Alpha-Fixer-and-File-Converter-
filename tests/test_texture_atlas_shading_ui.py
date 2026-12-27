@@ -130,6 +130,54 @@ def test_profile_edit_resize_and_invalid_mask_fail_closed(builder, tmp_path):
     assert builder._working_image.size == (8, 4)
 
 
+def test_depth_lighting_controls_render_save_and_reopen(builder, tmp_path):
+    builder._shading_add.click()
+    depth_path = tmp_path / "depth.png"
+    with Image.new("L", (4, 2)) as depth:
+        for x, value in enumerate((0, 64, 128, 255)):
+            for y in range(depth.height):
+                depth.putpixel((x, y), value)
+        depth.save(depth_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(depth_path), ""),
+    ):
+        builder._shading_load_depth.click()
+    layer = builder._shading_layers[0]
+    assert layer["depth_map"]
+    assert builder._shading_azimuth.isEnabled()
+    builder._shading_strength.setValue(100)
+    builder._shading_elevation.setValue(30)
+    builder._shading_ambient.setValue(0)
+    builder._shading_azimuth.setValue(0)
+    with rendered(builder) as from_right:
+        right_pixels = from_right.tobytes()
+        assert from_right.getpixel((0, 0)) != builder._working_image.getpixel((0, 0))
+        assert from_right.getpixel((1, 0)) == builder._working_image.getpixel((1, 0))
+        assert from_right.getpixel((3, 0)) == builder._working_image.getpixel((3, 0))
+    builder._shading_azimuth.setValue(180)
+    with rendered(builder) as from_left:
+        assert from_left.tobytes() != right_pixels
+        with from_left.getchannel("A") as alpha:
+            with builder._working_image.getchannel("A") as original_alpha:
+                assert alpha.tobytes() == original_alpha.tobytes()
+
+    project = tmp_path / "depth-project.atlas.json"
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+        return_value=(str(project), ""),
+    ):
+        builder._save_project_dialog()
+    expected = rendered(builder)
+    expected_bytes = expected.tobytes()
+    expected.close()
+    builder._shading_remove.click()
+    assert builder._load_project(str(project))
+    assert builder._shading_layers[0]["depth_map"] == layer["depth_map"]
+    with rendered(builder) as reopened:
+        assert reopened.tobytes() == expected_bytes
+
+
 def test_shading_tooltips_cycle_and_follow_mode_switches(builder):
     class Settings:
         mode = "Normal"

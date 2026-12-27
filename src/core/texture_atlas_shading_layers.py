@@ -18,6 +18,8 @@ from .texture_atlas_shading import MAX_SHADING_LAYERS, _BLEND_MODES
 
 MAX_MASK_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_MASK_PIXELS = MAX_ATLAS_PIXELS * 2
+MAX_TOTAL_DEPTH_MAP_PIXELS = MAX_ATLAS_PIXELS * 2
+MAX_TOTAL_DEPTH_MAP_BASE64_BYTES = 64 * 1024 * 1024
 
 
 def _validate_size(size):
@@ -45,6 +47,37 @@ def _decode_mask(encoded, size):
         raise ValueError("Invalid embedded shading mask") from error
 
 
+def _decode_depth_map(encoded, size):
+    if (type(encoded) is not str
+            or len(encoded) > (MAX_TOTAL_DEPTH_MAP_BASE64_BYTES + 2) // 3 * 4):
+        raise ValueError("Invalid or oversized shading depth map")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
+            raise ValueError("Shading depth maps are too large")
+        with Image.open(io.BytesIO(raw)) as image:
+            if (image.format != "PNG" or image.mode != "L"
+                    or image.size != size or getattr(image, "n_frames", 1) != 1):
+                raise ValueError("Shading depth map must be a matching grayscale PNG")
+            image.load()
+            return image.copy()
+    except (binascii.Error, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Invalid embedded shading depth map") from error
+
+
+def encode_shading_depth_map(image):
+    """Encode a matching grayscale atlas depth map as a bounded project field."""
+    if not isinstance(image, Image.Image) or image.mode != "L":
+        raise ValueError("Shading depth maps must be grayscale images")
+    _validate_size(image.size)
+    with io.BytesIO() as buffer:
+        image.save(buffer, format="PNG")
+        raw = buffer.getvalue()
+    if len(raw) > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
+        raise ValueError("Shading depth map exceeds the project size budget")
+    return base64.b64encode(raw).decode("ascii")
+
+
 def validate_shading_layers(layers, size):
     """Validate JSON-compatible layers, including embedded masks, without mutation."""
     size = _validate_size(size)
@@ -52,10 +85,13 @@ def validate_shading_layers(layers, size):
         raise ValueError("Invalid shading layer list")
     mask_count = 0
     encoded_bytes = 0
+    depth_map_pixels = 0
+    depth_map_bytes = 0
     for layer in layers:
         if (type(layer) is not dict
                 or set(layer) - {
                     "kind", "strength", "visible", "mask", "opacity", "color", "blend_mode",
+                    "depth_map", "azimuth", "elevation", "ambient", "softness",
                 }
                 or layer.get("kind") not in ("highlight", "shadow")
                 or type(layer.get("strength")) is not int
@@ -64,7 +100,15 @@ def validate_shading_layers(layers, size):
                 or type(layer.get("opacity", 100)) is not int
                 or not 0 <= layer.get("opacity", 100) <= 100
                 or type(layer.get("blend_mode", "normal")) is not str
-                or layer.get("blend_mode", "normal") not in _BLEND_MODES):
+                or layer.get("blend_mode", "normal") not in _BLEND_MODES
+                or type(layer.get("azimuth", 315)) is not int
+                or not 0 <= layer.get("azimuth", 315) <= 359
+                or type(layer.get("elevation", 45)) is not int
+                or not 0 <= layer.get("elevation", 45) <= 90
+                or type(layer.get("ambient", 20)) is not int
+                or not 0 <= layer.get("ambient", 20) <= 100
+                or type(layer.get("softness", 0)) is not int
+                or not 0 <= layer.get("softness", 0) <= 64):
             raise ValueError("Invalid shading layer")
         color = layer.get("color")
         if color is not None and (
@@ -83,6 +127,18 @@ def validate_shading_layers(layers, size):
             if encoded_bytes > (MAX_MASK_BYTES + 2) // 3 * 4:
                 raise ValueError("Shading masks exceed the size budget")
             with closing(_decode_mask(mask, size)):
+                pass
+        depth_map = layer.get("depth_map")
+        if depth_map is not None:
+            depth_map_pixels += size[0] * size[1]
+            if depth_map_pixels > MAX_TOTAL_DEPTH_MAP_PIXELS:
+                raise ValueError("Shading depth maps exceed the pixel budget")
+            if type(depth_map) is not str:
+                raise ValueError("Invalid shading depth map")
+            depth_map_bytes += len(depth_map) * 3 // 4
+            if depth_map_bytes > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
+                raise ValueError("Shading depth maps exceed the size budget")
+            with closing(_decode_depth_map(depth_map, size)):
                 pass
     return layers
 
@@ -131,6 +187,8 @@ def materialize_shading_layers(layers, size):
                 **layer,
                 "mask": stack.enter_context(closing(_decode_mask(mask, size)))
                 if mask is not None else None,
+                "depth_map": stack.enter_context(closing(_decode_depth_map(layer["depth_map"], size)))
+                if layer.get("depth_map") is not None else None,
             }
             if layer.get("color") is not None:
                 materialized["color"] = tuple(layer["color"])
@@ -145,11 +203,12 @@ def resize_shading_layers(layers, old_size, new_size):
     validate_shading_layers(layers, old_size)
     result = copy.deepcopy(layers)
     for layer in result:
-        if layer.get("mask") is not None:
-            with closing(_decode_mask(layer["mask"], old_size)) as mask:
-                with closing(mask.resize(new_size, Image.Resampling.NEAREST)) as resized:
-                    with io.BytesIO() as buffer:
-                        resized.save(buffer, format="PNG")
-                        layer["mask"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+        for key, decoder in (("mask", _decode_mask), ("depth_map", _decode_depth_map)):
+            if layer.get(key) is not None:
+                with closing(decoder(layer[key], old_size)) as image:
+                    with closing(image.resize(new_size, Image.Resampling.NEAREST)) as resized:
+                        with io.BytesIO() as buffer:
+                            resized.save(buffer, format="PNG")
+                            layer[key] = base64.b64encode(buffer.getvalue()).decode("ascii")
     validate_shading_layers(result, new_size)
     return result

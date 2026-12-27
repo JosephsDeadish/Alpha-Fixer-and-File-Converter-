@@ -65,10 +65,10 @@ from ..core.texture_atlas_variants import (
     save_texture_variant,
 )
 from ..core.texture_atlas_brushes import paint_texture_brush
-from ..core.texture_atlas_shading import create_shading_profile
+from ..core.texture_atlas_shading import MAX_SHADING_PIXELS, create_shading_profile
 from ..core.texture_atlas_shading_layers import (
-    materialize_shading_layers, resize_shading_layers, shading_region_mask,
-    validate_shading_layers,
+    encode_shading_depth_map, materialize_shading_layers, resize_shading_layers,
+    shading_region_mask, validate_shading_layers,
 )
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
@@ -1136,6 +1136,7 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_gradient_tolerance, "atlas_detect_gradient_tolerance"),
             (self._detect_review_candidates, "atlas_detection_review"),
             (self._detection_review_list, "atlas_detection_review"),
+            (self._btn_cancel_detection, "atlas_detection_cancel"),
             (self._btn_refine_detection_alpha, "atlas_detection_refine_alpha"),
             (self._btn_merge_detection, "atlas_detection_merge"),
             (self._btn_accept_detection, "atlas_detection_review"),
@@ -1630,6 +1631,51 @@ class TextureAtlasBuilder(QWidget):
         ):
             form.addRow(label, control)
         layout.addLayout(form)
+        depth_group = QGroupBox("Directional lighting from a depth map")
+        depth_layout = QVBoxLayout(depth_group)
+        self._shading_depth_status = QLabel("No depth map embedded in this layer.")
+        self._shading_depth_status.setWordWrap(True)
+        self._shading_depth_status.setAccessibleName("Shading depth map status")
+        depth_layout.addWidget(self._shading_depth_status)
+        depth_buttons = QHBoxLayout()
+        self._shading_load_depth = tip(
+            QPushButton("Load depth map…"), "load_depth", "Load grayscale depth map",
+        )
+        self._shading_load_depth.clicked.connect(self._shading_load_depth_map)
+        self._shading_clear_depth = tip(
+            QPushButton("Clear"), "clear_depth", "Clear shading depth map",
+        )
+        self._shading_clear_depth.clicked.connect(
+            lambda: self._shading_set_field("depth_map", None)
+        )
+        depth_buttons.addWidget(self._shading_load_depth)
+        depth_buttons.addWidget(self._shading_clear_depth)
+        depth_layout.addLayout(depth_buttons)
+        depth_form = QFormLayout()
+        self._shading_azimuth = tip(QSpinBox(), "azimuth", "Directional light azimuth")
+        self._shading_azimuth.setRange(0, 359)
+        self._shading_azimuth.setSuffix("°")
+        self._shading_elevation = tip(QSpinBox(), "elevation", "Directional light elevation")
+        self._shading_elevation.setRange(0, 90)
+        self._shading_elevation.setSuffix("°")
+        self._shading_ambient = tip(QSpinBox(), "ambient", "Ambient light contribution")
+        self._shading_ambient.setRange(0, 100)
+        self._shading_ambient.setSuffix(" %")
+        self._shading_softness = tip(QSpinBox(), "softness", "Shading mask softness")
+        self._shading_softness.setRange(0, 64)
+        self._shading_softness.setSuffix(" px")
+        depth_form.addRow("Azimuth", self._shading_azimuth)
+        depth_form.addRow("Elevation", self._shading_elevation)
+        depth_form.addRow("Ambient", self._shading_ambient)
+        depth_form.addRow("Softness", self._shading_softness)
+        depth_layout.addLayout(depth_form)
+        depth_hint = QLabel(
+            "Depth maps are embedded grayscale PNG data and must match the atlas. "
+            "This creates a 2D lighting illusion; it does not edit model geometry."
+        )
+        depth_hint.setWordWrap(True)
+        depth_layout.addWidget(depth_hint)
+        layout.addWidget(depth_group)
         self._shading_profile = tip(QComboBox(), "profile", "Shading profile")
         self._shading_profile.addItem("Character soft volume", "character_soft_volume")
         self._shading_profile.addItem("Woodland canopy", "woodland_canopy")
@@ -1639,7 +1685,10 @@ class TextureAtlasBuilder(QWidget):
         layout.addStretch(1)
         for control in (self._shading_kind, self._shading_blend):
             control.currentIndexChanged.connect(self._shading_fields_changed)
-        for control in (self._shading_strength, self._shading_opacity):
+        for control in (
+            self._shading_strength, self._shading_opacity, self._shading_azimuth,
+            self._shading_elevation, self._shading_ambient, self._shading_softness,
+        ):
             control.valueChanged.connect(self._shading_fields_changed)
         self._shading_visible.toggled.connect(self._shading_fields_changed)
         self._shading_color.clicked.connect(self._shading_choose_color)
@@ -1670,6 +1719,33 @@ class TextureAtlasBuilder(QWidget):
                 color = layer.get("color")
                 self._shading_color.setText("Color: " + ("#%02x%02x%02x" % tuple(color) if color else "default"))
                 self._shading_region.setText("Replace region snapshot" if layer.get("mask") else "Capture selected region")
+                self._shading_azimuth.setValue(layer.get("azimuth", 315))
+                self._shading_elevation.setValue(layer.get("elevation", 45))
+                self._shading_ambient.setValue(layer.get("ambient", 20))
+                self._shading_softness.setValue(layer.get("softness", 0))
+                has_depth = layer.get("depth_map") is not None
+                self._shading_depth_status.setText(
+                    f"Embedded depth map · {self._working_image.width:,} × "
+                    f"{self._working_image.height:,}"
+                    if has_depth and self._working_image is not None
+                    else "No depth map embedded in this layer."
+                )
+                self._shading_load_depth.setEnabled(True)
+                self._shading_clear_depth.setEnabled(has_depth)
+                self._shading_softness.setEnabled(True)
+                for control in (
+                    self._shading_azimuth, self._shading_elevation, self._shading_ambient,
+                ):
+                    control.setEnabled(has_depth)
+            else:
+                self._shading_depth_status.setText("Select a shading layer to add a depth map.")
+                self._shading_load_depth.setEnabled(False)
+                self._shading_clear_depth.setEnabled(False)
+                for control in (
+                    self._shading_azimuth, self._shading_elevation, self._shading_ambient,
+                    self._shading_softness,
+                ):
+                    control.setEnabled(False)
         finally:
             self._updating_shading = False
 
@@ -1746,8 +1822,40 @@ class TextureAtlasBuilder(QWidget):
                                  visible=self._shading_visible.isChecked(),
                                  strength=self._shading_strength.value(),
                                  opacity=self._shading_opacity.value(),
-                                 blend_mode=self._shading_blend.currentData())
+                                 blend_mode=self._shading_blend.currentData(),
+                                 azimuth=self._shading_azimuth.value(),
+                                 elevation=self._shading_elevation.value(),
+                                 ambient=self._shading_ambient.value(),
+                                 softness=self._shading_softness.value())
             self._shading_commit(layers, index)
+
+    def _shading_load_depth_map(self):
+        index = self._shading_list.currentRow()
+        if self._working_image is None or not 0 <= index < len(self._shading_layers):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load grayscale depth map", "",
+            "Images (*.png *.tif *.tiff *.bmp *.jpg *.jpeg);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            with Image.open(path) as source:
+                if getattr(source, "n_frames", 1) != 1:
+                    raise ValueError("Depth maps must be single-frame images.")
+                if source.size != self._working_image.size:
+                    raise ValueError(
+                        "Depth map dimensions must match the current atlas "
+                        f"({self._working_image.width} × {self._working_image.height})."
+                    )
+                if source.width * source.height > MAX_SHADING_PIXELS:
+                    raise ValueError("Depth map exceeds the supported pixel limit.")
+                with source.convert("L") as depth:
+                    encoded = encode_shading_depth_map(depth)
+            self._shading_set_field("depth_map", encoded)
+            self._set_status("Depth map embedded in the selected shading layer.")
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            QMessageBox.warning(self, "Cannot load depth map", str(error))
 
     def _shading_choose_color(self):
         index = self._shading_list.currentRow()

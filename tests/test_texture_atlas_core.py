@@ -1,4 +1,5 @@
 import json
+from threading import Event
 from unittest.mock import patch
 
 import numpy as np
@@ -6,6 +7,7 @@ import pytest
 from PIL import Image
 
 from src.core.texture_atlas import (
+    AtlasDetectionCancelled,
     MAX_ATLAS_PIXELS,
     MAX_ISLAND_PIXELS,
     apply_material,
@@ -109,6 +111,14 @@ def test_detection_extraction_and_reconstruction_keep_exact_rgba_and_uvs(tmp_pat
     original.close()
     extracted.close()
     scaled.close()
+
+
+def test_region_detection_honors_cooperative_cancellation():
+    cancellation = Event()
+    cancellation.set()
+    with Image.new("RGBA", (32, 24), (20, 30, 40, 255)) as image:
+        with pytest.raises(AtlasDetectionCancelled, match="cancelled"):
+            detect_regions(image, cancel_event=cancellation)
 
 
 def test_alpha_island_detection_handles_irregular_separate_islands_and_noise():
