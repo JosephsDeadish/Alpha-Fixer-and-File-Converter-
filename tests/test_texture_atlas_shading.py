@@ -4,7 +4,8 @@ from PIL import Image, ImageChops, ImageOps
 
 from src.core.texture_atlas_shading import (
     MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, create_height_map,
-    directional_lighting_mask, preserve_reference_shading, render_shading_layers,
+    create_shading_profile, directional_lighting_mask, preserve_reference_shading,
+    render_shading_layers,
 )
 from src.ui.atlas_details import import_layer, render_details
 
@@ -57,11 +58,11 @@ def test_shading_order_visibility_and_strength_are_independent():
 
 
 @pytest.mark.parametrize(("style", "color", "blend_mode", "strength", "opacity", "expected"), [
-    ("character highlight", (240, 160, 80), "normal", 50, 50, (150, 100, 50)),
-    ("masonry shadow", (120, 90, 60), "multiply", 100, 100, (84, 52, 28)),
-    ("furniture sheen", (80, 100, 120), "screen", 100, 100, (115, 149, 181)),
+    ("character highlight", (240, 160, 80), "normal", 50, 50, (135, 115, 95)),
+    ("masonry shadow", (120, 90, 60), "multiply", 100, 100, (47, 35, 23)),
+    ("furniture sheen", (80, 100, 120), "screen", 100, 100, (149, 161, 173)),
     ("fabric tint", (200, 100, 50), "overlay", 100, 100, (157, 78, 39)),
-    ("foliage tint", (80, 200, 100), "multiply", 100, 100, (12, 141, 23)),
+    ("foliage tint", (80, 200, 100), "multiply", 100, 100, (31, 78, 39)),
 ])
 def test_rendered_material_styles_have_quantitative_color_results(
         style, color, blend_mode, strength, opacity, expected):
@@ -75,6 +76,38 @@ def test_rendered_material_styles_have_quantitative_color_results(
             actual = output.getpixel((0, 0))
             np.testing.assert_allclose(actual[:3], expected, atol=1)
             assert actual[3] == 73
+
+
+def test_shading_profiles_are_independent_editable_renderer_layers():
+    first = create_shading_profile("character_soft_volume")
+    second = create_shading_profile("character_soft_volume")
+    assert len(first) == len(second) == 2
+    first[0]["strength"] = 100
+    first[0]["color"] = (0, 0, 0)
+    first.append({"kind": "shadow", "strength": 1, "visible": True})
+    assert second == [
+        {
+            "kind": "highlight", "strength": 24, "visible": True,
+            "color": (255, 224, 190), "blend_mode": "screen",
+        },
+        {
+            "kind": "shadow", "strength": 18, "visible": True,
+            "color": (105, 76, 66), "blend_mode": "multiply",
+        },
+    ]
+    assert create_shading_profile("woodland_canopy") != second
+    with pytest.raises(ValueError):
+        create_shading_profile("not-a-profile")
+
+
+@pytest.mark.parametrize(("profile", "expected"), [
+    ("character_soft_volume", (122, 115, 109, 255)),
+    ("woodland_canopy", (102, 106, 96, 255)),
+])
+def test_named_shading_profiles_render_expected_starter_colors(profile, expected):
+    with Image.new("RGBA", (1, 1), (100, 100, 100, 255)) as base:
+        with render_shading_layers(base, create_shading_profile(profile)) as output:
+            assert output.getpixel((0, 0)) == expected
 
 
 def test_soft_masks_opacity_and_protection_preserve_unpainted_rgb():
@@ -93,6 +126,15 @@ def test_soft_masks_opacity_and_protection_preserve_unpainted_rgb():
             np.testing.assert_array_equal(rendered[0, 1:], pixels[0, 1:])
 
 
+def test_json_style_rgb_list_is_renderable():
+    layer = {
+        "kind": "highlight", "strength": 100, "visible": True, "color": [20, 40, 60],
+    }
+    with Image.new("RGBA", (1, 1), (100, 100, 100, 255)) as base:
+        with render_shading_layers(base, [layer]) as output:
+            assert output.getpixel((0, 0)) == (20, 40, 60, 255)
+
+
 def test_height_map_and_directional_lighting_mask_are_editable_and_directional():
     with create_height_map((3, 3), 128) as height_map:
         flat = directional_lighting_mask(height_map, azimuth=0, elevation=60)
@@ -108,6 +150,15 @@ def test_height_map_and_directional_lighting_mask_are_editable_and_directional()
             with directional_lighting_mask(height_map, azimuth=180, elevation=30) as light_from_left:
                 assert light_from_right.getpixel((1, 1)) < light_from_left.getpixel((1, 1))
                 assert light_from_right.getpixel((1, 1)) != 0
+
+
+def test_directional_lighting_tiles_match_across_tile_boundaries():
+    with create_height_map((1025, 3), 128) as height_map:
+        for y in range(height_map.height):
+            for x, value in ((510, 10), (511, 20), (512, 30), (513, 40)):
+                height_map.putpixel((x, y), value)
+        with directional_lighting_mask(height_map, azimuth=0, elevation=30) as mask:
+            assert mask.getpixel((511, 1)) == mask.getpixel((512, 1))
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -137,6 +188,11 @@ def test_height_map_rejects_invalid_dimensions_and_values():
     for size, value in [((0, 1), 0), ((MAX_SHADING_PIXELS + 1, 1), 0), ((1, 1), 256)]:
         with pytest.raises(ValueError):
             create_height_map(size, value)
+
+
+def test_height_map_accepts_exact_pixel_limit():
+    with create_height_map((MAX_SHADING_PIXELS, 1)) as height_map:
+        assert height_map.size == (MAX_SHADING_PIXELS, 1)
 
 
 def test_details_pipeline_clips_shading_to_unlocked_regions_before_details(tmp_path):

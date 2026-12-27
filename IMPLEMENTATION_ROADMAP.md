@@ -1081,9 +1081,15 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   provides bounded masked highlight/shadow layer rendering, clips through the
   Details renderer's unlocked/protected shapes and preserves exact alpha and
   transparent pixels. Material mapping now reuses the same shading module for
-  its unchanged reference-luminance transfer. The new layer API has no user
-  controls, project persistence or undo integration yet; it is not a finished
-  shading or depth workflow.
+  its unchanged reference-luminance transfer. The shared renderer now also
+  supports color, opacity and blend modes, with initial character and foliage
+  color presets and serializable region-mask helpers. These are starting
+  primitives, not automatic anatomy or material recognition. The layer API
+  still has no workspace controls, project persistence or undo integration;
+  it is not a finished shading or depth workflow. Focused shared-renderer
+  tests passed (33), as did shading-serialization and adjacent Atlas core
+  tests (144). The material-named color checks use synthetic single pixels;
+  they do not satisfy the rendered-quality fixture requirement.
 - [ ] Add texture-based silhouette compensation for unwanted modeled
   features using Neutralize, Blend, Repurpose, Counter-shade and Redesign.
   Support footwear, sandals, boots, sleeves/cuffs, clothing and armor edges,
@@ -1100,7 +1106,9 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   do not prove these specialized refinements or rendered quality.
 - [ ] Add editable virtual height maps, raise/lower brushes, smoothing,
   bevels, directional lighting, baked shading and optional height/normal-map
-  export while preserving original alpha and pixel placement.
+  export while preserving original alpha and pixel placement. A core-only
+  8-bit height-map constructor and tiled directional-light mask are initial
+  primitives; editing, saving, baking and export are not integrated.
 - [ ] Refine fold-aware fabric replacement, weave direction, continuity,
   stitching preservation, stretch and surface shading. Existing user-authored
   fold guides do not identify garments or automatically preserve stitching.
@@ -1120,6 +1128,10 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   quality as well as deterministic correctness, alpha/protection, undo/recovery,
   filenames and offline operation. Synthetic 2D checks alone are not visual
   acceptance or proof of arbitrary 3D projection.
+- [ ] Restore the Atlas tooltip-inventory regression: all three mode cases
+  fail on the existing `9eabdc4` baseline because the inventory omits the
+  workspace splitter, visual batch replacement and asset-library controls.
+  This increment adds no controls and does not change those assertions.
 
 - [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
   fitting, curved directional flow, intelligent wrapping, editable mesh

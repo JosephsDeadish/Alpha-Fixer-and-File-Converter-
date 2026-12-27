@@ -44,6 +44,10 @@ SVG, XNB, and TIM can be saved after processing.
 An offline 2D workspace for atlas region editing and material application; it
 does not require a 3D model, internet access, or an external application.
 
+Developer-only shading-layer helpers can serialize region-mask snapshots and
+materialize them for `render_details`. They are not yet connected to the Atlas
+controls, project/recovery storage, undo/redo, resize, or export workflows.
+
 **Features:**
 - Detect grid cells and bounded alpha islands, refine selections manually, and
   edit polygon masks. Alpha-island masks preserve concavities and transparent
