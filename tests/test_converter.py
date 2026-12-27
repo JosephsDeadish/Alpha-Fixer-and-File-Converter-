@@ -860,6 +860,84 @@ class TestCorpusHelperInputs(unittest.TestCase):
             with open(cached_path, "rb") as handle:
                 self.assertEqual(handle.read(), b"cached")
 
+    def test_offline_manifest_uses_verified_cache_and_companions(self):
+        primary = b"primary"
+        sidecar = b"sidecar"
+        entry = {
+            "path": "missing/sample.bin",
+            "url": "https://example.invalid/sample.bin",
+            "cache_subdir": "disc",
+            "sha256": hashlib.sha256(primary).hexdigest(),
+            "companions": [{
+                "path": "missing/sample.cue",
+                "url": "https://example.invalid/sample.cue",
+                "sha256": hashlib.sha256(sidecar).hexdigest(),
+            }],
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = Path(tmpdir) / "disc"
+            cache.mkdir()
+            (cache / "sample.bin").write_bytes(primary)
+            (cache / "sample.cue").write_bytes(sidecar)
+            with mock.patch("src.core.runtime_validation.urlopen") as urlopen:
+                result = materialize_manifest_entry(entry, cache_dir=tmpdir)
+            urlopen.assert_not_called()
+            self.assertEqual(Path(result["path"]), cache / "sample.bin")
+            self.assertEqual(Path(result["companions"][0]["path"]), cache / "sample.cue")
+            (cache / "sample.cue").write_bytes(b"corrupt")
+            with mock.patch("src.core.runtime_validation.urlopen") as urlopen:
+                with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                    materialize_manifest_entry(entry, cache_dir=tmpdir)
+            urlopen.assert_not_called()
+            (cache / "sample.cue").write_bytes(sidecar)
+            (cache / "sample.bin").write_bytes(b"corrupt")
+            with mock.patch("src.core.runtime_validation.urlopen") as urlopen:
+                with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                    materialize_manifest_entry(entry, cache_dir=tmpdir)
+            urlopen.assert_not_called()
+
+    def test_offline_missing_cached_sample_remains_missing(self):
+        entry = {
+            "path": "missing/sample.dds",
+            "url": "https://example.invalid/sample.dds",
+            "sha256": hashlib.sha256(b"sample").hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch("src.core.runtime_validation.urlopen") as urlopen:
+                result = materialize_manifest_entry(entry, cache_dir=tmpdir)
+            urlopen.assert_not_called()
+            self.assertEqual(result["path"], entry["path"])
+            self.assertEqual(os.listdir(tmpdir), [])
+
+    def test_offline_missing_local_only_source_does_not_use_unrelated_cache(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "sample.dds").write_bytes(b"unrelated")
+            entry = {"path": "missing/sample.dds"}
+            self.assertEqual(
+                materialize_manifest_entry(entry, cache_dir=tmpdir), entry,
+            )
+
+    def test_all_tracked_public_manifest_samples_resolve_offline(self):
+        root = Path(__file__).resolve().parents[1]
+        manifests = [
+            "public_dds_dx10_manifest.json",
+            "public_disc_video_manifest.json",
+            "public_format_matrix_manifest.json",
+        ]
+        total = 0
+        with mock.patch("src.core.runtime_validation.urlopen") as urlopen:
+            for name in manifests:
+                entries = load_manifest_entries(str(root / "sample_manifests" / name))
+                materialized = materialize_manifest_entries(
+                    entries, cache_dir=str(root / ".sample-cache"), allow_download=False,
+                )
+                self.assertEqual(len(materialized), len(entries))
+                for entry in materialized:
+                    self.assertTrue(Path(entry.get("path") or entry.get("input") or "").is_file(), entry)
+                total += len(materialized)
+        urlopen.assert_not_called()
+        self.assertEqual(total, 35)
+
     def test_materialize_manifest_entries_logs_when_stale_cache_checksum_fails(self):
         sample_bytes = b"sample"
         digest = hashlib.sha256(sample_bytes).hexdigest()

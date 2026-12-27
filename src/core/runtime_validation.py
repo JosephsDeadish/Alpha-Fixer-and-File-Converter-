@@ -852,19 +852,20 @@ def materialize_manifest_entry(
         _materialize_related_entries(os.path.dirname(target_path))
         return normalized
     download_url = _entry_download_url(normalized)
-    if not (allow_download and download_url):
+    if not download_url:
         _materialize_related_entries()
         return normalized
     target_path = _materialized_target_path(
         normalized,
         cache_dir=cache_dir or manifest_cache_dir_from_env(),
     )
-    os.makedirs(os.path.dirname(target_path), exist_ok=True)
     needs_download = True
     if os.path.isfile(target_path):
         try:
             _verify_entry_checksum(target_path, normalized)
         except Exception as exc:
+            if not allow_download:
+                raise
             logger.warning(
                 "Replacing stale cached manifest file after checksum failure for %s: %s",
                 target_path,
@@ -873,6 +874,10 @@ def materialize_manifest_entry(
         else:
             needs_download = False
     if needs_download:
+        if not allow_download:
+            _materialize_related_entries()
+            return normalized
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
         request = Request(
             download_url,
             headers={"User-Agent": f"{APP_NAME}/{__version__} manifest-fetch"},
