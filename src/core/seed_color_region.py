@@ -5,8 +5,48 @@ from PIL import Image, ImageFilter
 import numpy as np
 
 
-MAX_SEED_IMAGE_PIXELS = 1_048_576
+MAX_SEED_IMAGE_PIXELS = 16_000_000
 MAX_SEED_REGION_RUNS = 8192
+
+
+class SeedSelectionCancelled(Exception):
+    """Raised when a caller cancels connected-region processing."""
+
+
+def _check_cancelled(cancel_check) -> None:
+    if cancel_check is not None and cancel_check():
+        raise SeedSelectionCancelled("Region selection was cancelled")
+
+
+def _neighbor_links(first, second, tolerance: int) -> np.ndarray:
+    links = np.ones(first.shape[:2], dtype=bool)
+    for channel in range(3):
+        difference = np.subtract(
+            first[:, :, channel], second[:, :, channel], dtype=np.int16,
+        )
+        np.abs(difference, out=difference)
+        links &= difference <= tolerance
+    return links
+
+
+def _luminance_u8(pixels, cancel_check=None, progress_callback=None) -> np.ndarray:
+    height, width = pixels.shape[:2]
+    luminance = np.empty((height, width), dtype=np.uint8)
+    flat_pixels = pixels.reshape((-1, 4))
+    flat_luminance = luminance.reshape(-1)
+    chunk_size = 262_144
+    weights = np.asarray((0.2126, 0.7152, 0.0722), dtype=np.float32)
+    for start in range(0, flat_pixels.shape[0], chunk_size):
+        _check_cancelled(cancel_check)
+        if progress_callback is not None:
+            progress_callback(0, max(1, height))
+        end = min(flat_pixels.shape[0], start + chunk_size)
+        rgb = flat_pixels[start:end, :3].astype(np.float32)
+        flat_luminance[start:end] = np.clip(
+            rgb @ weights, 0, 255,
+        ).astype(np.uint8)
+    _check_cancelled(cancel_check)
+    return luminance
 
 
 def detect_seed_color_region(
@@ -18,6 +58,8 @@ def detect_seed_color_region(
     gradient_tolerance: int | None = None,
     texture_tolerance: int | None = None,
     connectivity: int = 4,
+    cancel_check=None,
+    progress_callback=None,
 ) -> dict | None:
     """Return the seed's bounded connected color region, or None for transparency.
 
@@ -36,7 +78,9 @@ def detect_seed_color_region(
     ``connectivity`` selects four- or eight-neighbor growth; four-connected is
     the default.
     Invalid arguments, oversized images, and overly fragmented regions raise
-    ValueError rather than returning an incomplete result.
+    ValueError rather than returning an incomplete result. A caller may provide
+    ``cancel_check`` and ``progress_callback`` for cooperative cancellation and
+    progress updates while the component is traversed.
     """
     if not isinstance(image, Image.Image):
         raise ValueError("image must be a Pillow image")
@@ -60,7 +104,12 @@ def detect_seed_color_region(
         raise ValueError("texture tolerance must be an integer between 0 and 255")
     if type(connectivity) is not int or connectivity not in (4, 8):
         raise ValueError("connectivity must be 4 or 8")
+    if cancel_check is not None and not callable(cancel_check):
+        raise ValueError("cancel_check must be callable")
+    if progress_callback is not None and not callable(progress_callback):
+        raise ValueError("progress_callback must be callable")
 
+    _check_cancelled(cancel_check)
     rgba = image.convert("RGBA")
     try:
         pixels = np.asarray(rgba).copy()
@@ -73,7 +122,7 @@ def detect_seed_color_region(
         alpha = pixels[:, :, 3]
         eligible &= (alpha >= max(0, int(reference[3]) - alpha_tolerance))
         eligible &= (alpha <= min(255, int(reference[3]) + alpha_tolerance))
-        comparison_rgb = pixels[:, :, :3].astype(np.int16)
+        comparison_rgb = pixels[:, :, :3]
         if texture_tolerance is None:
             for channel in range(3):
                 value = int(reference[channel])
@@ -83,30 +132,37 @@ def detect_seed_color_region(
         else:
             with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
                 with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
-                    local_rgb = np.asarray(smooth, dtype=np.int16).copy()
+                    local_rgb = np.asarray(smooth).copy()
             comparison_rgb = local_rgb
             local_reference = local_rgb[y, x]
-            eligible &= np.all(
-                np.abs(local_rgb - local_reference) <= color_tolerance,
-                axis=2,
+            for channel in range(3):
+                value = int(local_reference[channel])
+                eligible &= (
+                    local_rgb[:, :, channel]
+                    >= max(0, value - color_tolerance)
+                )
+                eligible &= (
+                    local_rgb[:, :, channel]
+                    <= min(255, value + color_tolerance)
+                )
+            _check_cancelled(cancel_check)
+            luminance = _luminance_u8(
+                pixels, cancel_check,
+                (lambda _completed, _total: progress_callback(0, height))
+                if progress_callback is not None else None,
             )
-            luminance = np.clip(
-                pixels[:, :, :3].astype(np.float32)
-                @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32),
-                0, 255,
-            ).astype(np.uint8)
             with Image.fromarray(luminance, "L") as luma_image:
                 with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
-                    local_mean = np.asarray(local_mean_image, dtype=np.int16).copy()
-            residual = np.abs(
-                luminance.astype(np.int16) - local_mean
-            ).astype(np.uint8)
+                    local_mean = np.asarray(local_mean_image).copy()
+            residual = np.subtract(luminance, local_mean, dtype=np.int16)
+            np.abs(residual, out=residual)
+            residual = residual.astype(np.uint8)
             with Image.fromarray(residual, "L") as residual_image:
                 with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
-                    texture = np.asarray(texture_image, dtype=np.int16).copy()
-            eligible &= (
-                np.abs(texture - texture[y, x]) <= texture_tolerance
-            )
+                    texture = np.asarray(texture_image).copy()
+            texture_seed = int(texture[y, x])
+            eligible &= texture >= max(0, texture_seed - texture_tolerance)
+            eligible &= texture <= min(255, texture_seed + texture_tolerance)
     finally:
         rgba.close()
 
@@ -114,20 +170,18 @@ def detect_seed_color_region(
     diagonal_down_right = diagonal_down_left = None
     if gradient_tolerance is not None:
         rgb = comparison_rgb
-        horizontal_links = np.all(
-            np.abs(rgb[:, 1:] - rgb[:, :-1]) <= gradient_tolerance, axis=2
+        horizontal_links = _neighbor_links(
+            rgb[:, 1:, :], rgb[:, :-1, :], gradient_tolerance,
         )
-        vertical_links = np.all(
-            np.abs(rgb[1:, :, :] - rgb[:-1, :, :]) <= gradient_tolerance, axis=2
+        vertical_links = _neighbor_links(
+            rgb[1:, :, :], rgb[:-1, :, :], gradient_tolerance,
         )
         if connectivity == 8:
-            diagonal_down_right = np.all(
-                np.abs(rgb[1:, 1:, :] - rgb[:-1, :-1, :])
-                <= gradient_tolerance, axis=2,
+            diagonal_down_right = _neighbor_links(
+                rgb[1:, 1:, :], rgb[:-1, :-1, :], gradient_tolerance,
             )
-            diagonal_down_left = np.all(
-                np.abs(rgb[1:, :-1, :] - rgb[:-1, 1:, :])
-                <= gradient_tolerance, axis=2,
+            diagonal_down_left = _neighbor_links(
+                rgb[1:, :-1, :], rgb[:-1, 1:, :], gradient_tolerance,
             )
 
     def diagonal_connected(row, column, adjacent, adjacent_column):
@@ -162,9 +216,15 @@ def detect_seed_color_region(
 
     discover(y, x)
     index = 0
+    last_progress_run = 0
     while index < len(runs):
         row, left, right = runs[index]
         index += 1
+        _check_cancelled(cancel_check)
+        if (progress_callback is not None
+                and (index - last_progress_run >= 32 or index == len(runs))):
+            progress_callback(min(height - 1, index), height)
+            last_progress_run = index
         for adjacent in (row - 1, row + 1):
             if not 0 <= adjacent < height:
                 continue
@@ -185,6 +245,9 @@ def detect_seed_color_region(
                 else:
                     column += 1
 
+    _check_cancelled(cancel_check)
+    if progress_callback is not None:
+        progress_callback(height, height)
     top = min(run[0] for run in runs)
     bottom = max(run[0] for run in runs) + 1
     left = min(run[1] for run in runs)
@@ -208,6 +271,8 @@ def rank_seed_color_candidates(
     connectivity: int = 4,
     sensitivity: int = 100,
     detector=None,
+    cancel_check=None,
+    progress_callback=None,
 ) -> list[dict]:
     """Return distinct sensitivity candidates ranked by heuristic confidence."""
     if not isinstance(image, Image.Image):
@@ -217,6 +282,11 @@ def rank_seed_color_candidates(
         raise ValueError(f"image exceeds the {MAX_SEED_IMAGE_PIXELS:,}-pixel limit")
     if type(sensitivity) is not int or not 25 <= sensitivity <= 200:
         raise ValueError("sensitivity must be an integer between 25 and 200")
+    if cancel_check is not None and not callable(cancel_check):
+        raise ValueError("cancel_check must be callable")
+    if progress_callback is not None and not callable(progress_callback):
+        raise ValueError("progress_callback must be callable")
+    _check_cancelled(cancel_check)
     if (type(seed) is not tuple or len(seed) != 2
             or any(type(value) is not int for value in seed)
             or not (0 <= seed[0] < width and 0 <= seed[1] < height)):
@@ -227,32 +297,51 @@ def rank_seed_color_candidates(
         pixels = np.asarray(rgba).copy()
     finally:
         rgba.close()
-    feature_rgb = pixels[:, :, :3].astype(np.int16)
+    feature_rgb = pixels[:, :, :3]
     texture_feature = None
     if texture_tolerance is not None:
         with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
             with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
-                feature_rgb = np.asarray(smooth, dtype=np.int16).copy()
-        luminance = np.clip(
-            pixels[:, :, :3].astype(np.float32)
-            @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32),
-            0, 255,
-        ).astype(np.uint8)
+                feature_rgb = np.asarray(smooth).copy()
+        _check_cancelled(cancel_check)
+        luminance = _luminance_u8(
+            pixels, cancel_check,
+            (lambda _completed, _total: progress_callback(
+                0, len(profiles) * (height + 7),
+            ))
+            if progress_callback is not None else None,
+        )
         with Image.fromarray(luminance, "L") as luma_image:
             with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
-                local_mean = np.asarray(local_mean_image, dtype=np.int16).copy()
-        residual = np.abs(luminance.astype(np.int16) - local_mean).astype(np.uint8)
+                local_mean = np.asarray(local_mean_image).copy()
+        residual = np.subtract(luminance, local_mean, dtype=np.int16)
+        np.abs(residual, out=residual)
+        residual = residual.astype(np.uint8)
         with Image.fromarray(residual, "L") as residual_image:
             with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
-                texture_feature = np.asarray(texture_image, dtype=np.int16).copy()
+                texture_feature = np.asarray(texture_image).copy()
     x, y = seed
     candidates = []
     detect = detector or detect_seed_color_region
     seen = set()
-    for label, profile in profiles:
+    work_per_candidate = height + 7
+    for candidate_index, (label, profile) in enumerate(profiles):
+        _check_cancelled(cancel_check)
+        if progress_callback is not None:
+            progress_callback(
+                candidate_index * work_per_candidate,
+                len(profiles) * work_per_candidate,
+            )
+
+        def candidate_progress(completed, _total):
+            if progress_callback is not None:
+                progress_callback(
+                    candidate_index * work_per_candidate + completed,
+                    len(profiles) * work_per_candidate,
+                )
+
         factor = profile * sensitivity / 100
-        region = detect(
-            image, seed,
+        detect_options = dict(
             color_tolerance=min(255, round(color_tolerance * factor)),
             alpha_tolerance=min(255, round(alpha_tolerance * factor)),
             gradient_tolerance=(
@@ -265,6 +354,11 @@ def rank_seed_color_candidates(
             ),
             connectivity=connectivity,
         )
+        if cancel_check is not None and detect is detect_seed_color_region:
+            detect_options["cancel_check"] = cancel_check
+        if progress_callback is not None and detect is detect_seed_color_region:
+            detect_options["progress_callback"] = candidate_progress
+        region = detect(image, seed, **detect_options)
         if region is None:
             continue
         signature = (
@@ -274,28 +368,63 @@ def rank_seed_color_candidates(
         if signature in seen:
             continue
         seen.add(signature)
+        _check_cancelled(cancel_check)
         mask = np.zeros(pixels.shape[:2], dtype=bool)
-        for row, left, right in region["mask_runs"]:
-            mask[region["y"] + row, region["x"] + left:region["x"] + right] = True
-        count = int(mask.sum())
-        selected_rgb = feature_rgb[mask]
+        count = 0
+        color_distance_sum = 0
+        texture_distance_sum = 0
         seed_rgb = feature_rgb[y, x]
-        mean_distance = float(np.abs(selected_rgb - seed_rgb).mean())
+        seed_texture = (
+            int(texture_feature[y, x]) if texture_feature is not None else 0
+        )
+        for row, left, right in region["mask_runs"]:
+            absolute_y = region["y"] + row
+            absolute_left = region["x"] + left
+            absolute_right = region["x"] + right
+            mask[absolute_y, absolute_left:absolute_right] = True
+            run_count = right - left
+            count += run_count
+            for channel in range(3):
+                differences = np.subtract(
+                    feature_rgb[absolute_y, absolute_left:absolute_right, channel],
+                    seed_rgb[channel], dtype=np.int16,
+                )
+                np.abs(differences, out=differences)
+                color_distance_sum += int(differences.sum(dtype=np.uint64))
+            if texture_feature is not None:
+                differences = np.subtract(
+                    texture_feature[absolute_y, absolute_left:absolute_right],
+                    seed_texture, dtype=np.int16,
+                )
+                np.abs(differences, out=differences)
+                texture_distance_sum += int(differences.sum(dtype=np.uint64))
+        if progress_callback is not None:
+            progress_callback(
+                candidate_index * work_per_candidate + height + 1,
+                len(profiles) * work_per_candidate,
+            )
+        _check_cancelled(cancel_check)
+        mean_distance = color_distance_sum / max(1, count * 3)
         color_score = 100 * max(
             0.0, 1.0 - mean_distance / max(1.0, color_tolerance * factor),
         )
         texture_score = 100.0
         if texture_feature is not None:
-            texture_distance = float(np.abs(
-                texture_feature[mask] - texture_feature[y, x]
-            ).mean())
+            texture_distance = texture_distance_sum / max(1, count)
             texture_score = 100 * max(
                 0.0,
                 1.0 - texture_distance / max(1.0, texture_tolerance * factor),
             )
+        if progress_callback is not None:
+            progress_callback(
+                candidate_index * work_per_candidate + height + 2,
+                len(profiles) * work_per_candidate,
+            )
         edge_sum = 0.0
         edge_count = 0
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        for edge_index, (dy, dx) in enumerate(
+                ((-1, 0), (1, 0), (0, -1), (0, 1))):
+            _check_cancelled(cancel_check)
             shifted = np.roll(mask, (dy, dx), axis=(0, 1))
             boundary = mask & ~shifted
             if dy == -1:
@@ -307,13 +436,26 @@ def rank_seed_color_candidates(
             else:
                 boundary[:, 0] = False
             if np.any(boundary):
-                neighbor = np.roll(feature_rgb, (dy, dx), axis=(0, 1))
-                difference = np.abs(
-                    feature_rgb - neighbor
+                edge_count += int(boundary.sum()) * 3
+                for channel in range(3):
+                    neighbor = np.roll(
+                        feature_rgb[:, :, channel], (dy, dx), axis=(0, 1),
+                    )
+                    difference = np.subtract(
+                        feature_rgb[:, :, channel], neighbor,
+                        dtype=np.int16,
+                    )
+                    np.abs(difference, out=difference)
+                    edge_sum += int(np.sum(
+                        difference, where=boundary, dtype=np.uint64,
+                    ))
+                del neighbor, difference
+            del shifted, boundary
+            if progress_callback is not None:
+                progress_callback(
+                    candidate_index * work_per_candidate + height + 3 + edge_index,
+                    len(profiles) * work_per_candidate,
                 )
-                edge_values = difference[boundary].mean(axis=1)
-                edge_sum += float(edge_values.sum())
-                edge_count += len(edge_values)
         edge_limit = max(1.0, float(gradient_tolerance or 24) * factor)
         edge_score = min(
             100.0, (edge_sum / max(1, edge_count) / edge_limit) * 100,
@@ -323,6 +465,13 @@ def rank_seed_color_candidates(
             "factor": factor, "color_score": color_score,
             "texture_score": texture_score, "edge_score": edge_score,
         })
+        _check_cancelled(cancel_check)
+        del mask
+        if progress_callback is not None:
+            progress_callback(
+                (candidate_index + 1) * work_per_candidate,
+                len(profiles) * work_per_candidate,
+            )
     if not candidates:
         return []
     widest = max(candidate["pixels"] for candidate in candidates)

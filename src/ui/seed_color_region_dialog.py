@@ -5,17 +5,17 @@ from copy import deepcopy
 
 import numpy as np
 from PIL import Image, ImageDraw, UnidentifiedImageError
-from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QRectF, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSlider,
-    QSpinBox, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+    QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QProgressDialog, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from src.core.seed_color_region import (
-    MAX_SEED_IMAGE_PIXELS, MAX_SEED_REGION_RUNS, detect_seed_color_region,
-    rank_seed_color_candidates,
+    MAX_SEED_IMAGE_PIXELS, MAX_SEED_REGION_RUNS, SeedSelectionCancelled,
+    detect_seed_color_region, rank_seed_color_candidates,
 )
 from .linked_edge_dialog import _ResponsiveAtlasDialog
 
@@ -173,6 +173,10 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self._candidate_key = None
         self._user_selected_candidate = False
         self._last_correction_point = None
+        self._selection_progress = None
+        self._selection_in_progress_key = None
+        self._selection_refresh_pending = False
+        self._pending_done_result = None
         self._allow_manual_correction = bool(allow_manual_correction)
 
         layout, outer = self._create_scrolling_body()
@@ -322,7 +326,9 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             raise ValueError("image must be a Pillow image")
         width, height = image.size
         if width < 1 or height < 1 or width * height > MAX_SEED_IMAGE_PIXELS:
-            raise ValueError(f"Image exceeds the {MAX_SEED_IMAGE_PIXELS:,}-pixel limit")
+            raise ValueError(
+                f"Image exceeds the {MAX_SEED_IMAGE_PIXELS:,}-pixel limit for atlas selection"
+            )
         copied = image.convert("RGBA")
         try:
             display = _qimage(copied)
@@ -454,7 +460,38 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             self.texture_tolerance.value() if self.texture_mode.isChecked() else None,
             self.connectivity.currentData(), self.sensitivity.value(),
         )
+        if self._selection_progress is not None:
+            if cache_key != self._selection_in_progress_key:
+                self._selection_refresh_pending = True
+                self._selection_progress.cancel()
+            return
         if cache_key != self._selection_cache_key:
+            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            progress = QProgressDialog(
+                "Preparing region candidates…", "Cancel", 0,
+                max(1, (self._image.height + 7) * 3), self,
+            )
+            progress.setWindowTitle("Selecting Atlas Region")
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            self._selection_progress = progress
+            self._selection_in_progress_key = cache_key
+            progress_timer = QTimer(self)
+            progress_timer.setSingleShot(True)
+            progress_timer.timeout.connect(progress.show)
+            progress_timer.start(350)
+
+            def report_progress(completed, total):
+                if progress.wasCanceled():
+                    return
+                progress.setLabelText(
+                    f"Analyzing connected pixels… "
+                    f"{min(100, completed * 100 // max(1, total))}%"
+                )
+                progress.setValue(min(progress.maximum(), completed))
+                QApplication.processEvents()
+
             try:
                 previous_key = (
                     self._candidate_options[self._selected_candidate_index]["label"]
@@ -468,13 +505,43 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
                     texture_tolerance=cache_key[4],
                     connectivity=cache_key[5], sensitivity=cache_key[6],
                     detector=detect_seed_color_region,
+                    cancel_check=progress.wasCanceled,
+                    progress_callback=report_progress,
                 )
+            except SeedSelectionCancelled:
+                self._region = None
+                self._detected_region = None
+                self._candidate_options = []
+                self._selected_candidate_index = -1
+                self._selection_cache_key = None
+                self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+                self.canvas.set_images(self._display)
+                self.status.setText(
+                    "Selection cancelled. Choose the seed again to restart."
+                )
+                return
             except ValueError as error:
                 self._region = None
                 self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
                 self.canvas.set_images(self._display)
                 self.status.setText(f"Could not select region: {error}")
                 return
+            finally:
+                progress_timer.stop()
+                progress_timer.deleteLater()
+                progress.close()
+                progress.deleteLater()
+                self._selection_progress = None
+                self._selection_in_progress_key = None
+                pending_result = self._pending_done_result
+                self._pending_done_result = None
+                if pending_result is not None:
+                    self.done(pending_result)
+                    return
+                if self._selection_refresh_pending:
+                    self._selection_refresh_pending = False
+                    self._update_selection()
+                    return
             self._candidate_key = cache_key
             self._selection_cache_key = cache_key
             self.candidates.blockSignals(True)
@@ -615,6 +682,10 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             super().accept()
 
     def done(self, result: int) -> None:
+        if self._selection_progress is not None:
+            self._selection_progress.cancel()
+            self._pending_done_result = result
+            return
         if result != QDialog.DialogCode.Accepted:
             self._region = None
             self._seed = None

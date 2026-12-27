@@ -95,6 +95,13 @@ passed both package jobs and native Qt jobs at scales 1, 1.5 and 2. Attempt 2
 of [fresh-machine validation 52096122750](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52096122750)
 passed all six Windows, Ubuntu and macOS folder/onefile jobs. These are
 hosted checks, not proof of the remaining manual editing and visual acceptance.
+At `22768d5`, attempt 2 of Windows build
+[52099879616](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52099879616)
+passed all five jobs (folder/onefile plus native Qt at 1×, 1.5×, and 2×), and
+fresh-machine validation
+[52099879609](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52099879609)
+passed all six Windows, Ubuntu, and macOS folder/onefile jobs. These hosted
+results predate the current HD-selection changes and do not validate them.
 
 - **Regression follow-up — partial:** the Alpha tooltip inventory now checks
   the previously omitted browser control in all modes and Off (26 inventory
@@ -1005,13 +1012,27 @@ Unchecked items remain open even when one component is repaired.
   seed-relative RGB and alpha tolerances and a non-destructive preview.
   Selected bounds and masks use the existing region history. Selection is
   four-connected by default, with optional eight-connected diagonal growth,
-  capped at 1,048,576 pixels and 8,192 runs, and cannot infer soft edges outside
-  the chosen tolerances. Detector and dialog tests passed
+  capped at 16,000,000 pixels and 8,192 runs, and cannot infer soft edges
+  outside the chosen tolerances. Detector and dialog tests passed
   (29 tests). An optional neighbor-gradient limit now permits gradual texture
   variation while stopping at local color edges; the seed-relative color and
   alpha bounds still apply. Detector and dialog regressions passed (37 tests).
-  Four-connected growth can split sharp texture or merge similar neighbors;
-  it is not general pattern segmentation.
+  Full-resolution candidate ranking now exposes cooperative cancellation and
+  a delayed progress/cancel dialog; RGB comparisons avoid needless full-image
+  widening and luminance conversion uses bounded chunks. Dialog close waits
+  for selection cancellation to unwind before releasing its source image;
+  parameter changes cancel and restart the latest request.
+  Linux offscreen
+  tests passed for the 8,388,608-pixel HD case, exact mask/run output,
+  cancellation, dialog cancellation/close/restart, and Atlas core (121 tests
+  across the focused seed/dialog/core command); Atlas workflow end-to-end
+  tests separately passed (53). A measured uniform 4096×2048 selection took
+  1.14 seconds at 165,208 KiB peak RSS; candidate ranking on the same
+  synthetic image took 3.07 seconds at 227,760 KiB peak RSS. These are local
+  Linux synthetic measurements, not Windows, textured worst-case, full
+  16-megapixel, or populated visual acceptance. Four-connected growth can
+  split sharp texture or merge similar neighbors; it is not general pattern
+  segmentation.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable

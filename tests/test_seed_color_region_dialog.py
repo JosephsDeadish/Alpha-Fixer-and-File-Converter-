@@ -4,7 +4,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from PIL import Image
-from PyQt6.QtCore import QPoint, QRect, Qt
+from PyQt6.QtCore import QPoint, QRect, QTimer, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
@@ -260,6 +260,46 @@ def test_oversized_input_rejected_before_decode_and_no_stale_result(dialog):
         with pytest.raises(ValueError, match="pixel limit"):
             dialog.set_image(oversized)
     assert dialog.selected_region() is None
+
+
+def test_detection_cancel_is_visible_and_leaves_no_stale_mask(dialog):
+    with Image.new("RGBA", (64, 64), (20, 40, 60, 255)) as image:
+        dialog.set_image(image)
+
+    def cancel_progress():
+        if dialog._selection_progress is not None:
+            dialog._selection_progress.cancel()
+
+    QTimer.singleShot(0, cancel_progress)
+    dialog._select_seed(4, 5)
+    assert dialog.selected_region() is None
+    assert "cancelled" in dialog.status.text().lower()
+    assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+    assert dialog._selection_progress is None
+
+
+def test_dialog_close_during_detection_waits_for_cooperative_cancel(dialog):
+    with Image.new("RGBA", (64, 64), (20, 40, 60, 255)) as image:
+        dialog.set_image(image)
+
+    QTimer.singleShot(0, dialog.reject)
+    dialog._select_seed(4, 5)
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert dialog._selection_progress is None
+    assert dialog._image is None
+
+
+def test_parameter_change_during_progress_restarts_latest_selection(dialog):
+    with Image.new("RGBA", (64, 64), (20, 40, 60, 255)) as image:
+        dialog.set_image(image)
+
+    QTimer.singleShot(0, lambda: dialog.color_tolerance.setValue(1))
+    dialog._select_seed(4, 5)
+    assert dialog.selected_seed() == (4, 5)
+    assert dialog._selection_cache_key[1] == 1
+    assert dialog._selection_progress is None
+    assert dialog._selection_in_progress_key is None
+    assert not dialog._selection_refresh_pending
 
 
 def test_reject_clears_result_and_accept_requires_selection(dialog):

@@ -7,6 +7,7 @@ from PIL import Image
 from src.core.seed_color_region import (
     MAX_SEED_IMAGE_PIXELS,
     MAX_SEED_REGION_RUNS,
+    SeedSelectionCancelled,
     detect_seed_color_region,
     rank_seed_color_candidates,
 )
@@ -101,6 +102,21 @@ def test_material_candidates_rank_distinct_sensitivity_previews():
         }
     finally:
         image.close()
+
+
+def test_candidate_color_score_handles_rgb_decreases_without_uint8_wrap():
+    pixels = np.asarray([[
+        (240, 240, 240, 255), (250, 250, 250, 255),
+    ]], dtype=np.uint8)
+    with Image.fromarray(pixels, "RGBA") as image:
+        candidate = rank_seed_color_candidates(
+            image, (1, 0), color_tolerance=20, alpha_tolerance=0,
+        )[0]
+    assert candidate["label"] == "Conservative"
+    assert candidate["pixels"] == 2
+    assert candidate["color_score"] == pytest.approx(
+        100 * (1 - 5 / (20 * candidate["factor"]))
+    )
 
 
 def test_opaque_wood_seed_relative_color_and_alpha_tolerances():
@@ -362,3 +378,34 @@ def test_full_size_uniform_region_stays_within_limits():
     assert len(region["mask_runs"]) == 1024
     assert region["mask_runs"][0] == [0, 0, 1024]
     assert region["mask_runs"][-1] == [1023, 0, 1024]
+
+
+def test_hd_connected_selection_exceeds_legacy_pixel_limit():
+    with Image.new("RGBA", (4096, 2048), (8, 9, 10, 127)) as image:
+        region = detect_seed_color_region(image, (4095, 2047))
+    assert image.width * image.height > 1_048_576
+    assert image.width * image.height <= MAX_SEED_IMAGE_PIXELS
+    assert (region["x"], region["y"], region["width"], region["height"]) == (
+        0, 0, 4096, 2048,
+    )
+    assert len(region["mask_runs"]) == 2048
+    assert region["mask_runs"][-1] == [2047, 0, 4096]
+
+
+def test_connected_selection_cooperatively_reports_and_honors_cancel():
+    progress = []
+    image = Image.new("RGBA", (128, 128), (8, 9, 10, 255))
+    try:
+        with pytest.raises(SeedSelectionCancelled, match="cancelled"):
+            detect_seed_color_region(
+                image, (0, 0),
+                cancel_check=lambda: bool(progress),
+                progress_callback=lambda current, total: progress.append(
+                    (current, total)
+                ),
+            )
+    finally:
+        image.close()
+    assert progress
+    assert progress[0][1] == 128
+    assert 0 < progress[0][0] < progress[0][1]
