@@ -1205,6 +1205,54 @@ def test_drop_material_keeps_atlas_and_selects_asset(atlas_builder, tmp_path):
     assert builder._material.getpixel((0, 0)) == (120, 30, 60, 255)
     assert builder._selected_library_asset()["name"] == "fabric"
 
+
+def test_open_atlas_warns_before_replacing_current_work(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    original = builder._working_image.tobytes()
+    path = tmp_path / "another.png"
+    Image.new("RGBA", (12, 12), (9, 8, 7, 255)).save(path)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(path), "Images")), \
+         patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.No):
+        builder._open_atlas()
+    assert builder._working_image.tobytes() == original
+    assert len(builder._regions) == 1
+    assert builder._settings.get("atlas_asset_dialog_directory") == str(tmp_path)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(path), "Images")), \
+         patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes):
+        builder._open_atlas()
+    assert builder._working_image.getpixel((0, 0)) == (9, 8, 7, 255)
+    assert builder._regions == []
+
+
+def test_import_menu_explains_prerequisites_and_enables_reference_alpha(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    labels = [action.text() for action in builder._import_menu_button.menu().actions()]
+    assert labels == [
+        "Material / replacement texture…", "Detail layer…",
+        "Reference alpha image…", "Detail layer mask…",
+        "Shading depth map…", "Offline asset library…",
+    ]
+    builder._start_import("_import_detail_mask")
+    assert "select a detail layer" in builder._status.text()
+    builder._start_import("_shading_load_depth_map")
+    assert "select a shading layer" in builder._status.text()
+    reference = tmp_path / "alpha.png"
+    Image.new("RGBA", (2, 2), (20, 30, 40, 90)).save(reference)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(reference), "Images")):
+        builder._start_import("_choose_reference_alpha")
+    assert builder._replacement_alpha_mode.currentData() == "reference"
+    assert builder._replacement_options_btn.isChecked()
+    assert builder._replacement_reference_path.text() == str(reference)
+    with builder._load_reference_alpha("reference") as alpha:
+        assert alpha.size == builder._working_image.size
+
 @pytest.mark.parametrize("outcome", [[], ValueError("broken")])
 def test_detection_retry_keeps_pending_review_on_empty_or_error(atlas_builder, outcome):
     builder = atlas_builder

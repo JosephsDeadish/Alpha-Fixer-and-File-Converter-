@@ -6247,17 +6247,11 @@ class TextureAtlasBuilder(QWidget):
                     or not Path(path).is_file()):
                 self._set_status("Drop one supported local image file.")
                 return False
-            image = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+            image = _load_import_image(path)
         except Exception as error:
             self._show_error("Cannot open dropped atlas", error)
             return False
-        if self._working_image is not None and QMessageBox.question(
-                self, "Replace open atlas",
-                "Replace the open atlas or project? Unsaved work and local undo history "
-                "will be lost.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
+        if not self._confirm_replace_open_atlas():
             image.close()
             return False
         try:
@@ -6268,24 +6262,34 @@ class TextureAtlasBuilder(QWidget):
             return False
         return True
 
+    def _confirm_replace_open_atlas(self) -> bool:
+        return self._working_image is None or QMessageBox.question(
+                self, "Replace open atlas",
+                "Replace the open atlas or project? Unsaved work and local undo history "
+                "will be lost.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+        ) == QMessageBox.StandardButton.Yes
+
     def _open_atlas(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open Texture Atlas", "",
+            self, "Open Texture Atlas", self._asset_dialog_start(),
             "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb);;All Files (*)",
         )
         if not path:
             return
+        self._remember_asset_dialog_path(path)
+        atlas = None
         try:
-            try:
-                with Image.open(path) as probe:
-                    if probe.width * probe.height > MAX_ATLAS_PIXELS:
-                        raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
-            except Image.UnidentifiedImageError:
-                pass
-            atlas = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+            atlas = _load_import_image(path)
+            if not self._confirm_replace_open_atlas():
+                return
             self._load_atlas(path, atlas)
         except Exception as error:
             self._show_error("Cannot open atlas", error)
+        finally:
+            if atlas is not None:
+                atlas.close()
 
     def _load_atlas(self, path: str, image: Image.Image) -> None:
         if image.width * image.height > MAX_ATLAS_PIXELS:
