@@ -2760,3 +2760,15 @@ relevant code and validation scope are unchanged.
   out without an alert result and explicitly instructed not to retry. Native
   Windows painting, full-suite stability, high-DPI visual acceptance, 4096² /
   8192² selection, and the remaining cross-tool and Atlas roadmap are open.
+- **Painter gesture interruption — partial:** switching zones or tools, or
+  locking the active zone during a gesture, now ends that gesture before it
+  can continue on a different or locked zone. Already-painted strokes remain
+  undoable; unfinished shape and gradient previews are discarded. On
+  Linux/offscreen, 38 selected real-window cases passed, including interruption
+  and undo across freehand, shape, gradient, transform and restore gestures
+  in both effects configurations. The 146 focused coverage, compositing,
+  workflow and label tests also passed. This does not resolve the compact
+  history-overlay interception or establish native Windows acceptance.
+  A 640×480 populated Atlas candidate review was checked by geometry and text
+  measurements, not visually: controls required scrolling and longer button
+  labels risk clipping. Compact visual acceptance remains open.

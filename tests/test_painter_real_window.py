@@ -130,6 +130,43 @@ def test_locked_zone_and_transparent_highlight(workspace):
     assert not canvas._masks[0].any()
 
 
+@pytest.mark.parametrize("tool", ["freehand", "rect", "linear_gradient", "transform", "restore"])
+@pytest.mark.parametrize("change", ["zone", "lock", "tool"])
+def test_interrupted_gesture_does_not_edit_after_state_change(workspace, tool, change):
+    painter, path = workspace
+    source = path / "interrupt-source.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 211)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    canvas._masks[0][70:90, 85:110] = 255
+    canvas._masks[1][70:90, 85:110] = 255
+    canvas._composite_dirty = True
+    before = [mask.copy() for mask in canvas._masks]
+    canvas.set_tool(tool)
+    start = image_point(canvas, 90, 75)
+    end = image_point(canvas, 105, 85)
+    assert QApplication.widgetAt(canvas.mapToGlobal(start)) is canvas
+    assert QApplication.widgetAt(canvas.mapToGlobal(end)) is canvas
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=start)
+    assert canvas._drawing
+    if change == "zone":
+        canvas.set_active_zone(1)
+    elif change == "lock":
+        canvas.set_zone_locked(0, True)
+    else:
+        canvas.set_tool("ellipse")
+    masks = [mask.copy() for mask in canvas._masks]
+    QTest.mouseMove(canvas, end, delay=10)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=end)
+    assert not canvas._drawing
+    for actual, expected in zip(canvas._masks, masks):
+        np.testing.assert_array_equal(actual, expected)
+    if tool in ("freehand", "transform", "restore"):
+        canvas.undo_mask()
+        for actual, expected in zip(canvas._masks, before):
+            np.testing.assert_array_equal(actual, expected)
+
+
 def test_polygon_preserves_existing_soft_brush_coverage_and_saved_alpha(workspace):
     painter, path = workspace
     source = path / "polygon-source.png"

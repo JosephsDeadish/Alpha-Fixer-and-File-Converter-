@@ -607,14 +607,30 @@ class SelectiveAlphaCanvas(QWidget):
         """Signal whether zones from the Alpha/RGBA Adjuster tool are ready to paste."""
         self._alpha_paste_available = bool(v)
 
+    def _end_interrupted_gesture(self) -> None:
+        drawing = self._drawing
+        needs_update = drawing or bool(self._poly_pts)
+        self._drawing = False
+        self._last_img_pt = None
+        self._drag_start_img = None
+        self._drag_preview = None
+        self._transform_start_mouse = None
+        self._transform_orig_mask = None
+        self._transform_center = None
+        self._poly_pts.clear()
+        if drawing:
+            if self._reference_alpha_stroke:
+                self.reference_restore_changed.emit()
+            self._reference_alpha_stroke = False
+            self._repaint_timer.stop()
+            self._repaint_pending = False
+            self.mask_edit_finished.emit(self._active_zone)
+        if needs_update:
+            self.update()
+
     def set_tool(self, key: str) -> None:
         if key != self._tool:
-            if self._tool == "polygon" and self._poly_pts:
-                self._poly_pts.clear()
-                self.update()
-            self._drawing        = False
-            self._drag_start_img = None
-            self._drag_preview   = None
+            self._end_interrupted_gesture()
         self._tool = key
         if key == "transform":
             self.setCursor(Qt.CursorShape.SizeAllCursor)
@@ -626,9 +642,8 @@ class SelectiveAlphaCanvas(QWidget):
     def set_active_zone(self, idx: int) -> None:
         if 0 <= idx < NUM_ZONES:
             changed = idx != self._active_zone
-            if changed and self._poly_pts:
-                self._poly_pts.clear()
-                self.update()
+            if changed:
+                self._end_interrupted_gesture()
             self._active_zone = idx
             if changed:
                 self.active_zone_changed.emit(idx)
@@ -684,9 +699,9 @@ class SelectiveAlphaCanvas(QWidget):
 
     def set_zone_locked(self, idx: int, locked: bool) -> None:
         if 0 <= idx < NUM_ZONES:
-            self._zone_locked[idx] = bool(locked)
             if locked and idx == self._active_zone:
-                self._poly_pts.clear()
+                self._end_interrupted_gesture()
+            self._zone_locked[idx] = bool(locked)
             self._composite_dirty = True
             self.update()
 
