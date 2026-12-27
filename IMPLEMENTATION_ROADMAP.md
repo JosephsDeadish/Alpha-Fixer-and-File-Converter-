@@ -1027,6 +1027,68 @@ working feature or focused test result does not complete a stage.
 These track remaining acceptance gaps and extensions to completed mapping,
 region, Details, seam, and assisted clothing work.
 
+#### Atlas refinement and visual acceptance
+
+These are refinements of the existing Character & Skin, Materials & Mapping,
+Details, Clothing & Fabric, Seams, Alpha Protection and Workspace systems,
+not replacements for their completed milestones. Share processing engines and
+preserve legacy projects, history/recovery, source files, exact alpha, protected
+regions, native-dialog options and offline operation. New controls require
+distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
+
+- [ ] Refine irregular/curved wrapping with interactive mesh and anchor
+  placement, distortion correction, cross-region pattern continuity and live
+  seam previews. Existing planar/radial/perspective and silhouette meshes,
+  editable contour handles and manual seam correction are initial 2D tools,
+  not general geometry-aware wrapping.
+- [ ] Refine adult character clothing-to-skin replacement, complexion
+  reference matching, skin detail preservation, editable anatomical
+  landmarks/body templates and cross-atlas consistency. Existing complexion
+  preview and template-projected landmark suggestions require user review;
+  they do not recognize anatomy or guarantee visual realism.
+- [ ] Build one reusable non-destructive shading/depth engine with editable
+  layers, highlights/shadows, anatomical and material profiles, dodge/burn,
+  contact shadows, ambient occlusion, reference transfer, existing-shading
+  neutralization and relighting. Existing material/complexion shading
+  preservation and Details statistical matching are partial foundations,
+  not an editable shared relighting system.
+- [ ] Add texture-based silhouette compensation for unwanted modeled
+  features using Neutralize, Blend, Repurpose, Counter-shade and Redesign.
+  Support footwear, sandals, boots, sleeves/cuffs, clothing and armor edges,
+  architectural protrusions and furniture; explain that texture edits cannot
+  modify the actual geometry or silhouette.
+- [ ] Fit reusable belts, straps, bracelets, trim, stitching, vines, pipes,
+  roots and molding along editable paths and existing seams by extending
+  Details, mesh conformation, Workspace and the asset library. Existing
+  transformed/conformed detail layers are not yet path-following accessories.
+- [ ] Extend the shared tools to brick, stone, buildings, furniture, wood,
+  metal, terrain, grass, plants and foliage, including material-specific
+  shading, mortar/recess depth, bevels, weathering, leaf veins, bark grooves
+  and seamless terrain blending. Existing synthetic environmental workflows
+  do not prove these specialized refinements or rendered quality.
+- [ ] Add editable virtual height maps, raise/lower brushes, smoothing,
+  bevels, directional lighting, baked shading and optional height/normal-map
+  export while preserving original alpha and pixel placement.
+- [ ] Refine fold-aware fabric replacement, weave direction, continuity,
+  stitching preservation, stretch and surface shading. Existing user-authored
+  fold guides do not identify garments or automatically preserve stitching.
+- [ ] Improve material segmentation, region recognition and anatomical
+  suggestions with manual geometry marking and optional in-game screenshot
+  references. Suggestions must remain reviewable and optional 3D model
+  integration must never become an offline/core dependency.
+- [ ] Coordinate materials, shading, details, seams and transparency across
+  multi-atlas workspaces and arbitrary LOD variants, retaining source files,
+  game replacement filenames and recoverable shared history. Existing workspace
+  transactions and seam graphs do not yet implement complete LOD coordination.
+- [ ] Refine contextual toolbars, scalable icons, responsive inspectors,
+  remembered layouts, density, visual browsing and keyboard accessibility by
+  extending shared workspace components rather than creating parallel systems.
+- [ ] Add representative character, clothing, footwear, building, furniture,
+  masonry, terrain, foliage and multi-atlas fixtures; assess actual rendered
+  quality as well as deterministic correctness, alpha/protection, undo/recovery,
+  filenames and offline operation. Synthetic 2D checks alone are not visual
+  acceptance or proof of arbitrary 3D projection.
+
 - [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
   fitting, curved directional flow, intelligent wrapping, editable mesh
   suggestions and seam correction, with a reversible preview and manual
