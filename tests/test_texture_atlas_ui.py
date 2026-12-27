@@ -940,6 +940,19 @@ def test_compact_atlas_default_splitter_favors_canvas_and_restores_preference(at
     assert restored_inspector > restored_canvas
 
 
+def test_desktop_material_actions_are_readable_by_default(atlas_builder, app):
+    builder = atlas_builder
+    builder.resize(1280, 720)
+    builder._inspector.setCurrentIndex(1)
+    builder.show()
+    app.processEvents()
+    assert builder._workspace.sizes()[1] >= 360
+    for button in (builder._btn_load_material, builder._btn_quick_material_preview,
+                   builder._btn_quick_material_cancel, builder._btn_apply_material):
+        assert button.isVisible()
+        assert button.width() >= button.sizeHint().width()
+
+
 def test_region_filter_keeps_original_indices_and_undoable_edits(atlas_builder, app):
     builder = atlas_builder
     builder._add_region_from_selection(1, 1, 4, 4)

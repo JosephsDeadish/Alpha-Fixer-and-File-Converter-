@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QGroupBox, QMenu, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QGroupBox, QMenu, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.texture_atlas import (
@@ -1372,15 +1372,11 @@ class TextureAtlasBuilder(QWidget):
                 toolbar.addWidget(button)
                 setattr(self, "_btn_" + key, button)
                 if key == "open_atlas":
-                    self._import_menu_button = QToolButton()
-                    self._import_menu_button.setText("Import…")
+                    self._import_menu_button = QPushButton("Import…")
                     self._import_menu_button.setAccessibleName("Import Atlas editing assets")
                     self._import_menu_button.setToolTip(
                         "Import a material, detail, reference, mask, or depth map. "
                         "Open Atlas loads the original texture separately."
-                    )
-                    self._import_menu_button.setPopupMode(
-                        QToolButton.ToolButtonPopupMode.InstantPopup
                     )
                     menu = QMenu(self._import_menu_button)
                     for label, slot_name in (
@@ -1511,13 +1507,17 @@ class TextureAtlasBuilder(QWidget):
         self._workspace.addWidget(inspector_container)
         self._workspace.setStretchFactor(0, 1)
         self._workspace.setStretchFactor(1, 0)
-        self._workspace.setSizes([7, 3])
+        self._workspace.setSizes([700, 300])
         root.addWidget(self._workspace, 1)
         from .workspace_layout import SplitterLayoutMemory
 
         self._workspace_layout_memory = SplitterLayoutMemory(
             self._workspace, self._settings, "texture_atlas",
         )
+        self._initial_workspace_sized = False
+        self._initial_workspace_timer = QTimer(self)
+        self._initial_workspace_timer.setSingleShot(True)
+        self._initial_workspace_timer.timeout.connect(self._set_initial_workspace_size)
 
         self._status = QLabel("Open a texture atlas to begin. Existing UV positions are never repacked.")
         self._status.setWordWrap(True)
@@ -1525,6 +1525,25 @@ class TextureAtlasBuilder(QWidget):
         root.addWidget(self._status)
         self._update_region_controls()
         self._update_region_filter()
+
+    def _set_initial_workspace_size(self) -> None:
+        if self._initial_workspace_sized or not self.isVisible():
+            return
+        self._initial_workspace_sized = True
+        saved = (
+            self._settings.get("workspace_splitter_texture_atlas_horizontal", None)
+            if self._settings is not None else None
+        )
+        if isinstance(saved, (list, tuple)) and len(saved) == 2:
+            return
+        width = self._workspace.width()
+        inspector = min(420, max(270, round(width * 0.33)))
+        self._workspace.setSizes([max(1, width - inspector), inspector])
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if hasattr(self, "_initial_workspace_timer") and not self._initial_workspace_sized:
+            self._initial_workspace_timer.start(0)
 
     def _update_inspector_guidance(self, index: int | None = None) -> None:
         """Explain the active workspace and its current editing prerequisites."""
@@ -4839,29 +4858,37 @@ class TextureAtlasBuilder(QWidget):
 
     def _build_material_panel(self) -> QWidget:
         page, layout = self._page(
-            "1. Open an atlas and select a region.  2. Import a replacement texture.  "
-            "3. Preview, then apply. The original atlas alpha is preserved."
+            "Select a region → import a texture → preview → apply. "
+            "Original atlas alpha is preserved."
         )
         layout.setContentsMargins(7, 8, 7, 8)
         self._btn_load_material = self._button(
-            "Import material / replacement texture…", self._load_material, layout,
+            "Import replacement…", self._load_material, layout,
         )
+        self._btn_load_material.setAccessibleName("Import material or replacement texture")
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
         layout.addWidget(self._material_name)
         preview_row = QHBoxLayout()
         self._btn_quick_material_preview = QPushButton("Preview")
         self._btn_quick_material_preview.setAccessibleName("Preview material on selected scope")
+        self._btn_quick_material_preview.setToolTip(
+            "Show a temporary material preview on the current scope; atlas pixels are unchanged."
+        )
         self._btn_quick_material_preview.clicked.connect(self._preview_material_from_toolbar)
         self._btn_quick_material_cancel = QPushButton("Cancel preview")
         self._btn_quick_material_cancel.setAccessibleName("Cancel material preview")
+        self._btn_quick_material_cancel.setToolTip(
+            "Return to the committed atlas and turn off live material preview."
+        )
         self._btn_quick_material_cancel.clicked.connect(self._cancel_material_preview)
         preview_row.addWidget(self._btn_quick_material_preview)
         preview_row.addWidget(self._btn_quick_material_cancel)
         layout.addLayout(preview_row)
         self._btn_apply_material = self._button(
-            "Apply material to scope", self._apply_material, layout,
+            "Apply material", self._apply_material, layout,
         )
+        self._btn_apply_material.setAccessibleName("Apply material to selected scope")
         self._btn_segment_material = self._button(
             "Select material by features…",
             lambda: self._select_seed_color_region(material_candidate=True),
@@ -4913,19 +4940,19 @@ class TextureAtlasBuilder(QWidget):
         )
         self._material_preset_combo.setPlaceholderText("No saved presets")
         preset_form.addRow("Material preset", self._material_preset_combo)
-        preset_buttons = QHBoxLayout()
+        preset_buttons = QGridLayout()
         self._btn_apply_material_preset = QPushButton("Apply Preset")
         self._btn_apply_material_preset.clicked.connect(self._apply_material_preset)
         self._btn_save_material_preset = QPushButton("Save Preset…")
         self._btn_save_material_preset.clicked.connect(self._save_material_preset)
         self._btn_delete_material_preset = QPushButton("Delete Preset")
         self._btn_delete_material_preset.clicked.connect(self._delete_material_preset)
-        for button in (
+        for index, button in enumerate((
             self._btn_apply_material_preset,
             self._btn_save_material_preset,
             self._btn_delete_material_preset,
-        ):
-            preset_buttons.addWidget(button)
+        )):
+            preset_buttons.addWidget(button, index // 2, index % 2)
         layout.addLayout(preset_form)
         layout.addLayout(preset_buttons)
         form = QFormLayout()
@@ -8625,6 +8652,9 @@ class TextureAtlasBuilder(QWidget):
         button.setEnabled(ready)
         if hasattr(self, "_btn_quick_material_preview"):
             self._btn_quick_material_preview.setEnabled(ready)
+            self._btn_quick_material_cancel.setEnabled(
+                self._preview_kind == "material"
+            )
 
     def _preview_material_from_toolbar(self) -> None:
         self._material_live_preview.setChecked(True)
@@ -8780,6 +8810,7 @@ class TextureAtlasBuilder(QWidget):
                 self._preview_image.close()
             self._preview_image = preview
             self._preview_kind = "material"
+            self._update_material_action_state()
             self._canvas.set_image(
                 preview, self._regions, self._selected,
                 candidate_preview=False,
@@ -9038,6 +9069,7 @@ class TextureAtlasBuilder(QWidget):
             self._preview_image.close()
             self._preview_image = None
         self._preview_kind = None
+        self._update_material_action_state()
         self._refresh_canvas(refresh_preview=False)
         if self._pending_detection_candidates is not None:
             self._preview_detection_candidate(
