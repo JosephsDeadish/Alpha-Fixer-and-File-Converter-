@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import ExitStack
 import copy
 import hashlib
 import io
@@ -65,7 +66,10 @@ from ..core.texture_atlas_variants import (
     save_texture_variant,
 )
 from ..core.texture_atlas_brushes import paint_texture_brush
-from ..core.texture_atlas_shading import MAX_SHADING_PIXELS, create_shading_profile
+from ..core.texture_atlas_shading import (
+    MAX_SHADING_PIXELS, create_height_map, create_shading_profile,
+    height_to_normal_map, paint_height_map,
+)
 from ..core.texture_atlas_shading_layers import (
     encode_shading_depth_map, materialize_shading_layers, resize_shading_layers,
     shading_region_mask, validate_shading_layers,
@@ -1651,6 +1655,48 @@ class TextureAtlasBuilder(QWidget):
         depth_buttons.addWidget(self._shading_load_depth)
         depth_buttons.addWidget(self._shading_clear_depth)
         depth_layout.addLayout(depth_buttons)
+        self._shading_create_depth = tip(
+            QPushButton("Create flat depth map"), "create_depth", "Create flat depth map",
+        )
+        self._shading_create_depth.clicked.connect(self._shading_create_depth_map)
+        depth_layout.addWidget(self._shading_create_depth)
+        self._depth_paint = tip(
+            QCheckBox("Paint depth on canvas"), "paint_depth", "Paint depth on canvas",
+        )
+        self._depth_paint.toggled.connect(self._material_tab_changed)
+        depth_layout.addWidget(self._depth_paint)
+        depth_brush_form = QFormLayout()
+        self._depth_mode = tip(QComboBox(), "depth_mode", "Depth brush operation")
+        for label, mode in (
+            ("Raise", "raise"), ("Lower", "lower"), ("Flatten", "flatten"),
+            ("Smooth", "smooth"), ("Gradient", "gradient"),
+        ):
+            self._depth_mode.addItem(label, mode)
+        self._depth_size = tip(QSpinBox(), "depth_size", "Depth brush size")
+        self._depth_size.setRange(1, 512)
+        self._depth_size.setValue(24)
+        self._depth_size.setSuffix(" px")
+        self._depth_strength = tip(QSpinBox(), "depth_strength", "Depth brush strength")
+        self._depth_strength.setRange(0, 255)
+        self._depth_strength.setValue(32)
+        self._depth_target = tip(QSpinBox(), "depth_target", "Depth brush target height")
+        self._depth_target.setRange(0, 255)
+        self._depth_target.setValue(128)
+        depth_brush_form.addRow("Operation", self._depth_mode)
+        depth_brush_form.addRow("Size", self._depth_size)
+        depth_brush_form.addRow("Strength", self._depth_strength)
+        depth_brush_form.addRow("Target / gradient end", self._depth_target)
+        depth_layout.addLayout(depth_brush_form)
+        self._depth_export_height = tip(
+            QPushButton("Export height PNG…"), "export_height", "Export height map PNG",
+        )
+        self._depth_export_normal = tip(
+            QPushButton("Export normal PNG…"), "export_normal", "Export normal map PNG",
+        )
+        self._depth_export_height.clicked.connect(lambda: self._shading_export_depth(False))
+        self._depth_export_normal.clicked.connect(lambda: self._shading_export_depth(True))
+        depth_layout.addWidget(self._depth_export_height)
+        depth_layout.addWidget(self._depth_export_normal)
         depth_form = QFormLayout()
         self._shading_azimuth = tip(QSpinBox(), "azimuth", "Directional light azimuth")
         self._shading_azimuth.setRange(0, 359)
@@ -1671,6 +1717,9 @@ class TextureAtlasBuilder(QWidget):
         depth_layout.addLayout(depth_form)
         depth_hint = QLabel(
             "Depth maps are embedded grayscale PNG data and must match the atlas. "
+            "Paint respects visible atlas pixels, selected unlocked regions, locks, "
+            "and this layer's captured mask. Gradient runs from zero to the target "
+            "along the stroke. Normal PNG uses +X red, +image-down Y green and +Z blue. "
             f"Shading currently supports up to {MAX_SHADING_PIXELS:,} pixels "
             "(4096 × 4096). This is a 2D lighting illusion, not model geometry."
         )
@@ -1734,6 +1783,14 @@ class TextureAtlasBuilder(QWidget):
                 )
                 self._shading_load_depth.setEnabled(True)
                 self._shading_clear_depth.setEnabled(has_depth)
+                self._shading_create_depth.setEnabled(not has_depth)
+                self._depth_paint.setEnabled(has_depth)
+                if not has_depth:
+                    self._depth_paint.setChecked(False)
+                for control in (self._depth_mode, self._depth_size, self._depth_strength,
+                                self._depth_target, self._depth_export_height,
+                                self._depth_export_normal):
+                    control.setEnabled(has_depth)
                 self._shading_softness.setEnabled(True)
                 for control in (
                     self._shading_azimuth, self._shading_elevation, self._shading_ambient,
@@ -1743,6 +1800,12 @@ class TextureAtlasBuilder(QWidget):
                 self._shading_depth_status.setText("Select a shading layer to add a depth map.")
                 self._shading_load_depth.setEnabled(False)
                 self._shading_clear_depth.setEnabled(False)
+                self._shading_create_depth.setEnabled(False)
+                self._depth_paint.setChecked(False)
+                for control in (self._depth_paint, self._depth_mode, self._depth_size,
+                                self._depth_strength, self._depth_target,
+                                self._depth_export_height, self._depth_export_normal):
+                    control.setEnabled(False)
                 for control in (
                     self._shading_azimuth, self._shading_elevation, self._shading_ambient,
                     self._shading_softness,
@@ -1858,6 +1921,75 @@ class TextureAtlasBuilder(QWidget):
             self._set_status("Depth map embedded in the selected shading layer.")
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             QMessageBox.warning(self, "Cannot load depth map", str(error))
+
+    def _shading_create_depth_map(self):
+        index = self._shading_list.currentRow()
+        if (self._working_image is None or not 0 <= index < len(self._shading_layers)
+                or self._shading_layers[index].get("depth_map") is not None):
+            return
+        try:
+            with create_height_map(self._working_image.size, 128) as depth:
+                self._shading_set_field("depth_map", encode_shading_depth_map(depth))
+        except ValueError as error:
+            self._set_status(f"Cannot create depth map: {error}")
+
+    def _shading_paint_depth(self, points):
+        index = self._shading_list.currentRow()
+        if (self._working_image is None or not 0 <= index < len(self._shading_layers)
+                or self._shading_layers[index].get("depth_map") is None):
+            return
+        try:
+            with ExitStack() as stack:
+                layer = stack.enter_context(materialize_shading_layers(
+                    [self._shading_layers[index]], self._working_image.size
+                ))[0]
+                alpha = stack.enter_context(self._working_image.getchannel("A"))
+                allowed = stack.enter_context(alpha.point(lambda value: 255 if value else 0))
+                region_mask = self._brush_allowed_mask()
+                if region_mask is not None:
+                    stack.enter_context(region_mask)
+                    allowed = stack.enter_context(ImageChops.multiply(allowed, region_mask))
+                if layer["mask"] is not None:
+                    allowed = stack.enter_context(ImageChops.multiply(allowed, layer["mask"]))
+                depth = stack.enter_context(paint_height_map(
+                    layer["depth_map"], points, mode=self._depth_mode.currentData(),
+                    size=self._depth_size.value(), strength=self._depth_strength.value(),
+                    target=self._depth_target.value(), permitted_mask=allowed,
+                ))
+                encoded = encode_shading_depth_map(depth)
+            self._shading_set_field("depth_map", encoded)
+        except (ValueError, MemoryError) as error:
+            self._set_status(f"Depth stroke unchanged: {error}")
+
+    def _shading_export_depth(self, normal):
+        index = self._shading_list.currentRow()
+        if (self._working_image is None or not 0 <= index < len(self._shading_layers)
+                or self._shading_layers[index].get("depth_map") is None):
+            return
+        title = "normal" if normal else "height"
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export {title} map", f"{title}.png", "PNG image (*.png)"
+        )
+        if not path:
+            return
+        try:
+            if Path(path).suffix.lower() != ".png":
+                raise ValueError("Choose a .png filename.")
+            with ExitStack() as stack:
+                layer = stack.enter_context(materialize_shading_layers(
+                    [self._shading_layers[index]], self._working_image.size
+                ))[0]
+                alpha = stack.enter_context(self._working_image.getchannel("A"))
+                if normal:
+                    output = stack.enter_context(height_to_normal_map(layer["depth_map"], alpha))
+                else:
+                    output = stack.enter_context(layer["depth_map"].copy())
+                    output.putalpha(alpha)
+                staged = stack.enter_context(staged_output_path(Path(path), overwrite=False))
+                output.save(staged, format="PNG")
+            self._set_status(f"Exported {title} map without changing the atlas.")
+        except (OSError, ValueError, MemoryError) as error:
+            QMessageBox.warning(self, f"Cannot export {title} map", str(error))
 
     def _shading_choose_color(self):
         index = self._shading_list.currentRow()
@@ -3551,6 +3683,10 @@ class TextureAtlasBuilder(QWidget):
 
     def _apply_brush_stroke(self, points) -> None:
         if self._working_image is None or not points:
+            return
+        if (self._inspector.currentIndex() == self._shading_tab_index
+                and self._depth_paint.isChecked()):
+            self._shading_paint_depth(points)
             return
         if self._brush_target.currentData() == "details":
             self._apply_detail_brush_stroke(points)
@@ -8254,6 +8390,8 @@ class TextureAtlasBuilder(QWidget):
     def _material_tab_changed(self, *_args) -> None:
         self._canvas.set_brush_enabled(
             self._inspector.currentIndex() == self._brush_tab_index
+            or (self._inspector.currentIndex() == self._shading_tab_index
+                and self._depth_paint.isChecked())
         )
         if self._inspector.currentIndex() == self._character_skin_tab_index:
             self._show_complexion_preview()

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import load_project, save_project
+from src.core.texture_atlas_shading_layers import materialize_shading_layers
 from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 
@@ -176,6 +177,83 @@ def test_depth_lighting_controls_render_save_and_reopen(builder, tmp_path):
     assert builder._shading_layers[0]["depth_map"] == layer["depth_map"]
     with rendered(builder) as reopened:
         assert reopened.tobytes() == expected_bytes
+
+
+def test_pointer_depth_stroke_protection_history_project_and_map_exports(builder, tmp_path):
+    source = Image.new("RGBA", (64, 64), (100, 100, 100, 123))
+    source.putpixel((32, 30), (10, 20, 30, 0))
+    builder._load_atlas(str(tmp_path / "source.png"), source)
+    builder._regions = [
+        {"name": "surface", "x": 0, "y": 0, "width": 64, "height": 64, "locked": False},
+        {"name": "protected", "x": 30, "y": 30, "width": 2, "height": 2, "locked": True},
+    ]
+    builder._selected = 0
+    builder._reset_history()
+    builder.resize(1200, 800)
+    builder.show()
+    builder._inspector.setCurrentIndex(builder._shading_tab_index)
+    builder._shading_add.click()
+    builder._shading_create_depth.click()
+    builder._shading_strength.setValue(100)
+    builder._shading_elevation.setValue(30)
+    builder._shading_ambient.setValue(0)
+    builder._depth_size.setValue(12)
+    builder._depth_strength.setValue(80)
+    builder._depth_paint.setChecked(True)
+    QApplication.processEvents()
+    assert builder._canvas._brush_enabled
+    start = builder._canvas.mapFromScene(24, 30)
+    end = builder._canvas.mapFromScene(40, 30)
+    QTest.mousePress(builder._canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(builder._canvas.viewport(), end, delay=10)
+    QTest.mouseRelease(builder._canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+    layer = copy.deepcopy(builder._shading_layers[0])
+    with materialize_shading_layers([layer], (64, 64)) as mapped:
+        depth = mapped[0]["depth_map"]
+        assert depth.getpixel((25, 30)) == 208
+        assert depth.getpixel((30, 30)) == 128
+        assert depth.getpixel((32, 30)) == 128
+        assert depth.getpixel((10, 10)) == 128
+        depth_bytes = depth.tobytes()
+    with rendered(builder) as result:
+        assert result.getpixel((30, 30)) == (100, 100, 100, 123)
+        assert result.getpixel((32, 30)) == (10, 20, 30, 0)
+        assert result.tobytes() != builder._working_image.tobytes()
+
+    builder.undo()
+    with materialize_shading_layers(builder._shading_layers, (64, 64)) as layers:
+        assert layers[0]["depth_map"].getpixel((25, 30)) == 128
+    builder.redo()
+    assert builder._shading_layers[0]["depth_map"] == layer["depth_map"]
+
+    for normal in (False, True):
+        destination = tmp_path / ("normal.png" if normal else "height.png")
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+                   return_value=(str(destination), "")):
+            builder._shading_export_depth(normal)
+        with Image.open(destination) as exported:
+            assert exported.size == (64, 64)
+            assert exported.getchannel("A").tobytes() == builder._working_image.getchannel("A").tobytes()
+            if normal:
+                assert exported.mode == "RGBA"
+                assert exported.getpixel((10, 10)) == (128, 128, 255, 123)
+            else:
+                assert exported.mode == "LA"
+                assert exported.getchannel("L").tobytes() == depth_bytes
+        with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+                   return_value=(str(destination), "")), \
+                patch("src.ui.texture_atlas_builder.QMessageBox.warning") as warning:
+            builder._shading_export_depth(normal)
+            warning.assert_called_once()
+
+    project = tmp_path / "painted.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog()
+    builder._shading_remove.click()
+    assert builder._load_project(str(project))
+    assert builder._shading_layers[0]["depth_map"] == layer["depth_map"]
 
 
 def test_shading_tooltips_cycle_and_follow_mode_switches(builder):
