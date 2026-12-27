@@ -2663,3 +2663,7 @@ relevant code and validation scope are unchanged.
   confirmed resolved, no Windows execution or DPI 1.5/2 visual acceptance was
   performed, and the broader Painter redesign, full Atlas requirements,
   whole-suite lifecycle stability, and release gates remain open.
+  Secret scanning found no secrets and CodeQL reported zero Python/Actions
+  alerts. Latest hosted runtime and Windows build runs (`52163058203`,
+  `52163058209`) ended `action_required` with zero jobs; they are not validation
+  results and no approval was requested.
