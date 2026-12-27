@@ -2646,3 +2646,20 @@ relevant code and validation scope are unchanged.
   jobs and needs repository approval; Windows execution and packaged builds
   remain unverified. Whole-suite native abort/hang and external-writer
   overwrite races remain open.
+- **Painter transparency and Continuous Planar Material follow-up — partial:**
+  the Painter canvas now renders transparency over a checkerboard and defaults
+  to showing zero-target-alpha zone overlays; the overlay remains a preview
+  treatment and does not change exported alpha. The default preference is
+  enabled for new settings while an explicitly saved user choice is preserved.
+  Pointer-driven painting, visible painted coverage, exact saved zero/partial
+  alpha, undo, and checkerboard output are covered by the real-window tests.
+  Continuous Planar Material source, shared-material, mapping, and advanced
+  settings now occupy labeled vertical sections; region/origin fields and
+  clear-mask buttons have contextual accessible names, and the long guidance
+  text wraps. At 520×620 the populated dialog scrolls vertically without
+  horizontal scrolling. Linux/offscreen integrated Painter and Atlas dialog /
+  workflow selection passed 225 tests; populated Painter 1280×720 and compact
+  dialog screenshots were inspected. The Windows painting issue is not
+  confirmed resolved, no Windows execution or DPI 1.5/2 visual acceptance was
+  performed, and the broader Painter redesign, full Atlas requirements,
+  whole-suite lifecycle stability, and release gates remain open.
