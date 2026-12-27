@@ -4976,17 +4976,26 @@ class TextureAtlasBuilder(QWidget):
                       and 0 <= second < len(self._regions)
                       and not self._regions[first].get("locked")
                       and not self._regions[second].get("locked"))
-        distinct_edges = (first != second or
-                          self._linked_first_edge.currentData() !=
-                          self._linked_second_edge.currentData())
+        if pair_ready:
+            pair_ready = self._seam_endpoints_are_compatible(
+                self._regions[first], self._linked_first_edge.currentData(),
+                self._regions[second], self._linked_second_edge.currentData())
         self._btn_queue_link.setEnabled(pair_ready)
-        self._btn_blend_pair.setEnabled(pair_ready and distinct_edges)
+        self._btn_blend_pair.setEnabled(pair_ready)
         self._btn_remove_link.setEnabled(self._seam_link_list.currentRow() >= 0)
         self._btn_clear_links.setEnabled(bool(self._seam_links))
         self._btn_blend_links.setEnabled(image_ready and bool(self._seam_links))
         self._btn_correct_wrap.setEnabled(
             image_ready and (self._wrap_horizontal.isChecked() or
                              self._wrap_vertical.isChecked()))
+
+    @staticmethod
+    def _seam_endpoints_are_compatible(first, first_edge, second, second_edge):
+        bounds = ("x", "y", "width", "height")
+        same_box = all(first.get(key) == second.get(key) for key in bounds)
+        opposite = {"left": "right", "right": "left",
+                    "top": "bottom", "bottom": "top"}
+        return not same_box or opposite.get(first_edge) == second_edge
 
     def _refresh_linked_region_choices(self) -> None:
         for combo in (self._linked_first_region, self._linked_second_region):
@@ -5044,6 +5053,11 @@ class TextureAtlasBuilder(QWidget):
         if (self._regions[first_index].get("locked")
                 or self._regions[second_index].get("locked")):
             self._set_status("Unlock both regions before queuing their edge link.")
+            return
+        if not self._seam_endpoints_are_compatible(
+                self._regions[first_index], self._linked_first_edge.currentData(),
+                self._regions[second_index], self._linked_second_edge.currentData()):
+            self._set_status("Choose opposite edges for a self-connected region.")
             return
         self._seam_links.append((
             first_index,
@@ -7668,8 +7682,10 @@ class TextureAtlasBuilder(QWidget):
             return
         first_edge = self._linked_first_edge.currentData()
         second_edge = self._linked_second_edge.currentData()
-        if first_index == second_index and first_edge == second_edge:
-            self._set_status("Choose two distinct edges for a self-connected region.")
+        if not self._seam_endpoints_are_compatible(
+                self._regions[first_index], first_edge,
+                self._regions[second_index], second_edge):
+            self._set_status("Choose opposite edges for a self-connected region.")
             return
         first_region = self._regions[first_index]
         second_region = self._regions[second_index]

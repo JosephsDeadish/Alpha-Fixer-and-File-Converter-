@@ -1,10 +1,11 @@
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
 import pytest
 from PyQt6 import sip
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QListWidget, QPushButton
 
 from src.core.settings_manager import SettingsManager
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
@@ -51,6 +52,59 @@ def _set_regions(builder, regions, selected=0):
 
 def _pixels(image):
     return np.asarray(image).copy()
+
+
+def test_seam_self_links_require_opposite_edges(app):
+    def choices(values):
+        combo = QComboBox()
+        for value in values:
+            combo.addItem(str(value), value)
+        return combo
+
+    controls = SimpleNamespace(
+        _working_image=object(),
+        _regions=[
+            {"x": 0, "y": 0, "width": 4, "height": 4},
+            {"x": 0, "y": 0, "width": 4, "height": 4},
+            {"x": 5, "y": 0, "width": 4, "height": 4},
+        ],
+        _linked_first_region=choices([0, 1, 2]),
+        _linked_second_region=choices([0, 1, 2]),
+        _linked_first_edge=choices(["left", "right", "top", "bottom"]),
+        _linked_second_edge=choices(["left", "right", "top", "bottom"]),
+        _btn_queue_link=QPushButton(),
+        _btn_blend_pair=QPushButton(),
+        _btn_remove_link=QPushButton(),
+        _btn_clear_links=QPushButton(),
+        _btn_blend_links=QPushButton(),
+        _btn_correct_wrap=QPushButton(),
+        _seam_link_list=QListWidget(),
+        _seam_links=[],
+        _wrap_horizontal=QCheckBox(),
+        _wrap_vertical=QCheckBox(),
+        _set_status=Mock(),
+        _require_image=lambda: True,
+        _seam_endpoints_are_compatible=TextureAtlasBuilder._seam_endpoints_are_compatible,
+    )
+    opposite = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
+    for second_region in (0, 1, 2):
+        controls._linked_second_region.setCurrentIndex(second_region)
+        for first in opposite:
+            controls._linked_first_edge.setCurrentIndex(
+                controls._linked_first_edge.findData(first))
+            for second in opposite:
+                controls._linked_second_edge.setCurrentIndex(
+                    controls._linked_second_edge.findData(second))
+                TextureAtlasBuilder._update_seam_controls(controls)
+                expected = second_region == 2 or opposite[first] == second
+                assert controls._btn_queue_link.isEnabled() == expected
+                assert controls._btn_blend_pair.isEnabled() == expected
+                if not expected:
+                    TextureAtlasBuilder._queue_linked_region_edge(controls)
+                    TextureAtlasBuilder._correct_linked_region_edges(controls)
+                    assert not controls._seam_links
+                    assert "opposite edges" in controls._set_status.call_args.args[0]
+
 
 def test_seam_actions_follow_image_pair_queue_and_wrap_prerequisites(atlas_builder):
     builder = atlas_builder

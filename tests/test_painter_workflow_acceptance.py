@@ -9,7 +9,7 @@ from PyQt6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, Q
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QFont, QIcon, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QLabel, QMessageBox, QPushButton,
+    QApplication, QBoxLayout, QComboBox, QGroupBox, QLabel, QMessageBox, QPushButton,
 )
 
 from src.core.settings_manager import SettingsManager
@@ -195,6 +195,22 @@ def test_open_button_confirms_before_replacing_changed_image(painter, app, tmp_p
         assert painter.open_image_path(str(other))
 
 
+def test_painter_shows_image_identity_and_clear_all_remains_available(
+        painter, app, tmp_path):
+    source, _ = open_image(painter, tmp_path)
+    painter.resize(1280, 720)
+    painter.show()
+    app.processEvents()
+    assert source.name in painter._status_lbl.text()
+    assert str(source) in painter._status_lbl.accessibleDescription()
+    assert painter._btn_clear_all.isVisible()
+    draw(painter, app, "rect", (2, 2), (10, 10))
+    assert painter._canvas._masks[0].any()
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        painter._btn_clear_all.click()
+    assert not any(mask.any() for mask in painter._canvas._masks)
+
+
 def test_shared_zone_feedback_keeps_confirmations_without_next_instructions(
         painter, tmp_path):
     open_image(painter, tmp_path, size=(32, 24))
@@ -366,6 +382,42 @@ def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
     assert "Zone 1" in painter._status_lbl.text()
     assert "px" in painter._status_lbl.text()
     assert "%" in painter._status_lbl.text()
+
+
+@pytest.mark.parametrize("theme_name,size", [
+    ("Panda Dark", (1280, 720)),
+    ("Panda Light", (1920, 1080)),
+])
+def test_populated_themed_inspector_keeps_controls_reachable(
+        painter, app, tmp_path, theme_name, size):
+    from src.ui.theme_engine import PRESET_THEMES, build_stylesheet
+
+    painter.setStyleSheet(build_stylesheet(PRESET_THEMES[theme_name]))
+    font = QFont(painter.font())
+    font.setPixelSize(13)
+    painter.setFont(font)
+    open_image(painter, tmp_path)
+    painter.resize(*size)
+    painter.show()
+    app.processEvents()
+    painter._adapt_controls()
+    app.processEvents()
+
+    card = painter._active_zone_card
+    for control in (painter._active_zone_combo, painter._ze_name_edit,
+                    painter._ze_alpha_spin):
+        assert card.rect().contains(control.geometry())
+        assert control.width() >= control.minimumSizeHint().width()
+    tabs = painter._inspector_tabs.tabBar()
+    assert tabs.tabRect(tabs.count() - 1).right() < tabs.width()
+    table = painter._zone_layers
+    assert table.horizontalScrollBar().maximum() > 0
+    assert table.columnWidth(3) >= painter._zone_group_combos[0].sizeHint().width()
+    assert table.columnWidth(5) >= painter._zone_priority_spins[0].sizeHint().width()
+    assert not any(
+        widget.isVisible() and widget.title() == "Image"
+        for widget in painter.findChildren(QGroupBox)
+    )
 
 
 @pytest.mark.parametrize("theme_name", ["Panda Dark", "Panda Light"])

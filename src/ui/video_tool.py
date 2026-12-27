@@ -6279,7 +6279,10 @@ class VideoToolDialog(QDialog):
 
     def _start_media_import(self, paths, insert_row, *, video_only):
         global _media_import_pool
-        if not paths or self.is_exporting() or self._media_import_task is not None:
+        if not paths or self.is_exporting():
+            return
+        if self._media_import_task is not None:
+            self._set_import_status("The previous import is still finishing. Try again shortly.")
             return
         if _media_import_pool is None:
             _media_import_pool = QThreadPool()

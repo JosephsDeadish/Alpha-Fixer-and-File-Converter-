@@ -107,7 +107,7 @@ def test_gif_visual_browser_uses_existing_import_path_and_native_picker(
         app.processEvents()
 
 
-def test_video_visual_browser_routes_media_through_existing_loaders(
+def test_video_visual_browser_routes_media_through_import_worker(
         app, settings, monkeypatch):
     selected = ["/tmp/clip.mp4", "/tmp/still.png", "/tmp/other.webm"]
     _FakeBrowser.selected = selected
@@ -115,19 +115,17 @@ def test_video_visual_browser_routes_media_through_existing_loaders(
         "src.ui.shared_asset_browser.SharedAssetBrowserDialog", _FakeBrowser,
     )
     builder = VideoToolDialog()
-    load_videos = Mock()
+    import_media = Mock()
     load_images = Mock()
-    builder._load_video_paths = load_videos
+    builder._start_media_import = import_media
     builder._load_image_paths = load_images
     try:
         _register_browser_tooltip(builder, builder._btn_visual_browse, settings)
         builder._open_visual_browser()
-        load_videos.assert_called_once_with(
-            [selected[0], selected[2]], insert_row=0,
-        )
-        load_images.assert_called_once_with([selected[1]], insert_row=0)
+        import_media.assert_called_once_with(selected, 0, video_only=False)
+        load_images.assert_not_called()
         assert _FakeBrowser.options["location_key"] == "video_asset_browser_location"
-        load_videos.reset_mock()
+        import_media.reset_mock()
         load_images.reset_mock()
         with patch.object(
             QFileDialog, "getOpenFileNames",
@@ -138,9 +136,7 @@ def test_video_visual_browser_routes_media_through_existing_loaders(
         ):
             builder._add_video()
             builder._add_images()
-        load_videos.assert_called_once_with(
-            ["/tmp/native-clip.mp4"], insert_row=0,
-        )
+        import_media.assert_called_once_with(["/tmp/native-clip.mp4"], 0, video_only=True)
         load_images.assert_called_once_with(
             ["/tmp/native-still.png"], insert_row=0,
         )

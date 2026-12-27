@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QTimer, Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QPushButton
 
 from src.core import video_export
 from src.ui import video_tool as vt
@@ -855,12 +855,40 @@ def test_gui_import_is_responsive_cancelled_and_discards_late_result(dialog):
         QTimer.singleShot(0, lambda: ticks.append(True))
         pump_until(lambda: bool(ticks))
         dialog._start_media_import(["second.mp4"], 0, video_only=True)
-        dialog._cancel_media_import()
+        dialog._media_import_progress.findChild(QPushButton).click()
+        assert dialog._media_import_task.cancelled.is_set()
         release.set()
         pump_until(lambda: dialog._media_import_task is None)
         loader.assert_called_once()
     assert closed.is_set()
     assert dialog._clips == original
+
+
+def test_gui_drop_routes_to_import_worker(dialog):
+    with patch.object(dialog, "_start_media_import") as start:
+        dialog._clip_list.files_dropped.emit(["movie.mp4", "still.png"], 2)
+    start.assert_called_once_with(["movie.mp4", "still.png"], 2, video_only=False)
+
+
+def test_accept_during_export_still_defers_close_without_import(dialog):
+    worker = Mock()
+    worker.outcome = "cancelled"
+    worker.cancel.return_value = True
+    dialog._export_worker = worker
+    dialog._export_snapshot = []
+    dialog._export_content_enabled = True
+    dialog._export_shortcuts = []
+    progress = vt.QProgressDialog("Exporting", "Cancel", 0, 0, dialog)
+    dialog._export_progress = progress
+    progress.canceled.connect(dialog._cancel_export)
+    with patch.object(dialog._project, "allow_close", return_value=True):
+        dialog.accept()
+        assert dialog._export_deferred_result == vt.QDialog.DialogCode.Accepted
+        assert dialog.is_exporting()
+        dialog._on_export_finished()
+    assert not dialog.is_exporting()
+    assert dialog._close_cleanup_complete
+    assert dialog._clips == []
 
 
 def test_import_frame_scan_terminates_process_when_cancelled():

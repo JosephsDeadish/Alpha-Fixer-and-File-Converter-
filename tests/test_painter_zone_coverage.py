@@ -30,6 +30,23 @@ def flush():
     QTest.qWait(70)
 
 
+def test_open_updates_detected_zone_coverage_immediately(painter):
+    widget, path = painter
+    pixels = np.full((10, 12, 4), (40, 50, 60, 255), dtype=np.uint8)
+    pixels[:, :6, 3] = 64
+    Image.fromarray(pixels).save(path)
+    assert widget.open_image_path(str(path))
+    canvas = widget._canvas
+    active = canvas.get_active_zone()
+    text = widget._zone_coverage_lbl.text()
+    assert widget._active_zone_combo.currentText() in text
+    assert f"Alpha: {canvas._zone_alphas[active]} / 255" in text
+    count = int(np.count_nonzero(canvas._masks[active]))
+    assert count > 0
+    assert f"{count:,} / {canvas._img_w * canvas._img_h:,} pixels" in text
+    assert not widget._zone_coverage_timer.isActive()
+
+
 def test_coverage_semantics_selection_and_nonmutation(painter):
     widget, path = painter
     c = widget._canvas

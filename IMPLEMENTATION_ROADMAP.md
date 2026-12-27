@@ -67,6 +67,108 @@ competing implementations or redundant feature lists:
 Incremental correction evidence will be recorded here with exact scope.
 Unchecked items remain open even when one component is repaired.
 
+- 2026-12-27 diagnostic baseline at `274cb67`: offscreen
+  `tests/test_texture_atlas_workflows_e2e.py` completed **53 passed** in
+  3.99 seconds, with three Pillow deprecation warnings and no native abort.
+  The strict ordered History UX → GIF drag/layout → MainWindow lifecycle
+  selection completed **98 passed, one skipped, one failed** in 58.61 seconds.
+  The failure is the unchanged Linux resource-plateau assertion: sampled FDs
+  dropped from 19 to 15 after the seventh cycle, rather than increasing;
+  Python threads stayed at two and Qt pool threads at zero. A separate
+  instrumented run of the same 15-cycle function passed with constant
+  descriptor owners. These results do not identify the historical Qt abort,
+  establish a full-suite pass, or justify relaxing the plateau assertion.
+- 2026-12-27 independent GIF regression audit: animated-format, transform,
+  undo/redo, timing, export-responsiveness, shutdown and PNG-export modules
+  completed **149 passed, one failed** in 29.73 seconds. The unchanged
+  `test_selected_frame_override_and_inheritance_with_multiple_selection`
+  expected the second selected frame to retain 140 ms, but the current slider
+  applied 320 ms to both selected frames. Its UI explicitly describes editing
+  all selected frames; reconcile this behavioral/test contract before claiming
+  complete GIF acceptance. No assertion was weakened or removed.
+- [x] Correct shared-browser enumeration to retain child directories under
+  file-extension filters, with folder activation and directory metadata
+  distinct from selectable files. Preserve exact paths and native selection.
+  The implementing agent reports **25 browser tests passed**.
+- [x] Route Selective Alpha tool/tab drops to Painter rather than offering
+  only Alpha Fixer/Converter. The implementing agent reports **seven focused
+  routing tests passed**; a broader run emitted one failure and then hung
+  before a traceback, so that run is incomplete.
+- [x] Bound connected-color and linked-edge dialog content with scrolling,
+  keep primary actions outside the scrolled content, add keyboard seed
+  selection and update seam actions from actual prerequisites. The Atlas
+  agent reports **120 passed, one deselected** across dialog, seam-protection,
+  Builder UI/copy-dialog and tooltip tests. The deselected unrelated Alpha
+  tooltip inventory case had failed on an unexpected `asset_browser_controls`
+  registration; it remains open. Populated **synthetic** 640×480 dialogs were
+  visually inspected: no horizontal scrollbar and primary buttons visible.
+  These are geometry checks, not representative rendered-quality acceptance.
+- [ ] Painter populated visual acceptance remains open: public cached
+  `argb-32bpp_MipMaps-1.dds` loaded in offscreen Panda Dark at 1280×720 and
+  Panda Light at 1920×1080, scale 1 with 13px font. Open Image and Save were
+  immediately visible and the canvas was prominent, but active-zone controls,
+  zone-table headers and inspector tabs were visibly squeezed/clipped.
+  Screenshots were inspected, not accepted as a polished layout. The remaining
+  screen/scale/font matrix, real painting/export acceptance and native Windows
+  behavior must not be inferred from these captures.
+- [x] Move Painter Open Image and Save into the primary canvas toolbar, provide
+  concise first-use guidance, and route canvas drops through one supported-file
+  loader with single-local-image validation and unsaved-painting confirmation.
+  The Painter agent reports **397 tests passed before the final DDS extension
+  adjustment**, then verified DDS readability and syntax separately; that
+  count must not be presented as a final-state full regression.
+  The added first-use workflow covers canvas-drop loading, painting alpha 64,
+  cancelling a replacement without losing edits, and saving with comparison
+  of every RGBA pixel. Follow-up geometry changes remove the empty Image
+  header, reflow the active-zone card, compact inspector tabs and give table
+  controls readable widths with horizontal scrolling instead of squeezing.
+  New populated DDS captures at the same two sizes/themes were inspected:
+  Open/Save/Clear All, active-zone editors and inspector tabs were legible;
+  the table requires scrolling for later columns. Those captures exposed
+  stale pre-load zone/alpha coverage text. Loading now immediately refreshes
+  coverage after automatic zone detection; the implementing agent's focused
+  DDS check reported Zone 1 Slate, alpha 255 and 49,738 pixels consistently,
+  and the two-alpha fixture detected both zones. This final text refresh was
+  functionally checked, not recaptured for visual acceptance. These captures
+  do not complete all visual acceptance.
+- [x] Move Video GUI importing to one dedicated worker: unknown frame-count
+  fallback previously decoded the entire video through `count_frames()` on
+  the GUI thread; initial frame decode also ran there. Import now prepares
+  clips and the first preview off-thread, dispatches GUI mutation on completion,
+  exposes cancellation and bounds the explicit FFmpeg frame scan. Thumbnail
+  generation resizes already decoded frames; it was not established as the
+  cause of the reported Windows stall.
+  The implementing agent reports **four focused tests passed**, including an
+  actual encoded, **generated** 11,591-frame / 463.64-second video and medium
+  random seeks (3.19 seconds); this is a **32×24 FFmpeg test pattern**, not the
+  user's real-world source or high-resolution performance acceptance. Another
+  **six cancellation/lifecycle/stream/undo checks passed** (0.54 seconds);
+  the async visual-browser dispatch test function passed when invoked directly,
+  not as a pytest suite. Responsiveness/cancellation assertions passed, but
+  independent elapsed-time measurements were not recorded.
+- [ ] Video long-media acceptance remains partial: some underlying probe and
+  decoder calls are not immediately interruptible. A broader export/
+  responsiveness run emitted a failure near
+  `test_reused_video_dialog_reopens_without_released_clip_rows[True-accept]`,
+  then hung and was stopped before a traceback. The failing/hanging case is
+  not established as caused by this change and remains unverified. The actual
+  packaged Windows input, representative high-resolution mixed/many-clip
+  collections, sustained playback and the preview/timeline layout matrix
+  remain outstanding.
+- [x] Remove temporary validation images, audio/media fixtures and test
+  directories from the final repository tree; retained inspection files are
+  outside the repository. Secret scanning of changed source/tests found no
+  secrets. Review identified a same-region seam queue prerequisite gap:
+  matching bounds must link opposite edges, not just distinct edges. The
+  queue and immediate blend now share that invariant, with a focused regression
+  reported passing (one test). Security and final committed-code verification
+  remain pending.
+- Change tracking: `e6a46e0` introduced the repair-priority reconciliation and
+  initial browser/Painter/Atlas/Video edits. `72eeb7f` completed direct Painter
+  tab routing and removed accidentally included iteration artifacts from the
+  final tree. Later follow-up fixes and current security/hosted status must be
+  recorded separately; neither commit completes the application-wide pass.
+
 - [x] Converter compact-layout fix is present; its focused layout suite passed
   (45 tests).
 - [x] Texture Atlas Builder has foundational core/UI implementation; its

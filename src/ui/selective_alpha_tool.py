@@ -3265,7 +3265,7 @@ class SelectiveAlphaTool(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self._zone_layers.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         self._zone_layers.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -3277,8 +3277,9 @@ class SelectiveAlphaTool(QWidget):
         self._zone_layers.verticalHeader().hide()
         self._zone_layers.horizontalHeader().setMinimumSectionSize(18)
         self._zone_layers.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Stretch
+            0, QHeaderView.ResizeMode.Fixed
         )
+        self._zone_layers.setColumnWidth(0, 130)
         for column, width in ((1, 34), (2, 34), (3, 48), (4, 38), (5, 48)):
             self._zone_layers.horizontalHeader().setSectionResizeMode(
                 column, QHeaderView.ResizeMode.Fixed
@@ -3337,7 +3338,6 @@ class SelectiveAlphaTool(QWidget):
             group_combo.addItem("2", "Group 2")
             group_combo.addItem("3", "Group 3")
             group_combo.setMinimumWidth(0)
-            group_combo.setMaximumWidth(48)
             group_combo.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
             )
@@ -3397,6 +3397,7 @@ class SelectiveAlphaTool(QWidget):
         )
         self._btn_zone_duplicate.clicked.connect(self._duplicate_active_zone)
         zv.addWidget(self._btn_zone_duplicate)
+        zv.addWidget(self._btn_clear_all)
         self._zone_layer_status_lbl = QLabel("")
         self._zone_layer_status_lbl.setWordWrap(True)
         self._zone_layer_status_lbl.setAccessibleName("Alpha zone layer status")
@@ -4237,6 +4238,10 @@ class SelectiveAlphaTool(QWidget):
             "Switch among Zones, Clipboard, Saved Masks and Layouts, and View settings."
         )
         self._inspector_tabs = inspector_tabs
+        inspector_tabs.setStyleSheet(
+            "QTabWidget#painterInspectorTabs QTabBar::tab {"
+            " min-width: 0px; padding-left: 5px; padding-right: 5px; }"
+        )
         zones_page = QWidget()
         zones_layout = QVBoxLayout(zones_page)
         zones_layout.setContentsMargins(4, 4, 4, 4)
@@ -4281,9 +4286,7 @@ class SelectiveAlphaTool(QWidget):
             page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         inspector_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         inspector_layout.addWidget(inspector_tabs, 1)
-        lv.removeWidget(wf_box)
-        wf_box.setParent(self)
-        root.insertWidget(0, wf_box)
+        wf_box.hide()
         self._capability_lbl.setParent(self)
         self._session_status_lbl.setParent(self)
         self._next_step_lbl.setParent(self)
@@ -4579,15 +4582,11 @@ class SelectiveAlphaTool(QWidget):
         self._size_zone_layer_rows()
         large_font = self.font().pixelSize() >= 20
         compact_toolbar = large_font or self.width() < 820
-        self._inspector_tabs.setTabText(
-            2, "Saved" if compact_toolbar else "Saved Masks/Layouts"
-        )
+        self._inspector_tabs.setTabText(2, "Saved")
         self._toolbar_main.setDirection(QBoxLayout.Direction.LeftToRight)
         self._btn_open.setText(self._open_full_text)
         self._btn_save.setText("Save" if compact_toolbar else self._save_full_text)
-        self._btn_clear_all.setText(
-            "Clear" if compact_toolbar else self._clear_all_full_text
-        )
+        self._btn_clear_all.setText(self._clear_all_full_text)
         self._tool_settings_btn.setText(
             "" if large_font else
             "Settings" if compact_toolbar else "Tool settings"
@@ -4619,10 +4618,14 @@ class SelectiveAlphaTool(QWidget):
         )
         if self._btn_zone_duplicate.text() != duplicate_text:
             self._btn_zone_duplicate.setText(duplicate_text)
-        for column, section_width in (
-                ((1, 30), (2, 30), (3, 42), (4, 34), (5, 42))
-                if compact_layer_headers
-                else ((1, 42), (2, 42), (3, 54), (4, 48), (5, 54))):
+        metrics = self._zone_layers.horizontalHeader().fontMetrics()
+        widths = [
+            max(38, metrics.horizontalAdvance(label) + 18)
+            for label in header_labels[1:]
+        ]
+        widths[2] = max(widths[2], self._zone_group_combos[0].sizeHint().width())
+        widths[4] = max(widths[4], self._zone_priority_spins[0].sizeHint().width())
+        for column, section_width in enumerate(widths, 1):
             if self._zone_layers.columnWidth(column) != section_width:
                 self._zone_layers.setColumnWidth(column, section_width)
 
@@ -4645,12 +4648,18 @@ class SelectiveAlphaTool(QWidget):
         changed = False
         for row in self._responsive_rows:
             widgets = [row.itemAt(i).widget() for i in range(row.count())]
-            needed = sum(w.sizeHint().width() for w in widgets if w is not None)
+            needed = sum(
+                w.minimumSizeHint().width() if w is self._ze_name_edit
+                else w.width() if w is self._ze_swatch_btn
+                else w.sizeHint().width()
+                for w in widgets if w is not None
+            )
             needed += max(0, len(widgets) - 1) * max(0, row.spacing())
             direction = (QBoxLayout.Direction.LeftToRight if needed <= available_for(row)
                          else QBoxLayout.Direction.TopToBottom)
             if row.direction() != direction:
                 row.setDirection(direction)
+                self._active_zone_card.updateGeometry()
                 changed = True
         buttons = list(self._tool_btns.values())
         available = max(1, self._palette_scroll.viewport().width() - 8)
@@ -5337,6 +5346,11 @@ class SelectiveAlphaTool(QWidget):
         self._tool_context_lbl.setText(f"{active_tool} · {zone_name}")
         self._status_lbl.setText(
             f"{active_tool.split(' · ', 1)[0]}  ·  {zone_name}  ·  {size} px  ·  {zoom}%"
+            + (f"  ·  {os.path.basename(self._src_path)}" if self._src_path else "")
+        )
+        self._status_lbl.setAccessibleDescription(
+            "Shows the active tool, zone, brush size, zoom, and loaded image path: "
+            + (self._src_path or "none")
         )
         self._status_lbl.show()
         self._sync_guidance_palette()
@@ -6931,8 +6945,11 @@ class SelectiveAlphaTool(QWidget):
                 "Auto-populate zones skipped after load error: %s", _exc
             )
             # Non-fatal: image is loaded; auto-detection just skipped
+        self._zone_coverage_timer.stop()
+        self._update_zone_coverage()
         self._refresh_session_status()
         self._saved_workspace_signature = self._workspace_signature()
+        self._update_status()
         return True
 
     def _auto_populate_zones_from_image(self) -> int:
