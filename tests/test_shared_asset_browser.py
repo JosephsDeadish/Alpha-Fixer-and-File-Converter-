@@ -5,6 +5,7 @@ from PIL import Image
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget
 
@@ -92,6 +93,24 @@ def test_browser_can_clear_selection_and_filter_without_losing_hidden_selection(
     assert not dialog._select_button.isEnabled()
 
 
+def test_hiding_selected_file_invalidates_pending_preview(browser):
+    dialog, _settings, source_dir = browser
+    dialog._files.item(0).setSelected(True)
+    generation = dialog._preview_generation
+    cancel = dialog._preview_cancel
+
+    dialog._filter.setText("beta")
+
+    assert cancel.is_set()
+    assert dialog._preview_generation > generation
+    assert "hidden by the current filter" in dialog._preview.text()
+    dialog._preview_finished(
+        generation, str(source_dir / "alpha.png"),
+        QImage(1, 1, QImage.Format.Format_RGB32), (31, 19), None,
+    )
+    assert "hidden by the current filter" in dialog._preview.text()
+
+
 def test_browser_details_and_selected_preview_expose_file_metadata(browser, app):
     dialog, _settings, source_dir = browser
     expected = str(source_dir / "alpha.png")
@@ -118,12 +137,18 @@ def test_browser_favorites_remember_and_native_dialog_remains_available(
     assert expected in settings.get("asset_browser_favorites", [])
     favorite_index = dialog._favorites_combo.findData(expected)
     assert favorite_index >= 0
+    dialog._metadata.setText("Reset before favorite")
+    dialog._filter.setText("beta")
     dialog._open_favorite(favorite_index)
+    assert dialog._filter.text() == ""
+    assert expected in dialog._selected_paths
     for _ in range(100):
         app.processEvents()
-        if "Dimensions:" in dialog._metadata.text():
+        if (expected in dialog._files.selected_paths()
+                and "Dimensions:" in dialog._metadata.text()):
             break
         QTest.qWait(10)
+    assert expected in dialog._files.selected_paths()
     assert "Dimensions: 31 × 19" in dialog._metadata.text()
 
     selected = [str(source_dir / "beta.jpg")]

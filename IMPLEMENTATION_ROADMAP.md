@@ -1618,7 +1618,9 @@ remains the home for full atlas editing.
   Converter. The initial picker reuses the existing queue's bounded lazy
   thumbnails, preview decoder, and current per-tool import path; it offers
   thumbnail/list/detail views, metadata, filters, favorites, remembered
-  locations, and multi-selection while retaining native dialogs.
+  locations, and multi-selection while retaining native dialogs. Regression
+  coverage verifies selection across views and filters, stale-preview
+  invalidation, favorite restoration, tooltip modes, and native-dialog use.
 - [ ] Extend the existing Atlas searchable thumbnail/favorites catalog across
   eligible tools with original/replacement comparison and reviewed cross-tool
   handoffs; preserve current per-tool asset state rather than creating a

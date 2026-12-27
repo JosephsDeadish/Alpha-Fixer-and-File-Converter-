@@ -412,6 +412,7 @@ class SharedAssetBrowserDialog(QDialog):
         path = self._favorites_combo.itemData(index)
         if not path:
             return
+        self._filter.clear()
         if os.path.isdir(path):
             self._set_location(path)
             return
@@ -486,6 +487,9 @@ class SharedAssetBrowserDialog(QDialog):
         if self._selected_paths.intersection(self._visible_paths):
             QTimer.singleShot(0, self._selection_changed)
         elif self._selected_paths:
+            self._preview_cancel.set()
+            self._preview_cancel = threading.Event()
+            self._preview_generation += 1
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Selection is hidden by the current filter")
             self._metadata.setText(
