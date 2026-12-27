@@ -3165,6 +3165,9 @@ def _validate_project(document: dict) -> dict:
         names.add(name)
     if type(document["settings"]) is not dict:
         raise ValueError("Invalid atlas project settings")
+    if "shading_layers" in document["settings"]:
+        from .texture_atlas_shading_layers import validate_shading_layers
+        validate_shading_layers(document["settings"]["shading_layers"], size)
     working_png = document["working_png"]
     if working_png is not None:
         if type(working_png) is not str or len(working_png) > MAX_PROJECT_BYTES:

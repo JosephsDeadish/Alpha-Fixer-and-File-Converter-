@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 from contextlib import ExitStack, closing, contextmanager
 import io
 
@@ -135,3 +136,20 @@ def materialize_shading_layers(layers, size):
                 materialized["color"] = tuple(layer["color"])
             result.append(materialized)
         yield result
+
+
+def resize_shading_layers(layers, old_size, new_size):
+    """Resize captured masks using nearest-neighbor sampling, without mutation."""
+    old_size = _validate_size(old_size)
+    new_size = _validate_size(new_size)
+    validate_shading_layers(layers, old_size)
+    result = copy.deepcopy(layers)
+    for layer in result:
+        if layer.get("mask") is not None:
+            with closing(_decode_mask(layer["mask"], old_size)) as mask:
+                with closing(mask.resize(new_size, Image.Resampling.NEAREST)) as resized:
+                    with io.BytesIO() as buffer:
+                        resized.save(buffer, format="PNG")
+                        layer["mask"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    validate_shading_layers(result, new_size)
+    return result

@@ -399,6 +399,12 @@ working feature or focused test result does not complete a stage.
   confirms the tested macOS configurations and one Ubuntu onefile run; it
   does not explain or rule out the earlier intermittent Ubuntu startup hang.
   Later runs on `02f97e2` require approval and are not validation results.
+- [x] On `efcd74e`, attempt 2 of
+  [fresh-machine run 52080731790](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52080731790)
+  passed all six Windows, Ubuntu and macOS folder/onefile jobs.
+  [Windows build run 52080731780](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52080731780),
+  attempt 2, passed both executable builds and all three native DPI jobs.
+  These passes do not explain the earlier intermittent Ubuntu onefile hang.
 - [ ] Run `52053708941` one-file diagnosis: the Windows folder audit and Ubuntu
   one-file audit passed. The Windows one-file executable was built, then its
   first packaged launch showed the window, requested the 1.5-second smoke
@@ -1084,12 +1090,21 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   its unchanged reference-luminance transfer. The shared renderer now also
   supports color, opacity and blend modes, with initial character and foliage
   color presets and serializable region-mask helpers. These are starting
-  primitives, not automatic anatomy or material recognition. The layer API
-  still has no workspace controls, project persistence or undo integration;
-  it is not a finished shading or depth workflow. Focused shared-renderer
-  tests passed (33), as did shading-serialization and adjacent Atlas core
-  tests (144). The material-named color checks use synthetic single pixels;
-  they do not satisfy the rendered-quality fixture requirement.
+  primitives, not automatic anatomy or material recognition. The new
+  Shading & Depth inspector adds reorderable editable layers, selected-region
+  snapshots, visibility, color, blending, strength, opacity and starting
+  profiles. Existing canvas, material/complexion previews, reconstruction
+  and workspace LODs composite shading; projects, recovery, undo/redo and
+  atlas resize preserve its state. Direction, softness, depth painting and
+  the broader relighting workflow remain open. Focused UI, core and workspace
+  regressions passed (237 plus three selected workflow tests before review
+  fixes; 167 Atlas and six workspace safety tests afterwards). Six selected
+  Converter/Painter/GIF tests and 80 subtests passed. The full workspace
+  end-to-end run and a separate workspace case aborted during Qt teardown
+  involving deleted QSettings. A synthetic face
+  screenshot and before/after were inspected: the current effect is a global
+  color tint, not verified anatomical or environmental volume. This does
+  not satisfy representative rendered-quality acceptance.
 - [ ] Add texture-based silhouette compensation for unwanted modeled
   features using Neutralize, Blend, Repurpose, Counter-shade and Redesign.
   Support footwear, sandals, boots, sleeves/cuffs, clothing and armor edges,
@@ -1128,10 +1143,9 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   quality as well as deterministic correctness, alpha/protection, undo/recovery,
   filenames and offline operation. Synthetic 2D checks alone are not visual
   acceptance or proof of arbitrary 3D projection.
-- [ ] Restore the Atlas tooltip-inventory regression: all three mode cases
-  fail on the existing `9eabdc4` baseline because the inventory omits the
-  workspace splitter, visual batch replacement and asset-library controls.
-  This increment adds no controls and does not change those assertions.
+- [x] Restore the Atlas tooltip-inventory regression: include the workspace
+  splitter, visual batch replacement, asset-library controls and new shading
+  inspector controls. All three mode cases pass, including cycling checks.
 
 - [ ] Provide a beginner-friendly Smart Apply workflow combining automatic
   fitting, curved directional flow, intelligent wrapping, editable mesh

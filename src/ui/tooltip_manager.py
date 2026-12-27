@@ -10815,17 +10815,17 @@ _DYNAMIC_MENU_TIPS = {
     ),
     "atlas_detail_display": (
         [
-            "Show the original atlas before the detail layers; this changes the preview only.",
-            "Toggle the before-view to compare the untouched atlas with its detail-layer composite.",
+            "Show the original atlas before shading and detail layers; this changes the preview only.",
+            "Toggle the before-view to compare the untouched atlas with its layered composite.",
             "The base image and layer data remain unchanged when this preview option is toggled.",
         ],
         [
-            "Compare the original atlas with the version that includes detail layers.",
+            "Compare the original atlas with the version that includes shading and detail layers.",
             "This only changes the preview; saved image data is not edited.",
             "Toggle the original-image view on or off.",
         ],
         [
-            "Show the untouched atlas before detail layers for comparison; this is preview-only.",
+            "Show the untouched atlas before shading and detail layers for comparison; this is preview-only.",
             "Flip between original and layered preview. Nothing gets secretly rewritten.",
             "The checkbox changes what you see, not the damn source pixels.",
         ],
@@ -11324,6 +11324,30 @@ _DYNAMIC_MENU_TIPS = {
         ],
     ),
 }
+_SHADING_HELP = {
+    "list": ("Select a layer in bottom-to-top compositing order.", "Pick a shading layer to edit.", "Pick the layer you want to mess with."),
+    "add": ("Add a new highlight layer to the stack.", "Make a new highlight layer.", "Add another highlight to the stack."),
+    "remove": ("Remove the selected shading layer from the project.", "Delete the chosen shading layer.", "Kick the selected shading layer out."),
+    "down": ("Move the selected layer earlier in compositing order.", "Move this layer down the list.", "Move this layer down the damn stack."),
+    "up": ("Move the selected layer later in compositing order.", "Move this layer up the list.", "Move this layer up the damn stack."),
+    "kind": ("Select highlight or shadow for this layer.", "Choose highlight or shadow.", "Choose the highlight or shadow flavor."),
+    "visible": ("Toggle the selected layer in previews and output.", "Show or hide this layer.", "Hide this layer without throwing it away."),
+    "strength": ("Adjust the intensity of the selected shading layer.", "Set how strong the shading is.", "Dial the shading intensity up or down."),
+    "opacity": ("Adjust the selected shading layer's opacity.", "Set how much of this layer shows.", "Control how much of this layer gets through."),
+    "blend": ("Select the selected layer's compositing blend mode.", "Choose how this layer mixes with the image.", "Pick how this layer mixes its colors."),
+    "color": ("Choose a custom RGB shading color.", "Pick a color for this shading layer.", "Give this shading layer a new color."),
+    "clear_color": ("Restore the selected layer's default shading color.", "Use the normal highlight or shadow color again.", "Ditch the custom color and use the default."),
+    "region": ("Capture the selected unlocked region as a mask snapshot.", "Limit this layer to a copy of the selected region.", "Grab the selected unlocked region as this layer's mask."),
+    "clear_region": ("Remove the selected layer's region mask snapshot.", "Remove this layer's saved region limit; locks still apply.", "Drop the captured region mask; locks still rule."),
+    "profile": ("Select a preset color-shading profile.", "Choose a starting shading style.", "Pick a shading starting point, not magic lighting."),
+    "apply_profile": ("Append the selected profile as editable layers.", "Add the chosen shading style to the list.", "Drop the chosen profile into the layer stack."),
+}
+for _name, (_normal, _beginner, _unfiltered) in _SHADING_HELP.items():
+    _key = "atlas_shading_" + _name
+    _NORMAL[_key] = [_normal, _normal + " The base atlas is not modified."]
+    _DUMBED[_key] = [_beginner, _beginner + " Your original image stays the same."]
+    _VULGAR[_key] = [_unfiltered, _unfiltered + " The original pixels stay the hell put."]
+
 for _tip_key, _modes in _DYNAMIC_MENU_TIPS.items():
     _NORMAL[_tip_key], _DUMBED[_tip_key], _VULGAR[_tip_key] = _modes
 

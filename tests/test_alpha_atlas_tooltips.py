@@ -233,8 +233,9 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
     settings.get.side_effect = lambda key, default=None: (
         mode if key == "tooltip_mode" else default
     )
+    settings.get_shortcut_binding.side_effect = lambda _key, default: default
     manager = TooltipManager(settings)
-    builder = TextureAtlasBuilder()
+    builder = TextureAtlasBuilder(settings)
     inventory = {
         "atlas_open": ("_btn_open_atlas",), "atlas_detect": ("_btn_detect",),
         "atlas_select": ("_btn_rectangle",), "atlas_undo": ("_btn_undo",),
@@ -254,6 +255,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_extract_all": ("_btn_extract_all",),
         "atlas_replace_selected": ("_btn_replace_selected",),
         "atlas_replace_batch": ("_btn_replace_batch",),
+        "asset_browser_controls": ("_btn_visual_replace_batch",),
         "atlas_replacement_options": ("_replacement_options_btn",),
         "atlas_replacement_alpha_mode": ("_replacement_alpha_mode",),
         "atlas_reference_alpha": ("_replacement_reference_path", "_btn_reference_alpha"),
@@ -383,9 +385,25 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_asset_type_filter", "_asset_category_filter",
             "_asset_favorites_only", "_asset_list", "_asset_preview",
             "_asset_status", "_btn_asset_import", "_btn_asset_save_current",
-            "_btn_asset_apply", "_btn_asset_favorite", "_btn_asset_export",
-            "_btn_asset_delete",
+            "_btn_asset_apply", "_btn_asset_browse", "_btn_asset_favorite",
+            "_btn_asset_export", "_btn_asset_delete",
         ),
+        "atlas_shading_list": ("_shading_list",),
+        "atlas_shading_add": ("_shading_add",),
+        "atlas_shading_remove": ("_shading_remove",),
+        "atlas_shading_down": ("_shading_down",),
+        "atlas_shading_up": ("_shading_up",),
+        "atlas_shading_kind": ("_shading_kind",),
+        "atlas_shading_visible": ("_shading_visible",),
+        "atlas_shading_strength": ("_shading_strength",),
+        "atlas_shading_opacity": ("_shading_opacity",),
+        "atlas_shading_blend": ("_shading_blend",),
+        "atlas_shading_color": ("_shading_color",),
+        "atlas_shading_clear_color": ("_shading_clear_color",),
+        "atlas_shading_region": ("_shading_region",),
+        "atlas_shading_clear_region": ("_shading_clear_region",),
+        "atlas_shading_profile": ("_shading_profile",),
+        "atlas_shading_apply_profile": ("_shading_apply_profile",),
         "atlas_detail_mirror_axis": ("_detail_mirror_custom_axis", "_detail_mirror_axis"),
         "atlas_detail_display": ("_detail_before_after",),
         "atlas_detail_snap": ("_detail_snap",),
@@ -404,7 +422,12 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         expected.extend((key, getattr(builder, attr).viewport()) for key, attr in (
             ("atlas_canvas", "_canvas"), ("atlas_region_list", "_region_list"),
             ("atlas_seam_links", "_seam_link_list"),
+            ("atlas_shading_list", "_shading_list"),
         ))
+        expected.extend(
+            ("workspace_splitter", builder._workspace.handle(index))
+            for index in range(1, builder._workspace.count())
+        )
         expected.extend(("atlas_region_geometry", widget)
                         for widget in builder._region_spins.values())
         expected.extend(("atlas_detail_tone", builder._detail_controls[key])
@@ -445,11 +468,12 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         assert manager._widget_keys == {id(widget): key for key, widget in expected}
         for key, widget in expected:
             variants = _MODE_TIPS[mode][0][key]
-            assert variants and all(text.strip() for text in variants)
-            if key.startswith("atlas_brush_"):
-                assert len(variants) >= 2
-            if key.startswith("atlas_skin_"):
-                assert len(variants) >= 2
+            assert variants
+            assert all(text.strip() for text in variants)
+            if (key.startswith(("atlas_brush_", "atlas_skin_"))
+                    or key in {"workspace_splitter", "asset_browser_controls",
+                               "atlas_asset_library"}):
+                assert len(variants) >= 2 and len(set(variants)) >= 2
             event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
             with patch.object(QToolTip, "showText") as show:
                 assert manager.eventFilter(widget, event)

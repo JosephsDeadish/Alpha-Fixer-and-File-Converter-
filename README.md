@@ -44,9 +44,12 @@ SVG, XNB, and TIM can be saved after processing.
 An offline 2D workspace for atlas region editing and material application; it
 does not require a 3D model, internet access, or an external application.
 
-Developer-only shading-layer helpers can serialize region-mask snapshots and
-materialize them for `render_details`. They are not yet connected to the Atlas
-controls, project/recovery storage, undo/redo, resize, or export workflows.
+The **Shading & Depth** inspector provides editable, reorderable highlight and
+shadow layers with color, blend, strength, opacity, visibility, region
+snapshots and starting profiles. Canvas previews and exports use these layers
+without changing the base image; projects, recovery and undo/redo retain them.
+They respect locked regions and original alpha. Directional lighting, softness
+and interactive height-map painting are not yet available in the inspector.
 
 **Features:**
 - Detect grid cells and bounded alpha islands, refine selections manually, and

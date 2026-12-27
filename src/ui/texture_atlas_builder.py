@@ -5,6 +5,7 @@ import base64
 import copy
 import hashlib
 import io
+import json
 import logging
 import math
 import os
@@ -60,6 +61,11 @@ from ..core.texture_atlas_variants import (
     save_texture_variant,
 )
 from ..core.texture_atlas_brushes import paint_texture_brush
+from ..core.texture_atlas_shading import create_shading_profile
+from ..core.texture_atlas_shading_layers import (
+    materialize_shading_layers, resize_shading_layers, shading_region_mask,
+    validate_shading_layers,
+)
 from ..core.linked_edge_correction import (
     EdgeLink, EdgeRef, correct_linked_edges_batch,
 )
@@ -100,6 +106,13 @@ from .atlas_details import (
 )
 
 logger = logging.getLogger(__name__)
+
+def _render_atlas(base, regions, details, shading, *, include_details=True):
+    with materialize_shading_layers(shading, base.size) as layers:
+        return render_details(
+            base, regions, details, include_details=include_details,
+            shading_layers=layers if layers else None,
+        )
 
 
 def _is_finite_number(value) -> bool:
@@ -830,6 +843,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_region_ids_by_token = {}
         self._workspace_project_fingerprint = None
         self._workspace_member_dirty = False
+        self._workspace_clean_state = None
         self._workspace_history = []
         self._workspace_history_index = 0
         self._workspace_history_path = None
@@ -848,6 +862,9 @@ class TextureAtlasBuilder(QWidget):
         self._next_region_token = 0
         self._history_region_tokens = []
         self._detail_layers = []
+        self._shading_layers = []
+        self._history_shading = []
+        self._updating_shading = False
         self._brush_source_point = None
         self._brush_source_detail_index = None
         self._complexion_color = (184, 126, 101)
@@ -1121,6 +1138,8 @@ class TextureAtlasBuilder(QWidget):
             mgr.register(widget, key)
         for control in self._brush_adaptation.values():
             mgr.register(control, "atlas_brush_adaptation")
+        for widget, key in self._shading_tooltips:
+            mgr.register(widget, key)
         for button in self._detail_action_buttons:
             mgr.register(button, "atlas_detail_layer_actions")
         for button in self._detail_mask_buttons:
@@ -1239,6 +1258,9 @@ class TextureAtlasBuilder(QWidget):
         self._details_tab_index = self._inspector.addTab(
             self._build_details_panel(), "Details & Retouching"
         )
+        self._shading_tab_index = self._inspector.addTab(
+            self._build_shading_panel(), "Shading & Depth"
+        )
         self._asset_library_tab_index = self._inspector.addTab(
             self._build_asset_library_panel(), "Asset Library"
         )
@@ -1279,6 +1301,198 @@ class TextureAtlasBuilder(QWidget):
         page.setFrameShape(QScrollArea.Shape.NoFrame)
         page.setWidget(contents)
         return page, layout
+
+    def _build_shading_panel(self) -> QWidget:
+        page, layout = self._page(
+            "Non-destructive color shading below detail layers. Region masks capture "
+            "the selected shape; current unlocked regions and locks still protect pixels."
+        )
+        self._shading_tooltips = []
+
+        def tip(widget, key, name):
+            widget.setAccessibleName(name)
+            self._shading_tooltips.append((widget, "atlas_shading_" + key))
+            return widget
+
+        self._shading_list = tip(QListWidget(), "list", "Shading layers, bottom to top")
+        self._shading_list.currentRowChanged.connect(self._shading_selection_changed)
+        layout.addWidget(self._shading_list)
+        self._shading_tooltips.append((self._shading_list.viewport(), "atlas_shading_list"))
+        row = QHBoxLayout()
+        for attr, text, key, slot in (
+            ("_shading_add", "Add", "add", self._shading_add_layer),
+            ("_shading_remove", "Remove", "remove", self._shading_remove_layer),
+            ("_shading_down", "Down", "down", lambda: self._shading_move(-1)),
+            ("_shading_up", "Up", "up", lambda: self._shading_move(1)),
+        ):
+            button = tip(QPushButton(text), key, text + " shading layer")
+            button.clicked.connect(slot)
+            setattr(self, attr, button)
+            row.addWidget(button)
+        layout.addLayout(row)
+        form = QFormLayout()
+        self._shading_kind = tip(QComboBox(), "kind", "Shading kind")
+        self._shading_kind.addItem("Highlight", "highlight")
+        self._shading_kind.addItem("Shadow", "shadow")
+        self._shading_visible = tip(QCheckBox("Visible"), "visible", "Shading layer visible")
+        self._shading_strength = tip(QSpinBox(), "strength", "Shading strength")
+        self._shading_opacity = tip(QSpinBox(), "opacity", "Shading opacity")
+        for control in (self._shading_strength, self._shading_opacity):
+            control.setRange(0, 100)
+            control.setSuffix(" %")
+        self._shading_blend = tip(QComboBox(), "blend", "Shading blend mode")
+        for mode in ("normal", "multiply", "screen", "overlay", "add"):
+            self._shading_blend.addItem(mode.title(), mode)
+        self._shading_color = tip(QPushButton("Choose color…"), "color", "Choose shading color")
+        self._shading_clear_color = tip(QPushButton("Default color"), "clear_color", "Use default shading color")
+        self._shading_region = tip(QPushButton("Capture selected region"), "region", "Capture selected region for shading")
+        self._shading_clear_region = tip(QPushButton("Whole atlas"), "clear_region", "Clear shading region mask")
+        for label, control in (
+            ("Kind", self._shading_kind), ("", self._shading_visible),
+            ("Strength", self._shading_strength), ("Opacity", self._shading_opacity),
+            ("Blend", self._shading_blend), ("Color", self._shading_color),
+            ("", self._shading_clear_color), ("Region", self._shading_region),
+            ("", self._shading_clear_region),
+        ):
+            form.addRow(label, control)
+        layout.addLayout(form)
+        self._shading_profile = tip(QComboBox(), "profile", "Shading profile")
+        self._shading_profile.addItem("Character soft volume", "character_soft_volume")
+        self._shading_profile.addItem("Woodland canopy", "woodland_canopy")
+        self._shading_apply_profile = tip(QPushButton("Add profile"), "apply_profile", "Add shading profile")
+        layout.addWidget(self._shading_profile)
+        layout.addWidget(self._shading_apply_profile)
+        layout.addStretch(1)
+        for control in (self._shading_kind, self._shading_blend):
+            control.currentIndexChanged.connect(self._shading_fields_changed)
+        for control in (self._shading_strength, self._shading_opacity):
+            control.valueChanged.connect(self._shading_fields_changed)
+        self._shading_visible.toggled.connect(self._shading_fields_changed)
+        self._shading_color.clicked.connect(self._shading_choose_color)
+        self._shading_clear_color.clicked.connect(lambda: self._shading_set_field("color", None))
+        self._shading_region.clicked.connect(self._shading_capture_region)
+        self._shading_clear_region.clicked.connect(lambda: self._shading_set_field("mask", None))
+        self._shading_apply_profile.clicked.connect(self._shading_add_profile)
+        self._shading_selection_changed(-1)
+        return page
+
+    def _shading_selection_changed(self, index):
+        self._updating_shading = True
+        try:
+            selected = 0 <= index < len(self._shading_layers)
+            for control in (self._shading_kind, self._shading_visible, self._shading_strength,
+                            self._shading_opacity, self._shading_blend, self._shading_color,
+                            self._shading_clear_color, self._shading_region,
+                            self._shading_clear_region, self._shading_remove,
+                            self._shading_down, self._shading_up):
+                control.setEnabled(selected)
+            if selected:
+                layer = self._shading_layers[index]
+                self._shading_kind.setCurrentIndex(self._shading_kind.findData(layer["kind"]))
+                self._shading_visible.setChecked(layer["visible"])
+                self._shading_strength.setValue(layer["strength"])
+                self._shading_opacity.setValue(layer.get("opacity", 100))
+                self._shading_blend.setCurrentIndex(self._shading_blend.findData(layer.get("blend_mode", "normal")))
+                color = layer.get("color")
+                self._shading_color.setText("Color: " + ("#%02x%02x%02x" % tuple(color) if color else "default"))
+                self._shading_region.setText("Replace region snapshot" if layer.get("mask") else "Capture selected region")
+        finally:
+            self._updating_shading = False
+
+    def _refresh_shading(self, index=-1):
+        self._shading_list.blockSignals(True)
+        self._shading_list.clear()
+        for layer in self._shading_layers:
+            self._shading_list.addItem(("● " if layer["visible"] else "○ ") + layer["kind"].title())
+        self._shading_list.setCurrentRow(index)
+        self._shading_list.blockSignals(False)
+        self._shading_selection_changed(index)
+
+    def _shading_commit(self, layers, index):
+        try:
+            validate_shading_layers(layers, self._working_image.size)
+        except ValueError as error:
+            self._set_status(f"Shading unchanged: {error}")
+            self._refresh_shading(self._shading_list.currentRow())
+            return
+        if layers == self._shading_layers:
+            return
+        self._shading_layers = layers
+        self._refresh_shading(index)
+        self._push_history()
+        self._restore_atlas_view()
+        self._schedule_autosave()
+        self._set_status("Shading updated; original atlas pixels are unchanged.")
+
+    def _shading_add_layer(self):
+        if self._require_image():
+            layers = copy.deepcopy(self._shading_layers)
+            layers.append({"kind": "highlight", "strength": 30, "visible": True})
+            self._shading_commit(layers, len(layers) - 1)
+
+    def _shading_add_profile(self):
+        if not self._require_image():
+            return
+        layers = copy.deepcopy(self._shading_layers)
+        for layer in create_shading_profile(self._shading_profile.currentData()):
+            if "color" in layer:
+                layer["color"] = list(layer["color"])
+            layers.append(layer)
+        self._shading_commit(layers, len(layers) - 1)
+
+    def _shading_remove_layer(self):
+        index = self._shading_list.currentRow()
+        if 0 <= index < len(self._shading_layers):
+            layers = copy.deepcopy(self._shading_layers)
+            layers.pop(index)
+            self._shading_commit(layers, min(index, len(layers) - 1))
+
+    def _shading_move(self, delta):
+        index = self._shading_list.currentRow()
+        target = index + delta
+        if 0 <= index < len(self._shading_layers) and 0 <= target < len(self._shading_layers):
+            layers = copy.deepcopy(self._shading_layers)
+            layers[index], layers[target] = layers[target], layers[index]
+            self._shading_commit(layers, target)
+
+    def _shading_set_field(self, key, value):
+        index = self._shading_list.currentRow()
+        if 0 <= index < len(self._shading_layers):
+            layers = copy.deepcopy(self._shading_layers)
+            layers[index][key] = value
+            self._shading_commit(layers, index)
+
+    def _shading_fields_changed(self, *_):
+        if self._updating_shading:
+            return
+        index = self._shading_list.currentRow()
+        if 0 <= index < len(self._shading_layers):
+            layers = copy.deepcopy(self._shading_layers)
+            layers[index].update(kind=self._shading_kind.currentData(),
+                                 visible=self._shading_visible.isChecked(),
+                                 strength=self._shading_strength.value(),
+                                 opacity=self._shading_opacity.value(),
+                                 blend_mode=self._shading_blend.currentData())
+            self._shading_commit(layers, index)
+
+    def _shading_choose_color(self):
+        index = self._shading_list.currentRow()
+        if not 0 <= index < len(self._shading_layers):
+            return
+        color = self._shading_layers[index].get("color") or [255, 255, 255]
+        chosen = QColorDialog.getColor(QColor(*color), self, "Shading color")
+        if chosen.isValid():
+            self._shading_set_field("color", [chosen.red(), chosen.green(), chosen.blue()])
+
+    def _shading_capture_region(self):
+        if self._working_image is None or not 0 <= self._selected < len(self._regions):
+            self._set_status("Select an unlocked region first.")
+            return
+        try:
+            mask = shading_region_mask(self._working_image.size, self._regions[self._selected])
+            self._shading_set_field("mask", mask)
+        except ValueError as error:
+            self._set_status(f"Cannot capture shading region: {error}")
 
     def _build_details_panel(self) -> QWidget:
         page, layout = self._page(
@@ -1383,7 +1597,7 @@ class TextureAtlasBuilder(QWidget):
             self._detail_conformation_buttons.append(button)
         layout.addLayout(conform_row)
         self._detail_before_after = QCheckBox("Show original (before)")
-        self._detail_before_after.setAccessibleName("Show original atlas before detail layers")
+        self._detail_before_after.setAccessibleName("Show original atlas before shading and detail layers")
         self._detail_before_after.toggled.connect(self._show_details_original)
         layout.addWidget(self._detail_before_after)
         self._detail_snap = QCheckBox("Snap dragged details to unlocked region bounds")
@@ -2778,7 +2992,7 @@ class TextureAtlasBuilder(QWidget):
         composite = None
         try:
             preview = self._render_complexion()
-            composite = render_details(preview, self._regions, self._detail_layers)
+            composite = _render_atlas(preview, self._regions, self._detail_layers, self._shading_layers)
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = composite
@@ -3127,7 +3341,7 @@ class TextureAtlasBuilder(QWidget):
         layers = copy.deepcopy(self._detail_layers)
         layers[index].update(values)
         try:
-            with render_details(self._working_image, self._regions, layers) as composite:
+            with _render_atlas(self._working_image, self._regions, layers, self._shading_layers) as composite:
                 self._canvas.set_image(composite, self._regions, self._selected)
                 self._canvas.set_detail_handles(
                     layers, index,
@@ -3299,7 +3513,8 @@ class TextureAtlasBuilder(QWidget):
                     image = self._workspace_project_image(project)
                     preview = None
                     try:
-                        preview = render_details(image, project["regions"], layers)
+                        preview = _render_atlas(image, project["regions"], layers,
+                                                project["settings"].get("shading_layers", []))
                         thumb = preview.copy()
                         thumb.thumbnail((160, 160), Image.Resampling.LANCZOS)
                         previews.append((
@@ -3473,7 +3688,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _show_details_original(self, checked: bool) -> None:
         self._refresh_canvas()
-        self._set_status("Showing original atlas before detail layers." if checked
+        self._set_status("Showing original atlas before shading and detail layers." if checked
                          else "Showing detail-layer result preview.")
 
     def _import_detail_mask(self) -> None:
@@ -4951,8 +5166,8 @@ class TextureAtlasBuilder(QWidget):
         stem = Path(self._source_path).stem or "atlas"
         variants = []
         try:
-            with render_details(
-                    self._working_image, self._regions, self._detail_layers) as atlas:
+            with _render_atlas(
+                    self._working_image, self._regions, self._detail_layers, self._shading_layers) as atlas:
                 variants = generate_texture_lod_variants(atlas, levels)
             destinations = [
                 Path(directory) / f"{stem}_LOD{level:02d}.png"
@@ -5055,9 +5270,10 @@ class TextureAtlasBuilder(QWidget):
                     )
                 source = self._workspace_project_image(project)
                 try:
-                    with render_details(
+                    with _render_atlas(
                             source, project["regions"],
-                            project["settings"].get("details", [])) as atlas:
+                            project["settings"].get("details", []),
+                            project["settings"].get("shading_layers", [])) as atlas:
                         variants = generate_texture_lod_variants(atlas, levels)
                     try:
                         expected = plans_by_atlas.get(atlas_id, [])
@@ -5195,6 +5411,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_atlas_id = None
         self._workspace_region_ids_by_token = {}
         self._workspace_project_fingerprint = None
+        self._workspace_clean_state = None
         self._btn_workspace_material.setEnabled(False)
         self._btn_workspace_seams.setEnabled(False)
         self._btn_workspace_export_lod.setEnabled(False)
@@ -5209,7 +5426,9 @@ class TextureAtlasBuilder(QWidget):
         self._interior_sampling_records = []
         self._region_tokens = []
         self._detail_layers = []
+        self._shading_layers = []
         self._refresh_details()
+        self._refresh_shading()
         self._preview_image = None
         self._reset_history()
         self._refresh_region_list()
@@ -7255,7 +7474,7 @@ class TextureAtlasBuilder(QWidget):
             return False
         try:
             with self._render_material() as material_preview:
-                preview = render_details(material_preview, self._regions, self._detail_layers)
+                preview = _render_atlas(material_preview, self._regions, self._detail_layers, self._shading_layers)
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = preview
@@ -7467,7 +7686,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.stop()
         preview = None
         try:
-            with render_details(self._working_image, self._regions, self._detail_layers) as composite:
+            with _render_atlas(self._working_image, self._regions, self._detail_layers, self._shading_layers) as composite:
                 preview = tiled_preview(
                     composite,
                     self._tile_columns.value(),
@@ -7752,7 +7971,7 @@ class TextureAtlasBuilder(QWidget):
             path += ".png"
         atlas = None
         try:
-            with render_details(self._working_image, self._regions, self._detail_layers) as composite:
+            with _render_atlas(self._working_image, self._regions, self._detail_layers, self._shading_layers) as composite:
                 atlas = reconstruct_atlas(
                     composite, self._regions, upscale=self._upscale.value()
                 )
@@ -7846,6 +8065,9 @@ class TextureAtlasBuilder(QWidget):
             resized_details = resize_layers(
                 self._detail_layers, sx, sy, resized_regions, old_regions,
             )
+            resized_shading = resize_shading_layers(
+                self._shading_layers, old_image.size, resized_image.size,
+            )
             token_indexes = {token: index for index, token in enumerate(old_tokens)}
 
             def remap_sampling_records(records, *, contour):
@@ -7912,6 +8134,7 @@ class TextureAtlasBuilder(QWidget):
             self._contour_sampling_records = contours
             self._interior_sampling_records = interiors
             self._detail_layers = resized_details
+            self._shading_layers = resized_shading
             self._contour_vertices_region = None
             self._contour_vertices_identity = None
             self._seam_width.setValue(max(
@@ -8094,6 +8317,7 @@ class TextureAtlasBuilder(QWidget):
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
             self._workspace_member_dirty = False
+            self._workspace_clean_state = self._workspace_state_digest()
             self._btn_workspace_material.setEnabled(True)
             self._btn_workspace_seams.setEnabled(True)
             self._btn_workspace_export_lod.setEnabled(True)
@@ -9888,6 +10112,7 @@ class TextureAtlasBuilder(QWidget):
         }
         self._workspace_project_fingerprint = self._workspace_project_digest(project_path)
         self._workspace_member_dirty = False
+        self._workspace_clean_state = self._workspace_state_digest()
         self._btn_workspace_material.setEnabled(True)
 
     @staticmethod
@@ -9901,6 +10126,19 @@ class TextureAtlasBuilder(QWidget):
     @classmethod
     def _workspace_project_digest(cls, path: Path) -> str:
         return hashlib.sha256(cls._workspace_project_bytes(path)).hexdigest()
+
+    def _workspace_state_digest(self) -> bytes:
+        digest = hashlib.sha256()
+        digest.update(self._working_image.tobytes())
+        region_ids = [
+            self._workspace_region_ids_by_token.get(self._region_token(region))
+            for region in self._regions
+        ]
+        digest.update(json.dumps(
+            [self._working_image.size, self._regions, region_ids, self._project_settings()],
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8"))
+        return digest.digest()
 
     def _workspace_member_path(self) -> Path:
         if not self._atlas_workspace_path or self._workspace_atlas_id is None:
@@ -9979,6 +10217,7 @@ class TextureAtlasBuilder(QWidget):
             }
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
             self._workspace_member_dirty = False
+            self._workspace_clean_state = self._workspace_state_digest()
             self._remove_workspace_recovery()
             return True
         except Exception as error:
@@ -10068,6 +10307,8 @@ class TextureAtlasBuilder(QWidget):
                     if not -2147483648 <= value <= 2147483647:
                         raise ValueError("Invalid numeric atlas project setting")
             details = copy.deepcopy(validate_layers(document["settings"].get("details", [])))
+            shading = copy.deepcopy(validate_shading_layers(
+                document["settings"].get("shading_layers", []), document["size"]))
             image = decode_project_image(document)
             if image is None:
                 if self._working_image is not None and self._working_image.size == tuple(document["size"]):
@@ -10101,10 +10342,13 @@ class TextureAtlasBuilder(QWidget):
             image = None
             self._regions = copy.deepcopy(document["regions"])
             self._detail_layers = details
+            self._shading_layers = shading
             self._refresh_details(0 if details else -1)
+            self._refresh_shading(0 if shading else -1)
             self._selected = 0 if self._regions else -1
             self._restore_project_settings(document["settings"])
             self._after_region_change("Opened saved atlas project/template.", clear_links=False)
+            self._reset_history()
             self._autosave_timer.stop()
             return True
         except Exception as error:
@@ -10122,6 +10366,7 @@ class TextureAtlasBuilder(QWidget):
         return {
             "source_dimensions": list(source_dimensions) if source_dimensions else None,
             "details": copy.deepcopy(self._detail_layers),
+            "shading_layers": copy.deepcopy(self._shading_layers),
             "body_layout": copy.deepcopy(self._body_layout),
             "detection_min": self._detect_min.value(),
             "alpha_threshold": self._detect_alpha.value(),
@@ -10653,7 +10898,8 @@ class TextureAtlasBuilder(QWidget):
                 "the newer project"
             )
         if (recovery["source"] != current["source"]
-                or recovery["size"] != current["size"]):
+                or (recovery["size"] != current["size"]
+                    and recovery["working_png"] is None)):
             raise ValueError(
                 "Autosaved workspace atlas source or dimensions no longer match"
             )
@@ -10759,6 +11005,7 @@ class TextureAtlasBuilder(QWidget):
         self._history = []
         self._history_region_tokens = []
         self._history_details = []
+        self._history_shading = []
         self._history_contour_sampling = []
         self._history_interior_sampling = []
         self._history_material_settings = []
@@ -10774,6 +11021,7 @@ class TextureAtlasBuilder(QWidget):
         self._history = self._history[:self._history_index + 1]
         self._history_region_tokens = self._history_region_tokens[:self._history_index + 1]
         self._history_details = self._history_details[:self._history_index + 1]
+        self._history_shading = self._history_shading[:self._history_index + 1]
         self._history_contour_sampling = self._history_contour_sampling[
             :self._history_index + 1
         ]
@@ -10791,6 +11039,7 @@ class TextureAtlasBuilder(QWidget):
         self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
         self._history_region_tokens.append(tokens)
         self._history_details.append(copy.deepcopy(self._detail_layers))
+        self._history_shading.append(copy.deepcopy(self._shading_layers))
         self._history_contour_sampling.append(
             copy.deepcopy(self._contour_sampling_records)
         )
@@ -10811,12 +11060,17 @@ class TextureAtlasBuilder(QWidget):
                 len(layer["png"]) + len(layer["mask_png"])
                 for layers in self._history_details for layer in layers
             )
-            return atlas_bytes + details_bytes
+            shading_bytes = sum(
+                len(layer.get("mask") or "")
+                for layers in self._history_shading for layer in layers
+            )
+            return atlas_bytes + details_bytes + shading_bytes
 
         while len(self._history) > 2 and history_bytes() > max_bytes:
             image, _regions = self._history.pop(0)
             self._history_region_tokens.pop(0)
             self._history_details.pop(0)
+            self._history_shading.pop(0)
             self._history_contour_sampling.pop(0)
             self._history_interior_sampling.pop(0)
             self._history_material_settings.pop(0)
@@ -10923,12 +11177,16 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_history_index - 1
         )
         if transaction is not None:
-            if self._workspace_member_dirty:
-                try:
-                    active_path = self._workspace_member_path()
-                except (OSError, ValueError):
-                    active_path = None
-                if active_path in transaction["before_projects"]:
+            try:
+                active_path = self._workspace_member_path()
+            except (OSError, ValueError):
+                active_path = None
+            if active_path in transaction["before_projects"]:
+                if self._history_index > 0:
+                    self._history_index -= 1
+                    self._restore_history()
+                    return
+                if self._workspace_member_dirty:
                     self._set_status(
                         "Save or discard active workspace edits before undoing "
                         "the shared transaction."
@@ -10962,12 +11220,16 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_history_index
         )
         if transaction is not None:
-            if self._workspace_member_dirty:
-                try:
-                    active_path = self._workspace_member_path()
-                except (OSError, ValueError):
-                    active_path = None
-                if active_path in transaction["before_projects"]:
+            try:
+                active_path = self._workspace_member_path()
+            except (OSError, ValueError):
+                active_path = None
+            if active_path in transaction["before_projects"]:
+                if self._history_index + 1 < len(self._history):
+                    self._history_index += 1
+                    self._restore_history()
+                    return
+                if self._workspace_member_dirty:
                     self._set_status(
                         "Save or discard active workspace edits before redoing "
                         "the shared transaction."
@@ -11004,6 +11266,7 @@ class TextureAtlasBuilder(QWidget):
         if material_settings is not None:
             self._restore_material_history_snapshot(material_settings)
         self._detail_layers = copy.deepcopy(self._history_details[self._history_index])
+        self._shading_layers = copy.deepcopy(self._history_shading[self._history_index])
         self._contour_sampling_records = copy.deepcopy(
             self._history_contour_sampling[self._history_index]
         )
@@ -11014,6 +11277,7 @@ class TextureAtlasBuilder(QWidget):
             copy.deepcopy(self._history_seam_links[self._history_index])
         )
         self._refresh_details(min(self._detail_list.currentRow(), len(self._detail_layers) - 1))
+        self._refresh_shading(min(self._shading_list.currentRow(), len(self._shading_layers) - 1))
         self._region_tokens = list(zip(
             self._regions, self._history_region_tokens[self._history_index]
         ))
@@ -11025,6 +11289,12 @@ class TextureAtlasBuilder(QWidget):
         self._schedule_material_preview()
         self._set_status("Restored atlas undo/redo checkpoint.")
         self._schedule_autosave()
+        if (self._workspace_atlas_id is not None
+                and self._workspace_clean_state is not None
+                and self._workspace_state_digest() == self._workspace_clean_state):
+            self._workspace_member_dirty = False
+            self._autosave_timer.stop()
+            self._remove_workspace_recovery()
 
     def _after_region_change(self, message: str, *, clear_links: bool = True) -> None:
         if clear_links:
@@ -11050,8 +11320,9 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._working_image is not None:
             try:
-                with render_details(
+                with _render_atlas(
                     self._working_image, self._regions, self._detail_layers,
+                    [] if self._detail_before_after.isChecked() else self._shading_layers,
                     include_details=not self._detail_before_after.isChecked(),
                 ) as composite:
                     self._canvas.set_image(composite, self._regions, self._selected)

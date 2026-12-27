@@ -1,0 +1,436 @@
+import copy
+import json
+from unittest.mock import patch
+
+import pytest
+from PIL import Image
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QPoint, Qt
+from PyQt6.QtGui import QHelpEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
+
+from src.core.settings_manager import SettingsManager
+from src.core.texture_atlas import load_project, save_project
+from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
+from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+
+
+@pytest.fixture
+def builder(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    with patch("src.core.settings_manager._settings_ini_path", return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+    widget = TextureAtlasBuilder(settings)
+    widget._recovery_path = tmp_path / "recovery.atlas.json"
+    widget._load_atlas(str(tmp_path / "atlas.png"), Image.new("RGBA", (4, 2), (100, 100, 100, 123)))
+    widget._regions = [
+        {"name": "island", "x": 0, "y": 0, "width": 3, "height": 2, "locked": False},
+        {"name": "locked", "x": 1, "y": 0, "width": 1, "height": 1, "locked": True},
+    ]
+    widget._selected = 0
+    widget._reset_history()
+    yield widget
+    widget.close()
+    sip.delete(widget)
+    settings.sync()
+    sip.delete(settings._qs)
+    app.processEvents()
+
+
+def rendered(builder):
+    with _render_atlas(builder._working_image, builder._regions,
+                       builder._detail_layers, builder._shading_layers) as image:
+        return image.copy()
+
+
+def test_inspector_preview_export_history_recovery_and_legacy(builder, tmp_path):
+    before = builder._working_image.tobytes()
+    builder._inspector.setCurrentIndex(builder._shading_tab_index)
+    builder._shading_add.setFocus()
+    QTest.keyClick(builder._shading_add, Qt.Key.Key_Space)
+    builder._shading_capture_region()
+    builder._shading_strength.setValue(100)
+    with rendered(builder) as result:
+        assert result.getpixel((0, 0)) == (255, 255, 255, 123)
+        assert result.getpixel((1, 0)) == (100, 100, 100, 123)
+        assert result.getpixel((3, 0)) == (100, 100, 100, 123)
+        expected = result.tobytes()
+    assert builder._working_image.tobytes() == before
+    assert builder._canvas._pixmap_item.pixmap().toImage().pixelColor(0, 0).red() == 255
+    path = tmp_path / "export.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+        builder._save_reconstruction()
+    with Image.open(path) as output:
+        assert output.tobytes() == expected
+
+    builder._shading_visible.setChecked(False)
+    with rendered(builder) as hidden:
+        assert hidden.tobytes() == before
+    builder.undo()
+    with rendered(builder) as restored:
+        assert restored.tobytes() == expected
+    builder.redo()
+    assert not builder._shading_layers[0]["visible"]
+    builder.undo()
+
+    project = tmp_path / "project.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(project), "")):
+        builder._save_project_dialog()
+    builder._autosave()
+    builder._shading_remove.click()
+    assert builder._load_project(str(project))
+    with rendered(builder) as loaded:
+        assert loaded.tobytes() == expected
+    builder._shading_remove.click()
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+        builder._recover()
+    with rendered(builder) as recovered:
+        assert recovered.tobytes() == expected
+
+    legacy = json.loads(project.read_text())
+    del legacy["settings"]["shading_layers"]
+    legacy_path = tmp_path / "legacy.atlas.json"
+    legacy_path.write_text(json.dumps(legacy))
+    assert builder._load_project(str(legacy_path))
+    assert builder._shading_layers == []
+
+
+def test_profile_edit_resize_and_invalid_mask_fail_closed(builder, tmp_path):
+    builder._shading_apply_profile.click()
+    assert len(builder._shading_layers) == 2
+    builder._shading_list.setCurrentRow(0)
+    builder._shading_capture_region()
+    original = copy.deepcopy(builder._shading_layers)
+    builder._resize_atlas_to_size((8, 4))
+    assert builder._working_image.size == (8, 4)
+    assert builder._shading_layers[0]["mask"] != original[0]["mask"]
+    with rendered(builder) as image:
+        assert image.getpixel((2, 0)) == (100, 100, 100, 123)
+        assert image.getpixel((6, 0)) == (100, 100, 100, 123)
+        assert image.getpixel((0, 0)) != (100, 100, 100, 123)
+        with image.getchannel("A") as alpha:
+            assert alpha.getextrema() == (123, 123)
+    builder.undo()
+    assert builder._working_image.size == (4, 2)
+    assert builder._shading_layers == original
+    builder.redo()
+    assert builder._working_image.size == (8, 4)
+
+    project = tmp_path / "invalid.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(project), "")):
+        builder._save_project_dialog()
+    data = json.loads(project.read_text())
+    data["settings"]["shading_layers"][0]["mask"] = "invalid"
+    project.write_text(json.dumps(data))
+    state = copy.deepcopy(builder._shading_layers)
+    with patch.object(builder, "_show_error"):
+        assert not builder._load_project(str(project))
+    assert builder._shading_layers == state
+    assert builder._working_image.size == (8, 4)
+
+
+def test_shading_tooltips_cycle_and_follow_mode_switches(builder):
+    class Settings:
+        mode = "Normal"
+
+        def get(self, key, default=None):
+            return self.mode if key == "tooltip_mode" else default
+
+    settings = Settings()
+    manager = TooltipManager(settings)
+    builder.register_tooltips(manager)
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+    with patch.object(QToolTip, "showText") as show:
+        for widget, key in builder._shading_tooltips:
+            if widget is builder._shading_list.viewport():
+                continue
+            mode_first = []
+            for mode in ("Normal", "Beginner", "No Filter 🤬"):
+                settings.mode = mode
+                variants = _MODE_TIPS[mode][0][key]
+                manager._last_shown_key = None
+                manager._cycle[key] = 0
+                assert manager.eventFilter(widget, event)
+                first = show.call_args.args[1]
+                manager._last_shown_key = None
+                assert manager.eventFilter(widget, event)
+                assert show.call_args.args[1] == variants[1] != first
+                mode_first.append(first)
+            assert len(set(mode_first)) == 3
+
+
+def test_layer_controls_reorder_color_blend_and_locked_region(builder):
+    builder._shading_add.click()
+    builder._shading_kind.setCurrentIndex(builder._shading_kind.findData("shadow"))
+    builder._shading_add.click()
+    builder._shading_strength.setValue(70)
+    builder._shading_opacity.setValue(45)
+    builder._shading_blend.setCurrentIndex(builder._shading_blend.findData("screen"))
+    from PyQt6.QtGui import QColor
+    with patch("src.ui.texture_atlas_builder.QColorDialog.getColor", return_value=QColor(50, 80, 120)):
+        builder._shading_color.click()
+    assert builder._shading_layers[1]["color"] == [50, 80, 120]
+    with rendered(builder) as before:
+        before_bytes = before.tobytes()
+    builder._shading_down.click()
+    with rendered(builder) as after:
+        assert after.tobytes() != before_bytes
+    builder.undo()
+    with rendered(builder) as undone:
+        assert undone.tobytes() == before_bytes
+    builder._selected = 1
+    original = copy.deepcopy(builder._shading_layers)
+    builder._shading_capture_region()
+    assert builder._shading_layers == original
+    assert "locked" in builder._status.text().lower()
+
+
+def test_workspace_member_shading_save_recovery_and_lod_export(builder, tmp_path):
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    project = workspace_dir / "atlas.atlas.json"
+    with Image.new("RGBA", (8, 8), (100, 100, 100, 123)) as image:
+        save_project(project, "source.png", image.size, [], {}, image)
+    workspace_path = workspace_dir / "workspace.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace([project], workspace_path)
+    builder._open_workspace_member(str(workspace_path), workspace["atlases"][0]["id"])
+    builder._shading_add.click()
+    builder._shading_strength.setValue(100)
+    assert builder._save_workspace_member()
+    assert load_project(project)["settings"]["shading_layers"][0]["strength"] == 100
+
+    builder._shading_strength.setValue(50)
+    builder._autosave()
+    recovery = load_project(builder._recovery_path)
+    assert recovery["settings"]["shading_layers"][0]["strength"] == 50
+    builder._shading_strength.setValue(25)
+    assert builder._restore_workspace_recovery(recovery, recovery["settings"]["workspace_recovery"],
+                                               save_active=False)
+    assert builder._shading_layers[0]["strength"] == 50
+    assert builder._save_workspace_member()
+    output = tmp_path / "lod"
+    output.mkdir()
+    answers = iter([("PNG", True), ("8192", True), ("Require power-of-two dimensions", True)])
+    with patch("src.ui.texture_atlas_builder.QInputDialog.getInt", return_value=(1, True)), \
+            patch("src.ui.texture_atlas_builder.QInputDialog.getItem", side_effect=lambda *args: next(answers)), \
+            patch("src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory", return_value=str(output)):
+        builder._export_workspace_texture_lods()
+    files = list(output.glob("*.png"))
+    assert len(files) == 1
+    with Image.open(files[0]) as image:
+        assert image.getpixel((0, 0)) == (177, 177, 177, 123)
+    assert builder._working_image.getpixel((0, 0)) == (100, 100, 100, 123)
+
+
+def test_extraction_remains_raw_and_replacement_does_not_double_shading(builder, tmp_path):
+    builder._shading_add.click()
+    builder._shading_strength.setValue(70)
+    with rendered(builder) as before:
+        expected = before.tobytes()
+    selected_dir = tmp_path / "selected"
+    all_dir = tmp_path / "all"
+    selected_dir.mkdir()
+    all_dir.mkdir()
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+               return_value=str(selected_dir)):
+        builder._extract_selected()
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getExistingDirectory",
+               return_value=str(all_dir)):
+        builder._extract_all()
+    selected = next(selected_dir.glob("*.png"))
+    for path in (selected, all_dir / selected.name):
+        with Image.open(path) as image:
+            assert image.getpixel((0, 0)) == (100, 100, 100, 123)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(selected), "")):
+        builder._replace_selected()
+    with rendered(builder) as after:
+        assert after.tobytes() == expected
+
+
+def test_open_project_starts_history_at_saved_layers(builder, tmp_path):
+    builder._shading_add.click()
+    builder._shading_strength.setValue(65)
+    project = tmp_path / "saved.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog()
+    assert builder._load_project(str(project))
+    saved = copy.deepcopy(builder._shading_layers)
+    assert builder._history_index == 0
+    builder.undo()
+    assert builder._shading_layers == saved
+    builder._shading_strength.setValue(20)
+    builder.undo()
+    assert builder._shading_layers == saved
+
+
+def test_workspace_local_shading_undo_precedes_shared_transaction(builder, tmp_path):
+    folder = tmp_path / "workspace-history"
+    folder.mkdir()
+    project = folder / "atlas.atlas.json"
+    with Image.new("RGBA", (4, 2), (100, 100, 100, 123)) as image:
+        save_project(project, "source.png", image.size, [], {}, image)
+    workspace_path = folder / "workspace.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace([project], workspace_path)
+    builder._open_workspace_member(str(workspace_path), workspace["atlases"][0]["id"])
+    with builder._working_image.copy() as changed:
+        changed.putpixel((0, 0), (20, 30, 40, 123))
+        assert builder._commit_workspace_project_outputs(
+            workspace_path, workspace_path.read_bytes(),
+            {project.resolve(): project.read_bytes()}, {project.resolve(): changed},
+        )
+    assert builder._workspace_history_index == 1
+    builder._shading_add.click()
+    builder._shading_strength.setValue(75)
+    builder.undo()
+    assert builder._shading_layers[0]["strength"] == 30
+    builder.undo()
+    assert builder._shading_layers == []
+    assert not builder._workspace_member_dirty
+    assert builder._workspace_history_index == 1
+    builder.redo()
+    assert len(builder._shading_layers) == 1
+    builder.undo()
+    builder.undo()
+    assert builder._workspace_history_index == 0
+    assert builder._working_image.getpixel((0, 0)) == (100, 100, 100, 123)
+    builder.redo()
+    assert builder._workspace_history_index == 1
+    assert builder._working_image.getpixel((0, 0)) == (20, 30, 40, 123)
+
+
+def test_workspace_recovery_restores_resized_shading_snapshot(builder, tmp_path):
+    folder = tmp_path / "resize-recovery"
+    folder.mkdir()
+    project = folder / "atlas.atlas.json"
+    region = {"name": "island", "x": 0, "y": 0, "width": 2, "height": 2}
+    with Image.new("RGBA", (4, 2), (100, 100, 100, 123)) as image:
+        save_project(project, "source.png", image.size, [region], {}, image)
+    workspace_path = folder / "workspace.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace([project], workspace_path)
+    builder._open_workspace_member(str(workspace_path), workspace["atlases"][0]["id"])
+    region_ids = list(workspace["atlases"][0]["region_ids"])
+    builder._shading_add.click()
+    builder._shading_capture_region()
+    builder._resize_atlas_to_size((8, 4))
+    builder._autosave()
+    recovery = load_project(builder._recovery_path)
+    assert recovery["size"] == [8, 4]
+    with rendered(builder) as expected:
+        pixels = expected.tobytes()
+    assert builder._restore_workspace_recovery(
+        recovery, recovery["settings"]["workspace_recovery"], save_active=False)
+    assert builder._working_image.size == (8, 4)
+    assert list(builder._workspace_region_ids_by_token.values()) == region_ids
+    with rendered(builder) as restored:
+        assert restored.tobytes() == pixels
+    assert builder._workspace_member_dirty
+    assert builder._save_workspace_member()
+    assert load_project(project)["size"] == [8, 4]
+
+    with pytest.raises(ValueError, match="changed after autosave"):
+        builder._restore_workspace_recovery(
+            recovery, recovery["settings"]["workspace_recovery"], save_active=False)
+
+
+def test_workspace_history_save_boundary_region_edits_and_untracked_settings(builder, tmp_path):
+    folder = tmp_path / "workspace-local-history"
+    folder.mkdir()
+    project = folder / "atlas.atlas.json"
+    region = {"name": "island", "x": 0, "y": 0, "width": 3, "height": 2}
+    with Image.new("RGBA", (4, 2), (100, 100, 100, 123)) as image:
+        save_project(project, "source.png", image.size, [region], {}, image)
+    workspace_path = folder / "workspace.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace([project], workspace_path)
+    builder._open_workspace_member(str(workspace_path), workspace["atlases"][0]["id"])
+    with builder._working_image.copy() as changed:
+        changed.putpixel((0, 0), (40, 50, 60, 123))
+        assert builder._commit_workspace_project_outputs(
+            workspace_path, workspace_path.read_bytes(),
+            {project.resolve(): project.read_bytes()}, {project.resolve(): changed},
+        )
+    builder._shading_add.click()
+    assert builder._save_workspace_member()
+    saved_shading = copy.deepcopy(builder._shading_layers)
+    builder._regions[0]["name"] = "edited"
+    builder._after_region_change("Edited region", clear_links=False)
+    builder._shading_strength.setValue(80)
+    builder._autosave()
+    builder.undo()
+    assert builder._shading_layers == saved_shading
+    assert builder._regions[0]["name"] == "edited"
+    assert builder._workspace_member_dirty
+    builder.undo()
+    assert builder._regions[0]["name"] == "island"
+    assert not builder._workspace_member_dirty
+    assert not builder._recovery_path.exists()
+    builder.redo()
+    assert builder._regions[0]["name"] == "edited"
+    assert builder._workspace_member_dirty
+    builder.undo()
+    assert not builder._workspace_member_dirty
+
+    builder.undo()
+    assert builder._shading_layers == []
+    assert builder._workspace_member_dirty
+    assert builder._workspace_history_index == 1
+    builder.undo()
+    assert builder._workspace_history_index == 1
+    assert "save or discard" in builder._status.text().lower()
+    builder.redo()
+    assert builder._shading_layers == saved_shading
+    assert not builder._workspace_member_dirty
+
+    builder._detect_min.setValue(builder._detect_min.value() + 1)
+    builder.redo()
+    builder.undo()
+    assert builder._workspace_member_dirty
+    assert builder._regions[0]["name"] == "island"
+    assert builder._workspace_history_index == 1
+
+
+def test_unrelated_workspace_transaction_keeps_existing_priority(builder, tmp_path):
+    folder = tmp_path / "workspace-unrelated"
+    folder.mkdir()
+    projects = [folder / "a.atlas.json", folder / "b.atlas.json"]
+    for path in projects:
+        with Image.new("RGBA", (4, 2), (100, 100, 100, 123)) as image:
+            save_project(path, "source.png", image.size, [], {}, image)
+    workspace_path = folder / "workspace.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace(projects, workspace_path)
+    builder._open_workspace_member(str(workspace_path), workspace["atlases"][0]["id"])
+    builder._shading_add.click()
+    with Image.new("RGBA", (4, 2), (10, 20, 30, 123)) as changed:
+        assert builder._commit_workspace_project_outputs(
+            workspace_path, workspace_path.read_bytes(),
+            {projects[1].resolve(): projects[1].read_bytes()},
+            {projects[1].resolve(): changed},
+        )
+    builder.undo()
+    assert builder._workspace_history_index == 0
+    assert len(builder._shading_layers) == 1
+    assert builder._workspace_member_dirty
+    builder.redo()
+    assert builder._workspace_history_index == 1
+    assert len(builder._shading_layers) == 1
+
+
+def test_workspace_clean_state_includes_stable_region_identity(builder, tmp_path):
+    folder = tmp_path / "workspace-region-identity"
+    folder.mkdir()
+    project = folder / "atlas.atlas.json"
+    region = {"name": "island", "x": 0, "y": 0, "width": 3, "height": 2}
+    with Image.new("RGBA", (4, 2), (100, 100, 100, 123)) as image:
+        save_project(project, "source.png", image.size, [region], {}, image)
+    workspace_path = folder / "workspace.atlas-workspace.json"
+    workspace = builder._create_atlas_workspace([project], workspace_path)
+    builder._open_workspace_member(str(workspace_path), workspace["atlases"][0]["id"])
+    builder._regions[0] = copy.deepcopy(builder._regions[0])
+    builder._after_region_change("Recreated region", clear_links=False)
+    builder.undo()
+    assert not builder._workspace_member_dirty
+    builder.redo()
+    assert builder._workspace_member_dirty
+    assert builder._workspace_recovery_settings()["region_ids"] == [None]
