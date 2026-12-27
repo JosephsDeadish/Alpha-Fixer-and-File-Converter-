@@ -117,6 +117,10 @@ def test_depth_map_directional_render_roundtrip_resize_and_protection():
         }
     serialized = json.loads(json.dumps([layer]))
     assert validate_shading_layers(serialized, (4, 2)) == [layer]
+    with pytest.raises(ValueError):
+        validate_shading_layers(serialized, (4097, 4096))
+    with pytest.raises(ValueError):
+        resize_shading_layers(serialized, (4, 2), (4097, 4096))
     resized = resize_shading_layers(serialized, (4, 2), (8, 4))
     assert validate_shading_layers(resized, (8, 4)) == resized
 

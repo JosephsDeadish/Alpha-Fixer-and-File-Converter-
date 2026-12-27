@@ -1590,6 +1590,7 @@ class TextureAtlasBuilder(QWidget):
             return widget
 
         self._shading_list = tip(QListWidget(), "list", "Shading layers, bottom to top")
+        self._shading_list.setMaximumHeight(128)
         self._shading_list.currentRowChanged.connect(self._shading_selection_changed)
         layout.addWidget(self._shading_list)
         self._shading_tooltips.append((self._shading_list.viewport(), "atlas_shading_list"))
@@ -1630,7 +1631,6 @@ class TextureAtlasBuilder(QWidget):
             ("", self._shading_clear_region),
         ):
             form.addRow(label, control)
-        layout.addLayout(form)
         depth_group = QGroupBox("Directional lighting from a depth map")
         depth_layout = QVBoxLayout(depth_group)
         self._shading_depth_status = QLabel("No depth map embedded in this layer.")
@@ -1671,11 +1671,13 @@ class TextureAtlasBuilder(QWidget):
         depth_layout.addLayout(depth_form)
         depth_hint = QLabel(
             "Depth maps are embedded grayscale PNG data and must match the atlas. "
-            "This creates a 2D lighting illusion; it does not edit model geometry."
+            f"Shading currently supports up to {MAX_SHADING_PIXELS:,} pixels "
+            "(4096 × 4096). This is a 2D lighting illusion, not model geometry."
         )
         depth_hint.setWordWrap(True)
         depth_layout.addWidget(depth_hint)
         layout.addWidget(depth_group)
+        layout.addLayout(form)
         self._shading_profile = tip(QComboBox(), "profile", "Shading profile")
         self._shading_profile.addItem("Character soft volume", "character_soft_volume")
         self._shading_profile.addItem("Woodland canopy", "woodland_canopy")

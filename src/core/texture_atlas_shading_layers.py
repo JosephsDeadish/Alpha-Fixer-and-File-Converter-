@@ -14,7 +14,9 @@ import io
 from PIL import Image
 
 from .texture_atlas import MAX_ATLAS_PIXELS, _region_box, _region_shape_mask
-from .texture_atlas_shading import MAX_SHADING_LAYERS, _BLEND_MODES
+from .texture_atlas_shading import (
+    MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, _BLEND_MODES,
+)
 
 MAX_MASK_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_MASK_PIXELS = MAX_ATLAS_PIXELS * 2
@@ -70,6 +72,8 @@ def encode_shading_depth_map(image):
     if not isinstance(image, Image.Image) or image.mode != "L":
         raise ValueError("Shading depth maps must be grayscale images")
     _validate_size(image.size)
+    if image.width * image.height > MAX_SHADING_PIXELS:
+        raise ValueError("Shading depth map exceeds the renderer pixel limit")
     with io.BytesIO() as buffer:
         image.save(buffer, format="PNG")
         raw = buffer.getvalue()
@@ -130,6 +134,8 @@ def validate_shading_layers(layers, size):
                 pass
         depth_map = layer.get("depth_map")
         if depth_map is not None:
+            if size[0] * size[1] > MAX_SHADING_PIXELS:
+                raise ValueError("Shading depth map exceeds the renderer pixel limit")
             depth_map_pixels += size[0] * size[1]
             if depth_map_pixels > MAX_TOTAL_DEPTH_MAP_PIXELS:
                 raise ValueError("Shading depth maps exceed the pixel budget")
@@ -201,6 +207,9 @@ def resize_shading_layers(layers, old_size, new_size):
     old_size = _validate_size(old_size)
     new_size = _validate_size(new_size)
     validate_shading_layers(layers, old_size)
+    if (new_size[0] * new_size[1] > MAX_SHADING_PIXELS
+            and any(layer.get("depth_map") is not None for layer in layers)):
+        raise ValueError("Resized depth maps exceed the shading renderer pixel limit")
     result = copy.deepcopy(layers)
     for layer in result:
         for key, decoder in (("mask", _decode_mask), ("depth_map", _decode_depth_map)):

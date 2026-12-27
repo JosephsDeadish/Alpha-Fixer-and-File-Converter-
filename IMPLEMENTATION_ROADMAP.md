@@ -931,7 +931,14 @@ Unchecked items remain open even when one component is repaired.
   or disk-backed intermediates where measurements show they are needed.
 - [ ] Keep expensive work off the UI thread where appropriate; verify progress,
   cancellation, partial-failure handling, and cleanup of workers, images,
-  temporary files, timers, and Qt resources.
+  temporary files, timers, and Qt resources. Atlas region detection for images
+  at or above 1,048,576 pixels now runs on a worker using an immutable snapshot;
+  cancellation, stale-result invalidation after settings/image changes, close
+  draining, and preservation of the existing candidate-review state are
+  covered. This is a partial responsiveness improvement, not adaptive memory
+  control: detection still has synchronous paths and cooperative cancellation
+  cannot interrupt every NumPy operation. Full 4096²/8192² responsiveness,
+  bounded peak memory, and broader worker/lifecycle acceptance remain open.
 - [ ] Establish repeatable full-suite execution and record failures rather than
   excluding tests or treating a timeout as a pass.
 - **Acceptance:** affected focused suites pass; resource and responsiveness
@@ -1450,11 +1457,27 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   snapshots, visibility, color, blending, strength, opacity and starting
   profiles. Existing canvas, material/complexion previews, reconstruction
   and workspace LODs composite shading; projects, recovery, undo/redo and
-  atlas resize preserve its state. Direction, softness, depth painting and
-  the broader relighting workflow remain open. Focused UI, core and workspace
-  regressions passed (237 plus three selected workflow tests before review
-  fixes; 167 Atlas and six workspace safety tests afterwards). Six selected
-  Converter/Painter/GIF tests and 80 subtests passed. The full workspace
+  atlas resize preserve its state. The inspector now imports matching
+  single-frame grayscale PNG depth maps into the editable layer, with
+  azimuth, elevation, ambient contribution and mask softness controls.
+  Embedded depth maps survive project serialization and resize; directional
+  pixel, protection, exact-alpha, save/reopen and undo paths are tested.
+  The shading renderer is currently limited to 16,777,216 pixels (at most
+  4096²); 8192² depth lighting and adaptive memory processing are not
+  supported or verified. Depth painting, localized raise/lower/smoothing,
+  baked height/normal export and broader relighting remain open. The focused
+  shading/depth core and UI suites passed (71 tests); the broad Atlas core,
+  UI, workflow, shading, material and lifecycle run passed (471 tests, eight
+  existing Pillow deprecation warnings), with the focused 71-test suite
+  rerun after a final inspector-density adjustment. Synthetic populated
+  Atlas screenshots were inspected at 1440×900 and 960×720; the canvas remains
+  prominent and the depth controls are visible at desktop size, while compact
+  layouts still require inspector scrolling. This is UI/layout evidence, not
+  visual-quality acceptance of real character or environmental art. Earlier
+  focused UI, core and workspace regressions passed (237 plus three selected
+  workflow tests before review fixes; 167 Atlas and six workspace safety tests
+  afterwards). Six selected Converter/Painter/GIF tests and 80 subtests
+  passed. The full workspace
   end-to-end run and a separate workspace case aborted during Qt teardown
   involving deleted QSettings. A synthetic face
   screenshot and before/after were inspected: the current effect is a global
@@ -1530,8 +1553,11 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   internal patterns into regions by default.
 - [ ] Extend general bounded detection with opaque and touching-region
   segmentation; material-aware magic-wand and smart-selection brushes.
-  Reuse existing connected-color selection and region masks. Broader
-  automatic semantic pattern segmentation remains open.
+  Reuse existing connected-color selection and region masks. Detection above
+  1,048,576 pixels now runs asynchronously and preserves review candidates
+  until the existing acceptance action; this does not add new opaque
+  segmentation algorithms or remove the remaining full-resolution memory
+  limits. Broader automatic semantic pattern segmentation remains open.
 - [ ] Complete cylindrical, cross-file, and self-wrap material replacement
   with adjustable preservation of highlights, structural detail, and grain.
   Existing planar, radial, perspective, fixed-boundary and contour-constrained
