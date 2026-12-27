@@ -4,8 +4,8 @@ from unittest.mock import patch
 from PIL import Image
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtCore import QEvent, QPoint, Qt
+from PyQt6.QtGui import QColor, QHelpEvent, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget
 
@@ -247,3 +247,132 @@ def test_browser_layout_stacks_on_compact_width_and_splits_when_wide(browser, ap
     app.processEvents()
     assert dialog._splitter.orientation() == Qt.Orientation.Horizontal
     dialog.close()
+
+
+def test_browser_folder_history_and_compound_extensions(browser, tmp_path, app):
+    _dialog, settings, source_dir = browser
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    alternate = tmp_path / "alternate"
+    for directory in (first, second, alternate):
+        directory.mkdir()
+    (first / "sample.atlas-asset.json").write_text("{}", encoding="utf-8")
+    (first / "unrelated.json").write_text("{}", encoding="utf-8")
+
+    dialog = SharedAssetBrowserDialog(
+        settings,
+        extensions={".atlas-asset.json"},
+        location_key="atlas_asset_browser_location",
+    )
+    try:
+        dialog._set_location(str(first))
+        for _ in range(100):
+            app.processEvents()
+            if "Loading files" not in dialog._status.text():
+                break
+            QTest.qWait(10)
+        assert [entry["name"] for entry in dialog._entries] == [
+            "sample.atlas-asset.json"
+        ]
+
+        dialog._set_location(str(second))
+        dialog._set_location(str(source_dir))
+        dialog._go_back()
+        assert dialog._location.text() == str(second)
+        assert settings.get("atlas_asset_browser_location") == str(second)
+        dialog._go_forward()
+        assert dialog._location.text() == str(source_dir)
+        dialog._go_back()
+        dialog._set_location(str(alternate))
+        assert not dialog._forward_button.isEnabled()
+    finally:
+        dialog.reject()
+        sip.delete(dialog)
+        app.processEvents()
+
+
+def test_browser_catalog_filters_and_switching_clears_stale_preview(browser, app):
+    _existing, settings, _source_dir = browser
+    assets = [{
+        "id": "asset-1", "name": "Leather Grain", "type": "fabric",
+        "category": "Leather", "favorite": True, "thumbnail": "",
+    }]
+    dialog = SharedAssetBrowserDialog(settings, catalog_assets=assets)
+    try:
+        dialog._source.setCurrentIndex(dialog._source.findData("catalog"))
+        assert dialog._catalog_list.count() == 1
+        dialog._filter.setText("leather")
+        dialog._catalog_list.setCurrentRow(0)
+        assert dialog.selected_asset() == assets[0]
+        assert dialog.selected_paths() == []
+        assert "Category: Leather" in dialog._metadata.text()
+
+        dialog._source.setCurrentIndex(dialog._source.findData("files"))
+        assert dialog.selected_asset() is None
+        assert dialog._preview.text() == "Select a file to preview"
+        assert dialog._catalog_list.count() == 0 or (
+            dialog._views.currentWidget() is not dialog._catalog_list
+        )
+    finally:
+        dialog.reject()
+        sip.delete(dialog)
+        app.processEvents()
+
+
+def test_browser_compares_two_selected_images_asynchronously(browser, app):
+    dialog, _settings, source_dir = browser
+    second_path = source_dir / "zeta.png"
+    with Image.new("RGBA", (21, 14), (200, 20, 60, 180)) as image:
+        image.save(second_path)
+    dialog._set_location(str(source_dir))
+    for _ in range(100):
+        app.processEvents()
+        if "Loading files" not in dialog._status.text():
+            break
+        QTest.qWait(10)
+
+    selected_paths = [str(source_dir / "alpha.png"), str(second_path)]
+    for row in range(dialog._files.count()):
+        path = dialog._files._path_for_item(dialog._files.item(row))
+        if path in selected_paths:
+            dialog._files.item(row).setSelected(True)
+    assert dialog._comparison_paths == tuple(sorted(selected_paths))
+    for _ in range(100):
+        app.processEvents()
+        if len(dialog._comparison_images) == 2:
+            break
+        QTest.qWait(10)
+
+    assert len(dialog._comparison_images) == 2
+    assert dialog._comparison.isVisible()
+    assert "Original:" in dialog._metadata.text()
+    assert "Replacement:" in dialog._metadata.text()
+    assert dialog._comparison.accessibleName() == (
+        "Original and replacement comparison"
+    )
+
+
+def test_browser_new_controls_keep_tooltip_cycles_and_accessible_names(browser):
+    dialog, settings, _source_dir = browser
+    manager = TooltipManager(settings)
+    dialog.register_tooltips(manager)
+    controls = (
+        dialog._back_button, dialog._forward_button, dialog._comparison,
+    )
+    accessible_names = {widget: widget.accessibleName() for widget in controls}
+    event = QHelpEvent(
+        QEvent.Type.ToolTip, QPoint(0, 0), QPoint(0, 0),
+    )
+    for mode in ("Normal", "Beginner", "No Filter 🤬"):
+        settings.set("tooltip_mode", mode)
+        manager._cycle["asset_browser_controls"] = 0
+        manager._last_shown_key = None
+        for expected_index in range(3):
+            manager._last_shown_key = None
+            assert manager._show_tip_for_key(
+                dialog._back_button, event, "asset_browser_controls",
+            )
+            assert manager._shown_idx["asset_browser_controls"] == expected_index
+        assert {widget: widget.accessibleName() for widget in controls} == (
+            accessible_names
+        )
