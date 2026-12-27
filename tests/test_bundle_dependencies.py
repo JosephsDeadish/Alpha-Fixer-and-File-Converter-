@@ -273,13 +273,18 @@ def test_collector_preserves_versioned_config_layout(tmp_path, monkeypatch):
     assert (str(config), "imagemagick/config/nested") in datas
     assert (str(coder), "imagemagick/modules/coders") in binaries
     assert (str(library), "lib") in binaries
+    staging = output / "ffmpeg-libraries"
     assert {
-        (str(ffmpeg_lib / name), "imageio_ffmpeg/binaries")
+        (str(staging / name), "imageio_ffmpeg/binaries")
         for name in (
             "libavutil.61.dylib", "libavcodec.63.dylib",
             "libavformat.63.dylib", "libswscale.10.dylib",
         )
     }.issubset(binaries)
+    assert not (staging / "libavutil.61.dylib").is_symlink()
+    assert (staging / "libavutil.61.dylib").read_bytes() == (
+        ffmpeg_lib / "libavutil.61.3.100.dylib"
+    ).read_bytes()
     layout = json.loads((output / "runtime-layout.json").read_text())
     assert layout["imagemagick_config"] == ["imagemagick/config/nested"]
     assert layout["ffprobe"] == "ffprobe"
@@ -297,6 +302,26 @@ def test_macos_ffmpeg_requires_its_versioned_runtime_libraries(tmp_path, monkeyp
 
     with pytest.raises(RuntimeError, match="Mandatory macOS FFmpeg runtime libraries"):
         bundle.macos_ffmpeg_runtime_libraries(executable)
+
+
+def test_macos_ffmpeg_resolves_executable_symlink_and_rejects_conflicting_ffprobe(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(bundle.sys, "platform", "darwin")
+    ffmpeg = make_file(tmp_path / "cellar/ffmpeg/bin/ffmpeg")
+    ffprobe = make_file(tmp_path / "cellar/ffprobe/bin/ffprobe")
+    link = tmp_path / "opt/ffmpeg"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(ffmpeg, target_is_directory=False)
+    for executable in (ffmpeg, ffprobe):
+        for name in ("libavutil.61.dylib", "libavcodec.63.dylib", "libavformat.63.dylib"):
+            make_file(executable.parent.parent / "lib" / name, name)
+    staged = bundle.stage_macos_ffmpeg_libraries([link, ffprobe], tmp_path / "stage")
+    assert {target.name for target, _source in staged} == {
+        "libavutil.61.dylib", "libavcodec.63.dylib", "libavformat.63.dylib",
+    }
+    (ffprobe.parent.parent / "lib/libavcodec.63.dylib").write_text("different")
+    with pytest.raises(RuntimeError, match="Conflicting macOS FFmpeg runtime library"):
+        bundle.stage_macos_ffmpeg_libraries([link, ffprobe], tmp_path / "stage")
 
 
 def test_linux_wand_can_find_native_libraries_without_host_discovery(tmp_path, monkeypatch):

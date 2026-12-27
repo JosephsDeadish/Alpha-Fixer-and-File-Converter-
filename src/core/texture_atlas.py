@@ -22,6 +22,7 @@ from .contour_triangulation import (
     insert_interior_vertices, triangulate_contours, triangulate_mask,
 )
 from .seed_color_region import detect_seed_color_region
+from .texture_atlas_shading import preserve_reference_shading
 
 MAX_ATLAS_PIXELS = 16_000_000
 MAX_REGIONS = 4096
@@ -2388,10 +2389,7 @@ def apply_material(
         material_rgb = fitted
         try:
             if preserve_shading:
-                luminance = ImageOps.grayscale(original_rgb)
-                shade = Image.merge("RGB", (luminance, luminance, luminance))
-                shaded = ImageChops.multiply(material_rgb, shade)
-                shade.close()
+                shaded = preserve_reference_shading(material_rgb, original_rgb)
                 material_rgb.close()
                 material_rgb = shaded
             blend_mask = Image.new("L", (width, height), round(opacity * 255))

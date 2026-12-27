@@ -21,6 +21,7 @@ from ..core.texture_atlas import (
     silhouette_contour_vertices, validate_material_sampling_mesh,
     _region_shape_mask,
 )
+from ..core.texture_atlas_shading import render_shading_layers
 
 MAX_LAYERS = 16
 MAX_LAYER_PIXELS = 1_000_000
@@ -919,10 +920,11 @@ def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
         result.paste(composite, box)
 
 
-def render_details(base, regions, layers, *, include_details=True):
-    """Composite layers within unlocked shapes, without changing atlas alpha."""
+def render_details(base, regions, layers, *, include_details=True, shading_layers=None):
+    """Composite shading and detail layers within unlocked shapes without changing alpha."""
     result = base.copy()
-    if not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers):
+    if shading_layers is None and (
+            not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers)):
         return result
     try:
         with build_locked_region_mask(base.size, regions) as protected:
@@ -937,7 +939,13 @@ def render_details(base, regions, layers, *, include_details=True):
                     with original_alpha.point(lambda a: 255 if a else 0) as opaque_shape:
                         with ImageChops.invert(opaque_shape) as transparent:
                             allowed.paste(0, (0, 0), transparent)
-                    for layer in layers:
+                    if shading_layers is not None:
+                        shaded = render_shading_layers(
+                            base, shading_layers, permitted_mask=allowed,
+                        )
+                        result.close()
+                        result = shaded
+                    for layer in layers if include_details else ():
                         if not layer["visible"] or not layer["opacity"]:
                             continue
                         if layer["conform"] is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes.util
+import filecmp
 from functools import lru_cache
 import importlib.metadata
 import json
@@ -93,7 +94,7 @@ def macos_ffmpeg_runtime_libraries(executable: Path) -> list[Path]:
     """Return FFmpeg's version-matched dylibs for its isolated child-process path."""
     if sys.platform != "darwin":
         return []
-    library_dir = executable.parent.parent / "lib"
+    library_dir = executable.resolve().parent.parent / "lib"
     libraries = sorted({
         path
         for pattern in ("libav*.dylib", "libsw*.dylib", "libpostproc*.dylib")
@@ -101,14 +102,43 @@ def macos_ffmpeg_runtime_libraries(executable: Path) -> list[Path]:
         if path.is_file()
     })
     required = ("libavcodec.", "libavformat.", "libavutil.")
-    missing = [prefix[:-1] for prefix in required
-               if not any(path.name.startswith(prefix) for path in libraries)]
+    missing = [
+        prefix[:-1] for prefix in required
+        if not any(re.match(re.escape(prefix) + r"\d+.*\.dylib$", path.name)
+                   for path in libraries)
+    ]
     if missing:
         raise RuntimeError(
             "Mandatory macOS FFmpeg runtime libraries not found beside "
             f"{executable}: {', '.join(missing)}"
         )
     return libraries
+
+
+def stage_macos_ffmpeg_libraries(
+    executables: list[Path], output: Path,
+) -> list[tuple[Path, Path]]:
+    """Keep loader-visible names as real files and reject conflicting runtimes."""
+    if sys.platform != "darwin":
+        return []
+    sources = {}
+    for executable in executables:
+        for library in macos_ffmpeg_runtime_libraries(executable):
+            previous = sources.get(library.name)
+            if previous is not None and not filecmp.cmp(previous, library, shallow=False):
+                raise RuntimeError(
+                    f"Conflicting macOS FFmpeg runtime library {library.name}: "
+                    f"{previous} and {library}"
+                )
+            sources[library.name] = library
+    staging = output / "ffmpeg-libraries"
+    staging.mkdir(parents=True, exist_ok=True)
+    staged = []
+    for name, source in sorted(sources.items()):
+        destination = staging / name
+        shutil.copy2(source, destination, follow_symlinks=True)
+        staged.append((destination, source))
+    return staged
 
 
 def relocate_libtool_descriptor(descriptor: Path, output: Path) -> Path:
@@ -306,18 +336,18 @@ def collect_release_dependencies(output: Path = Path("build/runtime-resources"))
             binaries.append((str(target), "lib"))
     if sys.platform == "linux":
         binaries.extend((str(resolve_library(name)), ".") for name in LINUX_QT_LIBS)
+    executables = []
     for name in ("ffmpeg", "ffprobe"):
         executable = find_executable(name)
         validate_executable(executable, name)
+        executables.append(executable)
         binaries.append((str(executable), "imageio_ffmpeg/binaries"))
-        if name == "ffmpeg":
-            # Keep Homebrew's versioned libav* set beside its CLI executables.
-            # PyInstaller otherwise merges same-named FFmpeg and Qt dylibs into
-            # one bundle-root destination, which can mix incompatible versions.
-            binaries.extend(
-                (str(library), "imageio_ffmpeg/binaries")
-                for library in macos_ffmpeg_runtime_libraries(executable)
-            )
+    # Keep Homebrew's versioned libav* set beside its CLI executables.
+    # PyInstaller otherwise merges same-named FFmpeg and Qt dylibs into
+    # one bundle-root destination, which can mix incompatible versions.
+    staged_ffmpeg = stage_macos_ffmpeg_libraries(executables, output)
+    binaries.extend((str(staged), "imageio_ffmpeg/binaries")
+                    for staged, _source in staged_ffmpeg)
     binaries.extend((str(p), "imagemagick/modules/coders") for p in coders if p.suffix != ".la")
     datas = []
     for descriptor in (p for p in coders if p.suffix == ".la"):
@@ -345,7 +375,11 @@ def collect_release_dependencies(output: Path = Path("build/runtime-resources"))
     # Qt hooks collect plugin dependencies; fail early if its mandatory SVG library is absent.
     from PyQt6 import QtCore, QtGui, QtSvg, QtWidgets  # noqa: F401
     binaries = list(dict.fromkeys(binaries))
-    datas.extend(write_notices(binaries, output))
+    notice_binaries = binaries + [
+        (str(source), "imageio_ffmpeg/binaries")
+        for _staged, source in staged_ffmpeg
+    ]
+    datas.extend(write_notices(notice_binaries, output))
     manifest = output / "runtime-layout.json"
     manifest.write_text(json.dumps({
         "imagemagick_library": wand_library.name,

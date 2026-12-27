@@ -373,6 +373,17 @@ working feature or focused test result does not complete a stage.
   absent. The focused collector/environment/GIF suite passed (44 tests), but
   the fix still requires native macOS package/self-check confirmation; macOS
   compatibility remains a separate release gate.
+- [ ] Follow-up to `f1d6930`: the macOS collector now examines both resolved
+  executable prefixes, rejects conflicting same-name FFmpeg libraries, stages
+  loader-visible aliases as real files, and retains original sources for
+  licensing notices. The transitive native dependency closure and Qt multimedia
+  coexistence still require real clean-host macOS package verification; the
+  strict FFmpeg/ffprobe self-checks are unchanged. Pushed-commit runs
+  [52074541550](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52074541550)
+  and
+  [52074541565](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52074541565)
+  are `action_required` with zero jobs. No hosted Ubuntu run has yet exercised
+  the new startup markers, so the prior pre-window hang is not diagnosed.
 - [ ] Run `52053708941` one-file diagnosis: the Windows folder audit and Ubuntu
   one-file audit passed. The Windows one-file executable was built, then its
   first packaged launch showed the window, requested the 1.5-second smoke
@@ -1051,7 +1062,13 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   contact shadows, ambient occlusion, reference transfer, existing-shading
   neutralization and relighting. Existing material/complexion shading
   preservation and Details statistical matching are partial foundations,
-  not an editable shared relighting system.
+  not an editable shared relighting system. The first core-only increment
+  provides bounded masked highlight/shadow layer rendering, clips through the
+  Details renderer's unlocked/protected shapes and preserves exact alpha and
+  transparent pixels. Material mapping now reuses the same shading module for
+  its unchanged reference-luminance transfer. The new layer API has no user
+  controls, project persistence or undo integration yet; it is not a finished
+  shading or depth workflow.
 - [ ] Add texture-based silhouette compensation for unwanted modeled
   features using Neutralize, Blend, Repurpose, Counter-shade and Redesign.
   Support footwear, sandals, boots, sleeves/cuffs, clothing and armor edges,
