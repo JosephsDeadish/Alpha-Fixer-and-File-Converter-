@@ -353,6 +353,30 @@ def test_gradient_coverage_preview_apply_and_history(painter, radial):
     assert not np.array_equal(canvas._masks[0], before)
 
 
+def test_gradient_preserves_full_binary_coverage_and_never_promotes_one_to_full(painter):
+    widget, path = painter
+    canvas = widget._canvas
+    assert canvas.load_image(str(path))
+    canvas._soft_coverage_zones[0] = True
+    canvas._masks[0][5, 2] = 1
+    canvas._brush_opacity = 1
+    canvas._brush_flow = 100
+    canvas.set_zone_alpha_label(0, 0)
+    assert canvas._gradient_coverage((0, 5), (11, 5), radial=False)[5, 8] == 1
+    canvas._push_history()
+    canvas._paint_gradient(canvas._masks[0], (0, 5), (11, 5), radial=False)
+    assert canvas._masks[0][5, 2] == 255
+    assert canvas._masks[0][5, 8] == 2
+    with apply_selective_alpha(canvas.get_source_image(), canvas.get_masks_for_output(),
+                               canvas._zone_alphas) as output:
+        assert output.getpixel((2, 5))[3] == 0
+        assert output.getpixel((8, 5))[3] == 253
+    canvas.undo_mask()
+    assert canvas._masks[0][5, 2] == 1 and canvas._masks[0][5, 8] == 0
+    canvas.redo_mask()
+    assert canvas._masks[0][5, 2] == 255 and canvas._masks[0][5, 8] == 2
+
+
 def test_symmetry_and_restore_alpha_respect_locks_and_undo(painter, app):
     widget, path = painter
     canvas = widget._canvas

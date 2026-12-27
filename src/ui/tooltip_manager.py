@@ -9525,6 +9525,21 @@ _VULGAR["atlas_detection_refine_alpha"] = [
     "Existing masks and source pixels stay put; inspect the preview before accepting anything.",
     "The 16-million-pixel budget means huge selections need smaller batches, not blind faith.",
 ]
+_NORMAL["atlas_detection_merge"] = [
+    "Merge two or more checked candidates into one pending region without changing atlas pixels or existing regions.",
+    "Candidate masks are united; bounds-only candidates contribute their full rectangles, while uncovered gaps and holes remain outside the mask.",
+    "Review the merged overlay before adding it. Candidate area and mask complexity limits may require a smaller selection.",
+]
+_DUMBED["atlas_detection_merge"] = [
+    "Combine two or more checked guesses into one shape to review; your picture and existing regions stay unchanged.",
+    "Masked guesses keep their shapes. Rectangular guesses use their whole rectangle, and empty gaps and holes stay empty.",
+    "Check the preview before adding it. If the selection is too large or complicated, merge fewer guesses.",
+]
+_VULGAR["atlas_detection_merge"] = [
+    "Combine two or more checked guesses into one pending shape; your atlas and existing regions stay put.",
+    "Masks join as-is, rectangles count in full, and uncovered gaps and holes don't magically fill themselves.",
+    "Inspect the overlay before adding it; oversized or complicated selections need a smaller batch.",
+]
 _NORMAL["atlas_skin_scope"] = [
     "Use a selected unlocked region for localized complexion editing.",
     "All unlocked regions applies one tone to each region mask; locked overlaps remain protected.",

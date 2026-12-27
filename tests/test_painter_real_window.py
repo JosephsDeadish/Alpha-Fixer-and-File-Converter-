@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtGui import QColor, QFont, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -128,6 +128,92 @@ def test_locked_zone_and_transparent_highlight(workspace):
     assert painter._result_img.getpixel((0, 0)) == (40, 50, 60, 0)
     canvas.undo_mask()
     assert not canvas._masks[0].any()
+
+
+def test_polygon_preserves_existing_soft_brush_coverage_and_saved_alpha(workspace):
+    painter, path = workspace
+    source = path / "polygon-source.png"
+    output = path / "polygon-output.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 255)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._ze_alpha_spin.setValue(0)
+    canvas.set_brush_size(2)
+    canvas.set_brush_dynamics(opacity=50, flow=100)
+    gesture(canvas, (90, 75), (94, 75))
+    before = canvas._masks[0].copy()
+    assert 1 < before[75, 90] < 255
+
+    painter._tool_btns["polygon"].click()
+    for x, y in ((45, 50), (70, 50), (70, 70), (45, 70)):
+        point = image_point(canvas, x, y)
+        assert QApplication.widgetAt(canvas.mapToGlobal(point)) is canvas
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
+    painter._btn_close_poly.click()
+    assert canvas._masks[0][75, 90] == before[75, 90]
+    assert canvas._masks[0][60, 60] > 0
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._on_save()
+    with Image.open(output) as exported:
+        assert exported.getpixel((90, 75))[3] == 255 - int(before[75, 90])
+        assert exported.getpixel((60, 60))[3] == 0
+        assert exported.getpixel((5, 5))[3] == 255
+    canvas.undo_mask()
+    np.testing.assert_array_equal(canvas._masks[0], before)
+    canvas.redo_mask()
+    assert canvas._masks[0][75, 90] == before[75, 90]
+    assert canvas._masks[0][60, 60] > 0
+
+
+@pytest.mark.parametrize("change", ["lock", "zone"])
+def test_pending_polygon_cannot_edit_locked_or_new_active_zone(workspace, change):
+    painter, path = workspace
+    source = path / "polygon-lock.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 255)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._tool_btns["polygon"].click()
+    for x, y in ((45, 50), (70, 50), (70, 70)):
+        point = image_point(canvas, x, y)
+        assert QApplication.widgetAt(canvas.mapToGlobal(point)) is canvas
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
+    if change == "lock":
+        canvas.set_zone_locked(0, True)
+    else:
+        painter._active_zone_combo.setCurrentIndex(1)
+    painter._btn_close_poly.click()
+    assert not canvas._masks[0].any()
+    assert not canvas._masks[1].any()
+    assert not canvas._undo_stack
+
+
+@pytest.mark.parametrize("tool", ["freehand", "eraser", "restore"])
+def test_brush_tools_show_size_cursor_after_pointer_move(workspace, tool):
+    painter, path = workspace
+    source = path / "cursor.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 255)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    canvas.set_brush_size(4)
+    canvas.set_eraser_size(4)
+    painter._tool_btns[tool].click()
+    point = image_point(canvas, 75, 75)
+    assert QApplication.widgetAt(canvas.mapToGlobal(point)) is canvas
+    QTest.mouseMove(canvas, image_point(canvas, 70, 75))
+    QTest.mouseMove(canvas, point)
+    assert canvas._cursor_on_canvas
+    image = QImage(canvas.size(), QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    qp = QPainter(image)
+    canvas._draw_cursor_ring(qp)
+    qp.end()
+    radius = round(4 * canvas._zoom)
+    assert any(image.pixelColor(x, y).alpha()
+               for x in range(point.x() + radius - 3, point.x() + radius + 4)
+               for y in range(point.y() - 3, point.y() + 4))
 
 
 def test_checkerboard_is_visible_behind_transparent_canvas_pixels(workspace):

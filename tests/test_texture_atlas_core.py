@@ -19,6 +19,7 @@ from src.core.texture_atlas import (
     load_project,
     mask_runs_from_image,
     mask_runs_to_contours,
+    merge_candidate_regions,
     polygon_mask,
     reconstruct_atlas,
     replace_region,
@@ -30,6 +31,46 @@ from src.core.texture_atlas import (
     split_region_by_seed,
     tiled_preview,
 )
+
+
+def test_merge_candidate_shapes_preserves_holes_gaps_and_alpha():
+    pixels = np.full((8, 12, 4), (30, 60, 90, 137), dtype=np.uint8)
+    pixels[2, 2, 3] = 45
+    regions = [
+        {"x": 1, "y": 1, "width": 4, "height": 4,
+         "mask_runs": [[0, 0, 4], [1, 0, 1], [1, 2, 4],
+                       [2, 0, 4], [3, 0, 4]]},
+        {"x": 7, "y": 2, "width": 3, "height": 2},
+        {"x": 4, "y": 4, "width": 3, "height": 3,
+         "points": [[0, 0], [2, 0], [0, 2]]},
+    ]
+    with Image.fromarray(pixels, "RGBA") as image:
+        merged = merge_candidate_regions(regions, image.size)
+        assert (merged["x"], merged["y"], merged["width"], merged["height"]) == (1, 1, 9, 6)
+        with extract_region(image, merged) as extracted:
+            assert extracted.getpixel((1, 1))[3] == 0
+            assert extracted.getpixel((5, 1))[3] == 0
+            assert extracted.getpixel((6, 1))[3] == 137
+            assert extracted.getpixel((3, 3))[3] == 137
+        with Image.new("RGBA", (1, 1), (200, 20, 10, 255)) as material, \
+                replace_region(image, merged, material) as changed:
+            assert changed.getpixel((2, 2)) == tuple(pixels[2, 2])
+            assert changed.getpixel((6, 2)) == tuple(pixels[2, 6])
+            assert changed.getpixel((7, 2)) == (200, 20, 10, 137)
+        np.testing.assert_array_equal(np.asarray(image), pixels)
+
+
+def test_merge_candidate_rejects_invalid_or_over_complex_masks():
+    valid = {"x": 0, "y": 0, "width": 2, "height": 2}
+    invalid = {"x": 2, "y": 0, "width": 2, "height": 2, "mask_runs": [[0, 0, 3]]}
+    with pytest.raises(ValueError, match="mask runs"):
+        merge_candidate_regions([valid, invalid], (4, 2))
+    with patch("src.core.texture_atlas.MAX_ISLAND_RUNS", 1):
+        with pytest.raises(ValueError, match="run limit"):
+            merge_candidate_regions([valid, {"x": 3, "y": 0, "width": 1, "height": 2}], (4, 2))
+    with patch("src.core.texture_atlas.MAX_ATLAS_PIXELS", 8):
+        with pytest.raises(ValueError, match="Combined candidate areas"):
+            merge_candidate_regions([valid, valid, valid], (4, 2))
 
 
 def test_fragmented_mask_refuses_before_allocating_run_index_arrays():

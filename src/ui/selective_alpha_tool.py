@@ -626,6 +626,9 @@ class SelectiveAlphaCanvas(QWidget):
     def set_active_zone(self, idx: int) -> None:
         if 0 <= idx < NUM_ZONES:
             changed = idx != self._active_zone
+            if changed and self._poly_pts:
+                self._poly_pts.clear()
+                self.update()
             self._active_zone = idx
             if changed:
                 self.active_zone_changed.emit(idx)
@@ -682,6 +685,8 @@ class SelectiveAlphaCanvas(QWidget):
     def set_zone_locked(self, idx: int, locked: bool) -> None:
         if 0 <= idx < NUM_ZONES:
             self._zone_locked[idx] = bool(locked)
+            if locked and idx == self._active_zone:
+                self._poly_pts.clear()
             self._composite_dirty = True
             self.update()
 
@@ -1480,7 +1485,7 @@ class SelectiveAlphaCanvas(QWidget):
             if self._view_mode == "split":
                 painter.restore()
 
-        # Brush/eraser size cursor ring
+        # Brush, eraser and restore size cursor ring
         self._draw_cursor_ring(painter)
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
@@ -1497,7 +1502,7 @@ class SelectiveAlphaCanvas(QWidget):
         """Draw a circle at the cursor position showing the current brush radius."""
         if not self._cursor_on_canvas or not self.has_image():
             return
-        if self._tool not in ("freehand", "eraser"):
+        if self._tool not in ("freehand", "eraser", "restore"):
             return
         is_erase = self._tool == "eraser"
         radius_px = (self._eraser_size if is_erase else self._brush_size) * self._zoom
@@ -1860,7 +1865,8 @@ class SelectiveAlphaCanvas(QWidget):
 
     def close_polygon(self) -> None:
         """Close and fill the in-progress polygon (≥3 points required)."""
-        if len(self._poly_pts) < 3:
+        if (len(self._poly_pts) < 3 or not self.has_image()
+                or self._zone_locked[self._active_zone]):
             self._poly_pts.clear()
             self.update()
             return
@@ -1871,6 +1877,7 @@ class SelectiveAlphaCanvas(QWidget):
         self._composite_dirty = True
         self.mask_changed.emit(self._active_zone)
         self.update()
+        self.mask_edit_finished.emit(self._active_zone)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         """Hide the brush circle when the cursor leaves the canvas."""
@@ -2005,10 +2012,10 @@ class SelectiveAlphaCanvas(QWidget):
     def _do_paint_polygon(self, mask: np.ndarray,
                           pts: list[tuple[int, int]]) -> None:
         """Fill a polygon using PIL ImageDraw."""
-        img  = Image.fromarray(mask * 255, mode="L")
-        draw = ImageDraw.Draw(img)
-        draw.polygon(pts, fill=255)
-        mask[:] = (np.array(img) > 0).astype(np.uint8)
+        with Image.fromarray(mask) as img:
+            draw = ImageDraw.Draw(img)
+            draw.polygon(pts, fill=1)
+            mask[:] = np.asarray(img)
 
     def _do_fill(self, mask: np.ndarray, x: int, y: int) -> None:
         if self._src_img is None:
@@ -2100,10 +2107,13 @@ class SelectiveAlphaCanvas(QWidget):
         coverage = self._gradient_coverage(start, end, radial=radial)
         for y0 in range(0, self._img_h, 256):
             y1 = min(self._img_h, y0 + 256)
-            current = mask[y0:y1].astype(np.float32)
+            region = mask[y0:y1]
+            current = np.where(region == 1, 255, region).astype(np.float32)
             incoming = coverage[y0:y1].astype(np.float32) / 255.0
             combined = current + (255.0 - current) * incoming
-            mask[y0:y1] = np.clip(np.rint(combined), 0, 255).astype(np.uint8)
+            result = np.clip(np.rint(combined), 0, 255).astype(np.uint8)
+            result[result == 1] = 2
+            region[:] = result
 
     # ── context menu ──────────────────────────────────────────────────────
 

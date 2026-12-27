@@ -33,7 +33,7 @@ from ..core.texture_atlas import (
     correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
     detect_regions, extract_regions, load_project,
-    mask_runs_from_image, mask_runs_to_contours, polygon_mask, reconstruct_atlas,
+    mask_runs_from_image, mask_runs_to_contours, merge_candidate_regions, polygon_mask, reconstruct_atlas,
     replace_region, replace_regions,
     resize_atlas, resize_region_contours, resize_region_mask_runs,
     split_region_by_seed as split_region_geometry,
@@ -1093,6 +1093,7 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_review_candidates, "atlas_detection_review"),
             (self._detection_review_list, "atlas_detection_review"),
             (self._btn_refine_detection_alpha, "atlas_detection_refine_alpha"),
+            (self._btn_merge_detection, "atlas_detection_merge"),
             (self._btn_accept_detection, "atlas_detection_review"),
             (self._btn_replace_detection, "atlas_detection_review"),
             (self._btn_discard_detection, "atlas_detection_review"),
@@ -4187,7 +4188,8 @@ class TextureAtlasBuilder(QWidget):
             "without an explicit mask are marked BOUNDS ONLY and show bounds, "
             "not a detected mask. Large run masks use a vector overlay; other "
             "very large shapes may not preview. Refine checked bounds using "
-            "alpha to exclude transparent pixels. Uncheck false "
+            "alpha to exclude transparent pixels, or merge checked candidates "
+            "to combine their shapes (bounds-only candidates use their rectangles). Uncheck false "
             "positives, then add checked regions or explicitly replace "
             "unlocked regions. Detection is geometric, not semantic recognition; "
             "use manual selection for missed regions."
@@ -4209,6 +4211,15 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_refine_detection_alpha.clicked.connect(self._refine_detection_alpha)
         review_buttons.addWidget(self._btn_refine_detection_alpha)
+        self._btn_merge_detection = QPushButton("Merge checked candidates")
+        self._btn_merge_detection.setAccessibleName("Merge checked detection candidates")
+        self._btn_merge_detection.setToolTip(
+            "Combine checked candidate masks into one pending region. Bounds-only "
+            "candidates contribute their full rectangles; gaps and holes remain "
+            "outside the merged mask. Atlas pixels and existing regions are unchanged."
+        )
+        self._btn_merge_detection.clicked.connect(self._merge_detection_candidates)
+        review_buttons.addWidget(self._btn_merge_detection)
         self._btn_accept_detection = QPushButton("Add checked candidates")
         self._btn_accept_detection.clicked.connect(
             self._accept_detection_candidates
@@ -5760,6 +5771,7 @@ class TextureAtlasBuilder(QWidget):
         self._detection_review_count.setText(f"{count} of {total} candidates checked")
         self._btn_accept_detection.setEnabled(count > 0)
         self._btn_replace_detection.setEnabled(count > 0)
+        self._btn_merge_detection.setEnabled(count >= 2)
         self._btn_refine_detection_alpha.setEnabled(
             any(
                 self._detection_review_list.item(row).checkState() == Qt.CheckState.Checked
@@ -5822,6 +5834,41 @@ class TextureAtlasBuilder(QWidget):
         self._set_status(
             f"Refined {len(updates)} checked candidates from alpha; existing "
             "regions and atlas pixels are unchanged until acceptance."
+        )
+
+    def _merge_detection_candidates(self) -> None:
+        candidates = self._pending_detection_candidates
+        if candidates is None or self._working_image is None:
+            return
+        checked = [
+            row for row in range(self._detection_review_list.count())
+            if self._detection_review_list.item(row).checkState() == Qt.CheckState.Checked
+        ]
+        if len(checked) < 2:
+            return
+        try:
+            merged = merge_candidate_regions(
+                [candidates[row] for row in checked], self._working_image.size,
+            )
+        except (ValueError, MemoryError) as error:
+            self._set_status(f"Candidate merge failed; review unchanged: {error}")
+            return
+        merged.update(name=candidates[checked[0]]["name"], group="", locked=False)
+        checked_set = set(checked)
+        remaining = [
+            region for row, region in enumerate(candidates) if row not in checked_set
+        ]
+        insertion = checked[0]
+        remaining.insert(insertion, merged)
+        self._pending_detection_candidates = remaining
+        self._refresh_detection_review()
+        for row in range(len(remaining)):
+            if row != insertion:
+                self._detection_review_list.item(row).setCheckState(Qt.CheckState.Unchecked)
+        self._detection_review_list.setCurrentRow(insertion)
+        self._set_status(
+            f"Merged {len(checked)} candidates for review; existing regions and "
+            "atlas pixels are unchanged until acceptance."
         )
 
     def _preview_detection_candidate(self, row: int) -> None:

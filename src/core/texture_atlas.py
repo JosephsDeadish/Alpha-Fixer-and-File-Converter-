@@ -1106,6 +1106,46 @@ def mask_runs_from_image(mask: Image.Image) -> list[list[int]]:
     ]
 
 
+def merge_candidate_regions(regions: list[dict], atlas_size: tuple[int, int]) -> dict:
+    """Union candidate shapes in atlas coordinates without changing source pixels.
+
+    Bounds-only candidates contribute their entire rectangle. The returned run
+    mask retains disconnected pieces and holes, subject to the mask run limit.
+    """
+    if (type(regions) is not list or not 2 <= len(regions) <= MAX_REGIONS
+            or type(atlas_size) is not tuple or len(atlas_size) != 2
+            or any(type(value) is not int or value < 1 for value in atlas_size)
+            or atlas_size[0] * atlas_size[1] > MAX_ATLAS_PIXELS):
+        raise ValueError("Invalid candidate merge")
+    boxes = [_region_box(region, atlas_size) for region in regions]
+    if sum((right - left) * (bottom - top)
+           for left, top, right, bottom in boxes) > MAX_ATLAS_PIXELS:
+        raise ValueError("Combined candidate areas exceed the pixel working limit")
+    left = min(box[0] for box in boxes)
+    top = min(box[1] for box in boxes)
+    right = max(box[2] for box in boxes)
+    bottom = max(box[3] for box in boxes)
+    with Image.new("L", (right - left, bottom - top), 0) as merged:
+        draw = ImageDraw.Draw(merged)
+        for region, (x, y, x2, y2) in zip(regions, boxes):
+            mask = _region_shape_mask((x2 - x, y2 - y), region)
+            if mask is None:
+                draw.rectangle((x - left, y - top, x2 - left - 1, y2 - top - 1),
+                               fill=255)
+            else:
+                try:
+                    merged.paste(255, (x - left, y - top), mask)
+                finally:
+                    mask.close()
+        runs = mask_runs_from_image(merged)
+    if not runs:
+        raise ValueError("Merged candidates have no covered pixels")
+    return {
+        "x": left, "y": top, "width": right - left, "height": bottom - top,
+        "mask_runs": runs,
+    }
+
+
 def resize_region_mask_runs(region: dict, size: tuple[int, int]) -> list[list[int]]:
     """Resize a run-length region shape with nearest-neighbor sampling."""
     width, height = size

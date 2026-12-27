@@ -697,6 +697,87 @@ def test_detection_review_actions_follow_checked_candidates(atlas_builder):
     assert builder._btn_replace_detection.isEnabled()
 
 
+def test_merge_real_opaque_candidates_review_apply_and_export(atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((18, 18, 4), (7, 11, 13, 255), dtype=np.uint8)
+    y, x = np.indices((18, 18))
+    first = (((y >= 2) & (y < 5) & (x >= 2) & (x < 11))
+             | ((y >= 5) & (y < 10) & (x >= 2) & (x < 5)))
+    second = (((y >= 7) & (y < 14) & (x >= 12) & (x < 15))
+              | ((y >= 11) & (y < 14) & (x >= 7) & (x < 15)))
+    pixels[first | second] = (24, 27, 29, 255)
+    pixels[3, 3] = (7, 11, 13, 255)
+    pixels[5, 2, 3] = 100
+    with Image.fromarray(pixels, "RGBA") as image:
+        builder._load_atlas(str(tmp_path / "source.png"), image)
+    builder._detect()
+    assert len(builder._pending_detection_candidates) == 2
+    assert builder._btn_merge_detection.isEnabled()
+    history = (builder._history_index, len(builder._history))
+    builder._btn_merge_detection.click()
+    assert len(builder._pending_detection_candidates) == 1
+    assert not builder._btn_merge_detection.isEnabled()
+    assert not builder._regions
+    assert (builder._history_index, len(builder._history)) == history
+    preview = builder._canvas._detection_candidate_preview_item.pixmap().toImage()
+    assert preview.pixelColor(1, 1).alpha() == 0
+    assert preview.pixelColor(0, 0).alpha() == 112
+    np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
+    builder._btn_accept_detection.click()
+    accepted = copy.deepcopy(builder._regions)
+    builder.undo()
+    assert not builder._regions
+    builder.redo()
+    assert builder._regions == accepted
+    builder._region_list.setCurrentRow(0)
+    builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    builder._material_shading.setChecked(False)
+    builder._apply_material()
+    assert builder._working_image.getpixel((2, 5)) == (220, 30, 40, 100)
+    assert builder._working_image.getpixel((3, 3)) == tuple(pixels[3, 3])
+    assert builder._working_image.getpixel((9, 8)) == tuple(pixels[8, 9])
+    assert builder._working_image.getpixel((13, 8)) == (220, 30, 40, 255)
+    output = tmp_path / "merged.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG")):
+        builder._save_reconstruction()
+    with Image.open(output) as exported:
+        np.testing.assert_array_equal(np.asarray(exported), np.asarray(builder._working_image))
+
+
+def test_merge_review_preserves_unchecked_and_failure_is_atomic(atlas_builder):
+    builder = atlas_builder
+    candidates = [
+        {"name": "First", "x": 1, "y": 1, "width": 4, "height": 4},
+        {"name": "Skipped", "x": 7, "y": 1, "width": 4, "height": 4},
+        {"name": "Last", "x": 13, "y": 1, "width": 4, "height": 4},
+    ]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._detect()
+    review = builder._detection_review_list
+    review.item(1).setCheckState(Qt.CheckState.Unchecked)
+    review.setCurrentRow(2)
+    before = copy.deepcopy(builder._pending_detection_candidates)
+    preview = builder._canvas._detection_candidate_preview_item
+    with patch("src.ui.texture_atlas_builder.merge_candidate_regions",
+               side_effect=ValueError("run limit")):
+        builder._btn_merge_detection.click()
+    assert builder._pending_detection_candidates == before
+    assert review.currentRow() == 2
+    assert builder._canvas._detection_candidate_preview_item is preview
+    assert "review unchanged" in builder._status.text()
+    builder._btn_merge_detection.click()
+    assert len(builder._pending_detection_candidates) == 2
+    assert builder._pending_detection_candidates[1] == before[1]
+    assert review.item(0).checkState() == Qt.CheckState.Checked
+    assert review.item(1).checkState() == Qt.CheckState.Unchecked
+    assert review.currentRow() == 0
+    assert builder._detection_review_count.text() == "1 of 2 candidates checked"
+    builder._btn_accept_detection.click()
+    assert len(builder._regions) == 1
+    assert "mask_runs" in builder._regions[0]
+
+
 def test_compact_atlas_default_splitter_favors_canvas_and_restores_preference(atlas_builder, app):
     builder = atlas_builder
     builder.resize(640, 480)

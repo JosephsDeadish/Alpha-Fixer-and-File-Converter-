@@ -279,6 +279,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_btn_accept_detection", "_btn_replace_detection", "_btn_discard_detection",
         ),
         "atlas_detection_refine_alpha": ("_btn_refine_detection_alpha",),
+        "atlas_detection_merge": ("_btn_merge_detection",),
         "atlas_load_material": ("_btn_load_material",),
         "atlas_material_segmentation": ("_btn_segment_material",),
         "atlas_smart_apply": ("_btn_smart_apply",),
@@ -480,6 +481,25 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             with patch.object(QToolTip, "showText") as show:
                 assert manager.eventFilter(widget, event)
             assert show.call_args.args[1] in variants
+        merge = builder._btn_merge_detection
+        merge_tips = _MODE_TIPS[mode][0]["atlas_detection_merge"]
+        assert len(merge_tips) >= 3
+        assert merge_tips != _MODE_TIPS[
+            "Beginner" if mode == "Normal" else "Normal"
+        ][0]["atlas_detection_merge"]
+        assert "rectang" in " ".join(merge_tips).lower()
+        assert "review" in merge_tips[0].lower() or "pending" in merge_tips[0].lower()
+        assert merge.accessibleName() == "Merge checked detection candidates"
+        assert merge.accessibleDescription() == _MODE_TIPS["Normal"][0]["atlas_detection_merge"][0]
+        settings.get.side_effect = lambda key, default=None: (
+            "Off" if key == "tooltip_mode" else default
+        )
+        with patch.object(QToolTip, "showText") as show:
+            assert manager.eventFilter(
+                merge, QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
+            )
+            show.assert_not_called()
+        assert merge.accessibleDescription()
     finally:
         builder.close()
         builder.deleteLater()

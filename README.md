@@ -181,6 +181,8 @@ selected output format's existing support.
 
 ### 🎨 Selective Alpha Tool
 Paint or erase alpha adjustments, work with visible zones and masks, and undo/redo edits before saving.
+Closing a polygon adds full coverage without flattening existing soft brush
+coverage. Changing the active zone or locking it cancels an unfinished polygon.
 Use **Show α values** on the canvas to display labels on visible zones.
 Under **Alpha Zones → Labels**, choose a base label size, a solid black
 background, or labels for the active zone only. Labels are off by default,
