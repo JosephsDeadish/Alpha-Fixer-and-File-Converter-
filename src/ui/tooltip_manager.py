@@ -168,8 +168,8 @@ _NORMAL: dict[str, list[str]] = {
     ],
     "workspace_splitter": [
         "Drag this divider to resize adjacent panels; drag to an edge to collapse a panel.",
-        "Resize or collapse a workspace panel here. Your panel proportions are remembered.",
-        "Adjust the split between these panels; each orientation keeps its own saved layout.",
+        "Choose how much space the neighboring panels get; saved proportions return next time.",
+        "Adjust this workspace split. Horizontal and vertical layouts are remembered separately.",
     ],
     "add_folder": [
         "Click to add an entire folder of images at once.",
@@ -3227,9 +3227,9 @@ _DUMBED: dict[str, list[str]] = {
         "Previews load in the background, and you can still switch to the native file dialog.",
     ],
     "workspace_splitter": [
-        "Drag this divider to resize adjacent panels; drag to an edge to collapse a panel.",
-        "Resize or collapse a workspace panel here. Your panel proportions are remembered.",
-        "Adjust the split between these panels; each orientation keeps its own saved layout.",
+        "Drag this divider to make one panel bigger and the other smaller; move it to an edge to collapse.",
+        "Set how much room each panel gets. The layout comes back when you reopen this tool.",
+        "Change the split here; a narrow and wide layout can remember different proportions.",
     ],
     "add_folder": [
         "It's like Add Files but for a WHOLE FOLDER. Mind = blown.",

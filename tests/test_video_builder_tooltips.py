@@ -129,6 +129,14 @@ def test_registered_controls_have_complete_variants_and_resolve_in_each_mode(app
         **{getattr(builder, name): key for name, key in CONTROLS.items()},
         **{button: "video_section_toggle" for button in builder._section_buttons},
         **{getattr(builder._project, name): key for name, key in PROJECT_CONTROLS.items()},
+        **{
+            builder._splitter.handle(index): "workspace_splitter"
+            for index in range(1, builder._splitter.count())
+        },
+        **{
+            builder._workspace_splitter.handle(index): "workspace_splitter"
+            for index in range(1, builder._workspace_splitter.count())
+        },
     }
     event = QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint())
     try:

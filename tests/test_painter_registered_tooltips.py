@@ -209,6 +209,7 @@ def test_every_registered_painter_control_resolves_its_mode_at_runtime(app, mode
         assert EXPECTED_REGISTERED_KEYS <= registered_keys
         assert registered_keys - EXPECTED_REGISTERED_KEYS <= {
             "sa_show_all_zones", "sa_hide_all_zones",
+            "workspace_splitter",
         }
 
         with patch.object(QToolTip, "showText") as show:

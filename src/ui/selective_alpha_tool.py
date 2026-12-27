@@ -2583,6 +2583,7 @@ class SelectiveAlphaTool(QWidget):
     def __init__(self, settings_manager=None, sound_engine=None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._settings = settings_manager
+        self._tooltip_mgr = None
         self._sound = sound_engine
         # Throttle zone-paint sound: play at most once per 200 ms during strokes.
         self._last_zone_paint_sound_t: float = 0.0

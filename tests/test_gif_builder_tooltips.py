@@ -87,6 +87,10 @@ def test_registered_controls_and_stream_picker_resolve_all_runtime_variants(app)
         **{getattr(builder, name): key for name, key in CONTROLS.items()},
         **{getattr(picker, name): key for name, key in STREAM_CONTROLS.items()},
         **{getattr(builder._project, name): key for name, key in PROJECT_CONTROLS.items()},
+        **{
+            builder._splitter.handle(index): "workspace_splitter"
+            for index in range(1, builder._splitter.count())
+        },
     }
     try:
         assert manager._widget_keys == {id(widget): key for widget, key in widgets.items()}
