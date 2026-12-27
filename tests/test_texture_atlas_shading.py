@@ -4,7 +4,8 @@ from PIL import Image, ImageChops, ImageOps
 
 from src.core.texture_atlas_shading import (
     MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, create_height_map,
-    create_shading_profile, directional_lighting_mask, preserve_reference_shading,
+    create_shading_profile, directional_lighting_mask, height_to_normal_map,
+    paint_height_map, preserve_reference_shading,
     render_shading_layers,
 )
 from src.ui.atlas_details import import_layer, render_details
@@ -159,6 +160,56 @@ def test_directional_lighting_tiles_match_across_tile_boundaries():
                 height_map.putpixel((x, y), value)
         with directional_lighting_mask(height_map, azimuth=0, elevation=30) as mask:
             assert mask.getpixel((511, 1)) == mask.getpixel((512, 1))
+
+
+def test_depth_brush_modes_protect_pixels_and_keep_original():
+    with Image.new("L", (24, 16), 128) as depth, Image.new("L", depth.size, 255) as mask:
+        mask.putpixel((8, 8), 0)
+        with paint_height_map(depth, [(8, 8)], mode="raise", size=8,
+                              strength=40, permitted_mask=mask) as raised:
+            assert raised.getpixel((9, 8)) == 168
+            assert raised.getpixel((8, 8)) == 128
+            assert raised.getpixel((0, 0)) == 128
+            with paint_height_map(raised, [(9, 8)], mode="lower", size=4,
+                                  strength=20) as lowered:
+                assert lowered.getpixel((9, 8)) == 148
+            with paint_height_map(raised, [(9, 8)], mode="flatten", size=4,
+                                  strength=255, target=70) as flattened:
+                assert flattened.getpixel((9, 8)) == 70
+            with paint_height_map(raised, [(9, 8)], mode="smooth", size=8,
+                                  strength=255) as smoothed:
+                assert 128 < smoothed.getpixel((9, 8)) < 168
+        assert depth.getpixel((9, 8)) == 128
+        with paint_height_map(depth, [(3, 8), (20, 8)], mode="gradient",
+                              size=4, strength=255, target=200,
+                              permitted_mask=mask) as gradient:
+            assert gradient.getpixel((3, 8)) == 0
+            assert gradient.getpixel((20, 8)) == 200
+            assert gradient.getpixel((8, 8)) == 128
+            assert gradient.getpixel((12, 0)) == 128
+
+
+def test_normal_export_axes_alpha_and_tile_boundaries():
+    with Image.new("L", (1025, 3), 0) as depth, Image.new("L", depth.size, 73) as alpha:
+        for y in range(depth.height):
+            for x in range(depth.width):
+                depth.putpixel((x, y), min(255, max(0, x - 500) * 10))
+        with height_to_normal_map(depth, alpha) as normal:
+            assert normal.size == depth.size
+            assert normal.getpixel((0, 0)) == (128, 128, 255, 73)
+            assert normal.getpixel((511, 1))[0] < 128
+            assert normal.getpixel((511, 1)) == normal.getpixel((512, 1))
+            assert normal.getchannel("A").tobytes() == alpha.tobytes()
+
+
+def test_depth_brush_rejects_invalid_and_excessive_work():
+    with Image.new("L", (20, 20), 128) as depth:
+        with pytest.raises(ValueError, match="endpoints"):
+            paint_height_map(depth, [(1, 1)], mode="gradient")
+        with pytest.raises(ValueError, match="pixel-work"):
+            paint_height_map(depth, [(5, 5)] * 4096, mode="raise", size=512)
+        with Image.new("L", (1, 1)) as wrong, pytest.raises(ValueError, match="mask"):
+            paint_height_map(depth, [(1, 1)], mode="raise", permitted_mask=wrong)
 
 
 @pytest.mark.parametrize("kwargs", [

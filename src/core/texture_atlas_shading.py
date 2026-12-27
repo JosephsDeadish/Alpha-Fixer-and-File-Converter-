@@ -6,7 +6,9 @@ import copy
 import math
 
 import numpy as np
-from PIL import Image, ImageChops, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
+from .texture_atlas_brushes import MAX_BRUSH_SIZE, MAX_BRUSH_WORK_PIXELS, _validate_points
 
 MAX_SHADING_PIXELS = 16_777_216
 MAX_SHADING_LAYERS = 16
@@ -57,6 +59,107 @@ def create_height_map(size: tuple[int, int], value: int = 0) -> Image.Image:
             or type(value) is not int or not 0 <= value <= 255):
         raise ValueError("Height map dimensions and initial value are invalid")
     return Image.new("L", size, value)
+
+
+def paint_height_map(
+    height_map: Image.Image, points, *, mode: str, size: int = 24,
+    strength: int = 32, target: int = 128, permitted_mask: Image.Image | None = None,
+) -> Image.Image:
+    """Return one bounded grayscale stroke without changing its input.
+
+    Gradient interpolates from zero to ``target`` along the stroke endpoints.
+    A permitted mask supplies fractional coverage; black pixels remain unchanged.
+    """
+    if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
+            or min(height_map.size) < 1
+            or height_map.width * height_map.height > MAX_SHADING_PIXELS):
+        raise ValueError("Height map must be a bounded L-mode image")
+    if (mode not in ("raise", "lower", "flatten", "smooth", "gradient")
+            or type(size) is not int or not 1 <= size <= MAX_BRUSH_SIZE
+            or type(strength) is not int or not 0 <= strength <= 255
+            or type(target) is not int or not 0 <= target <= 255):
+        raise ValueError("Invalid depth brush settings")
+    if permitted_mask is not None and (
+            not isinstance(permitted_mask, Image.Image) or permitted_mask.mode != "L"
+            or permitted_mask.size != height_map.size):
+        raise ValueError("Depth protection mask must match the height map")
+    points = _validate_points(points, height_map.size)
+    if mode == "gradient" and len(points) < 2:
+        raise ValueError("A gradient needs two distinct endpoints")
+    if mode == "gradient" and points[0] == points[-1]:
+        raise ValueError("A gradient needs two distinct endpoints")
+    estimated_work = len(points) * (size + 1) ** 2 + sum(
+        math.hypot(end[0] - start[0], end[1] - start[1]) * size
+        for start, end in zip(points, points[1:])
+    )
+    if estimated_work > MAX_BRUSH_WORK_PIXELS:
+        raise ValueError("Depth stroke exceeds the bounded pixel-work limit")
+    radius = size / 2
+    smooth_radius = max(1, math.ceil(size / 6)) if mode == "smooth" else 0
+    halo = 3 * smooth_radius
+    left = max(0, math.floor(min(x for x, _ in points) - radius))
+    top = max(0, math.floor(min(y for _, y in points) - radius))
+    right = min(height_map.width, math.ceil(max(x for x, _ in points) + radius + 1))
+    bottom = min(height_map.height, math.ceil(max(y for _, y in points) + radius + 1))
+    result = height_map.copy()
+    if left >= right or top >= bottom or strength == 0:
+        return result
+    try:
+        with ExitStack() as stack:
+            box = (left, top, right, bottom)
+            mask = stack.enter_context(Image.new("L", (right - left, bottom - top), 0))
+            draw = ImageDraw.Draw(mask)
+            local = [(round(x - left), round(y - top)) for x, y in points]
+            if len(local) > 1:
+                draw.line(local, fill=255, width=size, joint="curve")
+            for x, y in local:
+                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
+            if permitted_mask is not None:
+                allowed = stack.enter_context(permitted_mask.crop(box))
+                mask = stack.enter_context(ImageChops.multiply(mask, allowed))
+            if not mask.getbbox():
+                return result
+            original = stack.enter_context(height_map.crop(box))
+            if mode in ("raise", "lower"):
+                offset = stack.enter_context(Image.new("L", original.size, strength))
+                changed = stack.enter_context(
+                    ImageChops.add(original, offset) if mode == "raise"
+                    else ImageChops.subtract(original, offset)
+                )
+            elif mode == "smooth":
+                expanded = (
+                    max(0, left - halo), max(0, top - halo),
+                    min(height_map.width, right + halo),
+                    min(height_map.height, bottom + halo),
+                )
+                source = stack.enter_context(height_map.crop(expanded))
+                blurred = stack.enter_context(
+                    source.filter(ImageFilter.GaussianBlur(radius=smooth_radius))
+                )
+                changed = stack.enter_context(blurred.crop((
+                    left - expanded[0], top - expanded[1],
+                    right - expanded[0], bottom - expanded[1],
+                )))
+            elif mode == "gradient":
+                x0, y0 = points[0]
+                dx, dy = points[-1][0] - x0, points[-1][1] - y0
+                projection = (
+                    (np.arange(left, right, dtype=np.float32)[None, :] - x0) * dx
+                    + (np.arange(top, bottom, dtype=np.float32)[:, None] - y0) * dy
+                ) / (dx * dx + dy * dy)
+                changed = stack.enter_context(Image.fromarray(
+                    np.rint(np.clip(projection, 0, 1) * target).astype(np.uint8)
+                ))
+            else:
+                changed = stack.enter_context(Image.new("L", original.size, target))
+            if mode in ("flatten", "smooth", "gradient") and strength != 255:
+                mask = stack.enter_context(mask.point(lambda value: (value * strength + 127) // 255))
+            merged = stack.enter_context(Image.composite(changed, original, mask))
+            result.paste(merged, (left, top))
+        return result
+    except Exception:
+        result.close()
+        raise
 
 
 def directional_lighting_mask(
@@ -110,6 +213,49 @@ def directional_lighting_mask(
                     np.uint8
                 )
                 with Image.fromarray(values, mode="L") as tile:
+                    result.paste(tile, (x0, y0))
+        return result
+    except Exception:
+        result.close()
+        raise
+
+
+def height_to_normal_map(height_map: Image.Image, alpha: Image.Image) -> Image.Image:
+    """Create an RGBA normal map: red +X, green +image-down Y, blue +Z.
+
+    Central differences use the same height scale and edge extension as
+    directional lighting. The provided alpha is copied exactly.
+    """
+    if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
+            or min(height_map.size) < 1
+            or height_map.width * height_map.height > MAX_SHADING_PIXELS
+            or not isinstance(alpha, Image.Image) or alpha.mode != "L"
+            or alpha.size != height_map.size):
+        raise ValueError("Normal map requires matching bounded grayscale height and alpha")
+    result = Image.new("RGBA", height_map.size)
+    try:
+        for y0 in range(0, height_map.height, 512):
+            y1 = min(y0 + 512, height_map.height)
+            for x0 in range(0, height_map.width, 512):
+                x1 = min(x0 + 512, height_map.width)
+                xlo, xhi = max(0, x0 - 1), min(height_map.width, x1 + 1)
+                ylo, yhi = max(0, y0 - 1), min(height_map.height, y1 + 1)
+                with height_map.crop((xlo, ylo, xhi, yhi)) as crop:
+                    patch = np.asarray(crop, dtype=np.float32) / 255.0
+                padded = np.pad(
+                    patch, ((int(y0 == 0), int(y1 == height_map.height)),
+                            (int(x0 == 0), int(x1 == height_map.width))), mode="edge"
+                )
+                dx = (padded[1:-1, 2:] - padded[1:-1, :-2]) * 0.5
+                dy = (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5
+                length = np.sqrt(dx * dx + dy * dy + 1.0)
+                channels = np.empty((y1 - y0, x1 - x0, 4), dtype=np.uint8)
+                channels[:, :, 0] = np.rint((-dx / length * 0.5 + 0.5) * 255).astype(np.uint8)
+                channels[:, :, 1] = np.rint((-dy / length * 0.5 + 0.5) * 255).astype(np.uint8)
+                channels[:, :, 2] = np.rint((1 / length * 0.5 + 0.5) * 255).astype(np.uint8)
+                with alpha.crop((x0, y0, x1, y1)) as opacity:
+                    channels[:, :, 3] = np.asarray(opacity)
+                with Image.fromarray(channels) as tile:
                     result.paste(tile, (x0, y0))
         return result
     except Exception:
