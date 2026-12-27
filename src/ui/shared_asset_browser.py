@@ -58,17 +58,22 @@ class _DirectoryScan(QRunnable):
                         if not entry.is_file():
                             continue
                         lowered_name = entry.name.lower()
-                        suffix = next(
+                        matched_suffix = next(
                             (
                                 extension for extension in sorted(
                                     self._extensions, key=len, reverse=True,
                                 )
                                 if lowered_name.endswith(extension)
                             ),
-                            os.path.splitext(entry.name)[1].lower(),
+                            None,
                         )
-                        if self._extensions and not lowered_name.endswith(suffix):
+                        if self._extensions and matched_suffix is None:
                             continue
+                        suffix = (
+                            matched_suffix
+                            if matched_suffix is not None
+                            else os.path.splitext(entry.name)[1].lower()
+                        )
                         stat = entry.stat()
                     except OSError:
                         continue
