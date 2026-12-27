@@ -2667,3 +2667,34 @@ relevant code and validation scope are unchanged.
   alerts. Latest hosted runtime and Windows build runs (`52163058203`,
   `52163058209`) ended `action_required` with zero jobs; they are not validation
   results and no approval was requested.
+- **Painter live result and queue readability — partial:** the canvas formerly
+  drew the source alpha rather than the current output alpha. It now uses the
+  same zone priority, output enablement, soft coverage, and optional aligned
+  reference-alpha logic as Apply, then draws independent colored mask overlays.
+  Accessible Result, Original, Alpha Channel, and left-original/right-result
+  split views are available in the canvas toolbar; the view and highlights do
+  not alter output. If rendering fails the canvas explicitly reports that it
+  is showing the original instead of silently claiming it is the result.
+  Real-window offscreen pointer tests verify painted alpha 0/255, preview
+  modes, saved PNG values and undo; separate tests compare reference restoration,
+  disabled/locked zones and overlapping soft-coverage priorities with Apply.
+  The earlier default-highlight change had left 12 keyboard-overlay assertions
+  expecting the old default; these were corrected without removing the checks.
+  Alpha Fixer and Converter queue rows now display filenames and parent-folder
+  names while retaining the complete original paths in item data/tooltips and
+  processing; shared-browser labels remain unchanged.
+  Linux/offscreen Painter-focused tests passed (422 before one additional
+  passing soft-overlap test), queue/Painter selection passed (293),
+  layout/browser/Painter tooltip selection passed (215), and Converter/Alpha
+  layout and processing passed (315, 3 skipped, 2,653 subtests). The
+  Painter/tooltip follow-up passed 179. Synthetic 1280×720 Painter and Alpha
+  Fixer screenshots with two loaded thumbnail rows were inspected in the
+  default light style at scale 1, not accepted as a theme/DPI matrix.
+  A 2048×2048 synthetic live preview with one large highlighted zone took
+  0.187 seconds with 257,052 KiB peak process RSS; larger images and repeated
+  stroke responsiveness require optimization and representative measurement.
+  Windows painting, drag/gradient preview-to-commit fidelity, the Atlas
+  inspector and detection requirements, full lifecycle stability, other tools,
+  high-DPI visual acceptance and release gates remain open. Latest hosted
+  runtime and Windows runs (`52169797269`, `52169797300`) ended
+  `action_required` with zero jobs; these are not validation results.

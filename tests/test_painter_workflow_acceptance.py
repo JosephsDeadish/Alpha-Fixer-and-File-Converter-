@@ -371,6 +371,30 @@ def test_live_preview_matches_reference_output_and_output_toggle(painter, app, t
     assert canvas._rebuild_composite().pixelColor(6, 6).alpha() == 255
 
 
+def test_live_preview_matches_soft_overlapping_zones_and_priority(painter, app, tmp_path):
+    open_image(painter, tmp_path, size=(32, 24))
+    canvas = painter._canvas
+    first = np.zeros((24, 32), dtype=np.uint8)
+    second = np.zeros_like(first)
+    first[4:12, 4:12] = 100
+    second[8:16, 8:16] = 200
+    assert canvas.set_mask_from_array(0, first, preserve_coverage=True)
+    assert canvas.set_mask_from_array(1, second, preserve_coverage=True)
+    canvas.set_zone_alpha_label(0, 0)
+    canvas.set_zone_alpha_label(1, 80)
+    canvas.set_zone_visible(0, False)
+    canvas.set_zone_visible(1, False)
+    for priorities in ((1, 2), (2, 1)):
+        canvas.set_zone_priority(0, priorities[0])
+        canvas.set_zone_priority(1, priorities[1])
+        preview = canvas._rebuild_composite()
+        assert painter._on_apply()
+        exported = np.asarray(painter._result_img)[:, :, 3]
+        for y in range(24):
+            for x in range(32):
+                assert preview.pixelColor(x, y).alpha() == exported[y, x]
+
+
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
 def test_painter_workspace_keeps_palette_canvas_inspector_and_status_connected(
         painter, app, tmp_path, size):
