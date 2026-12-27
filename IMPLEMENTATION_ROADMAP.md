@@ -515,6 +515,20 @@ working feature or focused test result does not complete a stage.
   and the audit marks `video_runtime_ready=false` (`missing ffmpeg runtime`).
   Keep this as a separate macOS packaging task; do not make further
   speculative loader-path changes without direct library-resolution evidence.
+- 2026-12-27 verified baseline on `8a51258`:
+  [Windows build 52061900777](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52061900777)
+  completed successfully. All five jobs passed: PyInstaller Windows folder
+  and onefile builds/runtime audits, plus native Windows Qt acceptance at
+  scale factors 1, 1.5, and 2. In
+  [fresh-machine validation 52061900778](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52061900778),
+  all four Windows/Ubuntu packaged runtime jobs passed (folder and onefile on
+  each platform; job IDs `160977765696`, `160977765935`, `160977766000`,
+  `160977766061`). The workflow overall failed only because the two macOS
+  packaged runtime jobs still fail their FFmpeg/ffprobe capability checks;
+  those jobs and the unresolved macOS symbol resolution remain separate
+  release requirements. This establishes the Windows/Ubuntu packaged runtime
+  baseline at `8a51258`; it does not establish packaged GUI acceptance or
+  macOS compatibility.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
@@ -1744,9 +1758,19 @@ remains the home for full atlas editing.
 - [ ] Apply filename and directory preservation consistently to remaining
   tool-specific import/export dialogs, preserving each tool's native options
   and collision-safety behavior.
-- [ ] Extend resizable workspaces and contextual toolbars consistently across
-  tools, using existing splitters, scalable theme-aware icons, and remembered
-  layout state rather than introducing parallel layout persistence.
+- [x] Add remembered, independently oriented splitter proportions and
+  collapsible, accessible panel dividers across Alpha Fixer, Converter, Alpha
+  Painter, GIF Builder, Video Builder, and Texture Atlas Builder. New layout
+  preferences use a shared helper and distinct per-tool keys; Painter and
+  Video retain their existing workspace-size persistence. Splitter handles
+  have accessible names/descriptions and cycling tooltip variants in Normal,
+  Beginner, and No Filter modes. Focused six-tool workspace, accessibility,
+  and tooltip suites passed (430 tests).
+- [ ] Continue contextual-toolbar and control-placement work across tools,
+  using their existing tool-specific action rows and Painter's scalable vector
+  icon engine; reduce scrolling without forcing identical layouts or replacing
+  theme/customization systems. Improve batch queue presentation beyond the
+  already verified compact Converter queue positioning.
 - [ ] Add a visual theme gallery, live customization, density choices, and
   named customization profiles by extending existing built-in/custom theme
   editing and live theme application; preserve current themes and saved
