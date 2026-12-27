@@ -137,11 +137,16 @@ def test_checkerboard_is_visible_behind_transparent_canvas_pixels(workspace):
     assert painter.open_image_path(str(source))
     canvas = painter._canvas
     canvas._zoom, canvas._pan_x, canvas._pan_y = 1, 0, 0
+    for zone in range(len(canvas._masks)):
+        canvas.set_zone_visible(zone, False)
     canvas.show()
     QTest.qWait(30)
     image = canvas.grab().toImage()
     assert image.pixelColor(2, 2).alpha() == 255
-    assert image.pixelColor(2, 2) != image.pixelColor(14, 2)
+    assert image.pixelColor(2, 2) != image.pixelColor(14, 2), (
+        canvas._pan_x, canvas._pan_y, canvas._img_w, canvas._img_h,
+        image.size(), image.pixelColor(2, 2).name(), image.pixelColor(14, 2).name(),
+    )
 
 
 def test_zoom_mapping_and_empty_zone_copy(workspace):

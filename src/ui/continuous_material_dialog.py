@@ -240,7 +240,7 @@ class ContinuousMaterialDialog(QDialog):
         self.preview_status = QLabel("Load both sources and a material to preview.")
         self.preview_status.setWordWrap(True)
         root.addWidget(self.preview_status)
-        root.addWidget(QLabel(
+        guidance = QLabel(
             "Each source keeps its original size and alpha. Choose adjacent shared "
             "origins for a continuous repeat. Masks must match the source dimensions: "
             "nonzero grayscale selects the silhouette or protects pixels; black excludes "
@@ -249,7 +249,9 @@ class ContinuousMaterialDialog(QDialog):
             "reference the original sources, material and masks; keep those files "
             "with the project when moving it. Loading a project replaces this dialog's "
             "settings only after all assets and the mapping have been validated."
-        ))
+        )
+        guidance.setWordWrap(True)
+        root.addWidget(guidance)
 
         for controls in (
             self.origin_x.values(), self.origin_y.values(), self.region_x.values(),

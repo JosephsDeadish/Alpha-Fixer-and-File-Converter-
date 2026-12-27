@@ -93,6 +93,12 @@ def test_narrow_dialog_sections_and_accessible_region_controls(dialog, app):
     scroll = dialog.findChild(QScrollArea)
     assert scroll is not None
     assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    assert not scroll.horizontalScrollBar().isVisible(), (
+        scroll.viewport().width(),
+        scroll.widget().minimumSizeHint().width(),
+        [(group.objectName(), group.minimumSizeHint().width())
+         for group in scroll.widget().findChildren(QGroupBox)],
+    )
     assert dialog.origin_x["first"].accessibleName() == "First shared origin X"
     assert dialog.region_width["second"].accessibleName() == "Second region width"
     assert (
