@@ -1509,6 +1509,16 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   8192² support, brush cursors/live stroke feedback, reference-based relighting,
   contact shadows, AO/cavity, edge highlights, neutralization, richer contours,
   realistic profiles and cross-tool/lifecycle requirements remain open.
+  Commits `3fecb1b`, `ecfb7b3`, `ec04e0b` and `e825ede` implement this
+  increment. Tests used `QT_QPA_PLATFORM=offscreen python -m pytest -q
+  tests/test_texture_atlas_shading.py tests/test_texture_atlas_shading_layers.py
+  tests/test_texture_atlas_shading_ui.py tests/test_texture_atlas_workflows_e2e.py
+  tests/test_texture_atlas_ui.py tests/test_texture_atlas_brushes.py
+  tests/test_texture_atlas_core.py tests/test_texture_atlas_material_mapping.py
+  tests/test_alpha_atlas_tooltips.py tests/test_texture_atlas_details_ui.py`.
+  CodeQL reported zero Python/Actions alerts and secret scans found no secrets.
+  Hosted runtime and Windows runs `52187463611` and `52187463709` ended
+  `action_required` with zero jobs; these are not validation results.
 - [ ] Add texture-based silhouette compensation for unwanted modeled
   features using Neutralize, Blend, Repurpose, Counter-shade and Redesign.
   Support footwear, sandals, boots, sleeves/cuffs, clothing and armor edges,
