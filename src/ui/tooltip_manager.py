@@ -166,6 +166,11 @@ _NORMAL: dict[str, list[str]] = {
         "Filter names, save favorite files or folders, and select multiple files.",
         "Previews load asynchronously for visible files; use Native dialog to switch pickers.",
     ],
+    "workspace_splitter": [
+        "Drag this divider to resize adjacent panels; drag to an edge to collapse a panel.",
+        "Resize or collapse a workspace panel here. Your panel proportions are remembered.",
+        "Adjust the split between these panels; each orientation keeps its own saved layout.",
+    ],
     "add_folder": [
         "Click to add an entire folder of images at once.",
         "Enable 'Include subfolders' to recurse into nested directories.",
@@ -3221,6 +3226,11 @@ _DUMBED: dict[str, list[str]] = {
         "Filter by name and save favorite locations or files for later.",
         "Previews load in the background, and you can still switch to the native file dialog.",
     ],
+    "workspace_splitter": [
+        "Drag this divider to resize adjacent panels; drag to an edge to collapse a panel.",
+        "Resize or collapse a workspace panel here. Your panel proportions are remembered.",
+        "Adjust the split between these panels; each orientation keeps its own saved layout.",
+    ],
     "add_folder": [
         "It's like Add Files but for a WHOLE FOLDER. Mind = blown.",
         "A folder. You know, that thing with the yellow icon. Yeah, that.",
@@ -5762,6 +5772,11 @@ _VULGAR: dict[str, list[str]] = {
         "Thumbnails, list, or details: browse your files without moving or changing them.",
         "Filter names, favorite files or folders, and select as many as you need.",
         "Preview work is asynchronous; hit Native dialog if you prefer the system picker.",
+    ],
+    "workspace_splitter": [
+        "Drag this divider to resize adjacent panels; drag to an edge to collapse a panel.",
+        "Resize or collapse a workspace panel here. Your panel proportions are remembered.",
+        "Adjust the split between these panels; each orientation keeps its own saved layout.",
     ],
     "add_folder": [
         "Add a whole fucking folder at once. Because clicking one file at a time is for suckers.",

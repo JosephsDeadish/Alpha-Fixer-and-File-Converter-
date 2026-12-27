@@ -1499,6 +1499,9 @@ class AlphaFixerTab(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
         self._tooltip_mgr = mgr
+        from .workspace_layout import register_splitter_tooltips
+
+        register_splitter_tooltips(self._splitter, mgr)
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_files, "add_files")
         mgr.register(self._btn_asset_browser, "asset_browser_controls")

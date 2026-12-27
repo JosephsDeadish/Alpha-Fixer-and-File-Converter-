@@ -914,6 +914,9 @@ class TextureAtlasBuilder(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register Atlas controls that provide contextual help."""
         self._tooltip_manager = mgr
+        from .workspace_layout import register_splitter_tooltips
+
+        register_splitter_tooltips(self._workspace, mgr)
         for widget, key in (
             (self._btn_open_atlas, "atlas_open"),
             (self._btn_detect, "atlas_detect"),

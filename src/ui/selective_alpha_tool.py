@@ -2693,6 +2693,8 @@ class SelectiveAlphaTool(QWidget):
             "beside a scrollable zone inspector. The layout stacks when narrow."
         )
         root.addWidget(self._main_splitter, 1)
+        from .workspace_layout import configure_splitter_accessibility
+
 
         # ── Left panel (controls) ─────────────────────────────────────────
         left_panel = QWidget()
@@ -4454,6 +4456,7 @@ class SelectiveAlphaTool(QWidget):
         self._central_workspace = central_workspace
         self._main_splitter.addWidget(central_workspace)
         self._main_splitter.addWidget(left_scroll)
+        configure_splitter_accessibility(self._main_splitter)
         self._main_splitter.setStretchFactor(0, 1)
         self._main_splitter.setStretchFactor(1, 0)
         self._main_splitter.splitterMoved.connect(lambda *_args: self._save_settings())
@@ -5167,6 +5170,9 @@ class SelectiveAlphaTool(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register all Alpha Painter tab widgets with the TooltipManager."""
         self._tooltip_mgr = mgr
+        from .workspace_layout import register_splitter_tooltips
+
+        register_splitter_tooltips(self._main_splitter, mgr)
         self._history_overlay._tooltip_mgr = mgr
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._history_overlay._btn_undo, "sa_undo")

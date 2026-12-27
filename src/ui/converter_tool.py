@@ -1453,6 +1453,9 @@ class ConverterTab(QWidget):
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
         self._tooltip_mgr = mgr
+        from .workspace_layout import register_splitter_tooltips
+
+        register_splitter_tooltips(self._splitter, mgr)
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_resume_batch, "conv_resume_batch")
         mgr.register(self._advanced_status, "conv_advanced_status")
@@ -3183,6 +3186,7 @@ class ConverterTab(QWidget):
             initial_files=initial_files,
             parent=self,
             tooltip_mgr=getattr(self.window(), "_tooltip_mgr", None),
+            settings=self._settings,
         )
         dlg.show()
         dlg.raise_()

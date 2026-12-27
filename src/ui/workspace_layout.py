@@ -4,6 +4,30 @@ from __future__ import annotations
 from PyQt6.QtCore import QTimer, Qt
 
 
+def configure_splitter_accessibility(splitter) -> None:
+    """Allow deliberate panel collapse and describe each splitter handle."""
+    splitter.setChildrenCollapsible(True)
+    for index in range(splitter.count()):
+        splitter.setCollapsible(index, True)
+    for index in range(1, splitter.count()):
+        before = splitter.widget(index - 1)
+        after = splitter.widget(index)
+        before_name = before.accessibleName() or f"panel {index}"
+        after_name = after.accessibleName() or f"panel {index + 1}"
+        handle = splitter.handle(index)
+        handle.setAccessibleName(f"Resize {before_name} and {after_name}")
+        handle.setAccessibleDescription(
+            "Drag to resize adjacent panels. A panel can be collapsed by "
+            "dragging the handle to the edge."
+        )
+
+
+def register_splitter_tooltips(splitter, manager) -> None:
+    """Register splitter handles with the shared cycling tooltip registry."""
+    for index in range(1, splitter.count()):
+        manager.register(splitter.handle(index), "workspace_splitter")
+
+
 class SplitterLayoutMemory:
     """Remember independent splitter proportions for horizontal/vertical layouts."""
 
@@ -11,11 +35,8 @@ class SplitterLayoutMemory:
         self._splitter = splitter
         self._settings = settings
         self._key = f"workspace_splitter_{key}"
-        splitter.setChildrenCollapsible(True)
-        for index in range(splitter.count()):
-            splitter.setCollapsible(index, True)
+        configure_splitter_accessibility(splitter)
         splitter.splitterMoved.connect(self._save)
-        self._set_accessible_handles()
         QTimer.singleShot(0, self.restore_current)
 
     def _orientation_key(self) -> str:
@@ -25,19 +46,6 @@ class SplitterLayoutMemory:
             else "vertical"
         )
         return f"{self._key}_{orientation}"
-
-    def _set_accessible_handles(self) -> None:
-        for index in range(1, self._splitter.count()):
-            before = self._splitter.widget(index - 1)
-            after = self._splitter.widget(index)
-            before_name = before.accessibleName() or f"panel {index}"
-            after_name = after.accessibleName() or f"panel {index + 1}"
-            handle = self._splitter.handle(index)
-            handle.setAccessibleName(f"Resize {before_name} and {after_name}")
-            handle.setAccessibleDescription(
-                "Drag to resize adjacent panels. A panel can be collapsed by "
-                "dragging the handle to the edge."
-            )
 
     def restore_current(self) -> None:
         sizes = self._settings.get(self._orientation_key(), None)

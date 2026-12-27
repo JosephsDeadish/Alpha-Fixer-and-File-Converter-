@@ -3040,7 +3040,10 @@ class MainWindow(QMainWindow):
 
     def _open_or_focus_gif_builder(self, initial_files: list[str] | None = None) -> None:
         if not hasattr(self, "_gif_builder_dlg") or self._gif_builder_dlg is None:
-            self._gif_builder_dlg = GifBuilderDialog(parent=self, tooltip_mgr=self._tooltip_mgr)
+            self._gif_builder_dlg = GifBuilderDialog(
+                parent=self, tooltip_mgr=self._tooltip_mgr,
+                settings=self._settings,
+            )
             self._connect_builder_status(self._gif_builder_dlg)
         if initial_files:
             adder = getattr(self._gif_builder_dlg, "add_media_paths", None)

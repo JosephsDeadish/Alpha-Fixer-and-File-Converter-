@@ -952,13 +952,20 @@ class GifBuilderDialog(QDialog):
         ("gif_toggle_play", "Space", "Play or pause preview", "GIF Builder"),
     )
 
-    def __init__(self, initial_files: Optional[list[str]] = None, parent=None, tooltip_mgr=None):
+    def __init__(
+            self, initial_files: Optional[list[str]] = None, parent=None,
+            tooltip_mgr=None, settings=None):
         super().__init__(parent)
         self.setWindowTitle("🎞 GIF Builder")
         self.setMinimumSize(480, 320)
         self.resize(860, 620)
         self.setModal(False)
         self._tooltip_mgr = tooltip_mgr
+        self._settings = settings or getattr(tooltip_mgr, "_settings", None)
+        if self._settings is None:
+            from src.core.settings_manager import SettingsManager
+
+            self._settings = SettingsManager()
         self._import_detail_expanded = False
         self._frames: list[_FrameEntry] = []
         self._undo_stack: list[_FrameEdit] = []
@@ -1973,6 +1980,9 @@ class GifBuilderDialog(QDialog):
     def register_tooltips(self, mgr) -> None:
         """Register dialog widgets with the shared TooltipManager."""
         self._tooltip_mgr = mgr
+        from .workspace_layout import register_splitter_tooltips
+
+        register_splitter_tooltips(self._splitter, mgr)
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add, "gif_media_add")
         mgr.register(self._btn_visual_browse, "asset_browser_controls")

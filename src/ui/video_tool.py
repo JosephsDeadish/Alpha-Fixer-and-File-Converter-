@@ -3869,7 +3869,8 @@ class VideoToolDialog(QDialog):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self._splitter = splitter
-        splitter.setChildrenCollapsible(False)
+        from .workspace_layout import configure_splitter_accessibility
+
         root.addWidget(splitter, 1)
 
         # ── Left: clip list ──────────────────────────────────────────────
@@ -4639,6 +4640,7 @@ class VideoToolDialog(QDialog):
             self._section_buttons.append(toggle)
 
         splitter.addWidget(right_inner)
+        configure_splitter_accessibility(splitter)
         splitter.setSizes([240, 420, 260])
         self._responsive_rows = [
             tb, extract_row, history_row, insert_row, import_detail_actions, start_row, end_row,
@@ -4677,13 +4679,14 @@ class VideoToolDialog(QDialog):
             controls_layout.addItem(item)
 
         self._workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self._workspace_splitter.setChildrenCollapsible(False)
+        configure_splitter_accessibility(self._workspace_splitter)
         self._workspace_splitter.addWidget(controls_content)
         picture = QGroupBox("Preview")
         picture_layout = QVBoxLayout(picture)
         picture_layout.setContentsMargins(4, 4, 4, 4)
         picture_layout.addWidget(self._preview_lbl)
         self._workspace_splitter.addWidget(picture)
+        configure_splitter_accessibility(self._workspace_splitter)
         self._workspace_splitter.setSizes([760, 500])
         root.addWidget(self._workspace_splitter, 1)
 
@@ -5227,6 +5230,10 @@ class VideoToolDialog(QDialog):
     def register_tooltips(self, mgr) -> None:
         """Register dialog widgets with the shared TooltipManager."""
         self._tooltip_mgr = mgr
+        from .workspace_layout import register_splitter_tooltips
+
+        register_splitter_tooltips(self._splitter, mgr)
+        register_splitter_tooltips(self._workspace_splitter, mgr)
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_video, "video_media_add")
         mgr.register(self._btn_add_img, "video_media_add")
