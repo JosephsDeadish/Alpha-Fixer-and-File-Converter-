@@ -389,6 +389,28 @@ working feature or focused test result does not complete a stage.
   Failed macOS builds now upload their package for direct inspection. A new
   approved run is needed before diagnosing the exact library conflict or making
   a non-speculative macOS fix; neither remaining issue is marked resolved.
+- 2026-12-27 review of attempt 2 in
+  [Windows build 52031932551](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52031932551)
+  and
+  [fresh-machine validation 52031932563](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52031932563):
+  the three native Windows Qt/DPI jobs passed. Both Windows packaged modes
+  passed their runtime capability audit and all 28 packaged self-tests, then
+  failed only in GUI acceptance for the light-theme, compact Converter case.
+  The strict focus check reports the Advanced disclosure at `(14, 476)`–
+  `(845, 519)` in an outer viewport of `866×497`, with the outer scrollbar at
+  `761` and inner scrollbar at `0`; the requested 900×700 window was 900×689
+  on the runner. The failure screenshot is present in the Windows folder
+  validation artifact. Compact workspace organization now places the
+  Advanced disclosure group before output controls; the viewport assertion
+  and existing reveal margin remain unchanged. Re-run both package modes to
+  confirm this focused layout change on Windows.
+  Fresh-machine Ubuntu and Windows folder/onefile packaged jobs also passed,
+  for seven passing hosted jobs total across these two runs. Both macOS modes
+  still fail the packaged FFmpeg/ffprobe self-checks: FFmpeg cannot resolve
+  `_av_bsf_graph_alloc`, ffprobe cannot resolve `_av_gain_map_params_alloc`,
+  and the audit marks `video_runtime_ready=false` (`missing ffmpeg runtime`).
+  Keep this as a separate macOS packaging task; do not make further
+  speculative loader-path changes without direct library-resolution evidence.
 - [ ] Review image, GIF, texture, and video decode/preview/history/undo paths
   for bounded memory. Implement adaptive limits, lazy decoding, bounded caches,
   or disk-backed intermediates where measurements show they are needed.
@@ -1592,11 +1614,15 @@ remains the home for full atlas editing.
 - [x] Add a software-verifiable live-widget audit across all six tools for
   tooltip/accessibility coverage and named buttons. The focused tooltip suites
   passed (132 tests, 162 subtests).
-- [ ] Add a shared visual asset browser by extending Atlas's existing local
-  searchable thumbnail/favorites catalog across eligible tools. Include
-  metadata, filtering, original/replacement comparison, and reviewed
-  cross-tool handoffs; do not create a second catalog or discard current
-  per-tool asset state.
+- [x] Begin a shared visual file-selection browser in Alpha Fixer and
+  Converter. The initial picker reuses the existing queue's bounded lazy
+  thumbnails, preview decoder, and current per-tool import path; it offers
+  thumbnail/list/detail views, metadata, filters, favorites, remembered
+  locations, and multi-selection while retaining native dialogs.
+- [ ] Extend the existing Atlas searchable thumbnail/favorites catalog across
+  eligible tools with original/replacement comparison and reviewed cross-tool
+  handoffs; preserve current per-tool asset state rather than creating a
+  second catalog.
 - [ ] Improve native and visual file dialogs and import/export workflows:
   retain source-derived filenames and last-used directories consistently,
   while preserving each tool's existing import/export options and
@@ -1614,10 +1640,11 @@ remains the home for full atlas editing.
 - [ ] Add a searchable command palette and improve shortcut/context-menu
   discovery by surfacing existing actions and undo histories; retain each
   tool's current shortcuts, undo/redo semantics, and context actions.
-- **Scope note:** These are roadmap proposals, not implementations in this
-  stability pass. They build on existing Atlas asset browsing, per-tool
-  dialogs, splitters/layout persistence, theme editing, Converter recovery,
-  shortcuts, and undo systems instead of duplicating them.
+- **Scope note:** Remaining proposals build on existing Atlas asset browsing,
+  per-tool dialogs, splitters/layout persistence, theme editing, Converter
+  recovery, shortcuts, and undo systems instead of duplicating them. The
+  shared file-selection browser is an initial implementation; the Atlas
+  catalog and cross-tool handoff expansion remain open.
 - [ ] Complete the remaining cross-tool review of naming, terminology,
   capitalization, icon consistency, shortcuts/shared actions, sizing, spacing,
   selection states, toolbars, dialogs, errors, and empty states.

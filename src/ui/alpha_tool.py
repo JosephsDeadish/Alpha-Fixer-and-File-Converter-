@@ -1490,6 +1490,7 @@ class AlphaFixerTab(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
+        self._tooltip_mgr = mgr
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_add_files, "add_files")
         mgr.register(self._btn_asset_browser, "asset_browser_controls")
@@ -1578,7 +1579,10 @@ class AlphaFixerTab(QWidget):
                 "All Files (*)"
             ),
             parent=self,
-            tooltip_mgr=getattr(self.window(), "_tooltip_mgr", None),
+            tooltip_mgr=getattr(
+                self, "_tooltip_mgr",
+                getattr(self.window(), "_tooltip_mgr", None),
+            ),
         )
         if dialog.exec():
             paths = dialog.selected_paths()

@@ -1428,6 +1428,7 @@ class ConverterTab(QWidget):
 
     def register_tooltips(self, mgr) -> None:
         """Register tab widgets with the TooltipManager for cycling tips."""
+        self._tooltip_mgr = mgr
         mgr.register(self._capability_lbl, "runtime_capability")
         mgr.register(self._btn_resume_batch, "conv_resume_batch")
         mgr.register(self._advanced_status, "conv_advanced_status")
@@ -1535,7 +1536,10 @@ class ConverterTab(QWidget):
             extensions=extensions,
             native_filter=self._input_file_dialog_filter(),
             parent=self,
-            tooltip_mgr=getattr(self.window(), "_tooltip_mgr", None),
+            tooltip_mgr=getattr(
+                self, "_tooltip_mgr",
+                getattr(self.window(), "_tooltip_mgr", None),
+            ),
         )
         if dialog.exec():
             paths = dialog.selected_paths()

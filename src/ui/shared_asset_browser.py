@@ -7,7 +7,8 @@ from datetime import datetime
 
 from PIL import Image
 from PyQt6.QtCore import (
-    QObject, QRunnable, QThreadPool, Qt, pyqtSignal, pyqtSlot,
+    QObject, QItemSelectionModel, QRunnable, QThreadPool, QTimer, Qt,
+    pyqtSignal, pyqtSlot,
 )
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
@@ -142,6 +143,7 @@ class SharedAssetBrowserDialog(QDialog):
         self._native_filter = native_filter
         self._entries = []
         self._selected_paths = set()
+        self._visible_paths = set()
         self._native_paths = None
         self._scan_truncated = False
         self._scan_error = ""
@@ -311,15 +313,16 @@ class SharedAssetBrowserDialog(QDialog):
     def selected_paths(self):
         if self._native_paths is not None:
             return list(self._native_paths)
+        return sorted(self._selected_paths)
+
+    def _active_view_paths(self):
         if self._view.currentData() == "details":
-            paths = {
+            return {
                 item.data(Qt.ItemDataRole.UserRole)
                 for item in self._details.selectedItems()
                 if item.column() == 0
             }
-        else:
-            paths = set(self._files.selected_paths())
-        return sorted(paths or self._selected_paths)
+        return set(self._files.selected_paths())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -380,6 +383,8 @@ class SharedAssetBrowserDialog(QDialog):
         self._scan_generation += 1
         self._selected_paths.clear()
         self._native_paths = None
+        self._scan_truncated = False
+        self._scan_error = ""
         self._location.setText(absolute)
         self._settings.set("asset_browser_location", absolute)
         self._status.setText("Loading files…")
@@ -436,27 +441,29 @@ class SharedAssetBrowserDialog(QDialog):
                 f"{_MAX_DIRECTORY_ENTRIES:,} supported files."
             )
         else:
+            selected = len(self._selected_paths)
+            selection = f" · {selected} selected" if selected else ""
             self._status.setText(
-                f"{len(visible):,} of {len(self._entries):,} supported files"
+                f"{len(visible):,} of {len(self._entries):,} supported files{selection}"
             )
 
     def _render_entries(self, entries=None):
         entries = self._entries if entries is None else entries
         paths = [entry["path"] for entry in entries]
-        self._selected_paths.intersection_update(paths)
-        self._files.clear()
-        self._files.add_browser_entries(paths, favorite_paths=set(self._favorites))
-        self._details.setRowCount(0)
-        self._details.setRowCount(len(entries))
-        self._details.setUpdatesEnabled(False)
+        self._visible_paths = set(paths)
         self._files.blockSignals(True)
         self._details.blockSignals(True)
+        self._details.setUpdatesEnabled(False)
         try:
+            self._files.clear()
+            self._files.add_browser_entries(paths, favorite_paths=set(self._favorites))
+            self._details.setRowCount(0)
+            self._details.setRowCount(len(entries))
             for row, entry in enumerate(entries):
                 values = (
                     entry["name"], entry["suffix"].lstrip(".").upper() or "File",
                     _format_size(entry["size"]),
-                    datetime.fromtimestamp(entry["modified"]).strftime("%Y-%m-%d %H:%M"),
+                    _format_modified(entry["modified"]),
                 )
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(value)
@@ -465,16 +472,29 @@ class SharedAssetBrowserDialog(QDialog):
                     self._details.setItem(row, column, item)
                 if entry["path"] in self._selected_paths:
                     self._files.item(row).setSelected(True)
-                    self._details.selectRow(row)
+                    self._details.selectionModel().select(
+                        self._details.model().index(row, 0),
+                        QItemSelectionModel.SelectionFlag.Select
+                        | QItemSelectionModel.SelectionFlag.Rows,
+                    )
         finally:
             self._files.blockSignals(False)
             self._details.blockSignals(False)
             self._details.setUpdatesEnabled(True)
-        self._select_button.setEnabled(bool(self.selected_paths()))
+        self._select_button.setEnabled(bool(self._selected_paths))
         self._update_favorite_button()
-        self._preview.setPixmap(QPixmap())
-        self._preview.setText("Select a file to preview")
-        self._metadata.setText("File information appears here.")
+        if self._selected_paths.intersection(self._visible_paths):
+            QTimer.singleShot(0, self._selection_changed)
+        elif self._selected_paths:
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Selection is hidden by the current filter")
+            self._metadata.setText(
+                f"{len(self._selected_paths)} selected file(s) are outside the current filter."
+            )
+        else:
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Select a file to preview")
+            self._metadata.setText("File information appears here.")
 
     def _change_view(self, *_args):
         view = self._view.currentData()
@@ -482,10 +502,16 @@ class SharedAssetBrowserDialog(QDialog):
             self._views.setCurrentWidget(self._details)
             self._details.blockSignals(True)
             try:
+                selection = self._details.selectionModel()
+                selection.clearSelection()
                 for row in range(self._details.rowCount()):
                     item = self._details.item(row, 0)
                     if item and item.data(Qt.ItemDataRole.UserRole) in self._selected_paths:
-                        self._details.selectRow(row)
+                        selection.select(
+                            self._details.model().index(row, 0),
+                            QItemSelectionModel.SelectionFlag.Select
+                            | QItemSelectionModel.SelectionFlag.Rows,
+                        )
             finally:
                 self._details.blockSignals(False)
         else:
@@ -501,16 +527,27 @@ class SharedAssetBrowserDialog(QDialog):
                 self._files.blockSignals(False)
         self._select_button.setEnabled(bool(self._selected_paths))
         self._update_favorite_button()
+        if self._selected_paths:
+            QTimer.singleShot(0, self._selection_changed)
 
     def _selection_changed(self):
         self._native_paths = None
-        paths = self.selected_paths()
-        self._selected_paths = set(paths)
+        active_paths = self._active_view_paths()
+        self._selected_paths.difference_update(self._visible_paths)
+        self._selected_paths.update(active_paths)
+        paths = sorted(self._selected_paths)
         self._select_button.setEnabled(bool(paths))
         self._update_favorite_button()
-        if not paths:
+        if not active_paths:
+            self._preview.setPixmap(QPixmap())
+            self._preview.setText("Selection is hidden by the current filter"
+                                  if paths else "Select a file to preview")
+            self._metadata.setText(
+                f"{len(paths)} selected file(s) are outside the current filter."
+                if paths else "File information appears here."
+            )
             return
-        path = paths[0]
+        path = sorted(active_paths)[0]
         self._preview_cancel.set()
         self._preview_cancel = threading.Event()
         self._preview_generation += 1
@@ -610,3 +647,10 @@ def _format_size(size):
             return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
         value /= 1024
     return f"{size} B"
+
+
+def _format_modified(timestamp):
+    try:
+        return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "Unknown"

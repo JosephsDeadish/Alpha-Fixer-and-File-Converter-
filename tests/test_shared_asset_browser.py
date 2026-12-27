@@ -73,6 +73,25 @@ def test_browser_filters_files_and_reuses_lazy_thumbnail_list(browser):
     assert dialog.selected_paths() == [expected]
 
 
+def test_browser_can_clear_selection_and_filter_without_losing_hidden_selection(
+        browser):
+    dialog, _settings, source_dir = browser
+    paths = sorted((str(source_dir / "alpha.png"), str(source_dir / "beta.jpg")))
+    dialog._files.item(0).setSelected(True)
+    dialog._files.item(1).setSelected(True)
+    assert dialog.selected_paths() == paths
+
+    dialog._filter.setText("alpha")
+    assert dialog.selected_paths() == paths
+    assert dialog._files.selected_paths() == [paths[0]]
+    dialog._filter.clear()
+    assert dialog.selected_paths() == paths
+
+    dialog._files.clearSelection()
+    assert dialog.selected_paths() == []
+    assert not dialog._select_button.isEnabled()
+
+
 def test_browser_details_and_selected_preview_expose_file_metadata(browser, app):
     dialog, _settings, source_dir = browser
     expected = str(source_dir / "alpha.png")
@@ -91,13 +110,21 @@ def test_browser_details_and_selected_preview_expose_file_metadata(browser, app)
 
 
 def test_browser_favorites_remember_and_native_dialog_remains_available(
-        browser, monkeypatch):
+        browser, monkeypatch, app):
     dialog, settings, source_dir = browser
     expected = str(source_dir / "alpha.png")
     dialog._files.item(0).setSelected(True)
     dialog._toggle_favorite()
     assert expected in settings.get("asset_browser_favorites", [])
-    assert dialog._favorites_combo.findData(expected) >= 0
+    favorite_index = dialog._favorites_combo.findData(expected)
+    assert favorite_index >= 0
+    dialog._open_favorite(favorite_index)
+    for _ in range(100):
+        app.processEvents()
+        if "Dimensions:" in dialog._metadata.text():
+            break
+        QTest.qWait(10)
+    assert "Dimensions: 31 × 19" in dialog._metadata.text()
 
     selected = [str(source_dir / "beta.jpg")]
     monkeypatch.setattr(
@@ -107,6 +134,19 @@ def test_browser_favorites_remember_and_native_dialog_remains_available(
     dialog._open_native_dialog()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert dialog.selected_paths() == selected
+
+
+def test_browser_preserves_multiselection_between_views_and_remembers_location(
+        browser, app):
+    dialog, settings, source_dir = browser
+    expected = sorted((str(source_dir / "alpha.png"), str(source_dir / "beta.jpg")))
+    dialog._files.item(0).setSelected(True)
+    dialog._files.item(1).setSelected(True)
+    assert dialog.selected_paths() == expected
+    dialog._view.setCurrentIndex(dialog._view.findData("details"))
+    app.processEvents()
+    assert dialog.selected_paths() == expected
+    assert settings.get("asset_browser_location") == str(source_dir)
 
 
 def test_browser_tooltip_variants_preserve_accessible_names(browser):
