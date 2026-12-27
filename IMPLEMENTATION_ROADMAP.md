@@ -166,8 +166,19 @@ Unchecked items remain open even when one component is repaired.
 - Change tracking: `e6a46e0` introduced the repair-priority reconciliation and
   initial browser/Painter/Atlas/Video edits. `72eeb7f` completed direct Painter
   tab routing and removed accidentally included iteration artifacts from the
-  final tree. Later follow-up fixes and current security/hosted status must be
-  recorded separately; neither commit completes the application-wide pass.
+  final tree. `91906d3` commits bounded Video importing, the self-link invariant,
+  Painter geometry/coverage synchronization and focused regressions.
+  Post-commit CodeQL reported **zero Python and Actions alerts** on `91906d3`;
+  secret scans found no secrets and the source-only final diff passed
+  `git diff 274cb67 --check`. Implementing agents' focused tests were accepted
+  without parent reruns; the interrupted and failed selections above remain
+  incomplete. No full-suite, native Windows or release acceptance is claimed.
+- [ ] Hosted checks for `91906d3` require owner approval:
+  [Windows build 52089171200](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089171200)
+  and
+  [fresh-machine validation 52089171183](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089171183)
+  both report `action_required`. Open the links and approve/run if GitHub
+  offers that action; these are not passing validation results.
 
 - [x] Converter compact-layout fix is present; its focused layout suite passed
   (45 tests).
