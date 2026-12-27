@@ -364,8 +364,11 @@ working feature or focused test result does not complete a stage.
   passed (2). The full Converter layout selection also exposed the separate
   compact queue-visibility assertion in
   `test_queue_shows_multiple_files_and_precedes_output`, where the list starts
-  immediately below the viewport. No Converter source changed; this failure
-  is recorded as unresolved rather than attributed to the browser integration.
+  immediately below the viewport. Follow-up: responsive reflow now moves the
+  queue above the workspace splitter at compact widths while retaining its
+  input-panel placement at wide widths. The strict test still requires at least
+  two visible rows and queue placement before Output; it passed in the focused
+  layout run below.
 
 ## Stages
 
@@ -1722,14 +1725,25 @@ remains the home for full atlas editing.
   locations, and multi-selection while retaining native dialogs. Regression
   coverage verifies selection across views and filters, stale-preview
   invalidation, favorite restoration, tooltip modes, and native-dialog use.
-- [ ] Extend the existing Atlas searchable thumbnail/favorites catalog across
-  eligible tools with original/replacement comparison and reviewed cross-tool
-  handoffs; preserve current per-tool asset state rather than creating a
-  second catalog.
-- [ ] Improve native and visual file dialogs and import/export workflows:
-  retain source-derived filenames and last-used directories consistently,
-  while preserving each tool's existing import/export options and
-  collision-safety behavior.
+- [x] Extend the existing Atlas searchable thumbnail/favorites catalog through
+  the shared visual browser, including catalog filtering, image metadata,
+  original/replacement comparison, and synchronized divider/zoom/pan. Atlas
+  catalog choices require explicit confirmation and use the existing apply
+  path. Alpha Painter's existing confirmation-based handoff into Atlas remains
+  intact; other tools continue to route selections through their established
+  loaders. Shared-browser, Atlas UI/library, handoff, and Converter layout
+  regressions passed together (136 tests).
+- [x] Improve Atlas import/export dialogs and shared-browser navigation: Atlas
+  dialogs retain their last-used directory and the source-derived export
+  filename; the visual browser supports Back/Forward, metadata filtering,
+  multi-selection, asynchronous previews, and native dialogs. Compound Atlas
+  asset extensions are filtered correctly.
+- [x] Resolve the compact Converter queue visibility failure through
+  responsive reflow. The strict 480×400 and wide-layout regression passed
+  without weakening its visible-row or queue-before-Output assertions.
+- [ ] Apply filename and directory preservation consistently to remaining
+  tool-specific import/export dialogs, preserving each tool's native options
+  and collision-safety behavior.
 - [ ] Extend resizable workspaces and contextual toolbars consistently across
   tools, using existing splitters, scalable theme-aware icons, and remembered
   layout state rather than introducing parallel layout persistence.
