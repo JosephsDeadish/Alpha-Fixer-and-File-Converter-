@@ -1032,7 +1032,14 @@ Unchecked items remain open even when one component is repaired.
   Linux synthetic measurements, not Windows, textured worst-case, full
   16-megapixel, or populated visual acceptance. Four-connected growth can
   split sharp texture or merge similar neighbors; it is not general pattern
-  segmentation.
+  segmentation. Commit `336e316` passed 121 focused seed/dialog/core tests
+  and 53 Atlas workflow end-to-end tests; CodeQL reported zero Python/Actions
+  alerts and secret scanning found no secrets. Its Windows build
+  [52160890705](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52160890705)
+  and fresh-machine validation
+  [52160890652](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52160890652)
+  currently require action and have zero jobs; these are not validation
+  results, and no routine approval/retry was requested.
 - [x] Add offline, user-supplied material application to selected rectangular
   and polygon-masked regions using planar, radial, and four-corner perspective
   mapping. The Builder provides a non-destructive preview, draggable
