@@ -2795,4 +2795,5 @@ relevant code and validation scope are unchanged.
   increment. General opaque segmentation, contour refinement, HD processing,
   workspace redesign, shading/depth, materials, other tools and the complete
   release acceptance remain open. An independent review reported no significant
-  findings. CodeQL availability and current-commit scan are recorded separately.
+  findings. The post-commit CodeQL request timed out; the current increment has
+  not received a completed CodeQL scan.
