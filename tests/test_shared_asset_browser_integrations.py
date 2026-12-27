@@ -331,6 +331,8 @@ def test_atlas_catalog_browser_reviews_selection_before_applying(
     builder = TextureAtlasBuilder(settings)
     builder._asset_library["assets"] = [asset]
     builder._refresh_asset_library()
+    builder._asset_search.setText("hidden by filter")
+    assert builder._asset_list.count() == 0
     apply_asset = Mock()
     builder._apply_library_asset = apply_asset
     answers = iter((
@@ -352,6 +354,7 @@ def test_atlas_catalog_browser_reviews_selection_before_applying(
 
         builder._browse_library_assets()
         apply_asset.assert_called_once_with()
+        assert builder._selected_library_asset()["id"] == asset["id"]
     finally:
         _FakeBrowser.asset = None
         sip.delete(builder)

@@ -14,10 +14,12 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.core.settings_manager import SettingsManager
+from src.core.tim_handler import load_tim, save_tim
 from src.core.texture_atlas import (
     AtlasDetectionCancelled, _region_shape_mask, load_project, save_project,
 )
 from src.core.texture_atlas_presets import MATERIAL_PRESET_DEFAULTS
+from src.core.texture_atlas_asset_library import empty_asset_library, load_asset_library
 from src.core.texture_atlas_workspace import (
     read_workspace, read_workspace_links, read_workspace_layout_template,
     resolve_region_ids, write_workspace_links, write_workspace_layout_template,
@@ -1096,6 +1098,100 @@ def test_material_apply_requires_loaded_source_and_editable_targets(
     assert builder._btn_apply_material.isEnabled()
 
 
+def test_guided_material_import_pointer_preview_cancel_apply_and_export(
+        atlas_builder, tmp_path, app):
+    builder = atlas_builder
+    builder._asset_library_path = tmp_path / "assets.json"
+    builder._asset_library = empty_asset_library()
+    builder._refresh_asset_library()
+    builder._asset_search.setText("hidden by filter")
+    material = tmp_path / "replacement.tga"
+    Image.new("RGBA", (4, 4), (210, 40, 20, 255)).save(material)
+    builder.resize(1280, 720)
+    builder.show()
+    app.processEvents()
+
+    builder._btn_rectangle.click()
+    canvas = builder._canvas
+    start = canvas.mapFromScene(QPointF(3.5, 3.5))
+    end = canvas.mapFromScene(QPointF(13.5, 13.5))
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(canvas.viewport(), end, 20)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    app.processEvents()
+    assert len(builder._regions) == 1
+    assert builder._selected == 0
+
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(material), "Images")):
+        builder._start_import("_load_material")
+    assert builder._inspector.currentIndex() == 1
+    assert builder._material_name.text().startswith("replacement.tga")
+    assert builder._selected_library_asset()["name"] == "replacement"
+    assert builder._asset_thumbnail_preview.pixmap() is not None
+    assert load_asset_library(builder._asset_library_path)["assets"][0]["type"] == "material"
+    builder._material_shading.setChecked(False)
+    builder._btn_quick_material_preview.click()
+    assert builder._preview_kind == "material"
+    assert builder._preview_image.getpixel((4, 4)) == (210, 40, 20, 180)
+    assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
+    builder._btn_quick_material_cancel.click()
+    assert builder._preview_kind is None
+    assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
+    builder._btn_apply_material.click()
+    assert builder._working_image.getpixel((4, 4)) == (210, 40, 20, 180)
+    builder.undo()
+    assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
+    builder.redo()
+    output = tmp_path / "result.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG Image")):
+        builder._save_reconstruction()
+    with Image.open(output) as exported:
+        assert exported.getpixel((4, 4)) == (210, 40, 20, 180)
+        assert exported.getpixel((18, 15)) == (70, 90, 110, 180)
+
+
+def test_batch_replace_accepts_tim_files_not_readable_by_pillow(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    path = tmp_path / "Region 1.tim"
+    with Image.new("RGBA", (4, 4), (208, 40, 16, 255)) as image:
+        save_tim(image, str(path))
+    with pytest.raises(Image.UnidentifiedImageError):
+        Image.open(path)
+    with load_tim(str(path)) as decoded:
+        expected = decoded.getpixel((0, 0))[:3]
+    builder._replace_batch_paths([str(path)])
+    assert builder._working_image.getpixel((4, 4)) == (*expected, 180)
+    builder.undo()
+    assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
+
+
+def test_drop_material_keeps_atlas_and_selects_asset(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._asset_library_path = tmp_path / "assets.json"
+    builder._asset_library = empty_asset_library()
+    builder._add_region_from_selection(2, 2, 8, 8)
+    original = builder._working_image.tobytes()
+    path = tmp_path / "fabric.png"
+    Image.new("RGBA", (4, 4), (120, 30, 60, 255)).save(path)
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    enter = QDragEnterEvent(QPoint(2, 2), Qt.DropAction.CopyAction, mime,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    drop = QDropEvent(QPointF(2, 2), Qt.DropAction.CopyAction, mime,
+                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    with patch("src.ui.texture_atlas_builder.QInputDialog.getItem",
+               return_value=("Import as material / replacement", True)):
+        QApplication.sendEvent(builder._canvas.viewport(), enter)
+        QApplication.sendEvent(builder._canvas.viewport(), drop)
+    assert enter.isAccepted() and drop.isAccepted()
+    assert builder._working_image.tobytes() == original
+    assert len(builder._regions) == 1
+    assert builder._material.getpixel((0, 0)) == (120, 30, 60, 255)
+    assert builder._selected_library_asset()["name"] == "fabric"
+
 @pytest.mark.parametrize("outcome", [[], ValueError("broken")])
 def test_detection_retry_keeps_pending_review_on_empty_or_error(atlas_builder, outcome):
     builder = atlas_builder
@@ -1569,7 +1665,9 @@ def test_builder_canvas_drop_confirms_replacement_and_rejects_bad_files(atlas_bu
     drop = QDropEvent(QPointF(2, 2), Qt.DropAction.CopyAction, mime,
                       Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
     with patch("src.ui.texture_atlas_builder.QMessageBox.question",
-               return_value=QMessageBox.StandardButton.Yes):
+               return_value=QMessageBox.StandardButton.Yes), \
+         patch("src.ui.texture_atlas_builder.QInputDialog.getItem",
+               return_value=("Open as a different atlas", True)):
         QApplication.sendEvent(builder._canvas.viewport(), enter)
         QApplication.sendEvent(builder._canvas.viewport(), drop)
     assert enter.isAccepted() and drop.isAccepted()

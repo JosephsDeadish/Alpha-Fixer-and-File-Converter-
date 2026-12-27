@@ -75,6 +75,33 @@ def test_browser_filters_files_and_reuses_lazy_thumbnail_list(browser):
     assert dialog.selected_paths() == [expected]
 
 
+def test_empty_browser_explains_filters_and_catalog_source(browser, app):
+    dialog, settings, source_dir = browser
+    dialog._filter.setText("no such file")
+    assert "clear it" in dialog._status.text()
+    empty = source_dir / "empty"
+    empty.mkdir()
+    dialog._filter.clear()
+    dialog._set_location(str(empty))
+    for _ in range(100):
+        app.processEvents()
+        if "Loading files" not in dialog._status.text():
+            break
+        QTest.qWait(10)
+    assert "No supported files" in dialog._status.text()
+    assert ".png" in dialog._status.text()
+    assert "Native dialog" in dialog._status.text()
+
+    catalog = SharedAssetBrowserDialog(settings, catalog_assets=[])
+    try:
+        catalog._source.setCurrentIndex(catalog._source.findData("catalog"))
+        assert "Catalog is empty" in catalog._status.text()
+        assert "Files" in catalog._status.text()
+    finally:
+        catalog.reject()
+        sip.delete(catalog)
+
+
 def test_populated_thumbnail_grid_loads_visible_images_and_aligns_cells(browser, app):
     dialog, _settings, source_dir = browser
     for index in range(6):

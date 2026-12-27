@@ -1416,7 +1416,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace = QSplitter(Qt.Orientation.Horizontal)
         self._workspace.setChildrenCollapsible(False)
         self._canvas = AtlasCanvas()
-        self._canvas.image_dropped.connect(self.open_dropped_image)
+        self._canvas.image_dropped.connect(self._handle_dropped_image)
         self._canvas.brush_stroke_finished.connect(self._apply_brush_stroke)
         self._canvas.brush_source_selected.connect(self._set_brush_source)
         self._canvas.selection_finished.connect(self._add_region_from_selection)
@@ -6190,10 +6190,27 @@ class TextureAtlasBuilder(QWidget):
     def dropEvent(self, event):
         path = _dropped_image_path(event.mimeData())
         if path:
-            self.open_dropped_image(path)
+            self._handle_dropped_image(path)
             event.acceptProposedAction()
         else:
             event.ignore()
+
+    def _handle_dropped_image(self, path: str) -> None:
+        if self._working_image is None:
+            self.open_dropped_image(path)
+            return
+        choices = ("Import as material / replacement", "Open as a different atlas")
+        choice, accepted = QInputDialog.getItem(
+            self, "Dropped image", "How should this image be used?",
+            choices, 0, False,
+        )
+        if not accepted:
+            return
+        if choice == choices[0]:
+            self._inspector.setCurrentIndex(1)
+            self._import_material_path(path)
+        elif choice == choices[1]:
+            self.open_dropped_image(path)
 
     def open_dropped_image(self, path: str) -> bool:
         """Open one local image dropped on the builder, protecting current work."""
@@ -7136,6 +7153,9 @@ class TextureAtlasBuilder(QWidget):
         if not path:
             return
         self._remember_asset_dialog_path(path)
+        self._import_material_path(path)
+
+    def _import_material_path(self, path: str) -> None:
         if self._load_material_path(path):
             asset = self._import_library_asset_path(path, image_kind="material")
             if asset is not None:
@@ -9213,11 +9233,16 @@ class TextureAtlasBuilder(QWidget):
 
     def _choose_reference_alpha(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Choose Reference Alpha Image", "",
-            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb)",
+            self, "Choose Reference Alpha Image", self._asset_dialog_start(),
+            "Images (*.png *.tif *.tiff *.bmp *.tga *.webp *.jpg *.jpeg *.dds *.tim *.xnb);;All files (*)",
         )
         if path:
+            self._remember_asset_dialog_path(path)
             self._replacement_reference_path.setText(path)
+            self._replacement_options_btn.setChecked(True)
+            self._replacement_alpha_mode.setCurrentIndex(
+                self._replacement_alpha_mode.findData("reference")
+            )
 
     def _update_reference_alpha_controls(self, *_args) -> None:
         visible = self._replacement_alpha_mode.currentData() == "reference"
@@ -9234,12 +9259,13 @@ class TextureAtlasBuilder(QWidget):
         path = self._replacement_reference_path.text().strip()
         if not path:
             raise ValueError("Choose a reference-alpha image before replacing.")
-        with Image.open(path) as source:
-            if (getattr(source, "n_frames", 1) != 1
-                    or source.width < 1 or source.height < 1
-                    or source.width * source.height > MAX_ATLAS_PIXELS):
-                raise ValueError("Reference-alpha image exceeds its working limit.")
-            source.load()
+        try:
+            with Image.open(path) as probe:
+                if getattr(probe, "n_frames", 1) != 1:
+                    raise ValueError("Reference-alpha image must have one frame.")
+        except Image.UnidentifiedImageError:
+            pass
+        with _load_import_image(path) as source:
             return prepare_reference_alpha(
                 source, self._working_image.size,
                 resampling=self._replacement_reference_resampling.currentData(),
