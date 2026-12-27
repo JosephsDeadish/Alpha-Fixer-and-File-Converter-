@@ -384,6 +384,15 @@ working feature or focused test result does not complete a stage.
   [52074541565](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52074541565)
   are `action_required` with zero jobs. No hosted Ubuntu run has yet exercised
   the new startup markers, so the prior pre-window hang is not diagnosed.
+- [ ] Local Ubuntu follow-up on `9eabdc4`: the existing onefile build and its
+  offline capability/self-test audit passed, followed by five packaged launches
+  under the hosted 75-second timeout and elapsed/spread limits. All five exited
+  0 in 6.78–6.98 seconds; each logged module, settings, main-window creation
+  and show markers. The intermittent hang did not reproduce, so its root cause
+  remains unknown and hosted Ubuntu onefile acceptance is still required.
+  The combined FFmpeg collector/environment and Atlas shading, material,
+  complexion, Details, workflow/history, core and brush regressions passed
+  locally (318 tests); CodeQL reported no Actions or Python alerts.
 - [ ] Run `52053708941` one-file diagnosis: the Windows folder audit and Ubuntu
   one-file audit passed. The Windows one-file executable was built, then its
   first packaged launch showed the window, requested the 1.5-second smoke
