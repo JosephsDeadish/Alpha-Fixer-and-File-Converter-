@@ -94,3 +94,26 @@ def test_workspace_splitters_support_collapse_names_and_mode_aware_tooltips(
     sip.delete(splitter)
     sip.delete(settings._qs)
     app.processEvents()
+
+
+def test_pending_layout_restore_is_cancelled_when_splitter_is_destroyed():
+    app = QApplication.instance() or QApplication([])
+
+    class Settings:
+        def __init__(self):
+            self.reads = []
+
+        def get(self, key, default=None):
+            self.reads.append(key)
+            return default
+
+    settings = Settings()
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    splitter.addWidget(QLabel("queue"))
+    splitter.addWidget(QLabel("preview"))
+    SplitterLayoutMemory(splitter, settings, "teardown")
+
+    sip.delete(splitter)
+    app.processEvents()
+
+    assert settings.reads == []

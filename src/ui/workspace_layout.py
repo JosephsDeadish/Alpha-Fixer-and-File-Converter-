@@ -37,7 +37,10 @@ class SplitterLayoutMemory:
         self._key = f"workspace_splitter_{key}"
         configure_splitter_accessibility(splitter)
         splitter.splitterMoved.connect(self._save)
-        QTimer.singleShot(0, self.restore_current)
+        self._restore_timer = QTimer(splitter)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.timeout.connect(self.restore_current)
+        self._restore_timer.start(0)
 
     def _orientation_key(self) -> str:
         orientation = (
