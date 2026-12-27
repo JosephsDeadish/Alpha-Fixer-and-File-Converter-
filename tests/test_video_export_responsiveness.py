@@ -836,6 +836,108 @@ def test_actual_medium_video_lazy_random_seeks_keep_one_reader(tmp_path):
     assert getter._reader is getter._last_frame is getter._prefetched_frame is None
 
 
+def test_gui_import_is_responsive_cancelled_and_discards_late_result(dialog):
+    entered, release = Event(), Event()
+    closed = Event()
+    original = list(dialog._clips)
+
+    def load(_path):
+        entered.set()
+        assert release.wait(5)
+        getter = Mock()
+        getter._release_resources = closed.set
+        return vt._ClipEntry("late.mp4", 1, getter, frame_size=(1, 1))
+
+    with patch.object(vt, "_load_video_clip", side_effect=load) as loader:
+        dialog._start_media_import(["late.mp4"], 0, video_only=True)
+        pump_until(entered.is_set)
+        ticks = []
+        QTimer.singleShot(0, lambda: ticks.append(True))
+        pump_until(lambda: bool(ticks))
+        dialog._start_media_import(["second.mp4"], 0, video_only=True)
+        dialog._cancel_media_import()
+        release.set()
+        pump_until(lambda: dialog._media_import_task is None)
+        loader.assert_called_once()
+    assert closed.is_set()
+    assert dialog._clips == original
+
+
+def test_import_frame_scan_terminates_process_when_cancelled():
+    cancel = Event()
+    process = Mock()
+    process.poll.return_value = None
+
+    def communicate(timeout=None):
+        if not cancel.is_set():
+            cancel.set()
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+        return b"", None
+
+    process.communicate.side_effect = communicate
+    with patch.object(vt, "_get_ffmpeg_exe", return_value="ffmpeg"), \
+            patch.object(vt.subprocess, "Popen", return_value=process):
+        with pytest.raises(vt._ImportScanInterrupted, match="cancelled"):
+            vt._count_import_frames("long.mp4", cancel)
+    process.terminate.assert_called_once()
+    assert process.communicate.call_count == 2
+
+
+def test_close_during_import_discards_worker_result(video_app):
+    entered, release, closed = Event(), Event(), Event()
+    widget = vt.VideoToolDialog()
+
+    def load(_path):
+        entered.set()
+        assert release.wait(5)
+        getter = Mock()
+        getter._release_resources = closed.set
+        return vt._ClipEntry("late.mp4", 1, getter, frame_size=(1, 1))
+
+    with patch.object(vt, "_load_video_clip", side_effect=load):
+        widget._start_media_import(["late.mp4"], 0, video_only=True)
+        pump_until(entered.is_set)
+        widget.close()
+        sip.delete(widget)
+        release.set()
+        pump_until(closed.is_set)
+        assert vt._media_import_pool.waitForDone(5000)
+        video_app.processEvents()
+
+
+def test_actual_long_gui_import_scans_and_previews_without_gui_decode(video_app, tmp_path):
+    ffmpeg = vt._get_ffmpeg_exe()
+    if not ffmpeg:
+        pytest.skip("FFmpeg unavailable")
+    source = tmp_path / "long.mp4"
+    subprocess.run([
+        ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i",
+        "testsrc2=size=32x24:rate=25", "-frames:v", "11591",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source),
+    ], check=True, timeout=120)
+    widget = vt.VideoToolDialog()
+    try:
+        with patch.object(vt, "_count_import_frames", wraps=vt._count_import_frames) as count, \
+                patch.object(vt, "_open_video_reader", wraps=vt._open_video_reader) as opened:
+            widget._start_media_import([str(source)], 0, video_only=True)
+            pump_until(lambda: widget._media_import_task is None, timeout=60)
+            assert len(widget._clips) == 1
+            clip = widget._clips[0]
+            assert (clip.total_frames, clip.fps, clip.frame_size) == (11591, 25, (32, 24))
+            assert count.call_count == 1
+            assert opened.call_count == 2  # probe and first-frame prefetch, both in the worker
+            assert widget._preview_pixmap is not None
+            assert clip._get_frame._reader is None
+            widget._undo()
+            assert not widget._clips
+            widget._redo()
+            assert widget._clips == [clip]
+    finally:
+        widget.close()
+        sip.delete(widget)
+        video_app.processEvents()
+
+
 def test_cancellable_mux_subprocess_terminates_and_drains_without_fallback():
     checkpoints = []
     process = Mock()

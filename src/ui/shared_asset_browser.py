@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
     QSplitter, QStackedWidget,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QStyle,
 )
 
 from .drop_list import DropFileList
@@ -55,7 +55,8 @@ class _DirectoryScan(QRunnable):
                     if self._cancel.is_set():
                         return
                     try:
-                        if not entry.is_file():
+                        is_dir = entry.is_dir()
+                        if not is_dir and not entry.is_file():
                             continue
                         lowered_name = entry.name.lower()
                         matched_suffix = next(
@@ -67,7 +68,7 @@ class _DirectoryScan(QRunnable):
                             ),
                             None,
                         )
-                        if self._extensions and matched_suffix is None:
+                        if not is_dir and self._extensions and matched_suffix is None:
                             continue
                         suffix = (
                             matched_suffix
@@ -83,11 +84,12 @@ class _DirectoryScan(QRunnable):
                         "suffix": suffix,
                         "size": stat.st_size,
                         "modified": stat.st_mtime,
+                        "is_dir": is_dir,
                     })
                     if len(entries) >= _MAX_DIRECTORY_ENTRIES:
                         truncated = True
                         break
-            entries.sort(key=lambda record: record["name"].casefold())
+            entries.sort(key=lambda record: (not record["is_dir"], record["name"].casefold()))
         except OSError as exc:
             error = str(exc)
         if not self._cancel.is_set():
@@ -289,6 +291,9 @@ class SharedAssetBrowserDialog(QDialog):
             QAbstractItemView.SelectionMode.ExtendedSelection
         )
         self._files.itemSelectionChanged.connect(self._selection_changed)
+        self._files.itemActivated.connect(
+            lambda item: self._activate_path(self._files._path_for_item(item))
+        )
         self._details = QTableWidget(0, 4)
         self._details.setHorizontalHeaderLabels(
             ["Name", "Type", "Size", "Modified"]
@@ -313,6 +318,11 @@ class SharedAssetBrowserDialog(QDialog):
             "Select one or more files by name, type, size, and modified time."
         )
         self._details.itemSelectionChanged.connect(self._selection_changed)
+        self._details.itemActivated.connect(
+            lambda item: self._activate_path(
+                self._details.item(item.row(), 0).data(Qt.ItemDataRole.UserRole)
+            )
+        )
         self._views.addWidget(self._files)
         self._views.addWidget(self._details)
         self._catalog_list = QListWidget()
@@ -446,8 +456,12 @@ class SharedAssetBrowserDialog(QDialog):
                 item.data(Qt.ItemDataRole.UserRole)
                 for item in self._details.selectedItems()
                 if item.column() == 0
-            }
-        return set(self._files.selected_paths())
+            }.intersection(self._visible_paths)
+        return set(self._files.selected_paths()).intersection(self._visible_paths)
+
+    def _activate_path(self, path):
+        if any(entry["path"] == path and entry["is_dir"] for entry in self._entries):
+            self._set_location(path)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -606,7 +620,7 @@ class SharedAssetBrowserDialog(QDialog):
         visible = [
             entry for entry in self._entries
             if query in " ".join((
-                entry["name"], entry["suffix"],
+                entry["name"], "Folder" if entry["is_dir"] else entry["suffix"],
                 _format_size(entry["size"]),
                 _format_modified(entry["modified"]),
             )).casefold()
@@ -617,13 +631,13 @@ class SharedAssetBrowserDialog(QDialog):
         elif self._scan_truncated:
             self._status.setText(
                 f"{len(visible):,} shown; limited to the first "
-                f"{_MAX_DIRECTORY_ENTRIES:,} supported files."
+                f"{_MAX_DIRECTORY_ENTRIES:,} folders and supported files."
             )
         else:
             selected = len(self._selected_paths)
             selection = f" · {selected} selected" if selected else ""
             self._status.setText(
-                f"{len(visible):,} of {len(self._entries):,} supported files{selection}"
+                f"{len(visible):,} of {len(self._entries):,} folders and supported files{selection}"
             )
 
     def _render_catalog(self, query=""):
@@ -718,7 +732,7 @@ class SharedAssetBrowserDialog(QDialog):
     def _render_entries(self, entries=None):
         entries = self._entries if entries is None else entries
         paths = [entry["path"] for entry in entries]
-        self._visible_paths = set(paths)
+        self._visible_paths = {entry["path"] for entry in entries if not entry["is_dir"]}
         self._files.blockSignals(True)
         self._details.blockSignals(True)
         self._details.setUpdatesEnabled(False)
@@ -728,9 +742,15 @@ class SharedAssetBrowserDialog(QDialog):
             self._details.setRowCount(0)
             self._details.setRowCount(len(entries))
             for row, entry in enumerate(entries):
+                if entry["is_dir"]:
+                    icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+                    self._files.item(row).setIcon(icon)
+                    self._files._thumb_cache[entry["path"]] = icon
                 values = (
-                    entry["name"], entry["suffix"].lstrip(".").upper() or "File",
-                    _format_size(entry["size"]),
+                    entry["name"], "Folder" if entry["is_dir"] else (
+                        entry["suffix"].lstrip(".").upper() or "File"
+                    ),
+                    "" if entry["is_dir"] else _format_size(entry["size"]),
                     _format_modified(entry["modified"]),
                 )
                 for column, value in enumerate(values):
@@ -757,12 +777,21 @@ class SharedAssetBrowserDialog(QDialog):
             self._preview_cancel.set()
             self._preview_cancel = threading.Event()
             self._preview_generation += 1
+            self._comparison.hide()
+            self._comparison.clear()
+            self._preview.show()
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Selection is hidden by the current filter")
             self._metadata.setText(
                 f"{len(self._selected_paths)} selected file(s) are outside the current filter."
             )
         else:
+            self._preview_cancel.set()
+            self._preview_cancel = threading.Event()
+            self._preview_generation += 1
+            self._comparison.hide()
+            self._comparison.clear()
+            self._preview.show()
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Select a file to preview")
             self._metadata.setText("File information appears here.")
@@ -835,6 +864,11 @@ class SharedAssetBrowserDialog(QDialog):
         self._select_button.setEnabled(bool(paths))
         self._update_favorite_button()
         if not active_paths:
+            self._preview_cancel.set()
+            self._preview_cancel = threading.Event()
+            self._preview_generation += 1
+            self._comparison_paths = ()
+            self._comparison_images = {}
             self._comparison.hide()
             self._comparison.clear()
             self._preview.show()

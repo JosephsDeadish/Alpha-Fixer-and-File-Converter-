@@ -291,6 +291,56 @@ def test_browser_folder_history_and_compound_extensions(browser, tmp_path, app):
         app.processEvents()
 
 
+@pytest.mark.parametrize("view", ["thumbnails", "list", "details"])
+def test_browser_navigates_child_folders_without_selecting_them(browser, app, view):
+    dialog, settings, source_dir = browser
+    child = source_dir / "folder.without_image_extension"
+    child.mkdir()
+    nested = child / "nested.png"
+    with Image.new("RGB", (4, 4)) as image:
+        image.save(nested)
+
+    def wait_for_scan():
+        for _ in range(100):
+            app.processEvents()
+            if "Loading files" not in dialog._status.text():
+                return
+            QTest.qWait(10)
+        pytest.fail("directory scan did not finish")
+
+    dialog._set_location(str(source_dir))
+    wait_for_scan()
+    dialog._view.setCurrentIndex(dialog._view.findData(view))
+    assert dialog._entries[0]["path"] == str(child)
+    if view == "details":
+        assert dialog._details.item(0, 1).text() == "Folder"
+        dialog._details.selectRow(0)
+        dialog._details.itemActivated.emit(dialog._details.item(0, 1))
+    else:
+        item = dialog._files.item(0)
+        assert dialog._files._path_for_item(item) == str(child)
+        item.setSelected(True)
+        assert dialog.selected_paths() == []
+        dialog._files.itemActivated.emit(item)
+    wait_for_scan()
+    assert dialog._location.text() == str(child)
+    assert settings.get("asset_browser_location") == str(child)
+    assert dialog.selected_paths() == []
+
+    if view == "details":
+        dialog._details.selectRow(0)
+    else:
+        dialog._files.item(0).setSelected(True)
+    assert dialog.selected_paths() == [str(nested)]
+    dialog._go_back()
+    wait_for_scan()
+    assert dialog._location.text() == str(source_dir)
+    assert dialog.selected_paths() == []
+    dialog._go_forward()
+    wait_for_scan()
+    assert dialog._location.text() == str(child)
+
+
 def test_browser_catalog_filters_and_switching_clears_stale_preview(browser, app):
     _existing, settings, _source_dir = browser
     assets = [{

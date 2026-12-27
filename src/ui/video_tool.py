@@ -44,7 +44,7 @@ import subprocess
 import tempfile
 import time
 import weakref
-from threading import Lock
+from threading import Event, Lock, local
 from typing import Callable, Optional
 
 from src.core.runtime_validation import external_process_environment
@@ -118,6 +118,7 @@ _HISTORY_LIMIT = 50
 _HISTORY_PIXEL_LIMIT = 8 * 1024 * 1024
 _HISTORY_RESOURCE_LIMIT = 128
 _HISTORY_TEMP_BYTES_LIMIT = 256 * 1024 * 1024
+_import_worker_context = local()
 
 
 @dataclass(frozen=True)
@@ -2232,6 +2233,50 @@ def _is_probably_video_source(path: str, probe: Optional[dict[str, object]] = No
     return True
 
 
+class _ImportScanInterrupted(Exception):
+    pass
+
+
+def _count_import_frames(path, cancel):
+    """Count decoded frames with a cancellable, time-bounded FFmpeg process."""
+    executable = _get_ffmpeg_exe()
+    if not executable:
+        return 0
+    kwargs = {}
+    environment = external_process_environment()
+    if environment is not None:
+        kwargs["env"] = environment
+    process = subprocess.Popen(
+        [executable, "-v", "error", "-i", path, "-map", "0:v:0",
+         "-vf", "null", "-progress", "pipe:1", "-nostats", "-f", "null", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **kwargs,
+    )
+    deadline = time.monotonic() + 120
+    try:
+        while True:
+            if cancel.is_set():
+                raise _ImportScanInterrupted("Import cancelled.")
+            if time.monotonic() >= deadline:
+                raise _ImportScanInterrupted("Frame indexing timed out after 120 seconds.")
+            try:
+                output, _ = process.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if process.returncode:
+            return 0
+        counts = re.findall(rb"(?m)^frame=\s*(\d+)", output)
+        return int(counts[-1]) if counts else 0
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+
+
 def _probe_video_clip(path: str) -> tuple[float, int, Optional[tuple[int, int]], object | None]:
     """Return (fps, frame_count, frame_size, first_frame) for a video."""
     reader = _open_video_reader(path)
@@ -2249,11 +2294,15 @@ def _probe_video_clip(path: str) -> tuple[float, int, Optional[tuple[int, int]],
         )
         frame_count = _coerce_frame_count(meta.get("nframes"))
         if frame_count <= 0:
-            try:
-                frame_count = _coerce_frame_count(reader.count_frames())
-            except Exception:
-                pass
-        if frame_count <= 0:
+            cancel = getattr(_import_worker_context, "cancel", None)
+            if cancel is not None:
+                frame_count = _count_import_frames(path, cancel)
+            else:
+                try:
+                    frame_count = _coerce_frame_count(reader.count_frames())
+                except Exception:
+                    pass
+        if frame_count <= 0 and getattr(_import_worker_context, "cancel", None) is None:
             try:
                 import imageio_ffmpeg
 
@@ -3021,6 +3070,8 @@ def _decode_video_clip(
                     preferred_video_stream_index=preferred_video_stream_index if preferred_video_stream_index is not None else _coerce_optional_stream_index(probe.get("video_stream_index") if probe else None),
                     preferred_audio_stream_index=preferred_audio_stream_index if preferred_audio_stream_index is not None else _coerce_optional_stream_index(probe.get("audio_stream_index") if probe else None),
                 )
+            except _ImportScanInterrupted:
+                raise
             except Exception:
                 probe = _probe_media_details(
                     actual_path,
@@ -3064,6 +3115,9 @@ def _decode_video_clip(
                             preferred_audio_stream_index == _coerce_optional_stream_index(
                                 active_probe.get("audio_stream_index") if active_probe else None)),
                     )
+            except _ImportScanInterrupted:
+                _unlink_file_safely(recovered_path)
+                raise
             except Exception:
                 _unlink_file_safely(recovered_path)
                 recovered_path = None
@@ -3342,6 +3396,98 @@ class _ClipListWidget(QListWidget):
 
 class _ThumbnailSignals(QObject):
     completed = pyqtSignal(object, object)
+
+
+class _MediaImportResult:
+    def __init__(self):
+        self.clips = []
+        self.failures = []
+        self.skipped = []
+
+    def close(self):
+        for clip, _path in self.clips:
+            clip.close()
+        self.clips.clear()
+
+    def __del__(self):
+        self.close()
+
+
+class _MediaImportSignals(QObject):
+    completed = pyqtSignal(object, object)
+
+
+class _MediaImportTask(QRunnable):
+    """Load at most one batch at a time, without using Qt widgets in the worker."""
+
+    def __init__(self, paths, video_only, pixel_limit):
+        super().__init__()
+        self.paths = list(paths)
+        self.video_only = video_only
+        self.pixel_limit = pixel_limit
+        self.cancelled = Event()
+        self.signals = _MediaImportSignals()
+
+    def run(self):
+        result = _MediaImportResult()
+        _import_worker_context.cancel = self.cancelled
+        try:
+            for path in self.paths:
+                if self.cancelled.is_set():
+                    break
+                name = Path(path).name
+                ext = Path(path).suffix.lower()
+                try:
+                    if ext in _IMAGE_EXTS:
+                        if self.video_only:
+                            result.skipped.append(name)
+                            continue
+                        clip = _load_image_as_clip(path, pixel_limit=self.pixel_limit)
+                        if clip is None:
+                            result.skipped.append(name)
+                            continue
+                        self.pixel_limit = max(0, self.pixel_limit - _retained_image_pixel_count(clip))
+                    else:
+                        if ext not in _VIDEO_EXTS:
+                            probe = _probe_media_details(path)
+                            if not _is_probably_video_source(path, probe):
+                                if probe:
+                                    result.failures.append((name, _video_load_failure_hint(path)))
+                                else:
+                                    result.skipped.append(name)
+                                continue
+                        clip = _load_video_clip(path)
+                        if clip is None:
+                            result.failures.append((name, _video_load_failure_hint(path)))
+                            continue
+                        if self.cancelled.is_set():
+                            clip.close()
+                            break
+                        if isinstance(clip._get_frame, _VideoFrameGetter):
+                            try:
+                                clip.get_frame(0).close()
+                                first_frame = clip._get_frame._last_frame
+                                clip._get_frame._close_reader()
+                                clip._get_frame._prefetched_frame = first_frame
+                            except Exception:
+                                clip.close()
+                                result.failures.append((name, "Could not decode the first video frame."))
+                                continue
+                    result.clips.append((clip, path))
+                except _ImportScanInterrupted as exc:
+                    if not self.cancelled.is_set():
+                        result.failures.append((name, str(exc)))
+                    break
+                except Exception as exc:
+                    result.failures.append((name, str(exc)))
+        finally:
+            del _import_worker_context.cancel
+            if self.cancelled.is_set():
+                result.close()
+            self.signals.completed.emit(self, result)
+
+
+_media_import_pool = None
 
 
 class _ThumbnailTask(QRunnable):
@@ -3759,6 +3905,8 @@ class VideoToolDialog(QDialog):
         self._extract_worker = None
         self._extract_progress = None
         self._extract_close_after = False
+        self._media_import_task = None
+        self._media_import_progress = None
         self._export_selecting = False
         self._export_canceling = False
         self._close_after_export = False
@@ -4021,7 +4169,7 @@ class VideoToolDialog(QDialog):
 
         self._clip_list = _ClipListWidget()
         self._clip_list.setMinimumHeight(90)
-        self._clip_list.files_dropped.connect(self._on_files_dropped)
+        self._clip_list.files_dropped.connect(self._start_dropped_import)
         self._clip_list.order_changed.connect(self._sync_clips_from_list)
         self._clip_list.currentRowChanged.connect(self._on_clip_selected)
         left_layout.addWidget(self._clip_list, 1)
@@ -6126,6 +6274,78 @@ class VideoToolDialog(QDialog):
         retained.update(getattr(self, "_history_entries", ()))
         return _timeline_image_pixel_count(retained)
 
+    def _start_dropped_import(self, paths: list[str], insert_row: int) -> None:
+        self._start_media_import(paths, insert_row, video_only=False)
+
+    def _start_media_import(self, paths, insert_row, *, video_only):
+        global _media_import_pool
+        if not paths or self.is_exporting() or self._media_import_task is not None:
+            return
+        if _media_import_pool is None:
+            _media_import_pool = QThreadPool()
+            _media_import_pool.setMaxThreadCount(1)
+        task = _MediaImportTask(
+            paths, video_only, max(0, MAX_TOTAL_PIXELS - self._retained_image_pixel_count()),
+        )
+        task.signals.completed.connect(self._media_import_finished)
+        self._media_import_task = task
+        self._media_import_row = insert_row
+        if not _media_import_pool.tryStart(task):
+            self._media_import_task = None
+            self._set_import_status("Another video import is still finishing. Try again shortly.")
+            return
+        progress = QProgressDialog("Importing media…", "Cancel", 0, 0, self)
+        progress.setWindowTitle("Import media")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.canceled.connect(self._cancel_media_import)
+        self._media_import_progress = progress
+        self._set_import_status("Importing media…")
+        progress.show()
+
+    def _cancel_media_import(self):
+        task = self._media_import_task
+        if task is not None:
+            task.cancelled.set()
+            self._set_import_status("Import cancelled.")
+        if self._media_import_progress is not None:
+            self._media_import_progress.close()
+            self._media_import_progress = None
+
+    def _media_import_finished(self, task, result):
+        if task is not self._media_import_task:
+            result.close()
+            return
+        self._media_import_task = None
+        if self._media_import_progress is not None:
+            self._media_import_progress.close()
+            self._media_import_progress = None
+        if task.cancelled.is_set() or self._close_cleanup_complete:
+            result.close()
+            return
+        self._commit_media_import(result, self._media_import_row, len(task.paths))
+
+    @_video_edit("Import media")
+    def _commit_media_import(self, result, insert_row, attempted):
+        next_row = max(0, min(len(self._clips), insert_row))
+        recovered = []
+        added = 0
+        while result.clips:
+            clip, path = result.clips.pop(0)
+            icon = "🎞" if clip.clip_type == "video" else "🖼"
+            next_row = self._insert_clip(clip, _format_clip_label(clip, path, icon), next_row)
+            added += 1
+            if clip.load_note:
+                recovered.append((Path(path).name, clip.load_note))
+        self._update_scrubber()
+        self._update_preview()
+        self._update_ui_state()
+        self._update_import_status(
+            added=added, attempted=attempted, recovered=recovered,
+            failures=result.failures, skipped=result.skipped,
+        )
+
     @_video_edit("Import media")
     def _on_files_dropped(self, paths: list[str], insert_row: int) -> None:
         if self.is_exporting():
@@ -6202,7 +6422,7 @@ class VideoToolDialog(QDialog):
             self, "Add Video / Odd-Container Files", "",
             _format_extension_filter("Video Files", _VIDEO_EXTS),
         )
-        self._load_video_paths(paths, insert_row=self._next_insert_row())
+        self._start_media_import(paths, self._next_insert_row(), video_only=True)
 
     @_video_edit("Import videos")
     def _load_video_paths(self, paths: list[str], insert_row: Optional[int] = None) -> None:
@@ -6364,20 +6584,7 @@ class VideoToolDialog(QDialog):
         if dialog.exec():
             paths = dialog.selected_paths()
             if paths:
-                video_paths = [
-                    path for path in paths
-                    if Path(path).suffix.lower() in _VIDEO_EXTS
-                ]
-                image_paths = [
-                    path for path in paths
-                    if Path(path).suffix.lower() in _IMAGE_EXTS
-                ]
-                insert_row = self._next_insert_row()
-                if video_paths:
-                    self._load_video_paths(video_paths, insert_row=insert_row)
-                    insert_row = self._next_insert_row()
-                if image_paths:
-                    self._load_image_paths(image_paths, insert_row=insert_row)
+                self._start_media_import(paths, self._next_insert_row(), video_only=False)
 
     @_video_edit("Import images / GIFs")
     def _load_image_paths(self, paths: list[str], insert_row: Optional[int] = None) -> None:
@@ -7566,6 +7773,7 @@ class VideoToolDialog(QDialog):
         if self._close_cleanup_complete:
             return
         self._close_cleanup_complete = True
+        self._cancel_media_import()
         parent = self.parentWidget()
         parent_is_closing = bool(
             parent is not None

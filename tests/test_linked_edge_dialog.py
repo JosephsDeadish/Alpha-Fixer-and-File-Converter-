@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 import pytest
 from PIL import Image
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QRect
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QApplication, QBoxLayout
 
 from src.ui.linked_edge_dialog import LinkedEdgeDialog
 
@@ -34,6 +36,29 @@ def load_pair(dialog):
     finally:
         first.close()
         second.close()
+
+def test_compact_large_font_populated_dialog_keeps_preview_accessible(app):
+    widget = LinkedEdgeDialog()
+    widget.setFont(QFont("Sans Serif", 16))
+    with patch.object(widget, "_available_geometry", return_value=QRect(0, 0, 640, 480)):
+        assert not widget.preview_button.isEnabled()
+        load_pair(widget)
+        widget.show()
+        app.processEvents()
+        assert widget.width() <= 640 and widget.height() <= 480
+        assert widget._scroll_area.horizontalScrollBar().maximum() == 0
+        assert widget._previews_layout.direction() == QBoxLayout.Direction.TopToBottom
+        assert widget._scroll_area.verticalScrollBar().maximum() > 0
+        assert widget.preview_button.isVisible() and widget.preview_button.isEnabled()
+        assert widget.preview_labels["first"].accessibleName() != widget.preview_labels["second"].accessibleName()
+        widget.preview_button.click()
+        assert widget.save_buttons["first"].isEnabled()
+        widget._scroll_area.ensureWidgetVisible(widget.save_buttons["first"])
+        assert widget.save_buttons["first"].isVisible()
+        widget.resize(1400, 800)
+        app.processEvents()
+        assert widget._previews_layout.direction() == QBoxLayout.Direction.LeftToRight
+    widget.done(0)
 
 
 def test_preview_controls_alpha_and_stale_preview(dialog):

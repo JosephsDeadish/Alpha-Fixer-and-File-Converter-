@@ -52,6 +52,39 @@ def _set_regions(builder, regions, selected=0):
 def _pixels(image):
     return np.asarray(image).copy()
 
+def test_seam_actions_follow_image_pair_queue_and_wrap_prerequisites(atlas_builder):
+    builder = atlas_builder
+    assert builder._btn_correct_wrap.isEnabled()
+    assert not builder._btn_blend_pair.isEnabled()
+    assert not builder._btn_queue_link.isEnabled()
+    assert not builder._btn_blend_links.isEnabled()
+    _set_regions(builder, [
+        {"name": "one", "x": 0, "y": 0, "width": 3, "height": 3},
+        {"name": "two", "x": 5, "y": 0, "width": 3, "height": 3, "locked": True},
+    ])
+    builder._linked_first_region.setCurrentIndex(builder._linked_first_region.findData(0))
+    builder._linked_second_region.setCurrentIndex(builder._linked_second_region.findData(1))
+    assert not builder._btn_queue_link.isEnabled()
+    builder._regions[1]["locked"] = False
+    builder._refresh_region_list()
+    builder._linked_first_region.setCurrentIndex(builder._linked_first_region.findData(0))
+    builder._linked_second_region.setCurrentIndex(builder._linked_second_region.findData(1))
+    assert builder._btn_queue_link.isEnabled()
+    assert builder._btn_blend_pair.isEnabled()
+    builder._btn_queue_link.click()
+    assert builder._btn_blend_links.isEnabled()
+    assert builder._btn_clear_links.isEnabled()
+    assert not builder._btn_remove_link.isEnabled()
+    builder._seam_link_list.setCurrentRow(0)
+    assert builder._btn_remove_link.isEnabled()
+    builder._btn_clear_links.click()
+    assert not builder._btn_blend_links.isEnabled()
+    builder._wrap_horizontal.setChecked(False)
+    builder._wrap_vertical.setChecked(False)
+    assert not builder._btn_correct_wrap.isEnabled()
+    builder._wrap_vertical.setChecked(True)
+    assert builder._btn_correct_wrap.isEnabled()
+
 
 def test_wrap_correction_protects_every_locked_shape_and_undoes(atlas_builder):
     builder = atlas_builder

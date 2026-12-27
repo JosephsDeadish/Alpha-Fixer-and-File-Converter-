@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSize, Qt
-from PyQt6.QtGui import QFont, QIcon, QPalette
+from PyQt6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt, QUrl
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QFont, QIcon, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QLabel, QMessageBox, QPushButton,
@@ -113,6 +113,86 @@ def assert_masks_equal(left, right):
     assert len(left) == len(right)
     for before, after in zip(left, right):
         np.testing.assert_array_equal(before, after)
+
+
+def drop_files(canvas, paths):
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
+    enter = QDragEnterEvent(QPoint(50, 50), Qt.DropAction.CopyAction, mime,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(canvas, enter)
+    assert enter.isAccepted()
+    drop = QDropEvent(QPointF(50, 50), Qt.DropAction.CopyAction, mime,
+                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(canvas, drop)
+    assert drop.isAccepted()
+
+
+def test_painter_first_use_actions_and_canvas_drop_protect_unsaved_edits(
+        painter, app, tmp_path):
+    painter.resize(800, 700)
+    painter.show()
+    app.processEvents()
+    assert painter._btn_open.isVisible()
+    assert "Open Image" in painter._btn_open.text()
+    assert painter._btn_save.isVisible() and not painter._btn_save.isEnabled()
+    assert "Drop one image" in painter._canvas.accessibleDescription()
+
+    source = tmp_path / "source.png"
+    other = tmp_path / "other.png"
+    pixels = np.full((24, 32, 4), (30, 60, 90, 255), dtype=np.uint8)
+    Image.fromarray(pixels).save(source)
+    Image.fromarray(pixels).save(other)
+    drop_files(painter._canvas, [source])
+    assert painter._src_path == str(source)
+    assert painter._btn_save.isEnabled()
+    painter._ze_alpha_spin.setValue(64)
+    draw(painter, app, "rect", (2, 2), (10, 10))
+    mask = painter._canvas._masks[0].astype(bool).copy()
+    assert mask.any()
+
+    with patch.object(QMessageBox, "warning") as warning:
+        drop_files(painter._canvas, [source, other])
+        drop_files(painter._canvas, [tmp_path / "unsupported.txt"])
+    assert warning.call_count == 2
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as confirm:
+        drop_files(painter._canvas, [other])
+    confirm.assert_called_once()
+    assert painter._src_path == str(source)
+    np.testing.assert_array_equal(painter._canvas._masks[0].astype(bool), mask)
+
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=("", "")):
+        painter._btn_save.click()
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as confirm:
+        assert not painter.open_image_path(str(other))
+    confirm.assert_called_once()
+
+    output = tmp_path / "painted.png"
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")):
+        painter._btn_save.click()
+    expected = pixels.copy()
+    expected[mask, 3] = 64
+    with Image.open(output) as image:
+        np.testing.assert_array_equal(np.asarray(image), expected)
+    with patch.object(QMessageBox, "question") as confirm:
+        assert painter.open_image_path(str(other))
+    confirm.assert_not_called()
+
+
+def test_open_button_confirms_before_replacing_changed_image(painter, app, tmp_path):
+    original, _ = open_image(painter, tmp_path)
+    other = tmp_path / "next.png"
+    Image.new("RGBA", (8, 8), (1, 2, 3, 255)).save(other)
+    painter._ze_alpha_spin.setValue(25)
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getOpenFileName",
+               return_value=(str(other), "")), \
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+        painter._btn_open.click()
+    assert painter._src_path == str(original)
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        assert painter.open_image_path(str(other))
 
 
 def test_shared_zone_feedback_keeps_confirmations_without_next_instructions(

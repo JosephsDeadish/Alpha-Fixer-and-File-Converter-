@@ -4958,7 +4958,35 @@ class TextureAtlasBuilder(QWidget):
         )
         info.setWordWrap(True)
         layout.addWidget(info)
+        for combo in (self._linked_first_region, self._linked_second_region,
+                      self._linked_first_edge, self._linked_second_edge):
+            combo.currentIndexChanged.connect(self._update_seam_controls)
+        self._seam_link_list.currentRowChanged.connect(self._update_seam_controls)
+        self._wrap_horizontal.toggled.connect(self._update_seam_controls)
+        self._wrap_vertical.toggled.connect(self._update_seam_controls)
+        self._update_seam_controls()
         return page
+
+    def _update_seam_controls(self, *_args) -> None:
+        image_ready = self._working_image is not None
+        first = self._linked_first_region.currentData()
+        second = self._linked_second_region.currentData()
+        pair_ready = (image_ready and type(first) is int and type(second) is int
+                      and 0 <= first < len(self._regions)
+                      and 0 <= second < len(self._regions)
+                      and not self._regions[first].get("locked")
+                      and not self._regions[second].get("locked"))
+        distinct_edges = (first != second or
+                          self._linked_first_edge.currentData() !=
+                          self._linked_second_edge.currentData())
+        self._btn_queue_link.setEnabled(pair_ready)
+        self._btn_blend_pair.setEnabled(pair_ready and distinct_edges)
+        self._btn_remove_link.setEnabled(self._seam_link_list.currentRow() >= 0)
+        self._btn_clear_links.setEnabled(bool(self._seam_links))
+        self._btn_blend_links.setEnabled(image_ready and bool(self._seam_links))
+        self._btn_correct_wrap.setEnabled(
+            image_ready and (self._wrap_horizontal.isChecked() or
+                             self._wrap_vertical.isChecked()))
 
     def _refresh_linked_region_choices(self) -> None:
         for combo in (self._linked_first_region, self._linked_second_region):
@@ -4987,6 +5015,7 @@ class TextureAtlasBuilder(QWidget):
             self._seam_link_list.addItem(
                 f"{first} · {first_edge} ↔ {second} · {second_edge} ({alignment})"
             )
+        self._update_seam_controls()
 
     def _validated_seam_links(self, records) -> list[tuple[int, str, int, str, bool]]:
         if type(records) is not list:

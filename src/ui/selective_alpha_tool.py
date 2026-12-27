@@ -40,6 +40,10 @@ from typing import Optional
 # continue (the image is still loaded) or cancel; the result should be
 # saved as PNG to preserve the alpha channel.
 _NO_ALPHA_EXTS = frozenset({".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".gif"})
+_IMAGE_EXTS = frozenset({
+    ".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".tiff", ".tif",
+    ".webp", ".tga", ".gif", ".ico",
+})
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -402,6 +406,7 @@ class SelectiveAlphaCanvas(QWidget):
     paste_from_alpha_requested  = pyqtSignal()      # context-menu: paste single zone from Alpha/RGBA tool
     paste_all_from_alpha_requested = pyqtSignal()   # context-menu: paste all zones from Alpha/RGBA tool
     cursor_moved        = pyqtSignal(int, int)  # image (x, y) when mouse moves over canvas (item 50)
+    files_dropped       = pyqtSignal(list)
 
     _OVERLAY_ALPHA = 160  # zone colour overlay opacity (0–255) — class default
 
@@ -413,6 +418,11 @@ class SelectiveAlphaCanvas(QWidget):
         self.customContextMenuRequested.connect(self._show_context_menu)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(200, 200)
+        self.setAcceptDrops(True)
+        self.setAccessibleName("Alpha Painter image canvas")
+        self.setAccessibleDescription(
+            "Drop one image here or use Open Image. Choose a zone and paint, then save."
+        )
 
         # ── image / masks ─────────────────────────────────────────────
         self._src_img: Optional[Image.Image] = None
@@ -1267,18 +1277,13 @@ class SelectiveAlphaCanvas(QWidget):
         painter.fillRect(self.rect(), QColor(40, 40, 40))
 
         if not self.has_image():
-            painter.setPen(QColor(120, 120, 120))
+            painter.setPen(QColor(225, 225, 225))
             painter.drawText(
-                self.rect(),
-                Qt.AlignmentFlag.AlignCenter,
-                "Drop or open an image to begin\n\n"
-                "Ctrl+O  ·  open image\n"
-                "Ctrl+Z / Ctrl+Y  ·  undo / redo\n"
-                "B Brush  ·  E Eraser  ·  L Line  ·  R Rect  ·  X Ellipse  ·  F Fill  ·  P Polygon  ·  T Transform\n"
-                "[ / ]  ·  decrease / increase brush size\n"
-                "🖱 Hold scroll-wheel button and drag to pan  ·  Ctrl+scroll to zoom\n"
-                "H  ·  toggle highlights  ·  N / Shift+N  ·  cycle zones\n"
-                "Ctrl+Enter / Ctrl+S  ·  save result",
+                self.rect().adjusted(20, 20, -20, -20),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                "Drop one image here or choose Open Image\n\n"
+                "Choose a zone and paint its alpha, then Save.\n\n"
+                "Ctrl+O: open  ·  Ctrl+S: save",
             )
             return
 
@@ -1305,6 +1310,16 @@ class SelectiveAlphaCanvas(QWidget):
 
         # Brush/eraser size cursor ring
         self._draw_cursor_ring(painter)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        urls = event.mimeData().urls()
+        if urls:
+            self.files_dropped.emit([url.toLocalFile() for url in urls])
+            event.acceptProposedAction()
 
     def _draw_cursor_ring(self, painter: QPainter) -> None:
         """Draw a circle at the cursor position showing the current brush radius."""
@@ -2588,6 +2603,7 @@ class SelectiveAlphaTool(QWidget):
         # Throttle zone-paint sound: play at most once per 200 ms during strokes.
         self._last_zone_paint_sound_t: float = 0.0
         self._src_path: str = ""
+        self._saved_workspace_signature = None
         # Current applied result and history stack for the Undo Process feature.
         # _result_img holds the most recently applied image; _result_history
         # is a capped stack of prior results that can be restored via Undo Process.
@@ -2737,7 +2753,7 @@ class SelectiveAlphaTool(QWidget):
         wf_lay.setSpacing(4)
 
         # Row 1: Open image
-        self._btn_open = QPushButton("Open…")
+        self._btn_open = QPushButton("Open Image…")
         self._open_full_text = self._btn_open.text()
         self._btn_open.setMinimumHeight(26)
         self._btn_open.setToolTip("Open an image in Alpha Painter so you have something to paint (Ctrl+O).")
@@ -2746,8 +2762,7 @@ class SelectiveAlphaTool(QWidget):
             "Opens an image so you can paint alpha zones on it."
         )
         self._btn_open.clicked.connect(self._on_open)
-        image_actions = QHBoxLayout()
-        image_actions.addWidget(self._btn_open)
+        toolbar_main.insertWidget(0, self._btn_open)
         self._session_status_lbl = QLabel("")
         self._session_status_lbl.setWordWrap(True)
         self._session_status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2812,7 +2827,7 @@ class SelectiveAlphaTool(QWidget):
         self._btn_save.clicked.connect(self._on_save)
         self._btn_save.setEnabled(False)
         self._btn_save.setStyleSheet("QPushButton:enabled { font-weight: bold; }")
-        image_actions.addWidget(self._btn_save)
+        toolbar_main.insertWidget(1, self._btn_save)
         # Row 3: Clear All Zones
         self._btn_clear_all = QPushButton("Clear All")
         self._clear_all_full_text = self._btn_clear_all.text()
@@ -4334,6 +4349,7 @@ class SelectiveAlphaTool(QWidget):
             control.installEventFilter(self)
         # ── Canvas ───────────────────────────────────────────────────────
         self._canvas = SelectiveAlphaCanvas()
+        self._canvas.files_dropped.connect(self._on_canvas_files_dropped)
         self._zone_coverage_counts = [None] * NUM_ZONES
         self._zone_coverage_timer = QTimer(self)
         self._zone_coverage_timer.setSingleShot(True)
@@ -4571,7 +4587,7 @@ class SelectiveAlphaTool(QWidget):
             2, "Saved" if compact_toolbar else "Saved Masks/Layouts"
         )
         self._toolbar_main.setDirection(QBoxLayout.Direction.LeftToRight)
-        self._btn_open.setText("Open" if compact_toolbar else self._open_full_text)
+        self._btn_open.setText(self._open_full_text)
         self._btn_save.setText("Save" if compact_toolbar else self._save_full_text)
         self._btn_clear_all.setText(
             "Clear" if compact_toolbar else self._clear_all_full_text
@@ -6809,8 +6825,63 @@ class SelectiveAlphaTool(QWidget):
             "",
             "Images (*.png *.jpg *.jpeg *.jfif *.jpe *.bmp *.tiff *.tif *.webp *.tga *.gif *.ico);;All Files (*)",
         )
-        if not path:
+        if path:
+            self.open_image_path(path)
+
+    def _workspace_signature(self) -> bytes:
+        """Capture editable output state without retaining another copy of the masks."""
+        canvas = self._canvas
+        digest = hashlib.sha256()
+        settings = (
+            canvas._zone_alphas, canvas._zone_output_enabled,
+            canvas._zone_priorities, canvas._zone_locked,
+            canvas._soft_coverage_zones,
+            self._use_shared_alpha.isChecked(),
+            self._reference_brush_check.isChecked(),
+            self._reference_alpha_placement.currentData(),
+            self._reference_alpha_resampling.currentData(),
+            self._reference_alpha_offset_x.value(),
+            self._reference_alpha_offset_y.value(),
+        )
+        digest.update(repr(settings).encode("utf-8"))
+        for array in (*canvas._masks, canvas._reference_restore_mask,
+                      self._shared_alpha_channel):
+            if array is None:
+                digest.update(b"none")
+            else:
+                digest.update(repr((array.shape, array.dtype.str)).encode("ascii"))
+                digest.update(np.ascontiguousarray(array).tobytes())
+        return digest.digest()
+
+    def _on_canvas_files_dropped(self, paths: list[str]) -> None:
+        if len(paths) != 1 or not paths[0]:
+            QMessageBox.warning(
+                self, "Open Image",
+                "Drop one local image at a time into Alpha Painter.",
+            )
             return
+        self.open_image_path(paths[0])
+
+    def open_image_path(self, path: str) -> bool:
+        """Open one image, protecting the current unsaved painting."""
+        path = os.fspath(path)
+        if not os.path.isfile(path) or Path(path).suffix.lower() not in _IMAGE_EXTS:
+            QMessageBox.warning(
+                self, "Open Image",
+                "Choose one supported local image (PNG, JPEG, BMP, TIFF, WebP, TGA, GIF or ICO).",
+            )
+            return False
+        if (self._canvas.has_image()
+                and self._saved_workspace_signature is not None
+                and self._workspace_signature() != self._saved_workspace_signature):
+            answer = QMessageBox.question(
+                self, "Discard unsaved changes?",
+                "Opening another image will discard your unsaved painting. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
         # Warn the user if the selected format does not support alpha channels.
         _, ext = os.path.splitext(path)
         if ext.lower() in _NO_ALPHA_EXTS:
@@ -6825,7 +6896,7 @@ class SelectiveAlphaTool(QWidget):
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             )
             if ans == QMessageBox.StandardButton.Cancel:
-                return
+                return False
         try:
             loaded = self._canvas.load_image(path)
         except MemoryError:
@@ -6834,17 +6905,17 @@ class SelectiveAlphaTool(QWidget):
                 "Not enough memory to load this image.\n"
                 "Try a smaller file or close other applications."
             )
-            return
+            return False
         except Exception as exc:
             QMessageBox.critical(
                 self, "Load Error",
                 f"An unexpected error occurred while loading the image:\n{exc}\n\n"
                 "Please try a different file."
             )
-            return
+            return False
         if not loaded:
             QMessageBox.warning(self, "Load Error", f"Could not load:\n{path}")
-            return
+            return False
         self._src_path = path
         self._btn_save.setEnabled(True)
         # Clear result history
@@ -6864,6 +6935,8 @@ class SelectiveAlphaTool(QWidget):
             )
             # Non-fatal: image is loaded; auto-detection just skipped
         self._refresh_session_status()
+        self._saved_workspace_signature = self._workspace_signature()
+        return True
 
     def _auto_populate_zones_from_image(self) -> int:
         """Auto-detect distinct alpha zones in the loaded image and populate them.
@@ -6990,6 +7063,7 @@ class SelectiveAlphaTool(QWidget):
             from ._ui_utils import staged_output_path
             with staged_output_path(path) as staged_path:
                 self._result_img.save(staged_path)
+            self._saved_workspace_signature = self._workspace_signature()
             # Record in history
             if self._settings is not None:
                 from datetime import datetime as _dt

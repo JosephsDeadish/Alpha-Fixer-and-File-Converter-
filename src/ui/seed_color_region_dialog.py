@@ -17,6 +17,7 @@ from src.core.seed_color_region import (
     MAX_SEED_IMAGE_PIXELS, MAX_SEED_REGION_RUNS, detect_seed_color_region,
     rank_seed_color_candidates,
 )
+from .linked_edge_dialog import _ResponsiveAtlasDialog
 
 
 def _qimage(image: Image.Image) -> QImage:
@@ -37,11 +38,18 @@ class _RegionCanvas(QWidget):
         self._overlay = QImage()
         self._painting = False
         self._allow_manual_correction = allow_manual_correction
+        self._keyboard_pixel = None
         self.setMinimumSize(300, 220)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Image region preview")
-        self.setToolTip("Click a pixel to select its connected color region.")
+        self.setAccessibleDescription(
+            "Click a pixel, or use arrow keys and press Enter or Space to select it."
+        )
+        self.setToolTip(self.accessibleDescription())
 
     def set_images(self, image: QImage, overlay: QImage | None = None) -> None:
+        if image.cacheKey() != self._image.cacheKey():
+            self._keyboard_pixel = None
         self._image = image
         self._overlay = overlay if overlay is not None else QImage()
         self.update()
@@ -67,6 +75,36 @@ class _RegionCanvas(QWidget):
             painter.drawImage(rect, self._image)
             if not self._overlay.isNull():
                 painter.drawImage(rect, self._overlay)
+            if self.hasFocus() and self._keyboard_pixel is not None:
+                x, y = self._keyboard_pixel
+                px = rect.left() + (x + .5) * rect.width() / self._image.width()
+                py = rect.top() + (y + .5) * rect.height() / self._image.height()
+                painter.setPen(QColor("yellow"))
+                painter.drawLine(int(px - 6), int(py), int(px + 6), int(py))
+                painter.drawLine(int(px), int(py - 6), int(px), int(py + 6))
+
+    def keyPressEvent(self, event):
+        if self._image.isNull():
+            super().keyPressEvent(event)
+            return
+        x, y = self._keyboard_pixel or (self._image.width() // 2, self._image.height() // 2)
+        moves = {
+            Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+            Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1),
+        }
+        if event.key() in moves:
+            dx, dy = moves[event.key()]
+            self._keyboard_pixel = (max(0, min(self._image.width() - 1, x + dx)),
+                                    max(0, min(self._image.height() - 1, y + dy)))
+            self.update()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self._keyboard_pixel = (x, y)
+            self.seed_clicked.emit(x, y)
+            self.update()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -76,6 +114,7 @@ class _RegionCanvas(QWidget):
                     and rect.top() <= point.y() < rect.bottom()):
                 x = int((point.x() - rect.left()) * self._image.width() / rect.width())
                 y = int((point.y() - rect.top()) * self._image.height() / rect.height())
+                self._keyboard_pixel = (x, y)
                 if (self._allow_manual_correction
                         and event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                     self._painting = True
@@ -106,7 +145,7 @@ class _RegionCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
 
-class SeedColorRegionDialog(QDialog):
+class SeedColorRegionDialog(_ResponsiveAtlasDialog):
     """Choose one region without changing the source image.
 
     Call set_image(PIL_image) or load_image(path), then exec(). If the result is
@@ -136,11 +175,13 @@ class SeedColorRegionDialog(QDialog):
         self._last_correction_point = None
         self._allow_manual_correction = bool(allow_manual_correction)
 
-        layout = QVBoxLayout(self)
+        layout, outer = self._create_scrolling_body()
         instructions = QLabel(
             "Load an image, then click a pixel. The cyan overlay previews its "
             "4- or 8-connected region; fully transparent pixels are excluded. "
-            "Shift-drag to add or remove pixels manually."
+            "Use arrow keys and Enter on the preview to select without a mouse."
+            + (" Shift-drag to add or remove pixels manually."
+               if self._allow_manual_correction else "")
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
@@ -150,7 +191,12 @@ class SeedColorRegionDialog(QDialog):
         row.addWidget(self.load_button)
         row.addStretch()
         layout.addLayout(row)
+        self.canvas = _RegionCanvas(
+            allow_manual_correction=self._allow_manual_correction,
+        )
+        layout.addWidget(self.canvas, 1)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.color_tolerance = QSpinBox()
         self.color_tolerance.setRange(0, 255)
         self.color_tolerance.setToolTip(
@@ -161,7 +207,7 @@ class SeedColorRegionDialog(QDialog):
         self.alpha_tolerance.setRange(0, 255)
         self.alpha_tolerance.setValue(255)
         self.alpha_tolerance.setToolTip("Maximum alpha difference from the seed.")
-        self.gradient_mode = QCheckBox("Grow across local color changes (textured regions)")
+        self.gradient_mode = QCheckBox("Grow across local color changes")
         self.gradient_mode.setToolTip(
             "Allow gradual color variation while still stopping at local edges. "
             "The color tolerance remains a hard bound from the seed."
@@ -173,7 +219,7 @@ class SeedColorRegionDialog(QDialog):
             "Largest per-channel RGB difference allowed between neighboring pixels."
         )
         self.gradient_tolerance.setEnabled(False)
-        self.texture_mode = QCheckBox("Match local pattern and material texture")
+        self.texture_mode = QCheckBox("Match local material texture")
         self.texture_mode.setToolTip(
             "Compare bounded local-average color and luminance texture features "
             "instead of requiring individual pixels to match the seed color."
@@ -223,9 +269,6 @@ class SeedColorRegionDialog(QDialog):
             self.manual_mode.setEnabled(False)
             self.manual_brush.setEnabled(False)
         layout.addLayout(form)
-        self.canvas = _RegionCanvas(
-            allow_manual_correction=self._allow_manual_correction,
-        )
         self.candidates = QListWidget()
         self.candidates.setAccessibleName("Confidence-ranked material candidates")
         self.candidates.setMaximumHeight(96)
@@ -234,7 +277,6 @@ class SeedColorRegionDialog(QDialog):
         self.reject_candidate_button = QPushButton("Reject selected candidate")
         self.reject_candidate_button.setEnabled(False)
         layout.addWidget(self.reject_candidate_button)
-        layout.addWidget(self.canvas, 1)
         self.status = QLabel("Load an image to begin.")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -245,7 +287,7 @@ class SeedColorRegionDialog(QDialog):
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        outer.addWidget(self.buttons)
         self.canvas.seed_clicked.connect(self._select_seed)
         self.candidates.currentRowChanged.connect(self._select_candidate)
         self.reject_candidate_button.clicked.connect(self._reject_candidate)

@@ -9,18 +9,63 @@ release until every required gate at the end passes.
 
 ## Implementation priority
 
-The acceptance items below remain authoritative. Complete them in this order:
-1. Texture Atlas Builder's complete 2D workflow and representative end-to-end
-   texture workflows.
-2. Settings and customization, including independent effect overrides.
-3. Application consistency, tooltips, branding, and legacy data migration.
-4. Optional 3D and offline extraction support, independent of core 2D use.
-5. Stability, full regression, native Windows, package, and release validation.
+The acceptance items below remain authoritative. Temporarily prioritize
+repairing existing functionality over major new features, in this order:
+1. Functional failures, GUI hangs, crashes and worker/resource lifecycle.
+2. Unusable dialogs, tool-specific file routing and filesystem navigation.
+3. Structural workspace layouts and accessible primary editing actions.
+4. Incomplete or confusing existing editing workflows.
+5. Cross-tool consistency, Settings and independent theme-effect ownership.
+6. Visual refinement, measured performance and representative acceptance.
+7. Remaining Atlas, optional 3D/offline extraction and release requirements.
 
 The historical section numbers below do not change this priority. A partially
 working feature or focused test result does not complete a stage.
 
 ## Verified starting point
+
+### Real-world correction audit — 2026-12-27
+
+The packaged Windows observations reopen **acceptance**, not permission to
+remove existing capabilities. Historical checked items below describe their
+recorded implementation/limited test scope only. Track four separate states:
+implemented, partially implemented, functionally verified (name the complete
+workflow and platform), and visually verified (name populated content, size,
+font, theme and scale). No historical test count establishes the latter two
+for current application behavior.
+
+Use these existing sections as the requirement owners, rather than creating
+competing implementations or redundant feature lists:
+
+| Existing owner | Reopened real-world acceptance / remaining work |
+| --- | --- |
+| Stage 1: stability/performance | Diagnose the approximately 464-second/11,591-frame Windows import stall across probe, indexing, thumbnails, decoder and initial preview; cancellable nonblocking import, bounded resources, seeking/playback/timeline synchronization and mixed/large clip collections. Investigate Qt teardown separately; do not increase budgets or weaken assertions as a repair. |
+| Stage 2: Atlas and expanded workflow requirements | Reorganize existing inspectors into Regions/Selection, Material Mapping, Character/Skin, Clothing/Fabric, Details/Retouching, Shading/Depth, Seams/Tiling, Asset Library and Workspace/Export contexts without adding redundant tabs. Reopen dialog accessibility, prerequisite enablement, repeat-preview communication, opaque-region detection, stale status and preview/apply distinction. |
+| Stage 2: Atlas refinement | Preserve skin-tone/complexion, anatomy/templates, reference reconstruction, garment replacement, all material-specific shading/depth/lighting, environmental equivalents, wrapping, Details brushes, segmentation confidence, assets/presets, cross-atlas seams/LOD and engine export requirements. Recoloring is not surface reconstruction; image-space depth is not mesh modification. Landmarks, folds, meshes, brush sources/cursors, masks/protection, comparison and context actions need populated on-canvas acceptance. Core workflows remain usable without a model. |
+| Stage 2: additional cross-tool requirements | Reopen Painter first-use importing and tool/canvas drops, zone readability and expansion, brush/selection/mask/gradient/clipboard workflows, focus/state contrast, canvas-only mode, shortcuts, undo/recovery and exact saved pixels. Preserve existing Alpha transfer, Converter recipes, reviewed matches/collisions, GIF frames/timing/transforms/projects and Video editing/extraction/export engines. Independently audit populated GIF ordering, multi-selection, insert/duplicate/remove, timing/playback, preview, export and large-project shutdown. |
+| Stage 6: shared browser and workspace consistency | A browser must show child directories even with zero supported files. Verify drives/home/parent/back/forward, breadcrumbs/address, folder activation, recents/favorites/per-tool folders, all views/search/sort/filter/multi-select, metadata/corrupt/inaccessible states, preview/comparison and bounded cancellable background work. Retain native dialogs. Reopen Alpha/Converter queue, source/output, long-path, preview, batch progress/cancel and effective-format/filename summaries; improve the existing reviewed Alpha Transfer workflow rather than replacing it. |
+| Stages 3–5: effects, Settings and tooltips | Retain theme identity, Off/Theme/Custom precedence, disabled-effect persistence and independent owners. Finish Settings navigation/search/theme previews, global/per-tool density/fonts/icons/toolbars/layouts/shortcuts/resets/backups/accessibility; ensure effects never steal editing, dragging, file selection or keyboard focus. Preserve Normal/Beginner/No Filter cycling with current-state guidance. |
+| Stages 6–8: integration and acceptance | Inventory every primary/secondary window, inspector, toolbar/menu/status/control and workflow across six tools. Validate lossless handoffs, meaningful per-tool History and safe recovery, consistent context-appropriate file/edit actions, remembered/resettable panels and no hidden primary controls. Preserve source identity/names, exact alpha/holes/UV/dimensions/protected independent masks and linked workspace integrity. |
+
+- [ ] Complete the entire inventory and populated functional/visual acceptance,
+  including 1280×720, 1920×1080, larger/compact workspaces, scales 1/1.5/2,
+  supported font extremes, light/dark themes, resize/maximize/restore, and
+  small/large collections. Verify actual edit/save/export/reopen results,
+  not just widget construction or synthetic screenshots.
+- [ ] Physical mixed-DPI multi-monitor behavior remains explicitly unverified.
+- [ ] Preserve strict packaged FFmpeg/ffprobe checks and the successful hosted
+  Windows/Ubuntu/macOS baseline at `efcd74e` (runs `52080731780` and
+  `52080731790`, attempt 2). This does not explain the historical intermittent
+  Ubuntu onefile startup timeout or validate later commits.
+- [ ] Current base `274cb67` Windows build
+  [52084469362](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52084469362)
+  and fresh-machine run
+  [52084469363](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52084469363)
+  require owner action and contain zero jobs; there are no failure logs or
+  current hosted validation results to inspect.
+
+Incremental correction evidence will be recorded here with exact scope.
+Unchecked items remain open even when one component is repaired.
 
 - [x] Converter compact-layout fix is present; its focused layout suite passed
   (45 tests).

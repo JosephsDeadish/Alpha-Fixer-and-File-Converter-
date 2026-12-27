@@ -10,9 +10,9 @@ from PIL import Image
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QBoxLayout, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
-    QSpinBox, QVBoxLayout,
+    QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from src.core.atomic_output import staged_output_path
@@ -75,7 +75,42 @@ def _validate_link(link, images):
     _number(link["offset"], -MAX_SAMPLES, MAX_SAMPLES, "link offset", integer=True)
 
 
-class LinkedEdgeDialog(QDialog):
+class _ResponsiveAtlasDialog(QDialog):
+    """Keep long atlas workflows reachable without exceeding the active screen."""
+
+    def _create_scrolling_body(self):
+        outer = QVBoxLayout(self)
+        self._scroll_area = QScrollArea()
+        self._scroll_area.setWidgetResizable(True)
+        body = QWidget()
+        self._scroll_area.setWidget(body)
+        outer.addWidget(self._scroll_area, 1)
+        return QVBoxLayout(body), outer
+
+    def _available_geometry(self):
+        screen = self.windowHandle().screen() if self.windowHandle() else None
+        if screen is None:
+            screen = self.screen()
+        return screen.availableGeometry()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        available = self._available_geometry()
+        frame = self.frameGeometry()
+        decoration_width = max(0, frame.width() - self.width())
+        decoration_height = max(0, frame.height() - self.height())
+        self.resize(min(self.width(), max(1, available.width() - decoration_width)),
+                    min(self.height(), max(1, available.height() - decoration_height)))
+        frame = self.frameGeometry()
+        if not available.contains(frame):
+            frame.moveLeft(max(available.left(), min(frame.left(),
+                              available.right() - frame.width() + 1)))
+            frame.moveTop(max(available.top(), min(frame.top(),
+                             available.bottom() - frame.height() + 1)))
+            self.move(frame.topLeft())
+
+
+class LinkedEdgeDialog(_ResponsiveAtlasDialog):
     """Preview one explicitly linked pair of image regions, then save copies.
 
     The dialog is standalone; a future caller may construct and execute it.
@@ -92,7 +127,8 @@ class LinkedEdgeDialog(QDialog):
         self._link_queue = []
         self._masks = {"shape": {}, "protected": {}}
         self._mask_paths = {"shape": {}, "protected": {}}
-        layout = QVBoxLayout(self)
+        layout, outer = self._create_scrolling_body()
+        self.resize(800, 700)
         project_buttons = QHBoxLayout()
         self.load_project_button = QPushButton("Load project…")
         self.load_project_button.clicked.connect(self._choose_load_project)
@@ -102,6 +138,8 @@ class LinkedEdgeDialog(QDialog):
         project_buttons.addWidget(self.save_project_button)
         layout.addLayout(project_buttons)
         previews = QHBoxLayout()
+        self._previews_layout = previews
+        self._preview_columns = []
         self.preview_labels = {}
         self.path_labels = {}
         self.edge_boxes = {}
@@ -111,6 +149,7 @@ class LinkedEdgeDialog(QDialog):
         self.save_buttons = {}
         for slot in ("first", "second"):
             column = QVBoxLayout()
+            self._preview_columns.append(column)
             load = QPushButton(f"Load {slot} image…")
             load.clicked.connect(lambda checked=False, s=slot: self._choose_image(s))
             column.addWidget(load)
@@ -121,9 +160,11 @@ class LinkedEdgeDialog(QDialog):
             preview = QLabel("No preview")
             preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
             preview.setMinimumSize(220, 180)
+            preview.setAccessibleName(f"{slot.title()} image preview")
             column.addWidget(preview)
             self.preview_labels[slot] = preview
             image_choice = QComboBox()
+            image_choice.setAccessibleName(f"{slot.title()} link endpoint image")
             image_choice.addItem("First image", "first")
             image_choice.addItem("Second image", "second")
             image_choice.setCurrentIndex(0 if slot == "first" else 1)
@@ -133,6 +174,7 @@ class LinkedEdgeDialog(QDialog):
             column.addWidget(QLabel("Link endpoint image"))
             column.addWidget(image_choice)
             edge = QComboBox()
+            edge.setAccessibleName(f"{slot.title()} linked edge")
             edge.addItems(["left", "right", "top", "bottom"])
             edge.setCurrentText("right" if slot == "first" else "left")
             edge.currentIndexChanged.connect(self._invalidate)
@@ -144,6 +186,7 @@ class LinkedEdgeDialog(QDialog):
             for key, label in (("x", "Region X"), ("y", "Region Y"),
                                ("width", "Region width"), ("height", "Region height")):
                 box = QSpinBox()
+                box.setAccessibleName(f"{slot.title()} {label.lower()}")
                 box.setRange(0 if key in ("x", "y") else 1, 1)
                 box.valueChanged.connect(
                     lambda _value, s=slot: self._region_changed(s))
@@ -156,6 +199,8 @@ class LinkedEdgeDialog(QDialog):
                 load_mask.clicked.connect(
                     lambda checked=False, s=slot, k=kind: self._choose_mask(s, k))
                 clear_mask = QPushButton("Clear")
+                clear_mask.setAccessibleName(f"Clear {slot} {title.lower()}")
+                load_mask.setAccessibleName(f"Load {slot} {title.lower()}")
                 clear_mask.clicked.connect(
                     lambda checked=False, s=slot, k=kind: self.clear_mask(s, k))
                 mask_label = QLabel(f"{title}: none")
@@ -220,10 +265,12 @@ class LinkedEdgeDialog(QDialog):
         form.addRow(self.unify_corners)
         layout.addLayout(form)
         self.link_list = QListWidget()
+        self.link_list.setAccessibleName("Queued edge links")
         self.link_list.currentRowChanged.connect(self._queue_selection_changed)
         layout.addWidget(QLabel("Queued edge links"))
         layout.addWidget(self.link_list)
         queue_buttons = QHBoxLayout()
+        self._queue_buttons_layout = queue_buttons
         self.add_link_button = QPushButton("Add link")
         self.add_link_button.clicked.connect(self.add_link)
         self.update_link_button = QPushButton("Update selected link")
@@ -236,19 +283,37 @@ class LinkedEdgeDialog(QDialog):
         layout.addLayout(queue_buttons)
         self.preview_button = QPushButton("Preview correction")
         self.preview_button.clicked.connect(self._preview_clicked)
-        layout.addWidget(self.preview_button)
-        layout.addWidget(QLabel(
+        outer.addWidget(self.preview_button)
+        instructions = QLabel(
             "Select regions and edges. Optional grayscale masks use nonzero pixels "
             "for the shape or protection. Add links to queue a batch; with an empty "
             "queue, Preview uses the current single-link controls. Alignment, "
             "offset, and wrap are stored per link; color tolerance applies globally. "
             "Projects reference image and mask files; keep them together when moving "
             "a project. Saving creates a new JSON file and never overwrites a file."
-        ))
+        )
+        instructions.setWordWrap(True)
+        layout.addWidget(instructions)
         self._update_queue_controls()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "_queue_buttons_layout"):
+            return
+        available = max(0, self.width() - 50)
+        columns_width = sum(column.minimumSize().width() for column in self._preview_columns)
+        self._previews_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if columns_width + 12 <= available
+            else QBoxLayout.Direction.TopToBottom)
+        buttons_width = sum(button.minimumSizeHint().width() for button in (
+            self.add_link_button, self.update_link_button, self.remove_link_button))
+        self._queue_buttons_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if buttons_width + 24 <= available
+            else QBoxLayout.Direction.TopToBottom)
 
     def _update_queue_controls(self):
         ready = len(self._images) == 2
+        self.preview_button.setEnabled(ready)
         self.add_link_button.setEnabled(ready)
         selected = ready and self.link_list.currentRow() >= 0
         self.update_link_button.setEnabled(selected)
@@ -380,6 +445,10 @@ class LinkedEdgeDialog(QDialog):
                 painter.drawRect(QRectF(x, y, max(0, width - 1), max(0, height - 1)))
                 painter.end()
                 self.preview_labels[slot].setPixmap(pixmap)
+                state = "corrected" if image is self._results.get(slot) else "original"
+                self.preview_labels[slot].setAccessibleDescription(
+                    f"{slot.title()} {state} image, with the selected region outlined."
+                )
             finally:
                 rgba.close()
         finally:

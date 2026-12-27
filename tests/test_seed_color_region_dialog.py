@@ -4,7 +4,8 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from PIL import Image
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QPoint, QRect, Qt
+from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
@@ -35,6 +36,27 @@ def click_pixel(dialog, x, y):
         round(rect.top() + (y + 0.5) * rect.height() / dialog._display.height()),
     )
     QTest.mouseClick(dialog.canvas, Qt.MouseButton.LeftButton, pos=point)
+
+def test_compact_large_font_dialog_and_keyboard_preview(app):
+    widget = SeedColorRegionDialog()
+    widget.setFont(QFont("Sans Serif", 16))
+    with patch.object(widget, "_available_geometry", return_value=QRect(0, 0, 640, 480)):
+        widget.set_image(Image.new("RGBA", (12, 8), (40, 100, 50, 200)))
+        widget.show()
+        app.processEvents()
+        assert widget.width() <= 640 and widget.height() <= 480
+        assert widget._scroll_area.horizontalScrollBar().maximum() == 0
+        assert widget._scroll_area.verticalScrollBar().maximum() > 0
+        assert widget.buttons.isVisible()
+        widget._scroll_area.ensureWidgetVisible(widget.canvas)
+        widget.canvas.setFocus()
+        QTest.keyClick(widget.canvas, Qt.Key.Key_Return)
+        assert widget.selected_seed() == (6, 4)
+        QTest.keyClick(widget.canvas, Qt.Key.Key_Left)
+        QTest.keyClick(widget.canvas, Qt.Key.Key_Space)
+        assert widget.selected_seed() == (5, 4)
+        assert widget.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+    widget.close()
 
 
 def test_click_preview_tolerances_and_atlas_result_are_non_destructive(dialog):
