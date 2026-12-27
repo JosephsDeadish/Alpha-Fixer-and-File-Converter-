@@ -4816,19 +4816,12 @@ class VideoToolDialog(QDialog):
             self._export_content.layout().setSizeConstraint(
                 QLayout.SizeConstraint.SetNoConstraint
             )
-        controls_content = QWidget()
-        controls_layout = QVBoxLayout(controls_content)
-        controls_layout.setContentsMargins(0, 0, 0, 0)
-        controls_layout.setSpacing(6)
-        while root.count() > 1:
-            item = root.takeAt(1)
-            if item.widget() is not None:
-                item.widget().setParent(controls_content)
-            controls_layout.addItem(item)
-
         self._workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         configure_splitter_accessibility(self._workspace_splitter)
-        self._workspace_splitter.addWidget(controls_content)
+        # Only the controls scroll. The picture and timeline must remain inside
+        # the dialog viewport even when the inspector is taller than the window.
+        self.layout().removeWidget(self._content_scroll)
+        self._workspace_splitter.addWidget(self._content_scroll)
         picture = QGroupBox("Preview")
         picture_layout = QVBoxLayout(picture)
         picture_layout.setContentsMargins(4, 4, 4, 4)
@@ -4836,7 +4829,7 @@ class VideoToolDialog(QDialog):
         self._workspace_splitter.addWidget(picture)
         configure_splitter_accessibility(self._workspace_splitter)
         self._workspace_splitter.setSizes([760, 500])
-        root.addWidget(self._workspace_splitter, 1)
+        self.layout().addWidget(self._workspace_splitter, 1)
 
         timeline_panel = QWidget()
         timeline_layout = QVBoxLayout(timeline_panel)
@@ -4864,7 +4857,7 @@ class VideoToolDialog(QDialog):
         self._timeline.seek_requested.connect(self._seek_timeline)
         self._timeline.reorder_requested.connect(self._move_clip_to)
         timeline_layout.addWidget(self._timeline_scroll)
-        root.addWidget(timeline_panel)
+        self.layout().addWidget(timeline_panel)
         self._workspace_splitter.splitterMoved.connect(self._save_workspace_sizes)
         self._splitter.splitterMoved.connect(self._save_control_sizes)
         self._restore_workspace_sizes()
@@ -5219,20 +5212,6 @@ class VideoToolDialog(QDialog):
                 parent = parent.parentWidget()
             if overflow:
                 inspector.setMinimumHeight(inspector.height() + overflow + self.fontMetrics().height())
-                self._focus_timer.start(0)
-                return
-        workspace = self._workspace_splitter
-        controls = workspace.widget(0)
-        if (workspace.orientation() == Qt.Orientation.Vertical
-                and controls.isAncestorOf(current)):
-            bottom = current.mapTo(
-                workspace, current.rect().bottomRight()
-            ).y()
-            if bottom >= workspace.height():
-                overflow = bottom - workspace.height() + self.fontMetrics().height()
-                controls.setMinimumHeight(
-                    max(controls.minimumHeight(), controls.height()) + overflow
-                )
                 self._focus_timer.start(0)
                 return
         viewport = self._content_scroll.viewport()

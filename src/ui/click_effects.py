@@ -2478,6 +2478,7 @@ class ClickEffectsOverlay(QWidget):
         app = QApplication.instance()
         if self._hold_active:
             self._end_hold(pop=False)
+        self._hold_effects_enabled = False
         if app is not None:
             try:
                 app.removeEventFilter(self)
@@ -2489,7 +2490,7 @@ class ClickEffectsOverlay(QWidget):
         self._particles.clear()
         for obj in (
             self._bat_flock, self._fairy_flock, self._fish_flock,
-            self._alien_beam, self._slime_drip,
+            self._alien_beam, self._slime_drip, self._gore_drip, self._water_drip,
             self._snow_drift, self._ember_drift, self._sakura_petal,
             self._star_shoot, self._bubble_rise, self._neon_flicker,
             self._ghost_wisp, self._confetti_fall, self._firefly_drift,

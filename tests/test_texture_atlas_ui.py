@@ -1,15 +1,23 @@
+import copy
+import uuid
 from unittest.mock import patch
 
 import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas import load_project, save_project
+from src.core.texture_atlas_presets import MATERIAL_PRESET_DEFAULTS
+from src.core.texture_atlas_workspace import (
+    read_workspace, read_workspace_links, read_workspace_layout_template,
+    resolve_region_ids, write_workspace_links, write_workspace_layout_template,
+)
 from src.ui.main_window import MainWindow
 from src.ui.texture_atlas_builder import AtlasCanvas, TextureAtlasBuilder
 
@@ -455,15 +463,17 @@ def test_detection_controls_forward_defaults_and_adjusted_values(atlas_builder):
 
 def test_detection_thresholds_change_real_scan_results(atlas_builder):
     builder = atlas_builder
+    builder._detect_review_candidates.setChecked(False)
     builder._detect()
     assert len(builder._regions) == 1
+    original = copy.deepcopy(builder._regions)
     builder._detect_alpha.setValue(180)
     builder._detect()
-    assert builder._regions == []
+    assert builder._regions == original
     builder._detect_alpha.setValue(8)
     builder._detect_min.setValue(21)
     builder._detect()
-    assert builder._regions == []
+    assert builder._regions == original
 
 
 def test_opaque_gutter_control_changes_real_scan_results(atlas_builder, tmp_path):
@@ -476,11 +486,13 @@ def test_opaque_gutter_control_changes_real_scan_results(atlas_builder, tmp_path
                 40, 220, (8, 8, 3), dtype=np.uint8,
             )
     builder._load_atlas(str(tmp_path / "opaque.png"), Image.fromarray(pixels, "RGBA"))
+    builder._detect_review_candidates.setChecked(False)
     builder._detect()
     assert len(builder._regions) == 4
+    original = copy.deepcopy(builder._regions)
     builder._detect_opaque_gutters.setChecked(False)
     builder._detect()
-    assert builder._regions == []
+    assert builder._regions == original
 
 
 def test_opaque_color_tolerance_control_changes_real_scan_results(
@@ -491,6 +503,7 @@ def test_opaque_color_tolerance_control_changes_real_scan_results(
     pixels[4:8, 2:9] = (200, 40, 30, 255)
     pixels[0, 0, :3] = (11, 15, 17)
     builder._load_atlas(str(tmp_path / "noisy-border.png"), Image.fromarray(pixels, "RGBA"))
+    builder._detect_review_candidates.setChecked(False)
     monkeypatch.setattr(
         "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
     )
@@ -514,6 +527,7 @@ def test_border_seeded_controls_detect_gradient_background_and_persist(
     pixels[:, :, 3] = 255
     pixels[5:17, 7:19, :3] = (180, 90, 45)
     builder._load_atlas(str(tmp_path / "gradient.png"), Image.fromarray(pixels, "RGBA"))
+    builder._detect_review_candidates.setChecked(False)
     monkeypatch.setattr(
         "src.core.texture_atlas.detect_atlas_cells", lambda *_args, **_kwargs: [],
     )
@@ -634,12 +648,12 @@ def test_detection_review_corrects_false_positives_and_is_undoable(atlas_builder
     assert builder._detection_review_list.count() == 2
     builder._detection_review_list.item(1).setCheckState(Qt.CheckState.Unchecked)
     builder._accept_detection_candidates()
-    assert [(region["x"], region["y"]) for region in builder._regions] == [(2, 2)]
+    assert [(region["x"], region["y"]) for region in builder._regions] == [(1, 1), (2, 2)]
     assert builder._history_index == history[0] + 1
     builder.undo()
     assert builder._regions == original
     builder.redo()
-    assert [(region["x"], region["y"]) for region in builder._regions] == [(2, 2)]
+    assert [(region["x"], region["y"]) for region in builder._regions] == [(1, 1), (2, 2)]
 
     accepted = [dict(region) for region in builder._regions]
     history = (builder._history_index, len(builder._history))
@@ -654,6 +668,190 @@ def test_detection_review_corrects_false_positives_and_is_undoable(atlas_builder
     builder._detect_review_candidates.setChecked(False)
     builder._restore_project_settings(restored)
     assert builder._detect_review_candidates.isChecked()
+
+
+def test_detection_empty_character_texture_preserves_workspace_and_project(atlas_builder, tmp_path):
+    builder = atlas_builder
+    y, x = np.indices((256, 256))
+    pixels = np.empty((256, 256, 4), dtype=np.uint8)
+    pixels[:, :, 0] = (x * 3 + y * 5) % 256
+    pixels[:, :, 1] = (x * 7 + y * 2) % 256
+    pixels[:, :, 2] = (x + y * 11) % 256
+    pixels[:, :, 3] = 255
+    image = Image.fromarray(pixels, "RGBA")
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((35, 18, 110, 93), fill=(190, 130, 105, 255))
+    draw.polygon([(30, 120), (116, 105), (130, 230), (20, 230)],
+                 fill=(70, 95, 140, 255))
+    project = tmp_path / "character.atlas.json"
+    regions = [
+        {"name": "head", "x": 35, "y": 18, "width": 76, "height": 76,
+         "group": "character", "locked": True,
+         "mask_runs": [[0, 0, 3], [1, 0, 4]]},
+        {"name": "body", "x": 30, "y": 120, "width": 80, "height": 80,
+         "group": "", "locked": False},
+    ]
+    save_project(project, "character.png", image.size, regions, {}, image)
+    workspace_path = tmp_path / "workspace.json"
+    workspace = builder._create_atlas_workspace([project], workspace_path)
+    atlas = workspace["atlases"][0]
+    source = [atlas["id"], atlas["region_ids"][0]]
+    target = [atlas["id"], atlas["region_ids"][1]]
+    links_path = workspace_path.with_name(workspace_path.name + ".links.json")
+    links = {"format": "formatomancer-texture-atlas-workspace-links",
+             "version": 1, "workspace_id": workspace["id"],
+             "links": [{"id": str(uuid.uuid4()), "source": source,
+                        "target": target, "mirror": True}]}
+    write_workspace_links(links_path, links, workspace)
+    layout_path = tmp_path / "landmarks.json"
+    layout = {
+        "format": "formatomancer-atlas-workspace-layout",
+        "version": 1, "workspace_id": workspace["id"], "source": source,
+        "targets": [{"region": target, "mirror": True,
+                     "landmarks": [[0, 0], [1, 0], [1, 1], [0, 1]]}],
+        "mapping": {**MATERIAL_PRESET_DEFAULTS, "material_mapping": "perspective"},
+    }
+    write_workspace_layout_template(layout_path, layout, workspace)
+    builder._open_workspace_member(str(workspace_path), atlas["id"])
+    builder._seam_links = [(0, "right", 1, "left", False)]
+    builder._push_history()
+    before_regions = copy.deepcopy(builder._regions)
+    before_tokens = [builder._region_token(region) for region in builder._regions]
+    before_ids = dict(builder._workspace_region_ids_by_token)
+    before_project, before_workspace = project.read_bytes(), workspace_path.read_bytes()
+    before_links, before_layout = links_path.read_bytes(), layout_path.read_bytes()
+    before_image = builder._working_image.tobytes()
+    before_history = (builder._history_index, len(builder._history))
+    builder._btn_detect.click()
+    assert builder._regions == before_regions
+    assert [builder._region_token(region) for region in builder._regions] == before_tokens
+    assert builder._workspace_region_ids_by_token == before_ids
+    assert builder._seam_links == [(0, "right", 1, "left", False)]
+    assert (builder._history_index, len(builder._history)) == before_history
+    assert builder._working_image.tobytes() == before_image
+    assert project.read_bytes() == before_project
+    assert workspace_path.read_bytes() == before_workspace
+    assert links_path.read_bytes() == before_links
+    assert layout_path.read_bytes() == before_layout
+    assert "unchanged" in builder._status.text()
+
+    with patch("src.ui.texture_atlas_builder.detect_regions", side_effect=ValueError("broken")), \
+            patch.object(builder, "_show_error") as error:
+        builder._btn_detect.click()
+    error.assert_called_once()
+    assert builder._regions == before_regions
+    assert builder._seam_links == [(0, "right", 1, "left", False)]
+    assert builder._workspace_region_ids_by_token == before_ids
+    assert (builder._history_index, len(builder._history)) == before_history
+    assert builder._working_image.tobytes() == before_image
+    assert project.read_bytes() == before_project
+    assert links_path.read_bytes() == before_links
+    assert layout_path.read_bytes() == before_layout
+
+    candidates = [{"name": "Region 1", "x": 150, "y": 120, "width": 20, "height": 20}]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._btn_detect.click()
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question") as confirm:
+        builder._btn_replace_detection.click()
+        confirm.assert_not_called()
+    assert builder._regions == before_regions
+    assert "workspace-bound" in builder._status.text()
+    builder._btn_accept_detection.click()
+    assert builder._regions[:2] == before_regions
+    assert builder._seam_links == [(0, "right", 1, "left", False)]
+    assert [builder._region_token(region) for region in builder._regions[:2]] == before_tokens
+    builder.undo()
+    assert builder._regions == before_regions
+    assert builder._seam_links == [(0, "right", 1, "left", False)]
+    assert builder._workspace_region_ids_by_token == before_ids
+    builder.redo()
+    assert builder._seam_links == [(0, "right", 1, "left", False)]
+    assert builder._save_workspace_member()
+    saved_workspace = read_workspace(workspace_path)
+    assert [item[0] for item in resolve_region_ids(workspace_path, atlas["id"])][:2] == atlas["region_ids"]
+    assert read_workspace_links(links_path, saved_workspace)
+    assert read_workspace_layout_template(layout_path, saved_workspace)["targets"][0]["landmarks"] == [
+        [0, 0], [1, 0], [1, 1], [0, 1],
+    ]
+    image.close()
+
+
+def test_detection_replace_requires_confirmation_and_preserves_locked_regions(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 4, 4)
+    builder._add_region_from_selection(10, 1, 4, 4)
+    builder._regions[1]["locked"] = True
+    builder._regions[1]["group"] = "protected"
+    builder._seam_links = [(1, "top", 1, "bottom", False),
+                           (0, "right", 1, "left", False)]
+    builder._push_history()
+    original = copy.deepcopy(builder._regions)
+    tokens = [builder._region_token(region) for region in builder._regions]
+    candidates = [{"name": "Region 1", "x": 5, "y": 5, "width": 4, "height": 4}]
+    with patch("src.ui.texture_atlas_builder.detect_regions", return_value=candidates):
+        builder._btn_detect.click()
+    assert builder._regions == original
+    builder._detection_review_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+    builder._btn_replace_detection.click()
+    assert builder._regions == original
+    builder._detection_review_list.item(0).setCheckState(Qt.CheckState.Checked)
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.No):
+        builder._btn_replace_detection.click()
+    assert builder._regions == original
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes):
+        builder._btn_replace_detection.click()
+    assert builder._regions[0] == original[1]
+    assert builder._region_token(builder._regions[0]) == tokens[1]
+    assert builder._seam_links == [(0, "top", 0, "bottom", False)]
+    assert builder._seam_link_list.item(0).text().startswith("Region 2 · top ↔ Region 2")
+    builder.undo()
+    assert builder._regions == original
+    assert [builder._region_token(region) for region in builder._regions] == tokens
+    assert len(builder._seam_links) == 2
+    builder.redo()
+    assert builder._regions[0] == original[1]
+    assert builder._seam_links == [(0, "top", 0, "bottom", False)]
+
+
+def test_builder_canvas_drop_confirms_replacement_and_rejects_bad_files(atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._add_region_from_selection(1, 1, 4, 4)
+    original = copy.deepcopy(builder._regions)
+    image_path = tmp_path / "drop.png"
+    Image.new("RGBA", (12, 13), (1, 2, 3, 255)).save(image_path)
+    bad_path = tmp_path / "bad.png"
+    bad_path.write_bytes(b"not an image")
+    with patch.object(builder, "_show_error") as error, \
+            patch("src.ui.texture_atlas_builder.QMessageBox.question") as confirm:
+        assert not builder.open_dropped_image(str(bad_path))
+        error.assert_called_once()
+        confirm.assert_not_called()
+    assert builder._regions == original
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.No):
+        assert not builder.open_dropped_image(str(image_path))
+    assert builder._regions == original
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(image_path))])
+    enter = QDragEnterEvent(QPoint(2, 2), Qt.DropAction.CopyAction, mime,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    drop = QDropEvent(QPointF(2, 2), Qt.DropAction.CopyAction, mime,
+                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    with patch("src.ui.texture_atlas_builder.QMessageBox.question",
+               return_value=QMessageBox.StandardButton.Yes):
+        QApplication.sendEvent(builder._canvas.viewport(), enter)
+        QApplication.sendEvent(builder._canvas.viewport(), drop)
+    assert enter.isAccepted() and drop.isAccepted()
+    assert builder._working_image.size == (12, 13)
+    assert builder._regions == []
+    assert not builder.open_dropped_image("https://example.com/image.png")
+    mime.setUrls([QUrl.fromLocalFile(str(image_path)), QUrl.fromLocalFile(str(image_path))])
+    enter = QDragEnterEvent(QPoint(2, 2), Qt.DropAction.CopyAction, mime,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(builder._canvas.viewport(), enter)
+    assert not enter.isAccepted()
 
 
 def test_tiling_preview_mirrors_alternating_axes_and_updates_live(atlas_builder):

@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.texture_atlas import (
-    MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, apply_material, apply_material_regions,
+    MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, MAX_REGIONS, apply_material, apply_material_regions,
     build_fold_guided_sampling_mesh, build_silhouette_mapping_triangles,
     correct_linked_edges,
     correct_linked_edges_many, correct_wrapping, decode_project_image,
@@ -91,7 +91,7 @@ from ..core.texture_atlas_workspace import (
 from ..core.texture_atlas_workspace_history import (
     MAX_TRANSACTION_BYTES, MAX_TRANSACTIONS, read_history, write_history,
 )
-from ..core.alpha_processor import load_image, prepare_reference_alpha
+from ..core.alpha_processor import SUPPORTED_READ, load_image, prepare_reference_alpha
 from ..core.atomic_output import staged_output_path
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
@@ -106,6 +106,17 @@ from .atlas_details import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _dropped_image_path(mime_data):
+    urls = mime_data.urls() if mime_data.hasUrls() else []
+    if len(urls) != 1 or not urls[0].isLocalFile():
+        return None
+    path = urls[0].toLocalFile()
+    if Path(path).suffix.lower() not in SUPPORTED_READ or not Path(path).is_file():
+        return None
+    return path
+
 
 def _render_atlas(base, regions, details, shading, *, include_details=True):
     with materialize_shading_layers(shading, base.size) as layers:
@@ -136,6 +147,7 @@ def _pil_to_pixmap(image: Image.Image) -> QPixmap:
 
 
 class AtlasCanvas(QGraphicsView):
+    image_dropped = pyqtSignal(str)
     selection_finished = pyqtSignal(int, int, int, int)
     polygon_finished = pyqtSignal(object)
     material_point_moved = pyqtSignal(int, float, float)
@@ -152,6 +164,7 @@ class AtlasCanvas(QGraphicsView):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAcceptDrops(True)
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self.setRenderHints(
@@ -196,6 +209,26 @@ class AtlasCanvas(QGraphicsView):
         self._detail_source_size = None
         self._detail_snap = False
         self._detail_snap_regions = []
+
+    def dragEnterEvent(self, event):
+        if _dropped_image_path(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if _dropped_image_path(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        path = _dropped_image_path(event.mimeData())
+        if path:
+            self.image_dropped.emit(path)
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def set_selection_mode(self, mode: str) -> None:
         if mode not in ("rectangle", "polygon", "freehand"):
@@ -834,6 +867,7 @@ class TextureAtlasBuilder(QWidget):
 
     def __init__(self, settings=None, parent=None):
         super().__init__(parent)
+        self.setAcceptDrops(True)
         self._settings = settings
         self._tooltip_manager = None
         self._source_path = ""
@@ -993,6 +1027,7 @@ class TextureAtlasBuilder(QWidget):
             (self._detect_review_candidates, "atlas_detection_review"),
             (self._detection_review_list, "atlas_detection_review"),
             (self._btn_accept_detection, "atlas_detection_review"),
+            (self._btn_replace_detection, "atlas_detection_review"),
             (self._btn_discard_detection, "atlas_detection_review"),
             (self._material_preset_combo, "atlas_material_preset"),
             (self._btn_load_material, "atlas_load_material"),
@@ -1223,6 +1258,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace = QSplitter(Qt.Orientation.Horizontal)
         self._workspace.setChildrenCollapsible(False)
         self._canvas = AtlasCanvas()
+        self._canvas.image_dropped.connect(self.open_dropped_image)
         self._canvas.brush_stroke_finished.connect(self._apply_brush_stroke)
         self._canvas.brush_source_selected.connect(self._set_brush_source)
         self._canvas.selection_finished.connect(self._add_region_from_selection)
@@ -4046,7 +4082,7 @@ class TextureAtlasBuilder(QWidget):
         layout.addWidget(self._detect_advanced_group)
         layout.addWidget(self._detect_advanced_content)
         self._detect_review_candidates = QCheckBox(
-            "Review candidates before replacing regions"
+            "Review candidates before adding regions"
         )
         self._detect_review_candidates.setAccessibleName(
             "Review detected candidates before changing regions"
@@ -4055,7 +4091,7 @@ class TextureAtlasBuilder(QWidget):
             "Keep detected regions pending until checked candidates are accepted. "
             "Uncheck false positives; add missed regions with the manual selection tools."
         )
-        self._detect_review_candidates.setChecked(False)
+        self._detect_review_candidates.setChecked(True)
         layout.addWidget(self._detect_review_candidates)
         self._detection_review_group = QGroupBox("Detection candidate review")
         review_layout = QVBoxLayout(self._detection_review_group)
@@ -4065,14 +4101,14 @@ class TextureAtlasBuilder(QWidget):
         )
         review_layout.addWidget(self._detection_review_list)
         review_hint = QLabel(
-            "Uncheck false positives, then accept checked regions. Afterward use "
-            "rectangle, polygon, freehand, or connected-color selection to add "
-            "missed regions."
+            "Uncheck false positives, then add checked regions or explicitly replace "
+            "unlocked regions. Detection is geometric, not semantic recognition; "
+            "use manual selection for missed regions."
         )
         review_hint.setWordWrap(True)
         review_layout.addWidget(review_hint)
         review_buttons = QHBoxLayout()
-        self._btn_accept_detection = QPushButton("Accept checked candidates")
+        self._btn_accept_detection = QPushButton("Add checked candidates")
         self._btn_accept_detection.clicked.connect(
             self._accept_detection_candidates
         )
@@ -4081,6 +4117,11 @@ class TextureAtlasBuilder(QWidget):
             self._discard_detection_candidates
         )
         review_buttons.addWidget(self._btn_accept_detection)
+        self._btn_replace_detection = QPushButton("Replace unlocked regions…")
+        self._btn_replace_detection.clicked.connect(
+            lambda: self._accept_detection_candidates(replace=True)
+        )
+        review_buttons.addWidget(self._btn_replace_detection)
         review_buttons.addWidget(self._btn_discard_detection)
         review_layout.addLayout(review_buttons)
         self._detection_review_group.hide()
@@ -5407,6 +5448,55 @@ class TextureAtlasBuilder(QWidget):
     def _set_status(self, text: str) -> None:
         self._status.setText(text)
 
+    def dragEnterEvent(self, event):
+        if _dropped_image_path(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if _dropped_image_path(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        path = _dropped_image_path(event.mimeData())
+        if path:
+            self.open_dropped_image(path)
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def open_dropped_image(self, path: str) -> bool:
+        """Open one local image dropped on the builder, protecting current work."""
+        try:
+            path = os.fspath(path)
+            if (not isinstance(path, str) or Path(path).suffix.lower() not in SUPPORTED_READ
+                    or not Path(path).is_file()):
+                self._set_status("Drop one supported local image file.")
+                return False
+            image = load_image(path, pixel_limit=MAX_ATLAS_PIXELS)
+        except Exception as error:
+            self._show_error("Cannot open dropped atlas", error)
+            return False
+        if self._working_image is not None and QMessageBox.question(
+                self, "Replace open atlas",
+                "Replace the open atlas or project? Unsaved work and local undo history "
+                "will be lost.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            image.close()
+            return False
+        try:
+            self._load_atlas(path, image)
+        except Exception as error:
+            image.close()
+            self._show_error("Cannot open dropped atlas", error)
+            return False
+        return True
+
     def _open_atlas(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Open Texture Atlas", "",
@@ -5489,6 +5579,8 @@ class TextureAtlasBuilder(QWidget):
     def _detect(self) -> None:
         if not self._require_image():
             return
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
         try:
             regions = detect_regions(
                 self._working_image, min_size=self._detect_min.value(),
@@ -5502,6 +5594,12 @@ class TextureAtlasBuilder(QWidget):
             )
             for region in regions:
                 region.update(group="", locked=False)
+            if not regions:
+                self._set_status(
+                    "No candidate regions detected; existing regions and history "
+                    "are unchanged. Try manual selection or adjust detection settings."
+                )
+                return
             if self._detect_review_candidates.isChecked():
                 self._pending_detection_candidates = regions
                 self._refresh_detection_review()
@@ -5510,9 +5608,9 @@ class TextureAtlasBuilder(QWidget):
                     "and history are unchanged until you accept."
                 )
                 return
-            self._regions = regions
-            self._selected = 0 if self._regions else -1
-            self._after_region_change("Detected" if self._regions else "No candidate regions detected; use Rectangle Select.")
+            self._pending_detection_candidates = regions
+            self._refresh_detection_review()
+            self._accept_detection_candidates()
         except Exception as error:
             self._show_error("Atlas detection failed", error)
 
@@ -5534,8 +5632,9 @@ class TextureAtlasBuilder(QWidget):
         self._btn_accept_detection.setEnabled(
             visible and bool(candidates)
         )
+        self._btn_replace_detection.setEnabled(visible and bool(candidates))
 
-    def _accept_detection_candidates(self) -> None:
+    def _accept_detection_candidates(self, *, replace: bool = False) -> None:
         candidates = self._pending_detection_candidates
         if candidates is None:
             return
@@ -5546,14 +5645,63 @@ class TextureAtlasBuilder(QWidget):
             if (item.checkState() == Qt.CheckState.Checked
                     and type(index) is int and 0 <= index < len(candidates)):
                 selected.append(copy.deepcopy(candidates[index]))
+        if not selected:
+            self._set_status("No candidates checked; existing regions are unchanged.")
+            return
+        retained = [
+            region for region in self._regions
+            if not replace or region.get("locked", False)
+        ]
+        if len(retained) + len(selected) > MAX_REGIONS:
+            self._set_status(f"Cannot exceed {MAX_REGIONS:,} regions; select fewer candidates.")
+            return
+        if replace and self._workspace_atlas_id is not None and any(
+                not region.get("locked", False)
+                and self._workspace_region_ids_by_token.get(self._region_token(region))
+                is not None for region in self._regions):
+            self._set_status(
+                "Cannot replace workspace-bound regions through detection: their IDs "
+                "may be used by links or landmarks. Add candidates instead."
+            )
+            return
+        if replace and self._regions:
+            if QMessageBox.question(
+                    self, "Replace unlocked regions",
+                    "Replace all unlocked regions with the checked candidates? "
+                    "Their metadata and queued seam links may be removed. Locked "
+                    "regions are retained. This change can be undone.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        if replace:
+            old_to_new = {
+                index: new_index for new_index, index in enumerate(
+                    index for index, region in enumerate(self._regions)
+                    if region.get("locked", False)
+                )
+            }
+            self._seam_links = [
+                (old_to_new[a], side_a, old_to_new[b], side_b, reverse)
+                for a, side_a, b, side_b, reverse in self._seam_links
+                if a in old_to_new and b in old_to_new
+            ]
+        names = {region["name"] for region in retained}
+        next_name = 1
+        for region in selected:
+            while f"Region {next_name}" in names:
+                next_name += 1
+            region["name"] = f"Region {next_name}"
+            names.add(region["name"])
         self._pending_detection_candidates = None
         self._refresh_detection_review()
-        self._regions = selected
-        self._selected = 0 if selected else -1
+        self._regions = retained + selected
+        if replace:
+            self._refresh_queued_seam_link_list()
+        self._selected = len(retained)
         self._after_region_change(
-            f"Accepted {len(selected)} reviewed detection candidates."
-            if selected else
-            "Accepted an empty candidate set; use manual selection to add regions."
+            f"{'Replaced unlocked regions with' if replace else 'Added'} "
+            f"{len(selected)} detection candidates.", clear_links=False,
         )
 
     def _discard_detection_candidates(self) -> None:
@@ -10634,7 +10782,7 @@ class TextureAtlasBuilder(QWidget):
             else 16
         )
         self._detect_review_candidates.setChecked(
-            settings.get("detection_review_candidates") is True
+            settings.get("detection_review_candidates") is not False
         )
         for key, control in (
             ("blend_width", self._seam_width),
@@ -11304,6 +11452,8 @@ class TextureAtlasBuilder(QWidget):
         self._restore_history()
 
     def _restore_history(self) -> None:
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
         self._clear_queued_seam_links(record_history=False)
         self._working_image, saved_regions = self._history[self._history_index]
         self._regions = copy.deepcopy(saved_regions)
@@ -11342,6 +11492,8 @@ class TextureAtlasBuilder(QWidget):
             self._remove_workspace_recovery()
 
     def _after_region_change(self, message: str, *, clear_links: bool = True) -> None:
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
         if clear_links:
             self._clear_queued_seam_links(record_history=False)
         self._push_history()
@@ -11351,6 +11503,8 @@ class TextureAtlasBuilder(QWidget):
         self._schedule_autosave()
 
     def _after_image_change(self, message: str) -> None:
+        self._pending_detection_candidates = None
+        self._refresh_detection_review()
         self._push_history()
         self._restore_atlas_view()
         self._set_status(message)

@@ -317,6 +317,7 @@ def test_scrub_rewind_and_live_override_keep_current_frame_delay(builder, tmp_pa
 
 
 def test_selected_frame_override_and_inheritance_with_multiple_selection(builder, tmp_path):
+    # Both timing control tooltips specify that edits apply to all selected frames.
     source, still = make_sources(tmp_path)
     builder.add_media_paths([str(source), str(still)])
     builder._frame_list.setCurrentRow(0)
@@ -324,7 +325,8 @@ def test_selected_frame_override_and_inheritance_with_multiple_selection(builder
     assert len(builder._frame_list.selectedItems()) == 2
     builder._pf_slider.setValue(320)
     assert builder._frames[0].delay_ms == 320
-    assert builder._frames[1].delay_ms == 140
+    assert builder._frames[1].delay_ms == 320
+    assert builder._frames[2].delay_ms == 230
     builder._delay_slider.setValue(210)
     builder._pf_check.setChecked(False)
     assert builder._frames[0].delay_ms is None
@@ -332,10 +334,60 @@ def test_selected_frame_override_and_inheritance_with_multiple_selection(builder
     assert builder._pf_val_lbl.text() == "210 ms"
     builder._delay_slider.setValue(250)
     assert builder._pf_slider.value() == 250
-    assert builder._frames[1].delay_ms == 140
+    assert builder._frames[1].delay_ms is None
     builder._pf_check.setChecked(True)
     assert builder._frames[0].delay_ms == 250
-    assert export(builder, tmp_path / "overrides.gif") == [250, 140, 230, 250]
+    assert builder._frames[1].delay_ms == 250
+    assert export(builder, tmp_path / "overrides.gif") == [250, 250, 230, 250]
+
+
+def test_timing_controls_follow_selection_when_current_item_is_deselected(builder, tmp_path):
+    source, _ = make_sources(tmp_path)
+    builder.add_media_paths([str(source)])
+    builder._frame_list.setCurrentRow(0)
+    builder._frame_list.clearSelection()
+    assert not builder._pf_check.isEnabled()
+    assert not builder._pf_slider.isEnabled()
+
+    builder._frame_list.item(1).setSelected(True)
+    assert builder._pf_check.isEnabled()
+    assert builder._pf_check.isChecked()
+    assert builder._pf_slider.value() == 140
+    builder._pf_slider.setValue(310)
+    assert [entry.delay_ms for entry in builder._frames] == [80, 310, 230]
+    builder._pf_check.setChecked(False)
+    builder._delay_slider.setValue(200)
+    assert builder._pf_slider.value() == 200
+    assert [entry.delay_ms for entry in builder._frames] == [80, None, 230]
+
+
+def test_populated_preview_renders_playback_scrub_and_reorder(builder, app, tmp_path):
+    source, _ = make_sources(tmp_path, durations=(120, 1000, 1000))
+    builder.add_media_paths([str(source)])
+    builder.resize(1000, 800)
+    builder.show()
+    app.processEvents()
+
+    def rendered_pixel():
+        image = builder._preview_lbl.grab().toImage()
+        return image.pixelColor(image.width() // 2, image.height() // 2).getRgb()
+
+    assert rendered_pixel() == (255, 0, 0, 255)
+    builder._btn_play.click()
+    QTest.qWait(250)
+    assert builder._preview_idx == 1
+    assert rendered_pixel() == (0, 128, 0, 255)
+    builder._btn_play.click()
+    builder._scrubber.setValue(2)
+    assert rendered_pixel() == (0, 0, 255, 255)
+    builder._frame_list.setCurrentRow(0)
+    builder._scrubber.setValue(2)
+    builder._btn_move_frame_down.click()
+    assert [entry.frame_index for entry in builder._frames] == [1, 0, 2]
+    assert builder._preview_idx == 2
+    assert rendered_pixel() == (0, 0, 255, 255)
+    builder._rewind()
+    assert rendered_pixel() == (0, 128, 0, 255)
 
 
 @pytest.mark.parametrize("delay", [33, 149])

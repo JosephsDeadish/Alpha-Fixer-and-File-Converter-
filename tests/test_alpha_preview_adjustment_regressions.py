@@ -239,26 +239,16 @@ def test_color_wheel_rgba_adjustments_drive_preview_and_batch(alpha, app, tmp_pa
     widget._suffix_edit.setText("_wheel")
     captured = {}
 
-    class Signal:
-        def connect(self, _callback):
-            pass
-
-        def disconnect(self):
-            pass
-
-    class SpyWorker:
+    class SpyWorker(AlphaWorker):
         def __init__(self, **kwargs):
             captured.update(kwargs)
-            self.progress = Signal()
-            self.file_done = Signal()
-            self.finished = Signal()
-            self.backup_manifest = Signal()
-            self.output_manifest = Signal()
+            super().__init__(**kwargs)
 
         def start(self):
             pass
 
-    with patch("src.ui.alpha_tool.AlphaWorker", SpyWorker):
+    with patch("src.ui.alpha_tool.AlphaWorker", SpyWorker), \
+            patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
         widget._run()
     assert captured["manual_params"]["rgb"] == {
         "r": 255, "g": 0, "b": -255, "a": 255,
@@ -374,13 +364,15 @@ def test_alpha_profile_selector_updates_controls_preview_and_batch(
         QTimer.singleShot(10, keep_originals)
 
     QTimer.singleShot(0, keep_originals)
-    widget._run()
+    with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
+        widget._run()
     deadline = time.monotonic() + 10
     while widget._worker.isRunning() and time.monotonic() < deadline:
         app.processEvents()
         QTest.qWait(10)
     app.processEvents()
     assert not widget._worker.isRunning()
+    assert widget._btn_run.text() == "▶  Process All  [F5]"
     assert widget._last_run_preset == profile_name
     with Image.open(tmp_path / "profile_fixed.png") as exported:
         np.testing.assert_array_equal(np.array(exported), expected)

@@ -1,4 +1,5 @@
 from pathlib import Path
+import threading
 from unittest.mock import patch
 
 from PIL import Image
@@ -72,6 +73,71 @@ def test_browser_filters_files_and_reuses_lazy_thumbnail_list(browser):
     assert dialog.selected_paths() == [expected]
     dialog._view.setCurrentIndex(dialog._view.findData("details"))
     assert dialog.selected_paths() == [expected]
+
+
+def test_populated_thumbnail_grid_loads_visible_images_and_aligns_cells(browser, app):
+    dialog, _settings, source_dir = browser
+    for index in range(6):
+        with Image.new("RGB", (110, 75), (20 + index * 30, 80, 190)) as image:
+            image.save(source_dir / f"image_{index}_a_long_readable_name.png")
+    (source_dir / "beta.jpg").unlink()
+    dialog.resize(920, 640)
+    dialog.show()
+    dialog._set_location(str(source_dir))
+    for _ in range(200):
+        app.processEvents()
+        if (len(dialog._entries) == 7
+                and len(dialog._files._thumb_cache) == 7):
+            break
+        QTest.qWait(10)
+
+    files = dialog._files
+    assert len(files._thumb_cache) == 7
+    for row in range(files.count()):
+        item = files.item(row)
+        assert not item.icon().isNull()
+        assert item.icon().actualSize(files.iconSize()).width() >= 80
+        assert files.visualItemRect(item).width() >= 140
+    assert files.wordWrap()
+
+
+def test_queued_thumbnail_results_cannot_replace_new_requests(browser, app):
+    dialog, _settings, source_dir = browser
+    files = dialog._files
+    path = str(source_dir / "alpha.png")
+    old_generation = files._thumb_generation
+    image = QImage(10, 10, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+
+    def emit_old_results():
+        files._signals.loaded_for_generation.emit(old_generation, path, image)
+        files._signals.failed_for_generation.emit(old_generation, path, "old failure")
+
+    worker = threading.Thread(target=emit_old_results)
+    worker.start()
+    worker.join()
+    files.add_browser_entries([path])
+    files._pending.add(path)
+    app.processEvents()
+    assert path in files._pending
+    assert path not in files._thumb_cache
+    assert path not in files.get_thumbnail_failures()
+
+
+def test_folder_icons_are_not_counted_as_thumbnail_cache(browser, app):
+    dialog, _settings, source_dir = browser
+    for index in range(8):
+        (source_dir / f"folder_{index}").mkdir()
+    dialog._set_location(str(source_dir))
+    for _ in range(100):
+        app.processEvents()
+        if len(dialog._entries) == 10:
+            break
+        QTest.qWait(10)
+    for row in range(8):
+        item = dialog._files.item(row)
+        assert not item.icon().isNull()
+        assert dialog._files._path_for_item(item) not in dialog._files._thumb_cache
 
 
 def test_browser_can_clear_selection_and_filter_without_losing_hidden_selection(

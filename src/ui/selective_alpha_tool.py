@@ -1118,8 +1118,8 @@ class SelectiveAlphaCanvas(QWidget):
     def _clamp_img(self, ix: float, iy: float) -> tuple[int, int]:
         """Clamp float image coordinates to valid integer pixel indices."""
         return (
-            max(0, min(self._img_w - 1, int(round(ix)))),
-            max(0, min(self._img_h - 1, int(round(iy)))),
+            max(0, min(self._img_w - 1, math.floor(ix))),
+            max(0, min(self._img_h - 1, math.floor(iy))),
         )
 
     # ── rendering ─────────────────────────────────────────────────────────
@@ -1401,6 +1401,8 @@ class SelectiveAlphaCanvas(QWidget):
 
         self._reference_alpha_stroke = False
         ix, iy       = self._w2i(wx, wy)
+        if not (0 <= ix < self._img_w and 0 <= iy < self._img_h):
+            return
         img_x, img_y = self._clamp_img(ix, iy)
         mask = self._masks[self._active_zone]
 
@@ -2099,9 +2101,8 @@ class _FloatingHistoryOverlay(QFrame):
         self._chk_highlight.setAccessibleName("Highlight transparent Painter pixels")
         self._chk_highlight.setChecked(False)
         self._chk_highlight.setToolTip(
-            "When checked, zone highlights are shown even over fully-transparent\n"
-            "(alpha = 0) pixels so you can paint and see selections on\n"
-            "transparent areas of the image."
+            "Show highlights for zones whose target alpha is 0, including\n"
+            "on fully transparent source pixels. This affects the preview only."
         )
         self._chk_highlight.toggled.connect(self.highlight_toggled)
         vlay.addWidget(self._chk_highlight)
@@ -4356,6 +4357,8 @@ class SelectiveAlphaTool(QWidget):
         self._zone_coverage_timer.timeout.connect(self._update_zone_coverage)
         self._canvas.setToolTip(
             "Paint alpha zones on the image.\n\n"
+            "Choose an unlocked zone and show zone highlights to see your paint.\n"
+            "For a zone with alpha 0, enable Highlight transparent.\n\n"
             "🖱  Hold middle-mouse (scroll wheel button) to pan\n"
             "Alt+drag also pans\n"
             "Ctrl+scroll to zoom in/out\n"
@@ -6984,9 +6987,9 @@ class SelectiveAlphaTool(QWidget):
 
         if not zones:
             self._btn_show_highlights.blockSignals(True)
-            self._btn_show_highlights.setChecked(False)
+            self._btn_show_highlights.setChecked(True)
             self._btn_show_highlights.blockSignals(False)
-            self._on_hide_all_zones()
+            self._on_show_all_zones()
             return 0
 
         # Populate canvas masks in one undo step.

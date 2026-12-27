@@ -1,0 +1,172 @@
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from PIL import Image
+from PyQt6 import sip
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QFont
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+from src.core.settings_manager import SettingsManager
+from src.ui.main_window import MainWindow
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(params=[False, True], ids=["effects-off", "effects-on"])
+def workspace(app, tmp_path, request):
+    old_font, old_style = QFont(app.font()), app.styleSheet()
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+        settings.set("click_effects_enabled", request.param)
+        settings.set("effects_disabled", not request.param)
+        settings.set("theme", "Panda Light" if request.param else "Panda Dark")
+        settings.set("history_track_selective_alpha", False)
+        window = MainWindow(settings)
+    window.resize(1200, 800)
+    painter = window._selective_alpha_tab
+    window._tabs.setCurrentWidget(painter)
+    window.show()
+    QTest.qWait(150)
+    yield painter, tmp_path
+    window.close()
+    sip.delete(window)
+    settings.sync()
+    sip.delete(settings._qs)
+    app.setFont(old_font)
+    app.setStyleSheet(old_style)
+
+
+def image_point(canvas, x, y):
+    return QPoint(round(canvas._pan_x + (x + .5) * canvas._zoom),
+                  round(canvas._pan_y + (y + .5) * canvas._zoom))
+
+
+def gesture(canvas, start, end):
+    start = image_point(canvas, *start)
+    end = image_point(canvas, *end)
+    target = QApplication.widgetAt(canvas.mapToGlobal(start))
+    assert target is canvas
+    assert QApplication.widgetAt(canvas.mapToGlobal(end)) is canvas
+    QTest.mousePress(target, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(target, end, delay=10)
+    QTest.mouseRelease(target, Qt.MouseButton.LeftButton, pos=end)
+    QTest.qWait(80)
+
+
+@pytest.mark.parametrize("tool", ["freehand", "line", "rect", "ellipse"])
+def test_real_window_paints_copies_saves_and_undoes(workspace, tool):
+    painter, path = workspace
+    source = path / "source.png"
+    output = path / "output.png"
+    pixels = np.full((128, 128, 4), (40, 50, 60, 211), dtype=np.uint8)
+    Image.fromarray(pixels).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    assert not canvas.is_zone_locked(0)
+    assert not canvas._masks[0].any()
+    assert canvas._zone_visible[0]
+    painter._ze_alpha_spin.setValue(96)
+    canvas.set_brush_size(2)
+    painter._tool_btns[tool].click()
+    gesture(canvas, (45, 50), (70, 70))
+    mask = canvas._masks[0].copy()
+    count = int(np.count_nonzero(mask))
+    assert count > 0
+    if tool == "rect":
+        expected_mask = np.zeros_like(mask)
+        expected_mask[50:71, 45:71] = 1
+        np.testing.assert_array_equal(mask, expected_mask)
+    assert f"{count:,} / 16,384 pixels" in painter._zone_coverage_lbl.text()
+    y, x = np.argwhere(mask > 0)[0]
+    assert canvas._rebuild_composite().pixelColor(int(x), int(y)) != canvas._src_qimage.pixelColor(int(x), int(y))
+    painter._ze_copy_btn.click()
+    np.testing.assert_array_equal(painter._mask_clipboard, mask)
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._on_save()
+    with Image.open(output) as exported, Image.open(source) as original:
+        actual = np.asarray(exported)
+        expected = pixels.copy()
+        strength = (np.where(mask == 1, 255, mask).astype(np.float32) / 255
+                    if canvas._soft_coverage_zones[0] else (mask > 0).astype(np.float32))
+        expected[:, :, 3] = np.rint(211 * (1 - strength) + 96 * strength).astype(np.uint8)
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(np.asarray(original), pixels)
+    canvas.undo_mask()
+    assert not canvas._masks[0].any()
+
+
+def test_locked_zone_and_transparent_highlight(workspace):
+    painter, path = workspace
+    source = path / "transparent.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 0)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    canvas.set_zone_locked(0, True)
+    gesture(canvas, (90, 75), (105, 75))
+    assert not canvas._masks[0].any()
+    canvas.set_zone_locked(0, False)
+    painter._ze_alpha_spin.setValue(0)
+    painter._history_overlay._chk_highlight.setChecked(True)
+    gesture(canvas, (90, 75), (105, 75))
+    assert canvas._masks[0].any()
+    assert canvas._rebuild_composite().pixelColor(90, 75).alpha() > 0
+    painter._ze_alpha_spin.setValue(96)
+    with patch("main.log_action"):
+        assert painter._on_apply()
+    assert painter._result_img.getpixel((90, 75)) == (40, 50, 60, 96)
+    assert painter._result_img.getpixel((0, 0)) == (40, 50, 60, 0)
+    canvas.undo_mask()
+    assert not canvas._masks[0].any()
+
+
+def test_zoom_mapping_and_empty_zone_copy(workspace):
+    painter, path = workspace
+    source = path / "source.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 255)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    with patch("src.ui.selective_alpha_tool.QMessageBox.information") as info:
+        painter._ze_copy_btn.click()
+    assert info.call_args.args[1] == "Nothing to copy"
+
+    # A click in the canvas margin must not be clamped to an image edge.
+    point = QPoint(5, canvas.height() - 5)
+    assert QApplication.widgetAt(canvas.mapToGlobal(point)) is canvas
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
+    assert not canvas._masks[0].any()
+
+    canvas.zoom_by(1.25)
+    painter._tool_btns["rect"].click()
+    gesture(canvas, (45, 50), (70, 70))
+    expected = np.zeros((128, 128), dtype=np.uint8)
+    expected[50:71, 45:71] = 1
+    np.testing.assert_array_equal(canvas._masks[0], expected)
+
+
+def test_paint_empty_zone_after_auto_detection(workspace):
+    painter, path = workspace
+    source = path / "zones.png"
+    pixels = np.full((128, 128, 4), (40, 50, 60, 211), dtype=np.uint8)
+    pixels[:, :64, 3] = 64
+    Image.fromarray(pixels).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    assert canvas._masks[0].any() and canvas._masks[1].any()
+    painter._active_zone_combo.setCurrentIndex(2)
+    assert not canvas._masks[2].any()
+    painter._tool_btns["rect"].click()
+    gesture(canvas, (45, 50), (70, 70))
+    assert np.count_nonzero(canvas._masks[2]) == 26 * 21
+    assert "546 / 16,384 pixels" in painter._zone_coverage_lbl.text()
+    painter._ze_copy_btn.click()
+    np.testing.assert_array_equal(painter._mask_clipboard, canvas._masks[2])

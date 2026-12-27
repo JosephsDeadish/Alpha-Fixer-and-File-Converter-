@@ -1,5 +1,6 @@
 """Qt coverage for the persistent Video Builder workspace."""
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -108,6 +109,100 @@ def test_workspace_splitter_persistence_and_compact_visibility(workspace):
     assert reopened._preview_lbl.isVisible() and reopened._timeline.isVisible()
     assert reopened._timeline_scroll.isVisible()
     assert reopened._content_scroll.horizontalScrollBar().maximum() == 0
+
+
+@pytest.mark.parametrize("size", [(1200, 800), (640, 480)])
+def test_imported_video_frames_are_visible_during_seek_and_playback(workspace, tmp_path, size):
+    import imageio.v2 as imageio
+
+    app, _, create = workspace
+    path = tmp_path / "colors.mp4"
+    with imageio.get_writer(str(path), fps=25, codec="libx264", macro_block_size=1) as writer:
+        for color in ((240, 10, 10), (10, 10, 240)):
+            for _ in range(25):
+                writer.append_data(np.full((64, 96, 3), color, dtype=np.uint8))
+    dialog = create()
+    dialog.resize(*size)
+    dialog._load_video_paths([str(path)])
+    for _ in range(30):
+        app.processEvents()
+    assert len(dialog._clips) == 1
+
+    def assert_visible(widget):
+        ancestor = widget.parentWidget()
+        while ancestor is not None:
+            assert ancestor.rect().contains(widget.mapTo(ancestor, QPoint()))
+            assert ancestor.rect().contains(widget.mapTo(ancestor, widget.rect().bottomRight()))
+            if ancestor is dialog:
+                break
+            ancestor = ancestor.parentWidget()
+        assert ancestor is dialog
+
+    def rendered_color():
+        app.processEvents()
+        center = dialog._preview_lbl.mapTo(dialog, dialog._preview_lbl.rect().center())
+        grab = dialog.grab()
+        image = grab.toImage()
+        ratio = grab.devicePixelRatioF()
+        return image.pixelColor(round(center.x() * ratio), round(center.y() * ratio))
+
+    assert_visible(dialog._preview_lbl)
+    assert_visible(dialog._timeline_scroll)
+    assert rendered_color().red() > 200
+    x = 8 + int(30 * dialog._timeline._scale()) + 1
+    QTest.mouseClick(dialog._timeline, Qt.MouseButton.LeftButton, pos=QPoint(x, 35))
+    assert dialog._timeline._playhead == dialog._scrubber.value() >= 25
+    assert rendered_color().blue() > 200
+    dialog._filter_combo.setCurrentIndex(dialog._filter_combo.findData("invert"))
+    inverted = rendered_color()
+    assert inverted.red() > 200 and inverted.green() > 200 and inverted.blue() < 50
+    dialog._filter_combo.setCurrentIndex(dialog._filter_combo.findData("none"))
+    dialog._scrubber.setValue(0)
+    assert rendered_color().red() > 200
+    dialog._btn_play.setChecked(True)
+    QTest.qWait(1200)
+    assert dialog._scrubber.value() >= 25
+    assert rendered_color().blue() > 200
+    dialog._btn_play.setChecked(False)
+
+
+def test_cached_public_video_renders_real_seek_frames(workspace):
+    source = Path(".sample-cache/public-disc-video/sample.mkv")
+    if not source.is_file():
+        pytest.skip("Optional cached public video is unavailable")
+    app, _, create = workspace
+    dialog = create()
+    dialog._load_video_paths([str(source)])
+    assert len(dialog._clips) == 1
+    assert dialog._scrubber.maximum() >= 30
+
+    def frame_pixels():
+        app.processEvents()
+        pixmap = dialog._preview_lbl.pixmap()
+        assert pixmap is not None and not pixmap.isNull()
+        image = pixmap.toImage().convertToFormat(pixmap.toImage().Format.Format_RGBA8888)
+        rect = dialog._preview_lbl.contentsRect()
+        center = dialog._preview_lbl.mapTo(dialog, QPoint(
+            rect.x() + (rect.width() - image.width()) // 2 + image.width() // 2,
+            rect.y() + (rect.height() - image.height()) // 2 + image.height() // 2))
+        grab = dialog.grab()
+        captured = grab.toImage()
+        ratio = grab.devicePixelRatioF()
+        expected = image.pixelColor(image.width() // 2, image.height() // 2)
+        assert any(
+            all(abs(a - b) <= 3 for a, b in zip(
+                captured.pixelColor(round(center.x() * ratio) + dx,
+                                    round(center.y() * ratio) + dy).getRgb()[:3],
+                expected.getRgb()[:3]))
+            for dx in range(-2, 3) for dy in range(-2, 3)
+        )
+        return bytes(image.constBits().asstring(image.sizeInBytes()))
+
+    first = frame_pixels()
+    x = 8 + int(30 * dialog._timeline._scale()) + 1
+    QTest.mouseClick(dialog._timeline, Qt.MouseButton.LeftButton, pos=QPoint(x, 35))
+    assert dialog._scrubber.value() == dialog._timeline._playhead
+    assert frame_pixels() != first
 
 
 def test_compact_inspector_focus_is_not_clipped(workspace, tmp_path):

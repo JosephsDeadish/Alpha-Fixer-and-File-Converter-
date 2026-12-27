@@ -475,7 +475,8 @@ def test_cutoff_guidance_matches_processing_order_and_global_rgba_deltas(
     alpha._suffix_edit.setText("_processed")
     with patch("src.ui.alpha_tool.AlphaWorker", ImmediateWorker), \
             patch.object(alpha, "_update_compare"), \
-            patch.object(alpha, "_offer_delete_originals"):
+            patch.object(alpha, "_offer_delete_originals"), \
+            patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
         alpha._run()
     assert alpha._progress.value() == 100
     with Image.open("build/alpha-layout-tests/output/generated_processed.png") as output:

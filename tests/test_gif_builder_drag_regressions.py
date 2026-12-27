@@ -234,6 +234,33 @@ def test_offscreen_drop_order_selection_and_undo(builder, app, selected, target,
         assert not dialog._undo_stack
 
 
+def test_multi_selection_drag_renders_reordered_frames_through_undo_redo(builder, app):
+    dialog, entries = builder
+    widget = dialog._frame_list
+    dialog.resize(1000, 800)
+    dialog.show()
+    app.processEvents()
+    widget.setCurrentRow(0)
+    widget.item(2).setSelected(True)
+    rect = widget.visualItemRect(widget.item(3))
+    send_internal_drag(widget, QPoint(rect.right() - 1, rect.center().y()))
+
+    def assert_rendered_order(order):
+        assert dialog._frames == [entries[index] for index in order]
+        for row, index in enumerate(order):
+            dialog._scrubber.setValue(row)
+            image = dialog._preview_lbl.grab().toImage()
+            assert image.pixelColor(image.width() // 2, image.height() // 2).getRgb() == (
+                index * 40, 20, 10, 255,
+            )
+
+    assert_rendered_order((1, 3, 0, 2))
+    dialog._undo()
+    assert_rendered_order((0, 1, 2, 3))
+    dialog._redo()
+    assert_rendered_order((1, 3, 0, 2))
+
+
 def test_offscreen_scrolled_grid_and_edge_autoscroll(frame_list, app):
     widget, entries = frame_list
     extra = make_entries(30)

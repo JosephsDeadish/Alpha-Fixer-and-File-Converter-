@@ -716,13 +716,24 @@ class AlphaFixerTab(QWidget):
         run_heading = QLabel("Process batch")
         run_heading.setObjectName("section")
         rv.addWidget(run_heading)
+        self._process_scope = QComboBox()
+        self._process_scope.addItems(["All queued files", "Selected files only"])
+        self._process_scope.setAccessibleName("Processing scope")
+        self._process_scope.setToolTip(
+            "Choose exactly which files F5 processes. Selection alone never changes the scope."
+        )
+        rv.addWidget(self._process_scope)
+        self._process_summary = QLabel()
+        self._process_summary.setWordWrap(True)
+        self._process_summary.setAccessibleName("Processing scope and output")
+        rv.addWidget(self._process_summary)
         run_row = QHBoxLayout()
-        self._btn_run = QPushButton("▶  Process  [F5]")
+        self._btn_run = QPushButton("▶  Process All  [F5]")
         self._btn_run.setObjectName("accent")
         self._btn_run.setMinimumHeight(40)
         self._btn_run.setAccessibleName("Process queued files")
         self._btn_run.setAccessibleDescription(
-            "Start processing the queued files with the selected alpha settings."
+            "Process the explicit scope shown above, after reviewing the output confirmation."
         )
         self._btn_stop = QPushButton("■  Stop  [Esc]")
         self._btn_stop.setEnabled(False)
@@ -751,8 +762,9 @@ class AlphaFixerTab(QWidget):
         )
         self._btn_undo_batch.setMinimumHeight(30)
         self._btn_undo_batch.setToolTip(
-            "Restore the original files from the last batch that was processed in-place.\n"
-            "The backup is kept until the next batch replaces it."
+            "Restore original file bytes from the last in-place batch, including stopped batches.\n"
+            "Separate outputs have no batch undo. Failed restores remain available for retry.\n"
+            "The backup is kept until the next confirmed batch replaces it."
         )
         self._btn_undo_batch.setAccessibleName("Undo last batch")
         self._btn_undo_batch.setAccessibleDescription(self._btn_undo_batch.toolTip())
@@ -1185,6 +1197,10 @@ class AlphaFixerTab(QWidget):
         self._btn_run.clicked.connect(self._run)
         self._btn_stop.clicked.connect(self._stop)
         self._btn_out_dir.clicked.connect(self._browse_out_dir)
+        self._process_scope.currentIndexChanged.connect(self._refresh_process_scope)
+        self._out_dir_edit.textChanged.connect(self._refresh_process_scope)
+        self._suffix_edit.textChanged.connect(self._refresh_process_scope)
+        self._refresh_process_scope()
         # DropFileList signals
         self._file_list.paths_dropped.connect(self._add_to_list)
         self._file_list.count_changed.connect(self._update_file_count)
@@ -1722,6 +1738,7 @@ class AlphaFixerTab(QWidget):
         if failed > 0:
             parts.append(self._thumbnail_failure_status_text(summary))
         self._file_count_lbl.setText("  |  ".join(parts))
+        self._refresh_process_scope()
         self.queue_status_changed.emit(self.get_queue_status_text())
 
     def get_queue_status_text(self) -> str:
@@ -2978,26 +2995,48 @@ class AlphaFixerTab(QWidget):
     # Processing
     # ------------------------------------------------------------------
 
+    def _scope_files(self) -> list[str]:
+        if self._process_scope.currentIndex() == 1:
+            return [item.text() for item in self._file_list.selectedItems()]
+        return [self._file_list.item(i).text() for i in range(self._file_list.count())]
+
+    def _refresh_process_scope(self, *_args) -> None:
+        selected_only = self._process_scope.currentIndex() == 1
+        scope = "Selected" if selected_only else "All"
+        count = len(self._scope_files())
+        suffix = self._suffix_edit.text().strip()
+        out_dir = self._out_dir_edit.text().strip()
+        output = f"Output: {out_dir or 'source folders'}; suffix: {suffix or '(none)'}."
+        warning = (
+            " Originals overwritten in place; Undo Last Batch available."
+            if not suffix and not out_dir else
+            " Existing destination files may be overwritten; separate outputs have no batch undo."
+        )
+        self._process_summary.setText(
+            f"{scope}: {count} queued file(s) affected. {output}{warning}"
+        )
+        if not (self._worker and self._worker.isRunning()):
+            self._btn_run.setText(f"▶  Process {scope}  [F5]")
+            self._btn_run.setAccessibleName(f"Process {scope.lower()} files")
+
     def _run(self):
         if self._worker and self._worker.isRunning():
             return
 
-        files = [self._file_list.item(i).text() for i in range(self._file_list.count())]
+        files = self._scope_files()
         if not files:
-            QMessageBox.information(self, "No Files", "Please add files or a folder first.")
+            message = (
+                "Select queued files first, or choose All queued files."
+                if self._process_scope.currentIndex() == 1 else
+                "Please add files or a folder first."
+            )
+            QMessageBox.information(self, "No Files", message)
             return
 
         expanded = collect_files(files, recursive=self._recursive_check.isChecked())
         if not expanded:
             QMessageBox.information(self, "No Files", "No supported image files found.")
             return
-
-        # Log the action for crash reporting
-        try:
-            from main import log_action
-            log_action(f"Alpha tool: started processing {len(expanded)} file(s)")
-        except Exception:
-            pass
 
         manual = self._build_manual_params()
         preset = self._selected_alpha_preset()
@@ -3019,6 +3058,70 @@ class AlphaFixerTab(QWidget):
             except ValueError:
                 pass
 
+        worker = AlphaWorker(
+            files=expanded, preset=preset, manual_params=manual,
+            output_dir=out_dir, input_root=input_root,
+            overwrite=(suffix == ""), suffix=suffix,
+        )
+        outputs = [
+            worker._resolve_output(src, worker._effective_output_ext(src))
+            for src in expanded
+        ]
+        from ..core.file_converter import _is_compressed_svg
+        overwrite_count = sum(
+            os.path.exists(dest) and not _is_compressed_svg(src)
+            for src, dest in zip(expanded, outputs)
+        )
+        scope = "Selected files only" if self._process_scope.currentIndex() == 1 else "All queued files"
+        in_place = not suffix and not out_dir
+        confirmation = QMessageBox(self)
+        confirmation.setWindowTitle("Confirm Alpha Processing")
+        confirmation.setText(
+            f"Scope: {scope}\n"
+            f"{len(expanded)} supported file(s) will be processed; "
+            f"{overwrite_count} existing destination file(s) may be overwritten.\n"
+            f"Output: {out_dir or 'source folders'}\n"
+            f"Filename suffix: {suffix or '(none)'}\n\n"
+            + ("In-place originals are backed up for Undo Last Batch. "
+               "SVGZ inputs instead create PNG outputs without batch undo "
+               "and never replace existing PNG destinations."
+               if in_place else
+               "Separate outputs and overwritten destination files have no batch undo. "
+               "SVGZ inputs never replace existing PNG destinations.")
+            + ("\nThe previous batch backup will be replaced."
+               if self._last_backup_pairs else "")
+        )
+        confirmation.setDetailedText("\n".join(
+            f"{src} → {dest}" for src, dest in zip(expanded, outputs)
+        ))
+        confirmation.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        confirmation.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if confirmation.exec() != QMessageBox.StandardButton.Yes:
+            worker.deleteLater()
+            return
+
+        backup_dir = None
+        if in_place:
+            try:
+                backup_dir = tempfile.mkdtemp(prefix="alpha_undo_")
+            except OSError as exc:
+                worker.deleteLater()
+                QMessageBox.critical(
+                    self, "Cannot Back Up Originals",
+                    f"Processing was not started because a backup could not be created:\n{exc}",
+                )
+                return
+        worker._backup_dir = backup_dir
+
+        # Log only confirmed batches that can actually start.
+        try:
+            from main import log_action
+            log_action(f"Alpha tool: started processing {len(expanded)} file(s)")
+        except Exception:
+            pass
+
         # Remember for history recording in _on_finished
         self._last_run_files = expanded
         self._last_run_preset = preset.name if preset else "manual"
@@ -3028,6 +3131,7 @@ class AlphaFixerTab(QWidget):
         self._stop_requested = False
         self._batch_outputs.clear()
         self._btn_run.setEnabled(False)
+        self._process_scope.setEnabled(False)
         self._btn_stop.setEnabled(True)
         self._btn_undo_batch.setVisible(False)
         self._status_lbl.setText("Processing…")
@@ -3045,16 +3149,7 @@ class AlphaFixerTab(QWidget):
             except Exception:
                 pass
         self._last_backup_pairs = []
-        self._last_backup_dir = ""
-
-        # Create a temporary backup dir for in-place processing (item 10)
-        backup_dir = None
-        if (suffix == "") and (not out_dir):
-            try:
-                backup_dir = tempfile.mkdtemp(prefix="alpha_undo_")
-                self._last_backup_dir = backup_dir
-            except Exception:
-                backup_dir = None
+        self._last_backup_dir = backup_dir or ""
 
         # Disconnect the previous worker's signals before replacing it to
         # prevent the signal connection table from growing across multiple
@@ -3069,16 +3164,7 @@ class AlphaFixerTab(QWidget):
             except RuntimeError:
                 pass  # already disconnected
 
-        self._worker = AlphaWorker(
-            files=expanded,
-            preset=preset,
-            manual_params=manual,
-            output_dir=out_dir,
-            input_root=input_root,
-            overwrite=(suffix == ""),
-            suffix=suffix,
-            backup_dir=backup_dir,
-        )
+        self._worker = worker
         self._worker.progress.connect(self._on_progress)
         self._worker.file_done.connect(self._on_file_done)
         self._worker.finished.connect(self._on_finished)
@@ -3104,6 +3190,8 @@ class AlphaFixerTab(QWidget):
 
     def _on_undo_batch(self) -> None:
         """Restore original files from the last in-place batch backup (item 10)."""
+        if self._worker and self._worker.isRunning():
+            return
         if not self._last_backup_pairs:
             QMessageBox.information(self, "Nothing to Undo",
                                     "No backup available for the last batch.")
@@ -3115,26 +3203,32 @@ class AlphaFixerTab(QWidget):
             "The processed files will be replaced with their originals.\n"
             "This cannot be undone.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
         restored = 0
         errors = []
+        remaining = []
         for orig, bk in self._last_backup_pairs:
             try:
                 shutil.copy2(bk, orig)
                 restored += 1
             except Exception as exc:
                 errors.append(f"{Path(orig).name}: {exc}")
+                remaining.append((orig, bk))
         # Clean up backup dir
-        if self._last_backup_dir and os.path.isdir(self._last_backup_dir):
+        if not remaining and self._last_backup_dir and os.path.isdir(self._last_backup_dir):
             try:
                 shutil.rmtree(self._last_backup_dir, ignore_errors=True)
             except Exception:
                 pass
-        self._last_backup_pairs = []
-        self._last_backup_dir = ""
-        self._btn_undo_batch.setVisible(False)
+        self._last_backup_pairs = remaining
+        if not remaining:
+            self._last_backup_dir = ""
+        self._btn_undo_batch.setVisible(bool(remaining))
+        if remaining:
+            self._btn_undo_batch.setText(f"↩  Retry Batch Undo  ({len(remaining)} files)")
         # Report result
         msg = f"Restored {restored}/{count} file(s)."
         if errors:
@@ -3183,7 +3277,10 @@ class AlphaFixerTab(QWidget):
     def _on_finished(self, success: int, errors: int):
         from ._ui_utils import batch_completion_summary
         self._spinner_timer.stop()
-        self._btn_run.setText("▶  Process  [F5]")
+        self._process_scope.setEnabled(True)
+        scope = "Selected" if self._process_scope.currentIndex() == 1 else "All"
+        self._btn_run.setText(f"▶  Process {scope}  [F5]")
+        self._refresh_process_scope()
         progress, status = batch_completion_summary(
             success, errors, self._batch_total, self._stop_requested,
         )
@@ -3193,7 +3290,7 @@ class AlphaFixerTab(QWidget):
         self._status_lbl.setText(status)
         self._log_msg(f"─── {status} ───")
         # Show "Undo Last Batch" button when a backup was created (item 10)
-        if self._last_backup_pairs and success > 0:
+        if self._last_backup_pairs:
             self._btn_undo_batch.setVisible(True)
             self._btn_undo_batch.setText(
                 f"↩  Undo Last Batch  ({len(self._last_backup_pairs)} files)"

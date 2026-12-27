@@ -1201,6 +1201,9 @@ class GifBuilderDialog(QDialog):
         self._frame_list.order_changed.connect(self._sync_frames_from_list)
         self._frame_list.currentRowChanged.connect(self._on_selection_changed)
         self._frame_list.itemSelectionChanged.connect(self._finish_delay_gesture)
+        self._frame_list.itemSelectionChanged.connect(
+            lambda: self._on_selection_changed(self._frame_list.currentRow(), update_preview=False)
+        )
         self._frame_list.itemSelectionChanged.connect(self._update_count)
         self._frame_list.frame_context_requested.connect(self._show_frame_context_menu)
         self._frame_order_hint = QLabel(
@@ -1218,7 +1221,10 @@ class GifBuilderDialog(QDialog):
         pf_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         pf_top = QHBoxLayout()
         self._pf_check = QCheckBox("Override frame delay")
-        self._pf_check.setToolTip("Override delay for all selected frames. The controls show the current frame's delay.")
+        self._pf_check.setToolTip(
+            "Override delay for all selected frames. The controls show the current selected frame's delay, "
+            "or the first selected frame's delay if the current frame is not selected."
+        )
         self._pf_check.toggled.connect(self._on_pf_check)
         pf_top.addWidget(self._pf_check)
         self._pf_val_lbl = QLabel("100 ms")
@@ -2753,14 +2759,22 @@ class GifBuilderDialog(QDialog):
     # Per-frame delay override (slider-based)
     # ------------------------------------------------------------------
 
+    def _timing_control_entry(self) -> Optional[_FrameEntry]:
+        current = self._frame_list.currentItem()
+        if current is not None and current.isSelected():
+            return self._frame_list.entry_for_item(current)
+        selected = self._selected_frame_entries()
+        return selected[0] if selected else None
+
     def _on_selection_changed(self, row: int, *, update_preview: bool = True) -> None:
         self._finish_delay_gesture()
         self._btn_move_frame_up.setEnabled(0 < row < self._frame_list.count())
         self._btn_move_frame_down.setEnabled(
             0 <= row < self._frame_list.count() - 1
         )
-        self._pf_check.setEnabled(0 <= row < len(self._frames))
-        if row < 0 or row >= len(self._frames):
+        entry = self._timing_control_entry()
+        self._pf_check.setEnabled(entry is not None)
+        if entry is None:
             self._pf_check.blockSignals(True)
             self._pf_check.setChecked(False)
             self._pf_check.blockSignals(False)
@@ -2768,11 +2782,11 @@ class GifBuilderDialog(QDialog):
             self._update_frame_diagnostics()
             return
         # Show the selected frame in the preview when playback is not running (item 39)
-        if update_preview and not self._preview_timer.isActive():
+        if update_preview and 0 <= row < len(self._frames) and not self._preview_timer.isActive():
             self._preview_idx = row
             self._update_scrubber()
             self._update_preview_frame()
-        delay = self._frames[row].delay_ms
+        delay = entry.delay_ms
         self._pf_check.blockSignals(True)
         self._pf_slider.blockSignals(True)
         self._pf_check.setChecked(delay is not None)
@@ -2791,8 +2805,7 @@ class GifBuilderDialog(QDialog):
             return
         self._finish_delay_gesture()
         before = self._capture_frame_state()
-        row = self._frame_list.currentRow()
-        self._pf_slider.setEnabled(checked and 0 <= row < len(self._frames))
+        self._pf_slider.setEnabled(checked and self._timing_control_entry() is not None)
         for entry in self._selected_frame_entries():
             entry.delay_ms = self._pf_slider.value() if checked else None
         if not checked:
@@ -2826,8 +2839,8 @@ class GifBuilderDialog(QDialog):
         self._update_frame_diagnostics()
 
     def _sync_inherited_delay_control(self) -> None:
-        row = self._frame_list.currentRow()
-        if 0 <= row < len(self._frames) and self._frames[row].delay_ms is None:
+        entry = self._timing_control_entry()
+        if entry is not None and entry.delay_ms is None:
             self._pf_slider.blockSignals(True)
             self._pf_slider.setValue(self._delay_slider.value())
             self._pf_slider.blockSignals(False)

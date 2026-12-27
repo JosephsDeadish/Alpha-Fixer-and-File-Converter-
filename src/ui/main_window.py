@@ -1664,6 +1664,8 @@ class MainWindow(QMainWindow):
         overlay = overlay if overlay is not None else self._click_effects
         if overlay is None:
             return
+        if overlay is self._click_effects and getattr(self, "_settings_dialog_active", False):
+            return
         if self._settings.get("effects_disabled", False):
             if disable_when_off:
                 overlay.set_enabled(False)
@@ -1727,6 +1729,8 @@ class MainWindow(QMainWindow):
         overlay = overlay if overlay is not None else self._click_effects
         if overlay is None:
             return
+        if overlay is self._click_effects and getattr(self, "_settings_dialog_active", False):
+            return
         if self._settings.get("effects_disabled", False):
             overlay.set_bg_drip("blood", False)
             return
@@ -1757,6 +1761,8 @@ class MainWindow(QMainWindow):
         """Apply the background flock effect based on current settings."""
         overlay = overlay if overlay is not None else self._click_effects
         if overlay is None:
+            return
+        if overlay is self._click_effects and getattr(self, "_settings_dialog_active", False):
             return
         if self._settings.get("effects_disabled", False):
             overlay.set_bg_flock(False)
@@ -1796,6 +1802,8 @@ class MainWindow(QMainWindow):
         """Apply the background ambient effect based on current settings."""
         overlay = overlay if overlay is not None else self._click_effects
         if overlay is None:
+            return
+        if overlay is self._click_effects and getattr(self, "_settings_dialog_active", False):
             return
         if self._settings.get("effects_disabled", False):
             overlay.set_bg_ambient("none", False)
@@ -2726,7 +2734,7 @@ class MainWindow(QMainWindow):
             self._banner_emoji_right.set_emoji(icon)
             self._banner_emoji_right.set_mode(anim_mode)
             self._banner_emoji_right.set_animated(animated)
-        if self._click_effects is not None:
+        if self._click_effects is not None and not self._settings_dialog_active:
             trail_color = theme.get("_trail_color", "#e94560")
             self._click_effects.set_banner_flock(False, icon, trail_color)
         self._refresh_svg_badge()
@@ -3474,7 +3482,6 @@ class MainWindow(QMainWindow):
         # Attach a mouse-trail overlay to the dialog so that enabling the trail
         # from within settings immediately shows it (item 69/70).
         dlg_trail = None
-        _main_trail_was_enabled = False  # remember so we can restore on close
         if self._trail_overlay is not None:
             try:
                 from .mouse_trail import MouseTrailOverlay
@@ -3490,10 +3497,9 @@ class MainWindow(QMainWindow):
                     # (item 2 — trail appears on main window while cursor is in
                     # the settings dialog).
                     try:
-                        _main_trail_was_enabled = True
                         self._trail_overlay.set_enabled(False)
                     except Exception:
-                        _main_trail_was_enabled = False
+                        pass
                 else:
                     dlg_trail.set_enabled(False)
             except Exception:
@@ -3579,7 +3585,7 @@ class MainWindow(QMainWindow):
                 pass
         # Restore the main-window trail overlay that was paused while the
         # modal settings dialog was open (item 2).
-        if _main_trail_was_enabled and self._trail_overlay is not None:
+        if self._trail_overlay is not None:
             try:
                 self._trail_overlay.set_enabled(
                     self._settings.get("trail_enabled", False)
@@ -3955,6 +3961,7 @@ class MainWindow(QMainWindow):
         self._trail_overlay.set_intensity(int(self._settings.get("trail_intensity", 100)))
         self._trail_overlay.set_enabled(
             self._settings.get("trail_enabled", False)
+            and not self._settings_dialog_active
         )
         self._sync_dialog_trail_overlays()
 
@@ -4814,7 +4821,7 @@ class MainWindow(QMainWindow):
         """Route dropped files to the appropriate tool.
 
         The active image tool receives the drop directly; other tabs ask
-        which tool should receive it. Alpha Painter accepts one image.
+        which tool should receive it. Alpha Painter and Atlas accept one image.
         """
         mime = event.mimeData()
         if not mime.hasUrls():
@@ -4835,10 +4842,13 @@ class MainWindow(QMainWindow):
             return
 
         from PyQt6.QtWidgets import QInputDialog
+        atlas_tab = getattr(self, "_texture_atlas_tab", None)
         if active_widget is self._selective_alpha_tab:
             choice = "Alpha Painter"
+        elif atlas_tab is not None and active_widget is atlas_tab:
+            choice = "Atlas"
         else:
-            choices = ["Alpha Fixer", "Converter", "Alpha Painter"]
+            choices = ["Alpha Fixer", "Converter", "Alpha Painter", "Atlas"]
             choice, ok = QInputDialog.getItem(
                 self,
                 "Open With…",
@@ -4863,6 +4873,15 @@ class MainWindow(QMainWindow):
                 return
             if self._selective_alpha_tab.open_image_path(paths[0]):
                 self._tabs.setCurrentWidget(self._selective_alpha_tab)
+        elif choice == "Atlas" and atlas_tab is not None:
+            if len(paths) != 1 or len(mime.urls()) != 1:
+                QMessageBox.information(
+                    self, "Atlas",
+                    "Drop exactly one local image into Atlas at a time.",
+                )
+                return
+            if atlas_tab.open_dropped_image(paths[0]):
+                self._tabs.setCurrentWidget(atlas_tab)
 
     # ------------------------------------------------------------------
     # Lifecycle

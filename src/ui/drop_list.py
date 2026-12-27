@@ -44,6 +44,7 @@ except AttributeError:
 # avoid excessive memory use.  The user can still toggle it off manually.
 _THUMB_AUTO_DISABLE = 3000
 _BROWSER_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+_BROWSER_DIRECTORY_ROLE = Qt.ItemDataRole.UserRole + 2
 _BASE_TOOLTIP = (
     "Files queued for conversion.\n"
     "• Drag files/folders here from Explorer/Finder\n"
@@ -62,6 +63,8 @@ class _ThumbSignals(QObject):
     # and pass across threads; QPixmap and QPainter on a QPixmap are not.
     loaded = pyqtSignal(str, QImage)  # path, composite QImage
     failed = pyqtSignal(str, str)  # path, reason
+    loaded_for_generation = pyqtSignal(int, str, QImage)
+    failed_for_generation = pyqtSignal(int, str, str)
 
 
 class _ThumbRunnable(QRunnable):
@@ -80,13 +83,14 @@ class _ThumbRunnable(QRunnable):
 
     def __init__(self, path: str, signals: _ThumbSignals,
                  cancel: threading.Event, thumb_px: int = _THUMB_SIZE,
-                 dpr: float = 1.0):
+                 dpr: float = 1.0, generation: int | None = None):
         super().__init__()
         self._path = path
         self._signals = signals
         self._cancel = cancel
         self._thumb_px = thumb_px
         self._dpr = dpr
+        self._generation = generation
         self.setAutoDelete(True)
 
     @pyqtSlot()
@@ -146,14 +150,22 @@ class _ThumbRunnable(QRunnable):
             # to a list that was cleared while the thumbnail was being built.
             if not self._cancel.is_set():
                 try:
-                    self._signals.loaded.emit(self._path, out)
+                    if self._generation is None:
+                        self._signals.loaded.emit(self._path, out)
+                    else:
+                        self._signals.loaded_for_generation.emit(
+                            self._generation, self._path, out)
                 except RuntimeError:
                     pass  # receiver destroyed; nothing to do
         except Exception as exc:
             if not self._cancel.is_set():
                 try:
                     reason = str(exc).strip() or "Unreadable image or thumbnail generation failed."
-                    self._signals.failed.emit(self._path, reason)
+                    if self._generation is None:
+                        self._signals.failed.emit(self._path, reason)
+                    else:
+                        self._signals.failed_for_generation.emit(
+                            self._generation, self._path, reason)
                 except RuntimeError:
                     pass
         finally:
@@ -208,11 +220,14 @@ class DropFileList(QListWidget):
         self._thumb_failure_reasons: OrderedDict[str, str] = OrderedDict()
         self._pool = QThreadPool.globalInstance()
         self._import_generation = 0
+        self._thumb_generation = 0
 
         # Shared signals object (must live on the main thread)
         self._signals = _ThumbSignals()
         self._signals.loaded.connect(self._on_thumb_loaded)
         self._signals.failed.connect(self._on_thumb_failed)
+        self._signals.loaded_for_generation.connect(self._on_generation_thumb_loaded)
+        self._signals.failed_for_generation.connect(self._on_generation_thumb_failed)
 
         # Cancellation event shared with all _ThumbRunnable tasks.  When the
         # list is cleared, we retire the current event (set it so running
@@ -260,9 +275,8 @@ class DropFileList(QListWidget):
             new_dpr = self._current_dpr()
             if new_dpr != self._dpr:
                 self._dpr = new_dpr
-                self._thumb_px = max(1, round(_THUMB_SIZE * self._dpr))
-                # Flush cached icons – they were built for the old DPR.
-                self._thumb_cache.clear()
+                self._thumb_px = max(1, round(self.iconSize().width() * self._dpr))
+                self._invalidate_thumbnails()
                 # Re-queue visible rows so fresh sharp icons are loaded.
                 QTimer.singleShot(200, self._load_visible_thumbs)
 
@@ -324,7 +338,7 @@ class DropFileList(QListWidget):
         if enabled:
             self._scroll_timer.start()
         else:
-            self._load_tick.stop()
+            self._cancel_thumbnail_work()
         self._update_dynamic_tooltip()
         self._refresh_item_tooltips()
         self._emit_thumbnail_status_changed()
@@ -405,26 +419,25 @@ class DropFileList(QListWidget):
             return
 
         rect = self.viewport().rect()
+        # Probe both viewport edges as well as the interior, so clipped cells
+        # at arbitrary scroll offsets are not missed. Browser grid items fill
+        # their cells; half-cell steps keep this independent of folder size.
         if self.viewMode() == QListWidget.ViewMode.IconMode:
             cell = self.gridSize()
-            cell_width = max(1, cell.width())
-            cell_height = max(1, cell.height())
-            rows = set()
-            for y in range(cell_height // 2, rect.height(), cell_height):
-                for x in range(cell_width // 2, rect.width(), cell_width):
-                    index = self.indexAt(QPoint(x, y))
-                    if index.isValid():
-                        rows.add(index.row())
-            rows = sorted(rows)
+            x_step = max(1, cell.width() // 2)
+            y_step = max(1, cell.height() // 2)
+            xs = list(range(rect.left(), rect.right() + 1, x_step)) + [rect.right()]
         else:
-            x = max(0, rect.left() + 1)
-            first = self.indexAt(QPoint(x, rect.top() + 1)).row()
-            last = self.indexAt(QPoint(x, rect.bottom() - 1)).row()
-            if first < 0:
-                first = last
-            if last < 0:
-                last = first
-            rows = range(first, last + 1) if 0 <= first <= last else ()
+            y_step = max(1, self.sizeHintForRow(0) // 2)
+            xs = [rect.left() + 1]
+        ys = list(range(rect.top(), rect.bottom() + 1, y_step)) + [rect.bottom()]
+        rows = set()
+        for y in ys:
+            for x in xs:
+                index = self.indexAt(QPoint(x, y))
+                if index.isValid():
+                    rows.add(index.row())
+        rows = sorted(rows)
         loaded_any = False
         batch = 0
         for row in rows:
@@ -434,16 +447,19 @@ class DropFileList(QListWidget):
             if item is None:
                 continue
             path = self._path_for_item(item)
-            if not path or path in self._pending:
+            if (not path or item.data(_BROWSER_DIRECTORY_ROLE)
+                    or path in self._pending or path in self._reported_thumb_failures):
                 continue
             if path in self._thumb_cache:
                 if item.icon().isNull():
                     item.setIcon(self._thumb_cache[path])
+                self._thumb_cache.move_to_end(path)
                 continue
             # Kick off background load
             self._pending.add(path)
             runnable = _ThumbRunnable(path, self._signals, self._cancel_event,
-                                       thumb_px=self._thumb_px, dpr=self._dpr)
+                                       thumb_px=self._thumb_px, dpr=self._dpr,
+                                       generation=self._thumb_generation)
             self._pool.start(runnable)
             batch += 1
             loaded_any = True
@@ -453,6 +469,16 @@ class DropFileList(QListWidget):
         else:
             self._load_tick.stop()
         self._emit_thumbnail_status_changed()
+
+    @pyqtSlot(int, str, QImage)
+    def _on_generation_thumb_loaded(self, generation: int, path: str, image: QImage) -> None:
+        if generation == self._thumb_generation:
+            self._on_thumb_loaded(path, image)
+
+    @pyqtSlot(int, str, str)
+    def _on_generation_thumb_failed(self, generation: int, path: str, reason: str) -> None:
+        if generation == self._thumb_generation:
+            self._on_thumb_failed(path, reason)
 
     @pyqtSlot(str, QImage)
     def _on_thumb_loaded(self, path: str, qimg: QImage) -> None:
@@ -661,17 +687,22 @@ class DropFileList(QListWidget):
             pass
         return added
 
-    def add_browser_entries(self, paths: list[str], *, favorite_paths=()) -> None:
+    def add_browser_entries(self, paths: list[str], *, favorite_paths=(),
+                            directory_paths=()) -> None:
         """Show file paths by name while retaining full paths for preview work."""
         self.clear()
         self.setUpdatesEnabled(False)
         try:
             favorites = set(favorite_paths)
+            directories = set(directory_paths)
             for path in paths:
                 name = os.path.basename(path) or path
                 label = f"★ {name}" if path in favorites else name
                 item = QListWidgetItem(label)
                 item.setData(_BROWSER_PATH_ROLE, path)
+                item.setData(_BROWSER_DIRECTORY_ROLE, path in directories)
+                if self.viewMode() == QListWidget.ViewMode.IconMode:
+                    item.setSizeHint(self.gridSize())
                 item.setToolTip(self._build_item_tooltip(path))
                 self.addItem(item)
         finally:
@@ -690,8 +721,10 @@ class DropFileList(QListWidget):
             self.setFlow(QListWidget.Flow.LeftToRight)
             self.setWrapping(True)
             self.setResizeMode(QListWidget.ResizeMode.Adjust)
-            self.setGridSize(QSize(148, 126))
+            self.setGridSize(QSize(148, 140))
             self.setIconSize(QSize(88, 88))
+            self.setWordWrap(True)
+            self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         else:
             self.setViewMode(QListWidget.ViewMode.ListMode)
             self.setFlow(QListWidget.Flow.TopToBottom)
@@ -699,6 +732,16 @@ class DropFileList(QListWidget):
             self.setResizeMode(QListWidget.ResizeMode.Fixed)
             self.setGridSize(QSize())
             self.setIconSize(QSize(48, 48))
+            self.setWordWrap(False)
+            self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        for row in range(self.count()):
+            self.item(row).setSizeHint(
+                self.gridSize() if mode == "thumbnails" else QSize())
+        thumb_px = max(1, round(self.iconSize().width() * self._dpr))
+        if thumb_px != self._thumb_px:
+            self._thumb_px = thumb_px
+            self._invalidate_thumbnails()
+        self.doItemsLayout()
         self._load_visible_thumbs()
 
     # ------------------------------------------------------------------
@@ -816,7 +859,7 @@ class DropFileList(QListWidget):
             # Clear all icons to free memory
             for row in range(self.count()):
                 item = self.item(row)
-                if item:
+                if item and not item.data(_BROWSER_DIRECTORY_ROLE):
                     item.setIcon(QIcon())
             self._thumb_cache.clear()
             self._pending.clear()
@@ -891,10 +934,20 @@ class DropFileList(QListWidget):
         self.clear()
 
     def _cancel_thumbnail_work(self) -> None:
+        self._scroll_timer.stop()
         self._load_tick.stop()
         self._cancel_event.set()
         self._cancel_event = threading.Event()
+        self._thumb_generation += 1
         self._pending.clear()
+
+    def _invalidate_thumbnails(self) -> None:
+        self._cancel_thumbnail_work()
+        for path in self._thumb_cache:
+            item = self._find_item_by_path(path)
+            if item is not None:
+                item.setIcon(QIcon())
+        self._thumb_cache.clear()
 
     # Keep external callers and the Clear All action on the same cleanup path.
     def clear(self):

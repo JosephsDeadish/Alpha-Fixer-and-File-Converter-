@@ -34,6 +34,119 @@ workflow and platform), and visually verified (name populated content, size,
 font, theme and scale). No historical test count establishes the latter two
 for current application behavior.
 
+#### Further manual-test reconciliation
+
+The latest Windows report supersedes earlier acceptance assumptions. Status
+means **implemented**, **partial**, **functionally verified**,
+**visually verified**, **regressed**, or **not yet implemented**; a focused
+test or existing control alone does not establish a completed workflow.
+Preserve all existing requirements and use the owning sections below:
+
+- **Stage 2 / additional cross-tool requirements — regressed or unverified:**
+  investigate Painter mouse delivery, theme overlays, coordinate transforms,
+  active/locked/visible zones, mask coverage and exported alpha using actual
+  pointer interactions. Audit every brush/shape/gradient/selection and
+  clipboard, recovery, history and exact PS2-style alpha. Improve clear tool,
+  source, zone, target-alpha and overlay-opacity identification and
+  Original/Mask/Alpha/Result previews without hiding existing controls.
+- **Stage 2 / detection and Atlas refinement — regressed or unverified:**
+  empty/failed detection must preserve every existing region and relationship;
+  review candidates before adding, merging or explicitly replacing them.
+  Complete existing alpha islands, opaque/perceptual/material segmentation,
+  multiscale/color/brightness/gradient edges and gutters, guided selection,
+  editable masks/contours/splits/merges/feathering, confidence and previews.
+  Validate varied real assets; rectangular bounds are not region masks and
+  raster-based suggestions do not establish semantic UV recognition.
+- **Stage 2 / Atlas workflow — partial:** reorganize the existing source,
+  regions, materials, mapping, character, details, shading, seams, assets and
+  export controls around a prominent interactive canvas. Retain all character,
+  clothing, environmental, lighting/depth, linked seam/workspace and LOD
+  requirements. Texture appearance cannot alter actual 3D geometry.
+- **Stage 6 / shared browser — regressed or unverified:** inspect actual
+  asynchronous image/video thumbnails, folder icons, grid geometry and stale
+  requests. Keep full filenames accessible, selection stable, filtering and
+  navigation usable, error states clear and native picker available.
+- **Stage 6 / Alpha Fixer and Converter — unverified:** clearly distinguish
+  selected items from the full processing queue, show affected counts and
+  output/overwrite implications, verify actual file bytes after batch undo,
+  and reconcile preview with output across alpha overlays, histogram,
+  RGB bleed and absolute/delta adjustment. Retain recipes and protections.
+- **Stage 1 and Stage 2 / Video and GIF — unverified:** verify pixels actually
+  displayed while seeking and playing real media, not merely frame counters.
+  Keep preview, transport and timeline visible together; retain editing,
+  audio, recovery and export and audit populated GIF frame workflows.
+- **Stages 3–5 — regressed or unverified:** investigate theme-switch latency,
+  event-loop blocking, stale effects/timers and overlay input interception;
+  retain independent Off/Theme/Custom controls, settings, and all three
+  context-appropriate cycling tooltip modes.
+- **Stages 6–8 — unverified:** audit all six drop destinations including Atlas
+  and unsaved state, cross-tool handoffs, real pixel/file results, populated
+  screenshots, scale 1/1.5/2, themes, focus, recovery and repeated lifecycle
+  across packaged folder/onefile builds. Physical mixed-DPI hardware remains
+  unverified. Keep the historical Qt teardown and intermittent Ubuntu
+  onefile startup issues open; do not weaken assertions or extend timeouts
+  to conceal failures.
+
+#### Incremental correction evidence
+
+- **Painter — partial:** uniform-image loading had hidden zone highlights;
+  they now default to visible. Canvas coordinate rounding and outside-image
+  hits were corrected. Real-window mouse tests reproduced invisible paint,
+  but not zero coverage after a valid canvas hit: mask and copy worked. The
+  reported zero-coverage root cause therefore remains unverified. Fourteen
+  focused tests passed after correcting a new test's overlay-intercepted
+  endpoint; an earlier full Painter run had 414 passes and that one failure
+  and was not rerun in full. Windows and physical DPI behavior remain open.
+- **Atlas detection — partial:** empty detection retains existing work,
+  reviewed additions are the default, and explicit replacement requires
+  confirmation and is blocked for workspace-bound regions. Atlas drops accept
+  one image with replacement confirmation. Five focused tooltip and
+  detection/undo cases passed. Opaque detection quality, candidate merging,
+  full workflows and representative asset coverage are not complete.
+- **Alpha batch — partial:** processing explicitly selects all or selected
+  files and confirms scope, outputs and overwrite risk. Focused tests
+  reproduced six queued/three selected processing all six before this change,
+  and verified both scopes and byte-identical in-place undo, including stopped
+  batches: 102 passed. Separate outputs have no batch undo and are identified
+  as such.
+- **Shared browser — partial:** visible grid thumbnails, sizing, stale
+  asynchronous results and folder-icon caching were corrected. Twenty browser
+  tests and eight integration tests passed. A UI-components run recorded 326
+  passes, five skips and a MainWindow GIF-builder test failure: its stub lacks
+  `_settings`, which the unchanged loader accesses. A preview-queue run timed
+  out after 40 seconds; its completed count is unknown. No browser screenshot
+  or Windows visual acceptance was captured, and video thumbnails and
+  large-folder behavior remain open.
+- **Video and GIF — partial:** Video preview and timeline no longer scroll
+  away with the inspector. Linux offscreen tests verified visible generated
+  MP4 playback and seeking and cached public MKV seek pixels (3 passed);
+  workspace/layout tests passed 41, and an earlier related run passed 138 with
+  one skip. A later combined run stalled and was stopped. GIF timing now
+  follows actual selection; rendered-pixel and interaction tests passed 227
+  with one native-drag skip. Windows, audible output and full media workflows
+  remain unverified.
+- **Theme/effects and drops — partial:** modal Settings no longer reactivates
+  paused main-window effects and additional drip/hold cleanup is performed.
+  Atlas-tab drops use the Atlas loader. Twenty-four focused cases and three
+  isolated lifecycle cases passed offscreen. A full theme test file crashed in
+  native Qt at `_apply_theme`; isolated passes do not resolve that regression.
+- **Known test gap:** `test_alpha_adjuster_registered_controls_keep_complete_mode_variants`
+  fails on the existing Alpha `asset_browser_controls` registration omitted
+  from its expected-key set. The Atlas tooltip inventory and detection cases
+  passed separately. Do not treat filtered runs as full-suite acceptance.
+
+At `91906d3`, attempt 2 of
+[Windows build 52089171200](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089171200)
+passed both package jobs and all three native-DPI jobs, and attempt 2 of
+[fresh-machine validation 52089171183](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089171183)
+passed all six Windows, Ubuntu and macOS folder/onefile jobs. These results
+do not establish the manual workflows described above. Later documentation
+commit `b02d45c` runs
+[52089493918](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089493918)
+and
+[52089493936](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089493936)
+require action and are not validation results.
+
 Use these existing sections as the requirement owners, rather than creating
 competing implementations or redundant feature lists:
 
@@ -173,12 +286,13 @@ Unchecked items remain open even when one component is repaired.
   `git diff 274cb67 --check`. Implementing agents' focused tests were accepted
   without parent reruns; the interrupted and failed selections above remain
   incomplete. No full-suite, native Windows or release acceptance is claimed.
-- [ ] Hosted checks for `91906d3` require owner approval:
+- [x] Hosted checks for `91906d3` passed on attempt 2:
   [Windows build 52089171200](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089171200)
   and
   [fresh-machine validation 52089171183](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52089171183)
-  both report `action_required`. Open the links and approve/run if GitHub
-  offers that action; these are not passing validation results.
+  Windows folder/onefile and all three native-DPI jobs passed; all six
+  fresh-machine platform/package jobs passed. These checks do not replace the
+  newly reported real-world functional and visual acceptance above.
 
 - [x] Converter compact-layout fix is present; its focused layout suite passed
   (45 tests).

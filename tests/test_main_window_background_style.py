@@ -117,7 +117,7 @@ def test_main_window_help_and_shortcut_menus_use_mode_aware_registry(app, tmp_pa
         sip.delete(settings._qs)
 
 
-@pytest.mark.parametrize("choice", ["Alpha Fixer", "Converter", "Alpha Painter"])
+@pytest.mark.parametrize("choice", ["Alpha Fixer", "Converter", "Alpha Painter", "Atlas"])
 def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
         app, choice):
     active_tab = object()
@@ -125,12 +125,15 @@ def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
     converter_tab = Mock()
     selective_tab = Mock()
     selective_tab.open_image_path.return_value = True
+    atlas_tab = Mock()
+    atlas_tab.open_dropped_image.return_value = True
     tabs = Mock()
     tabs.currentWidget.return_value = active_tab
     tabs.tabText.return_value = "History"
     window = SimpleNamespace(
         _tabs=tabs, _alpha_tab=alpha_tab, _converter_tab=converter_tab,
         _selective_alpha_tab=selective_tab,
+        _texture_atlas_tab=atlas_tab,
     )
     source = "/example/dropped.png"
     mime = QMimeData()
@@ -144,7 +147,7 @@ def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
         MainWindow.dropEvent(window, event)
 
     assert event.isAccepted()
-    assert choose.call_args.args[3] == ["Alpha Fixer", "Converter", "Alpha Painter"]
+    assert choose.call_args.args[3] == ["Alpha Fixer", "Converter", "Alpha Painter", "Atlas"]
     if choice == "Alpha Fixer":
         alpha_tab._add_to_list.assert_called_once_with([str(source)])
         tabs.setCurrentWidget.assert_called_once_with(alpha_tab)
@@ -153,11 +156,63 @@ def test_drop_target_dialog_routes_with_rebranded_alpha_choice(
         converter_tab._add_to_list.assert_called_once_with([str(source)])
         tabs.setCurrentWidget.assert_called_once_with(converter_tab)
         alpha_tab._add_to_list.assert_not_called()
-    else:
+    elif choice == "Alpha Painter":
         selective_tab.open_image_path.assert_called_once_with(source)
         tabs.setCurrentWidget.assert_called_once_with(selective_tab)
         alpha_tab._add_to_list.assert_not_called()
         converter_tab._add_to_list.assert_not_called()
+    else:
+        atlas_tab.open_dropped_image.assert_called_once_with(source)
+        tabs.setCurrentWidget.assert_called_once_with(atlas_tab)
+        alpha_tab._add_to_list.assert_not_called()
+        converter_tab._add_to_list.assert_not_called()
+
+
+@pytest.mark.parametrize("urls,opened", [
+    ([QUrl.fromLocalFile("/one/image.png")], True),
+    ([QUrl.fromLocalFile("/one/image.png")], False),
+    ([QUrl.fromLocalFile("/one/image.png"),
+      QUrl.fromLocalFile("/two/image.png")], False),
+    ([QUrl.fromLocalFile("/one/image.png"),
+      QUrl("https://example.com/image.png")], False),
+])
+@pytest.mark.parametrize("direct", [True, False])
+def test_drop_on_atlas_uses_native_loader_without_switching_on_cancel(
+    app, urls, opened, direct,
+):
+    atlas = Mock()
+    atlas.open_dropped_image.return_value = opened
+    tabs = Mock()
+    tabs.currentWidget.return_value = atlas if direct else object()
+    window = SimpleNamespace(
+        _tabs=tabs, _alpha_tab=Mock(), _converter_tab=Mock(),
+        _selective_alpha_tab=Mock(), _texture_atlas_tab=atlas,
+    )
+    mime = QMimeData()
+    mime.setUrls(urls)
+    event = QDropEvent(
+        QPointF(0, 0), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    with patch("PyQt6.QtWidgets.QInputDialog.getItem",
+               return_value=("Atlas", True)) as choose, \
+            patch("src.ui.main_window.QMessageBox.information") as information:
+        MainWindow.dropEvent(window, event)
+    assert event.isAccepted()
+    if direct:
+        choose.assert_not_called()
+    else:
+        choose.assert_called_once()
+    if len(urls) == 1:
+        atlas.open_dropped_image.assert_called_once_with(urls[0].toLocalFile())
+        information.assert_not_called()
+    else:
+        atlas.open_dropped_image.assert_not_called()
+        information.assert_called_once()
+    if opened:
+        tabs.setCurrentWidget.assert_called_once_with(atlas)
+    else:
+        tabs.setCurrentWidget.assert_not_called()
 
 
 @pytest.mark.parametrize("paths,opened", [
@@ -441,6 +496,107 @@ def test_background_updates_live_from_settings_dialog(app, tmp_path):
         assert completed
         assert window._bg_overlay.isVisible()
         assert window.grab().toImage().pixelColor(500, 400) == QColor(20, 30, 230)
+    finally:
+        window.close()
+        sip.delete(window)
+        settings.sync()
+        sip.delete(settings._qs)
+
+
+@pytest.mark.parametrize("drip_type", ["blood", "water"])
+def test_pause_stops_background_drips_and_hold_input(app, drip_type):
+    from src.ui.click_effects import ClickEffectsOverlay
+
+    host = QWidget()
+    overlay = ClickEffectsOverlay(host)
+    try:
+        overlay.set_bg_drip(drip_type, True)
+        overlay.set_hold_effects(True, "blood")
+        emitter = overlay._gore_drip if drip_type == "blood" else overlay._water_drip
+        assert emitter._timer.isActive()
+        overlay.pause_for_minimize()
+        assert not emitter._timer.isActive()
+        assert not overlay._timer.isActive()
+        assert not overlay._event_filter_installed
+        assert not overlay._hold_effects_enabled
+        assert overlay.isHidden()
+        assert overlay.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    finally:
+        sip.delete(host)
+
+
+@pytest.mark.parametrize("master_off", [False, True])
+def test_settings_theme_switch_keeps_main_effects_paused_and_restores_preferences(
+    app, tmp_path, master_off,
+):
+    from src.ui.click_effects import ClickEffectsOverlay
+    from src.ui.mouse_trail import MouseTrailOverlay
+
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings-theme-paused.ini")):
+        settings = SettingsManager()
+        preferences = {
+            "click_effects_enabled": True, "use_theme_effect": True,
+            "hold_effects_enabled": True, "hold_effects_key": "blood",
+            "use_theme_hold_effects": False, "trail_enabled": True,
+            "trail_color": "#abcdef", "trail_style": "ribbon",
+            "use_theme_trail": False, "bg_drip_enabled": True,
+            "use_theme_drip": False, "bg_drip_type": "water",
+            "bg_flock_enabled": True, "use_theme_flock": False,
+            "bg_flock_style": "birds", "bg_ambient_enabled": True,
+            "use_theme_ambient": False, "bg_ambient_type": "snow",
+            "effects_disabled": master_off,
+        }
+        for key, value in preferences.items():
+            settings.set(key, value)
+        window = MainWindow(settings)
+    try:
+        def drive_dialog(dialog):
+            dialog.show()
+            app.processEvents()
+            main = window._click_effects
+            dialog_overlay = next(
+                child for child in dialog.children()
+                if isinstance(child, ClickEffectsOverlay)
+            )
+            dialog_trail = next(
+                child for child in dialog.children()
+                if isinstance(child, MouseTrailOverlay)
+            )
+            for name in ("Mermaid", "Panda Dark"):
+                index = dialog._theme_preset_combo.findData(("preset", name))
+                assert index >= 0
+                dialog._theme_preset_combo.setCurrentIndex(index)
+                QTest.qWait(160)
+                assert settings.get_theme()["name"] == name
+                assert name in window._theme_label.text()
+                assert not main._timer.isActive()
+                assert not main._event_filter_installed
+                assert not window._trail_overlay._enabled
+                for emitter in (
+                    main._water_drip, main._fish_flock, main._snow_drift,
+                    main._banner_flock,
+                ):
+                    if emitter is not None:
+                        assert not emitter._timer.isActive()
+                assert dialog_overlay._enabled is not master_off
+                assert dialog_trail._enabled is not master_off
+                assert dialog_overlay.testAttribute(
+                    Qt.WidgetAttribute.WA_TransparentForMouseEvents
+                )
+            dialog.close()
+            return 0
+
+        with patch.object(SettingsDialog, "exec", drive_dialog):
+            window._open_settings()
+        assert {key: settings.get(key) for key in preferences} == preferences
+        assert window._click_effects._enabled is not master_off
+        assert window._trail_overlay._enabled is not master_off
+        assert window._click_effects._hold_effects_enabled is not master_off
+        if not master_off:
+            assert window._click_effects._water_drip._timer.isActive()
+            assert window._click_effects._snow_drift._timer.isActive()
+            assert window._click_effects._bg_flock_enabled
     finally:
         window.close()
         sip.delete(window)

@@ -9469,19 +9469,19 @@ _VULGAR["atlas_asset_library"] = [
     "Use the selected asset to feed the existing Atlas workflow—no duplicate editor nonsense.",
 ]
 _NORMAL["atlas_detection_review"] = [
-    "Keep detector candidates pending so false positives can be unchecked before existing regions are replaced.",
-    "Accept commits one undoable region-set edit; discard leaves current regions and history untouched.",
-    "After review, use rectangle, polygon, freehand, or connected-color selection to add missed regions.",
+    "Review geometric detector candidates and uncheck false positives; detection does not recognize anatomy.",
+    "Add checked candidates without changing existing regions, or explicitly replace unlocked regions with confirmation.",
+    "Changes are undoable. Locked regions remain; workspace-bound regions cannot be replaced here.",
 ]
 _DUMBED["atlas_detection_review"] = [
-    "Review detected regions before they replace your current region list.",
-    "Uncheck false positives, accept the rest, or discard everything without changing the atlas.",
-    "Add missed regions afterward with the existing manual selection tools.",
+    "Check the detector's shape guesses; it does not recognize body parts.",
+    "Add checked guesses, or confirm replacement of unlocked regions.",
+    "You can undo changes. Locked and workspace-linked regions stay safe.",
 ]
 _VULGAR["atlas_detection_review"] = [
-    "Keep detector guesses in review instead of instantly replacing your region list.",
-    "Uncheck junk, accept the rest as one undoable edit, or ditch the whole candidate set.",
-    "Add what it missed with the regular rectangle, polygon, freehand, or color tools.",
+    "Review the detector's shape guesses; it doesn't recognize body parts.",
+    "Uncheck junk, add the rest, or confirm replacement of unlocked regions.",
+    "Undo changes if needed; locked and workspace-bound regions stay safe.",
 ]
 _NORMAL["atlas_skin_scope"] = [
     "Use a selected unlocked region for localized complexion editing.",

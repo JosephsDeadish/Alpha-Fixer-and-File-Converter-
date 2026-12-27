@@ -737,15 +737,16 @@ class SharedAssetBrowserDialog(QDialog):
         self._details.blockSignals(True)
         self._details.setUpdatesEnabled(False)
         try:
-            self._files.clear()
-            self._files.add_browser_entries(paths, favorite_paths=set(self._favorites))
+            self._files.add_browser_entries(
+                paths, favorite_paths=self._favorites,
+                directory_paths=(entry["path"] for entry in entries if entry["is_dir"]),
+            )
             self._details.setRowCount(0)
             self._details.setRowCount(len(entries))
             for row, entry in enumerate(entries):
                 if entry["is_dir"]:
                     icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
                     self._files.item(row).setIcon(icon)
-                    self._files._thumb_cache[entry["path"]] = icon
                 values = (
                     entry["name"], "Folder" if entry["is_dir"] else (
                         entry["suffix"].lstrip(".").upper() or "File"
