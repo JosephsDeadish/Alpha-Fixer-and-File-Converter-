@@ -2036,6 +2036,15 @@ _NORMAL: dict[str, list[str]] = {
         "The default is PNG with '_alpha_painter' appended; the export dialog offers other alpha-capable formats too.",
         "This is the save button, not a preview gate: it applies your painted zones and opens the export dialog.",
     ],
+    "sa_preview_view": [
+        "Choose Result, Original, Alpha Channel, or a split Before / After canvas view.",
+        "Result shows live output alpha with optional zone highlights; Alpha Channel shows output alpha as grayscale.",
+        "Before / After shows Original on the left and Result on the right. Preview views do not change the export.",
+    ],
+    "sa_zero_alpha_highlight": [
+        "Show or hide highlights for zones whose target alpha is zero; enabled by default for new preferences.",
+        "This only changes the zone overlay, not the checkerboard, mask coverage, or saved alpha.",
+    ],
     "sa_show_highlights": [
         "Toggle the coloured alpha-zone highlight overlays on the canvas.",
         "When on, each alpha zone is shown as a semi-transparent coloured overlay over the image.",
@@ -4693,6 +4702,15 @@ _DUMBED: dict[str, list[str]] = {
         "The default PNG output keeps the edited transparency intact.",
         "Save applies the painted zone values before opening the export dialog.",
     ],
+    "sa_preview_view": [
+        "Choose what the canvas shows: the edited result, original image, alpha channel, or both side by side.",
+        "The alpha channel is black for transparent and white for opaque. Zone colors do not change your saved picture.",
+        "In Before / After, the original is on the left and the edited result is on the right.",
+    ],
+    "sa_zero_alpha_highlight": [
+        "Show the colored marks for zones set to alpha zero. This starts on for new settings.",
+        "Switching this off hides those marks only; your paint and saved transparency stay unchanged.",
+    ],
     "sa_show_highlights": [
         "Shows or hides the coloured zone overlays. Basically a 'see the highlights' button when you are comparing the painted layout with the original image.",
         "On = you can see the painted zones. Off = just the plain image. Simple.",
@@ -7335,6 +7353,15 @@ _VULGAR: dict[str, list[str]] = {
         "No Apply button to hunt for: Save applies the painted zones and opens the export dialog.",
         "It writes the applied result to the path you choose; the loaded source image stays as it is.",
         "Save applies your zone values and opens the export dialog. You made it to the correct button.",
+    ],
+    "sa_preview_view": [
+        "Pick Result, Original, Alpha Channel, or Before / After instead of guessing what your alpha did.",
+        "Black is transparent, white is opaque, and the zone colors are just overlays—not extra pixels in your export.",
+        "Before / After puts the original on the left and the result on the right. No, the split isn't saved.",
+    ],
+    "sa_zero_alpha_highlight": [
+        "Show colored marks for alpha-zero zones, so invisible paint isn't a damn guessing game. On for new settings.",
+        "Hide the marks if you like; your painted mask and saved transparency don't disappear.",
     ],
     "sa_show_highlights": [
         "Toggle that shows or hides the goddamn coloured highlight blobs on the canvas.",

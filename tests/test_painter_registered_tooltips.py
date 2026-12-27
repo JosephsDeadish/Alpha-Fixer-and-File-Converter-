@@ -64,6 +64,7 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_paste_mode",
     "sa_paste_preview",
     "sa_paste_sizing",
+    "sa_preview_view",
     "sa_redo",
     "sa_undo",
     "runtime_capability",
@@ -101,6 +102,7 @@ EXPECTED_REGISTERED_KEYS = {
     "sa_zone_layers",
     "sa_zone_paste_mask",
     "sa_zone_visibility",
+    "sa_zero_alpha_highlight",
     "sa_zoom_overlay",
 }
 
