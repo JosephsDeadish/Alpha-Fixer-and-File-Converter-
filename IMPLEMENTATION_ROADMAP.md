@@ -358,8 +358,7 @@ working feature or focused test result does not complete a stage.
   different launch index; inspected logs provide no evidence of leaked
   workers, temporary files, or extraction state. The timeout and all strict
   acceptance checks remain unchanged. New settings/window phase markers will
-  localize the next occurrence; the Ubuntu onefile launch gate remains
-  unresolved. Startup now logs module loading, settings creation/completion,
+  localize the next occurrence. Startup now logs module loading, settings creation/completion,
   main-window creation/completion, and the show request so another occurrence
   can be distinguished without changing launch budgets.
 - [ ] The same run's macOS folder and onefile logs report `_av_bsf_graph_alloc`
@@ -370,29 +369,36 @@ working feature or focused test result does not complete a stage.
   `libav*`, `libsw*`, and `libpostproc*` dylibs beside the FFmpeg executables,
   where the existing frozen-child `DYLD_LIBRARY_PATH` points. Collector tests
   verify the isolated placement and fail if the required FFmpeg dylib set is
-  absent. The focused collector/environment/GIF suite passed (44 tests), but
-  the fix still requires native macOS package/self-check confirmation; macOS
-  compatibility remains a separate release gate.
+  absent. The focused collector/environment/GIF suite passed (44 tests);
+  subsequent hosted native macOS verification is recorded below.
 - [ ] Follow-up to `f1d6930`: the macOS collector now examines both resolved
   executable prefixes, rejects conflicting same-name FFmpeg libraries, stages
   loader-visible aliases as real files, and retains original sources for
-  licensing notices. The transitive native dependency closure and Qt multimedia
-  coexistence still require real clean-host macOS package verification; the
-  strict FFmpeg/ffprobe self-checks are unchanged. Pushed-commit runs
+  licensing notices. The strict FFmpeg/ffprobe self-checks are unchanged.
+  Pushed-commit runs
   [52074541550](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52074541550)
   and
   [52074541565](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52074541565)
-  are `action_required` with zero jobs. No hosted Ubuntu run has yet exercised
-  the new startup markers, so the prior pre-window hang is not diagnosed.
+  were initially `action_required` with zero jobs. The earlier pre-window
+  hang remains undiagnosed; see the subsequent hosted rerun below.
 - [ ] Local Ubuntu follow-up on `9eabdc4`: the existing onefile build and its
   offline capability/self-test audit passed, followed by five packaged launches
   under the hosted 75-second timeout and elapsed/spread limits. All five exited
   0 in 6.78–6.98 seconds; each logged module, settings, main-window creation
   and show markers. The intermittent hang did not reproduce, so its root cause
-  remains unknown and hosted Ubuntu onefile acceptance is still required.
+  remains unknown; see the subsequent hosted Ubuntu onefile pass below.
   The combined FFmpeg collector/environment and Atlas shading, material,
   complexion, Details, workflow/history, core and brush regressions passed
   locally (318 tests); CodeQL reported no Actions or Python alerts.
+- [x] On `9eabdc4`, attempt 2 of
+  [fresh-machine run 52077179821](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52077179821)
+  passed all six Windows, Ubuntu and macOS folder/onefile jobs, including
+  offline runtime/conversion checks and packaged-app verification. Attempt 2 of
+  [Windows build run 52077179812](https://github.com/JosephsDeadish/Alpha-Fixer-and-File-Converter-/actions/runs/52077179812)
+  passed both package configurations and all three native DPI jobs. This
+  confirms the tested macOS configurations and one Ubuntu onefile run; it
+  does not explain or rule out the earlier intermittent Ubuntu startup hang.
+  Later runs on `02f97e2` require approval and are not validation results.
 - [ ] Run `52053708941` one-file diagnosis: the Windows folder audit and Ubuntu
   one-file audit passed. The Windows one-file executable was built, then its
   first packaged launch showed the window, requested the 1.5-second smoke
@@ -1925,9 +1931,10 @@ remains the home for full atlas editing.
   recovery, shortcuts, and undo systems instead of duplicating them. The
   shared file-selection browser is an initial implementation; the Atlas
   catalog and cross-tool handoff expansion remain open.
-- **Release gates:** macOS FFmpeg/ffprobe compatibility remains unresolved.
-  Packaged GUI acceptance is also not established by the Windows/Ubuntu
-  packaged-runtime baseline; keep both as separate release requirements.
+- **Release gates:** macOS FFmpeg/ffprobe checks passed in both hosted package
+  modes at `9eabdc4`; subsequent changes still require release validation.
+  Packaged GUI acceptance remains a separate requirement across supported
+  platforms, and the intermittent Ubuntu onefile hang remains undiagnosed.
 - [ ] Complete the remaining cross-tool review of naming, terminology,
   capitalization, icon consistency, shortcuts/shared actions, sizing, spacing,
   selection states, toolbars, dialogs, errors, and empty states.
@@ -2031,8 +2038,8 @@ remains the home for full atlas editing.
 
 - [ ] Test all six tools, every built-in/unlockable theme, every effect
   category, and all tooltip modes.
-- [ ] Resolve macOS bundled FFmpeg/ffprobe symbol resolution for both package
-  modes on a macOS runner.
+- [x] Verify bundled FFmpeg/ffprobe in both macOS package modes on a hosted
+  runner at `9eabdc4` (fresh-machine run `52077179821`, attempt 2).
 - [ ] Pass packaged GUI acceptance on the supported packaged platforms; local
   widget tests are not a substitute for this release gate.
 - [ ] Verify effect precedence/immediate disable, theme switching, settings

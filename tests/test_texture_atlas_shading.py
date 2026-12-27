@@ -3,7 +3,8 @@ import pytest
 from PIL import Image, ImageChops, ImageOps
 
 from src.core.texture_atlas_shading import (
-    MAX_SHADING_LAYERS, preserve_reference_shading, render_shading_layers,
+    MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, create_height_map,
+    directional_lighting_mask, preserve_reference_shading, render_shading_layers,
 )
 from src.ui.atlas_details import import_layer, render_details
 
@@ -53,6 +54,89 @@ def test_shading_order_visibility_and_strength_are_independent():
             {**highlight, "visible": False}, {**shadow, "strength": 0}
         ]) as unchanged:
             assert unchanged.tobytes() == base.tobytes()
+
+
+@pytest.mark.parametrize(("style", "color", "blend_mode", "strength", "opacity", "expected"), [
+    ("character highlight", (240, 160, 80), "normal", 50, 50, (150, 100, 50)),
+    ("masonry shadow", (120, 90, 60), "multiply", 100, 100, (84, 52, 28)),
+    ("furniture sheen", (80, 100, 120), "screen", 100, 100, (115, 149, 181)),
+    ("fabric tint", (200, 100, 50), "overlay", 100, 100, (157, 78, 39)),
+    ("foliage tint", (80, 200, 100), "multiply", 100, 100, (12, 141, 23)),
+])
+def test_rendered_material_styles_have_quantitative_color_results(
+        style, color, blend_mode, strength, opacity, expected):
+    del style  # Each case names a representative atlas material in pytest output.
+    with Image.new("RGBA", (1, 1), (100, 100, 100, 73)) as base:
+        layer = {
+            "kind": "highlight", "strength": strength, "visible": True,
+            "color": color, "blend_mode": blend_mode, "opacity": opacity,
+        }
+        with render_shading_layers(base, [layer]) as output:
+            actual = output.getpixel((0, 0))
+            np.testing.assert_allclose(actual[:3], expected, atol=1)
+            assert actual[3] == 73
+
+
+def test_soft_masks_opacity_and_protection_preserve_unpainted_rgb():
+    pixels = np.array([[
+        [100, 80, 60, 255], [100, 80, 60, 255], [21, 32, 43, 0],
+    ]], dtype=np.uint8)
+    with Image.fromarray(pixels, "RGBA") as base, Image.new("L", base.size, 255) as mask:
+        mask.putpixel((1, 0), 0)
+        layer = {
+            "kind": "highlight", "strength": 100, "visible": True,
+            "opacity": 50, "color": (200, 160, 120), "mask": mask,
+        }
+        with render_shading_layers(base, [layer]) as output:
+            rendered = np.asarray(output)
+            assert tuple(rendered[0, 0]) == (150, 120, 90, 255)
+            np.testing.assert_array_equal(rendered[0, 1:], pixels[0, 1:])
+
+
+def test_height_map_and_directional_lighting_mask_are_editable_and_directional():
+    with create_height_map((3, 3), 128) as height_map:
+        flat = directional_lighting_mask(height_map, azimuth=0, elevation=60)
+        try:
+            assert flat.getpixel((1, 1)) == 221
+        finally:
+            flat.close()
+        for y in range(3):
+            height_map.putpixel((0, y), 0)
+            height_map.putpixel((1, y), 127)
+            height_map.putpixel((2, y), 255)
+        with directional_lighting_mask(height_map, azimuth=0, elevation=30) as light_from_right:
+            with directional_lighting_mask(height_map, azimuth=180, elevation=30) as light_from_left:
+                assert light_from_right.getpixel((1, 1)) < light_from_left.getpixel((1, 1))
+                assert light_from_right.getpixel((1, 1)) != 0
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"azimuth": float("nan"), "elevation": 45},
+    {"azimuth": 0, "elevation": 91},
+    {"azimuth": 0, "elevation": 45, "ambient": -0.1},
+])
+def test_directional_lighting_rejects_invalid_parameters(kwargs):
+    with create_height_map((1, 1)) as height_map, pytest.raises(ValueError):
+        directional_lighting_mask(height_map, **kwargs)
+
+
+@pytest.mark.parametrize("layer", [
+    {"kind": "shadow", "strength": 50, "visible": True, "opacity": True},
+    {"kind": "shadow", "strength": 50, "visible": True, "opacity": 101},
+    {"kind": "shadow", "strength": 50, "visible": True, "color": (256, 0, 0)},
+    {"kind": "shadow", "strength": 50, "visible": True, "color": (1, 2)},
+    {"kind": "shadow", "strength": 50, "visible": True, "blend_mode": "unknown"},
+    {"kind": "shadow", "strength": 50, "visible": True, "blend_mode": []},
+])
+def test_invalid_extended_shading_options_fail_closed(layer):
+    with Image.new("RGBA", (1, 1)) as base, pytest.raises(ValueError):
+        render_shading_layers(base, [layer])
+
+
+def test_height_map_rejects_invalid_dimensions_and_values():
+    for size, value in [((0, 1), 0), ((MAX_SHADING_PIXELS + 1, 1), 0), ((1, 1), 256)]:
+        with pytest.raises(ValueError):
+            create_height_map(size, value)
 
 
 def test_details_pipeline_clips_shading_to_unlocked_regions_before_details(tmp_path):
