@@ -2919,3 +2919,47 @@ relevant code and validation scope are unchanged.
   release acceptance remain open. An independent review reported no significant
   findings. The post-commit CodeQL request timed out; the current increment has
   not received a completed CodeQL scan.
+
+#### 2026-12-28 Shared UI milestone follow-up (partial)
+
+- Reviewed the failing core assertions and Atlas tooltip inventory against the
+  current implementations. Updated stale source/fixture expectations to test
+  current behavior instead of adding compatibility code, and repaired the
+  No Filter tooltip inventory so each control has six distinct alternatives.
+  The core suite passed (644 tests and 30 subtests); tooltip/theme-effect tests
+  passed (31), and the Atlas UI/splitter selection passed (77) before the latest
+  selector-label refinement. The two focused filter/selector tests passed after
+  that refinement.
+- Shared semantic primary actions now use the active theme accent and provide
+  hover, pressed, disabled, and keyboard-focus states. The Atlas region-filter
+  clear action is named, clears the filter through a real button interaction,
+  and is disabled when there is nothing to clear. Atlas inspector context
+  labels are shortened for narrow layouts; full names remain available as
+  option tooltips and the selected context's accessible description.
+- Inspected populated Atlas and Painter captures and six-tool workspace
+  captures. The cross-tool scale-1 layout/screenshot selection passed 220 tests.
+  Atlas screenshot sizing and compact Alpha/Converter geometry tests passed
+  serially at scale factors 1.5 and 2; GIF/Video desktop acceptance passed at
+  both scales. DPI-aware Atlas screenshot tests passed at 1.5× and 2×, and the
+  populated 2× Atlas capture was visually inspected.
+  These are Linux/offscreen checks, not native Windows or physical-monitor
+  validation.
+- The scale-2 offscreen virtual desktop is only 800×800 physical pixels
+  (approximately 400×400 logical pixels), too small to meaningfully accept
+  larger compact-window cases such as Video's 480×400 logical layout. A broad
+  parallel DPI run also collided on shared test build directories; its failures
+  are not accepted as product results. Only the serial, scoped high-DPI runs
+  above are reported as passing.
+- The latest observed Windows build and fresh-machine runtime workflows for
+  commit `a83d0e7` ended `action_required` with zero jobs, so they provide no
+  hosted build/runtime validation. The latest local theme/effect suite passed,
+  but the native Qt theme-switch crash and Windows painting behavior remain
+  unverified.
+- This increment improves shared action styling and Atlas discoverability; it
+  does not complete the requested six-tool redesign or visual acceptance. The
+  clipped/scrolling Atlas inspector, status-message persistence, populated
+  asset-browser workflows, dialogs, and the broader layouts still need work.
+  Selective Alpha, Converter, GIF/Video, Settings, Atlas detection and editing,
+  advanced surface/material/LOD requirements, lifecycle behavior, and the
+  remaining roadmap requirements remain open. No requirement in these areas is
+  marked complete based solely on widget presence or focused tests.
