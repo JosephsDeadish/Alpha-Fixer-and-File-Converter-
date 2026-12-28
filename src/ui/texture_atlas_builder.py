@@ -1341,11 +1341,15 @@ class TextureAtlasBuilder(QWidget):
         root.setContentsMargins(8, 4, 8, 4)
         root.setSpacing(4)
 
-        title = QLabel("Texture Atlas Builder")
+        title = QLabel("Atlas Builder")
         title.setObjectName("header")
         title.setWordWrap(True)
+        title.setMinimumWidth(0)
+        title.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+        )
         heading = QHBoxLayout()
-        heading.addWidget(title, 1)
+        heading.addWidget(title)
         self._btn_project_browser = QPushButton("Files")
         self._btn_project_browser.setAccessibleName(
             "Show or hide the Atlas project browser"
@@ -1353,11 +1357,12 @@ class TextureAtlasBuilder(QWidget):
         self._btn_project_browser.setCheckable(True)
         self._btn_project_browser.setChecked(True)
         self._btn_project_browser.setMinimumHeight(30)
-        self._btn_project_browser.setMinimumWidth(64)
+        self._btn_project_browser.setMinimumWidth(0)
         self._btn_project_browser.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self._btn_project_browser.toggled.connect(self._toggle_project_browser)
+        heading.addStretch(1)
         heading.addWidget(self._btn_project_browser)
         root.addLayout(heading)
 
@@ -5305,12 +5310,16 @@ class TextureAtlasBuilder(QWidget):
             "the fitted preview before applying it."
         )
         self._btn_continuous_material = self._button(
-            "Continuous material across image copies…",
+            "Across image copies…",
             self._open_continuous_material_dialog, layout,
         )
         self._btn_continuous_material.setToolTip(
-            "Open a separate two-image preview and PNG-copy export. "
+            "Continuous material mapping opens a separate two-image preview "
+            "and PNG-copy export. "
             "It does not edit this atlas or its undo history."
+        )
+        self._btn_continuous_material.setAccessibleName(
+            "Continuous material across image copies"
         )
         self._btn_workspace_material = self._button(
             "Apply to workspace regions…",
