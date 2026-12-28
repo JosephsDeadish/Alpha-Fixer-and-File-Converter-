@@ -2972,13 +2972,19 @@ relevant code and validation scope are unchanged.
   order and removal actions; locked regions cannot be removed. Detail mirror
   copy is also available. This is a partial management surface, not acceptance
   of browser management for all item types.
-- [ ] Re-run the complete Atlas end-to-end suite in a stable Qt lifecycle
-  environment: on Linux/offscreen its run aborted during teardown after
-  `test_unsaved_workspace_drafts_recover_independently_for_multiple_members`
-  when a deferred layout restore accessed a deleted QSettings. The Atlas UI,
-  Details and Shading UI suites passed 127 tests together; three separately
-  selected Atlas brush, skin and workspace workflows also passed. This does
-  not establish native Windows, physical mixed-DPI or complete workflow
+- [x] Fix the deferred splitter-layout teardown failure. A closed secondary
+  Atlas builder could retain pending callbacks beyond the lifetime of shared
+  QSettings. Splitter-owned layout helpers now cancel restoration when their
+  settings backend is destroyed; Atlas cancels pending restores on close and
+  resumes them if reopened. Its deferred initial sizing also uses the guarded
+  settings lifetime. Saved proportions are scaled to the current splitter
+  extent before restoration. Regressions cover destroyed settings, pending
+  callbacks, close/reopen and restored proportions.
+- [x] Run the complete Atlas end-to-end suite after the lifecycle fix without
+  weakening its assertions. On Linux/offscreen the shared layout, Atlas UI and
+  end-to-end suites passed **138 tests** (three Pillow deprecation warnings);
+  Alpha, Converter and GIF layout suites passed **115 tests**. This does not
+  establish native Windows, physical mixed-DPI, visual or complete workflow
   acceptance.
 - [ ] Close the structural milestone only when browser management covers
   appropriate import/add, selection, organization, rename, preview, duplicate,

@@ -89,9 +89,15 @@ class SplitterLayoutMemory(QObject):
             proportions = [max(0, min(10000, int(value))) for value in sizes]
         except (TypeError, ValueError, OverflowError):
             return
-        if sum(proportions) <= 0:
+        total = sum(proportions)
+        if total <= 0:
             return
-        self._splitter.setSizes(proportions)
+        available = sum(self._splitter.sizes())
+        sizes = (
+            [round(value * available / total) for value in proportions]
+            if available > 0 else proportions
+        )
+        self._splitter.setSizes(sizes)
 
     def _save(self, *_args) -> None:
         if self._settings is None:

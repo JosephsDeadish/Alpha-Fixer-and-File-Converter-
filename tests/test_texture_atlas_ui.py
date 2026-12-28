@@ -961,12 +961,11 @@ def test_closed_atlas_cancels_pending_layout_restore_and_restarts_on_show(
         app.processEvents()
         assert memory._restore_pending
         builder.resize(1280, 720)
-        with patch.object(builder._workspace, "setSizes",
-                          wraps=builder._workspace.setSizes) as set_sizes:
-            builder.show()
-            app.processEvents()
-        set_sizes.assert_any_call([6000, 4000])
+        builder.show()
+        app.processEvents()
         assert not memory._restore_pending
+        canvas, inspector = builder._workspace.sizes()
+        assert abs(canvas / (canvas + inspector) - 0.6) < 0.05
     finally:
         builder.close()
         sip.delete(builder)
