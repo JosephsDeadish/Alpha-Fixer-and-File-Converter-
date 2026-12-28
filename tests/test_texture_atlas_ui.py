@@ -943,6 +943,72 @@ def test_compact_atlas_default_splitter_favors_canvas_and_restores_preference(at
     assert restored_inspector > restored_canvas
 
 
+def _browser_section(builder, prefix):
+    for index in range(builder._project_browser.topLevelItemCount()):
+        item = builder._project_browser.topLevelItem(index)
+        if item.text(0).startswith(prefix):
+            return item
+    raise AssertionError(f"Missing browser section: {prefix}")
+
+
+def test_project_browser_navigation_targets_existing_editors(atlas_builder, app):
+    builder = atlas_builder
+    builder.resize(1280, 720)
+    builder._add_region_from_selection(2, 2, 8, 8)
+    builder._detail_layers = [{"name": "Imported trim", "visible": True}]
+    builder._refresh_details(0)
+    builder._shading_layers = [{"kind": "highlight", "visible": True}]
+    builder._refresh_shading(0)
+    builder.show()
+    app.processEvents()
+
+    tree = builder._project_browser
+    assert tree.isVisible()
+    assert tree.topLevelItemCount() == 7
+    assert builder._btn_open_atlas.text() == "Open"
+    assert builder._btn_save_project.text() == "Save"
+    assert builder._btn_export_atlas.isVisible()
+
+    region_item = _browser_section(builder, "Regions").child(0)
+    rect = tree.visualItemRect(region_item)
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    assert builder._selected == 0
+    assert builder._region_list.currentRow() == 0
+    assert builder._inspector.currentIndex() == 0
+
+    detail_item = _browser_section(builder, "Detail layers").child(0)
+    tree.itemClicked.emit(detail_item, 0)
+    assert builder._detail_list.currentRow() == 0
+    assert builder._inspector.currentIndex() == builder._details_tab_index
+
+    shading_item = _browser_section(builder, "Shading layers").child(0)
+    tree.itemClicked.emit(shading_item, 0)
+    assert builder._shading_list.currentRow() == 0
+    assert builder._inspector.currentIndex() == builder._shading_tab_index
+
+    tree.itemClicked.emit(_browser_section(builder, "Materials"), 0)
+    assert builder._inspector.currentIndex() == 1
+    tree.itemClicked.emit(_browser_section(builder, "Imported assets"), 0)
+    assert builder._inspector.currentIndex() == builder._asset_library_tab_index
+
+
+def test_project_browser_collapses_on_compact_layout_and_can_be_reopened(
+        atlas_builder, app):
+    builder = atlas_builder
+    builder.resize(640, 480)
+    builder.show()
+    app.processEvents()
+    assert builder._editor_splitter.sizes()[0] == 0
+    assert not builder._btn_project_browser.isChecked()
+
+    builder._btn_project_browser.click()
+    app.processEvents()
+    assert builder._editor_splitter.sizes()[0] > 0
+    assert builder._btn_project_browser.isChecked()
+    builder._btn_project_browser.click()
+    assert builder._editor_splitter.sizes()[0] == 0
+
+
 def test_desktop_material_actions_are_readable_by_default(atlas_builder, app):
     builder = atlas_builder
     builder.resize(1280, 720)

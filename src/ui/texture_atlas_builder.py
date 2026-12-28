@@ -26,7 +26,8 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QGroupBox, QMenu, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
+    QGroupBox, QMenu, QScrollArea, QSizePolicy, QTabWidget, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core.texture_atlas import (
@@ -1097,7 +1098,9 @@ class TextureAtlasBuilder(QWidget):
         from .workspace_layout import register_splitter_tooltips
 
         register_splitter_tooltips(self._workspace, mgr)
+        register_splitter_tooltips(self._editor_splitter, mgr)
         for widget, key in (
+            (self._btn_export_atlas, "atlas_save_reconstruction"),
             (self._btn_open_atlas, "atlas_open"),
             (self._btn_detect, "atlas_detect"),
             (self._btn_rectangle, "atlas_select"),
@@ -1343,74 +1346,135 @@ class TextureAtlasBuilder(QWidget):
         title.setWordWrap(True)
         root.addWidget(title)
 
-        toolbar_groups = (
-            (
-                ("open_atlas", "Open Atlas…", self._open_atlas),
-                ("detect", "Detect Regions", self._detect),
-                ("rectangle", "Rectangle Select", self._start_rectangle_selection),
-                ("undo", "Undo", self.undo),
-                ("redo", "Redo", self.redo),
-            ),
-            (
-                ("open_project", "Open Project…", self._open_project),
-                ("save_project", "Save Project…", self._save_project_dialog),
-                ("resize_atlas", "Resize Atlas…", self._resize_atlas_dialog),
-                ("create_workspace", "Create Multi-Atlas Workspace…", self._create_atlas_workspace_dialog),
-                ("open_workspace", "Open Multi-Atlas Workspace…", self._open_atlas_workspace_dialog),
-                ("save_workspace_member", "Save Workspace Member", self._save_workspace_member),
-                ("recover", "Recovery", self._recover),
-            ),
+        primary_toolbar = QHBoxLayout()
+        primary_toolbar.setContentsMargins(0, 0, 0, 0)
+        primary_toolbar.setSpacing(4)
+        primary_actions = (
+            ("open_atlas", "Open", self._open_atlas, "Open an atlas texture"),
+            ("save_project", "Save", self._save_project_dialog, "Save the current Atlas project"),
+            ("undo", "Undo", self.undo, "Undo the last Atlas edit"),
+            ("redo", "Redo", self.redo, "Redo the last undone Atlas edit"),
         )
-        for group in toolbar_groups:
-            toolbar_content = QWidget()
-            toolbar = QHBoxLayout(toolbar_content)
-            toolbar.setContentsMargins(0, 0, 0, 0)
-            toolbar.setSpacing(5)
-            for key, text, slot in group:
-                button = QPushButton(text)
-                button.clicked.connect(slot)
-                button.setMinimumHeight(30)
-                toolbar.addWidget(button)
-                setattr(self, "_btn_" + key, button)
-                if key == "open_atlas":
-                    self._import_menu_button = QPushButton("Import…")
-                    self._import_menu_button.setAccessibleName("Import Atlas editing assets")
-                    self._import_menu_button.setToolTip(
-                        "Import a material, detail, reference, mask, or depth map. "
-                        "Open Atlas loads the original texture separately."
-                    )
-                    menu = QMenu(self._import_menu_button)
-                    for label, slot_name in (
-                        ("Material / replacement texture…", "_load_material"),
-                        ("Detail layer…", "_import_detail"),
-                        ("Reference alpha image…", "_choose_reference_alpha"),
-                        ("Detail layer mask…", "_import_detail_mask"),
-                        ("Shading depth map…", "_shading_load_depth_map"),
-                        ("Offline asset library…", "_import_library_asset"),
-                    ):
-                        action = menu.addAction(label)
-                        action.triggered.connect(
-                            lambda checked=False, name=slot_name:
-                            self._start_import(name)
-                        )
-                    self._import_menu_button.setMenu(menu)
-                    toolbar.addWidget(self._import_menu_button)
-            toolbar.addStretch(1)
-            toolbar_scroll = QScrollArea()
-            toolbar_scroll.setWidgetResizable(True)
-            toolbar_scroll.setHorizontalScrollBarPolicy(
-                Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        for key, text, slot, accessible_name in primary_actions:
+            button = QPushButton(text)
+            button.setAccessibleName(accessible_name)
+            button.setToolTip(accessible_name)
+            button.setMinimumHeight(32)
+            button.setMinimumWidth(0)
+            button.clicked.connect(slot)
+            primary_toolbar.addWidget(button, 1)
+            setattr(self, "_btn_" + key, button)
+
+        self._import_menu_button = QPushButton("Import")
+        self._import_menu_button.setAccessibleName("Import Atlas editing assets")
+        self._import_menu_button.setToolTip(
+            "Import a material, detail, reference, mask, or depth map. "
+            "Open Atlas loads the original texture separately."
+        )
+        self._import_menu_button.setMinimumHeight(32)
+        self._import_menu_button.setMinimumWidth(0)
+        menu = QMenu(self._import_menu_button)
+        for label, slot_name in (
+            ("Material / replacement texture…", "_load_material"),
+            ("Detail layer…", "_import_detail"),
+            ("Reference alpha image…", "_choose_reference_alpha"),
+            ("Detail layer mask…", "_import_detail_mask"),
+            ("Shading depth map…", "_shading_load_depth_map"),
+            ("Offline asset library…", "_import_library_asset"),
+        ):
+            action = menu.addAction(label)
+            action.triggered.connect(
+                lambda checked=False, name=slot_name: self._start_import(name)
             )
-            toolbar_scroll.setVerticalScrollBarPolicy(
-                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-            )
-            toolbar_scroll.setMinimumWidth(0)
-            toolbar_scroll.setWidget(toolbar_content)
-            root.addWidget(toolbar_scroll)
+        self._import_menu_button.setMenu(menu)
+        primary_toolbar.insertWidget(1, self._import_menu_button, 1)
+
+        self._btn_export_atlas = QPushButton("Export")
+        self._btn_export_atlas.setAccessibleName("Export reconstructed Atlas as PNG")
+        self._btn_export_atlas.setToolTip(
+            "Save an exported PNG reconstruction at the original UV positions."
+        )
+        self._btn_export_atlas.setMinimumHeight(32)
+        self._btn_export_atlas.setMinimumWidth(0)
+        self._btn_export_atlas.clicked.connect(self._save_reconstruction)
+        primary_toolbar.addWidget(self._btn_export_atlas, 1)
+        self._btn_project_browser = QPushButton("Browser")
+        self._btn_project_browser.setAccessibleName("Show or hide the Atlas project browser")
+        self._btn_project_browser.setCheckable(True)
+        self._btn_project_browser.setChecked(True)
+        self._btn_project_browser.setMinimumHeight(32)
+        self._btn_project_browser.setMinimumWidth(0)
+        self._btn_project_browser.toggled.connect(self._toggle_project_browser)
+        primary_toolbar.addWidget(self._btn_project_browser, 1)
+        root.addLayout(primary_toolbar)
+
+        quick_actions = (
+            ("detect", "Detect", self._detect, "Detect atlas regions"),
+            ("rectangle", "Select", self._start_rectangle_selection, "Start rectangle region selection"),
+            ("open_project", "Open Project", self._open_project, "Open an Atlas project"),
+            ("resize_atlas", "Resize", self._resize_atlas_dialog, "Resize the current atlas"),
+            ("create_workspace", "New Workspace", self._create_atlas_workspace_dialog, "Create a multi-atlas workspace"),
+            ("open_workspace", "Open Workspace", self._open_atlas_workspace_dialog, "Open a multi-atlas workspace"),
+            ("save_workspace_member", "Save Member", self._save_workspace_member, "Save the current workspace member"),
+            ("recover", "Recovery", self._recover, "Open Atlas recovery"),
+        )
+        actions_group = QGroupBox("Selection and project actions")
+        actions_grid = QGridLayout(actions_group)
+        actions_grid.setContentsMargins(5, 3, 5, 3)
+        actions_grid.setHorizontalSpacing(4)
+        actions_grid.setVerticalSpacing(3)
+        for index, (key, text, slot, accessible_name) in enumerate(quick_actions):
+            button = QPushButton(text)
+            button.setAccessibleName(accessible_name)
+            button.setToolTip(accessible_name)
+            button.setMinimumHeight(28)
+            button.setMinimumWidth(0)
+            button.clicked.connect(slot)
+            actions_grid.addWidget(button, index // 4, index % 4)
+            setattr(self, "_btn_" + key, button)
+        root.addWidget(actions_group)
         self._btn_recover.setVisible(False)
         self._btn_save_workspace_member.setEnabled(False)
 
+        self._editor_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._editor_splitter.setObjectName("atlasProjectEditorSplitter")
+        self._editor_splitter.setChildrenCollapsible(True)
+        project_panel = QWidget()
+        project_panel.setAccessibleName("Atlas project browser panel")
+        project_panel.setMinimumWidth(0)
+        project_panel.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
+        project_layout = QVBoxLayout(project_panel)
+        project_layout.setContentsMargins(4, 4, 4, 4)
+        project_layout.setSpacing(4)
+        project_heading = QLabel("Project browser")
+        project_heading.setObjectName("atlasProjectBrowserHeading")
+        project_layout.addWidget(project_heading)
+        self._project_browser_summary = QLabel("Open an atlas to browse its contents.")
+        self._project_browser_summary.setWordWrap(True)
+        self._project_browser_summary.setAccessibleName("Atlas project summary")
+        project_layout.addWidget(self._project_browser_summary)
+        self._project_browser = QTreeWidget()
+        self._project_browser.setObjectName("atlasProjectBrowser")
+        self._project_browser.setAccessibleName(
+            "Atlas, regions, layers, materials, references, and imported assets"
+        )
+        self._project_browser.setToolTip(
+            "Navigate the current atlas, workspace members, editable regions, "
+            "detail and shading layers, loaded material, references, and offline assets."
+        )
+        self._project_browser.setHeaderHidden(True)
+        self._project_browser.setMinimumWidth(0)
+        self._project_browser.setUniformRowHeights(True)
+        self._project_browser.itemClicked.connect(
+            self._project_browser_item_clicked
+        )
+        project_layout.addWidget(self._project_browser, 1)
+        self._editor_splitter.addWidget(project_panel)
+
         self._workspace = QSplitter(Qt.Orientation.Horizontal)
+        self._workspace.setObjectName("atlasCanvasInspectorSplitter")
         self._workspace.setChildrenCollapsible(False)
         self._canvas = AtlasCanvas()
         self._canvas.image_dropped.connect(self._handle_dropped_image)
@@ -1432,7 +1496,8 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.region_vertex_drag_finished.connect(self._finish_region_vertex_drag)
         self._workspace.addWidget(self._canvas)
         inspector_container = QWidget()
-        inspector_container.setMinimumWidth(270)
+        inspector_container.setAccessibleName("Atlas properties inspector")
+        inspector_container.setMinimumWidth(220)
         inspector_layout = QVBoxLayout(inspector_container)
         inspector_layout.setContentsMargins(0, 0, 0, 0)
         inspector_layout.setSpacing(4)
@@ -1529,16 +1594,28 @@ class TextureAtlasBuilder(QWidget):
         self._workspace.setStretchFactor(0, 1)
         self._workspace.setStretchFactor(1, 0)
         self._workspace.setSizes([700, 300])
-        root.addWidget(self._workspace, 1)
+        self._workspace.setAccessibleName("Atlas canvas and contextual inspector")
+        self._editor_splitter.addWidget(self._workspace)
+        self._editor_splitter.setStretchFactor(0, 0)
+        self._editor_splitter.setStretchFactor(1, 1)
+        self._editor_splitter.setSizes([220, 1000])
+        root.addWidget(self._editor_splitter, 1)
         from .workspace_layout import SplitterLayoutMemory
 
         self._workspace_layout_memory = SplitterLayoutMemory(
             self._workspace, self._settings, "texture_atlas",
         )
+        self._browser_layout_memory = SplitterLayoutMemory(
+            self._editor_splitter, self._settings, "texture_atlas_browser",
+        )
         self._initial_workspace_sized = False
         self._initial_workspace_timer = QTimer(self)
         self._initial_workspace_timer.setSingleShot(True)
         self._initial_workspace_timer.timeout.connect(self._set_initial_workspace_size)
+        self._initial_editor_sized = False
+        self._initial_editor_timer = QTimer(self)
+        self._initial_editor_timer.setSingleShot(True)
+        self._initial_editor_timer.timeout.connect(self._set_initial_editor_size)
 
         self._status = QLabel("Open a texture atlas to begin. Existing UV positions are never repacked.")
         self._status.setWordWrap(True)
@@ -1546,6 +1623,7 @@ class TextureAtlasBuilder(QWidget):
         root.addWidget(self._status)
         self._update_region_controls()
         self._update_region_filter()
+        self._refresh_project_browser()
 
     def _set_initial_workspace_size(self) -> None:
         if self._initial_workspace_sized or not self.isVisible():
@@ -1558,13 +1636,205 @@ class TextureAtlasBuilder(QWidget):
         if isinstance(saved, (list, tuple)) and len(saved) == 2:
             return
         width = self._workspace.width()
-        inspector = min(420, max(270, round(width * 0.33)))
+        inspector = min(420, max(270, round(width * 0.37)))
         self._workspace.setSizes([max(1, width - inspector), inspector])
+
+    def _set_initial_editor_size(self) -> None:
+        if self._initial_editor_sized or not self.isVisible():
+            return
+        self._initial_editor_sized = True
+        width = self._editor_splitter.width()
+        saved = (
+            self._settings.get(
+                "workspace_splitter_texture_atlas_browser_horizontal", None
+            )
+            if self._settings is not None else None
+        )
+        if width < 900:
+            self._editor_splitter.setSizes([0, max(1, width)])
+            self._btn_project_browser.blockSignals(True)
+            self._btn_project_browser.setChecked(False)
+            self._btn_project_browser.blockSignals(False)
+            return
+        if isinstance(saved, (list, tuple)) and len(saved) == 2:
+            return
+        browser = min(280, max(210, round(width * 0.21)))
+        self._editor_splitter.setSizes([browser, max(1, width - browser)])
+
+    def _toggle_project_browser(self, visible: bool) -> None:
+        width = self._editor_splitter.width()
+        if visible:
+            browser = min(280, max(170, round(width * 0.22)))
+            self._editor_splitter.setSizes([browser, max(1, width - browser)])
+            self._project_browser.setFocus()
+        else:
+            self._editor_splitter.setSizes([0, max(1, width)])
+        self._btn_project_browser.setText("Hide Browser" if visible else "Browser")
+        self._btn_project_browser.setToolTip(
+            "Hide the project browser" if visible else "Show the project browser"
+        )
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         if hasattr(self, "_initial_workspace_timer") and not self._initial_workspace_sized:
             self._initial_workspace_timer.start(0)
+        if hasattr(self, "_initial_editor_timer") and not self._initial_editor_sized:
+            self._initial_editor_timer.start(0)
+
+    def _refresh_project_browser(self) -> None:
+        """Refresh a navigational projection of the existing Atlas editor state."""
+        browser = getattr(self, "_project_browser", None)
+        if browser is None:
+            return
+        browser.blockSignals(True)
+        browser.clear()
+
+        def section(title: str, context: int | None = None):
+            node = QTreeWidgetItem([title])
+            node.setData(
+                0, Qt.ItemDataRole.UserRole,
+                ("context", context) if context is not None else None,
+            )
+            browser.addTopLevelItem(node)
+            node.setExpanded(True)
+            return node
+
+        atlases = section("Atlases", 4)
+        if self._working_image is None:
+            QTreeWidgetItem(atlases, ["Open an atlas to begin"])
+        else:
+            atlas_name = Path(self._source_path).name if self._source_path else "Untitled atlas"
+            QTreeWidgetItem(atlases, [atlas_name])
+            workspace_path = getattr(self, "_atlas_workspace_path", "")
+            if workspace_path:
+                try:
+                    workspace = read_workspace(workspace_path)
+                    for entry in workspace["atlases"]:
+                        member = QTreeWidgetItem(
+                            atlases, [f"Workspace · {entry['project']}"]
+                        )
+                        member.setData(
+                            0, Qt.ItemDataRole.UserRole,
+                            ("workspace_member", workspace_path, entry["id"]),
+                        )
+                except (OSError, ValueError, TypeError):
+                    pass
+
+        regions = section(f"Regions ({len(self._regions)})", 0)
+        if self._regions:
+            for index, region in enumerate(self._regions):
+                label = region.get("name") or f"Region {index + 1}"
+                if region.get("locked", False):
+                    label = "🔒 " + label
+                item = QTreeWidgetItem(regions, [label])
+                item.setData(
+                    0, Qt.ItemDataRole.UserRole, ("region", index)
+                )
+                item.setToolTip(
+                    0, f"{region.get('width', 0)} × {region.get('height', 0)} "
+                    f"at ({region.get('x', 0)}, {region.get('y', 0)})"
+                )
+        else:
+            QTreeWidgetItem(regions, ["Select or detect regions on the canvas"])
+
+        layers = section(f"Detail layers ({len(self._detail_layers)})", self._details_tab_index)
+        if self._detail_layers:
+            for index, layer in enumerate(self._detail_layers):
+                label = ("● " if layer.get("visible", True) else "○ ") + layer.get(
+                    "name", f"Detail {index + 1}"
+                )
+                item = QTreeWidgetItem(layers, [label])
+                item.setData(0, Qt.ItemDataRole.UserRole, ("detail", index))
+        else:
+            QTreeWidgetItem(layers, ["Import a detail layer to begin"])
+
+        shading = section(
+            f"Shading layers ({len(self._shading_layers)})",
+            self._shading_tab_index,
+        )
+        if self._shading_layers:
+            for index, layer in enumerate(self._shading_layers):
+                label = ("● " if layer.get("visible", True) else "○ ") + layer.get(
+                    "name", f"Shading {index + 1}"
+                )
+                item = QTreeWidgetItem(shading, [label])
+                item.setData(0, Qt.ItemDataRole.UserRole, ("shading", index))
+        else:
+            QTreeWidgetItem(shading, ["Add a shading layer in Shading & Depth"])
+
+        materials = section("Materials", 1)
+        if self._material is None:
+            QTreeWidgetItem(materials, ["Import a replacement texture"])
+        else:
+            QTreeWidgetItem(
+                materials,
+                [f"Loaded material · {self._material.width} × {self._material.height}"],
+            )
+
+        references = section("References", 0)
+        reference_path = (
+            self._replacement_reference_path.text().strip()
+            if hasattr(self, "_replacement_reference_path") else ""
+        )
+        QTreeWidgetItem(
+            references,
+            [Path(reference_path).name if reference_path else "No reference alpha loaded"],
+        )
+
+        asset_records = getattr(self, "_asset_library", {}).get("assets", [])
+        assets = section(f"Imported assets ({len(asset_records)})", self._asset_library_tab_index)
+        if asset_records:
+            for asset in asset_records:
+                item = QTreeWidgetItem(assets, [asset.get("name", "Untitled asset")])
+                item.setData(0, Qt.ItemDataRole.UserRole, ("asset", asset.get("id")))
+                item.setToolTip(0, asset.get("type", "Atlas asset").replace("_", " ").title())
+        else:
+            QTreeWidgetItem(assets, ["Import or browse offline assets"])
+
+        browser.expandAll()
+        browser.blockSignals(False)
+        if hasattr(self, "_project_browser_summary"):
+            if self._working_image is None:
+                summary = "No atlas loaded"
+            else:
+                summary = (
+                    f"{Path(self._source_path).name if self._source_path else 'Atlas'} · "
+                    f"{len(self._regions)} regions · {len(self._detail_layers)} detail layers"
+                )
+            self._project_browser_summary.setText(summary)
+
+    def _project_browser_item_clicked(self, item, _column=0) -> None:
+        navigation = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(navigation, tuple) or not navigation:
+            return
+        kind = navigation[0]
+        if kind == "context":
+            context = navigation[1]
+            if context is not None:
+                self._inspector.setCurrentIndex(context)
+            return
+        if kind == "region":
+            index = navigation[1]
+            if 0 <= index < len(self._regions):
+                self._inspector.setCurrentIndex(0)
+                self._region_list.setCurrentRow(index)
+                self._select_region(index)
+            return
+        if kind == "detail":
+            self._inspector.setCurrentIndex(self._details_tab_index)
+            self._detail_list.setCurrentRow(navigation[1])
+            return
+        if kind == "shading":
+            self._inspector.setCurrentIndex(self._shading_tab_index)
+            self._shading_list.setCurrentRow(navigation[1])
+            return
+        if kind == "asset":
+            self._inspector.setCurrentIndex(self._asset_library_tab_index)
+            if not self._select_library_asset(navigation[1]):
+                self._set_status("That asset is hidden by the current library filters.")
+            return
+        if kind == "workspace_member":
+            self._open_workspace_member(navigation[1], navigation[2])
 
     def _update_inspector_guidance(self, index: int | None = None) -> None:
         """Explain the active workspace and its current editing prerequisites."""
@@ -1954,6 +2224,7 @@ class TextureAtlasBuilder(QWidget):
         self._shading_list.setCurrentRow(index)
         self._shading_list.blockSignals(False)
         self._shading_selection_changed(index)
+        self._refresh_project_browser()
 
     def _shading_commit(self, layers, index):
         try:
@@ -2559,6 +2830,7 @@ class TextureAtlasBuilder(QWidget):
             + (f" · Library not loaded: {self._asset_library_error}"
                if self._asset_library_error else "")
         )
+        self._refresh_project_browser()
 
     def _selected_library_asset_id(self):
         if not hasattr(self, "_asset_list"):
@@ -4115,6 +4387,7 @@ class TextureAtlasBuilder(QWidget):
         self._detail_list.setCurrentRow(selected)
         self._detail_list.blockSignals(False)
         self._detail_selection_changed(selected)
+        self._refresh_project_browser()
 
     def _detail_commit(self, selected: int, message: str) -> None:
         self._refresh_details(selected)
@@ -7013,6 +7286,7 @@ class TextureAtlasBuilder(QWidget):
         self._update_region_filter()
         self._update_region_controls()
         self._refresh_linked_region_choices()
+        self._refresh_project_browser()
 
     def _update_region_filter(self, *_args) -> None:
         query = self._region_filter.text().strip().casefold()
@@ -7247,6 +7521,7 @@ class TextureAtlasBuilder(QWidget):
             self._update_inspector_guidance()
             self._set_status("Material loaded. Select an island to preview and apply.")
             self._schedule_material_preview()
+            self._refresh_project_browser()
             return True
         except Exception as error:
             self._show_error("Cannot open material", error)
@@ -9324,6 +9599,7 @@ class TextureAtlasBuilder(QWidget):
         self._replacement_reference_placement.setVisible(visible)
         self._replacement_reference_offset_x.setVisible(visible)
         self._replacement_reference_offset_y.setVisible(visible)
+        self._refresh_project_browser()
 
     def _load_reference_alpha(self, mode: str) -> Image.Image | None:
         if mode != "reference":
