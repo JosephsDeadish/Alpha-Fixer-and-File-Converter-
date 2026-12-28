@@ -387,6 +387,7 @@ def test_painter_short_actual_canvas_keeps_controls_and_masks(painter, app, tmp_
     for _ in range(25):
         app.processEvents()
     canvas.setFixedSize(900, 700)
+    painter.resize(1600, 900)
     for _ in range(25):
         app.processEvents()
     assert history._scroll_area.verticalScrollBar().maximum() == 0

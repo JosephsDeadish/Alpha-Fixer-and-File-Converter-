@@ -79,6 +79,8 @@ def test_dynamic_zones_keep_stable_ids_and_restore_workspace_layout(painter, app
     assert painter._zone_count == 8
     assert painter._active_zone_combo.itemData(7) == stable_id
     assert painter._zone_layers.item(7, 0).data(Qt.ItemDataRole.UserRole) == stable_id
+    painter._zone_layers.item(7, 2).setCheckState(Qt.CheckState.Checked)
+    painter._tool_labels_toggle.setChecked(False)
     painter._inspector_tabs.setCurrentIndex(2)
     painter._reference_alpha_advanced_toggle.setChecked(True)
     painter._save_settings()
@@ -88,6 +90,8 @@ def test_dynamic_zones_keep_stable_ids_and_restore_workspace_layout(painter, app
         assert restored._zone_count == 8
         assert restored._zone_ids[7] == stable_id
         assert restored._active_zone_combo.itemData(7) == stable_id
+        assert restored._canvas.is_zone_locked(7)
+        assert not restored._tool_labels_toggle.isChecked()
         assert restored._inspector_tabs.currentIndex() == 2
         assert restored._reference_alpha_advanced_toggle.isChecked()
     finally:

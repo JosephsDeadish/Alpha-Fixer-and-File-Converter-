@@ -170,6 +170,74 @@ def test_new_zone_is_editable_and_protection_explains_blocked_paint(workspace):
         assert exported.getpixel((60, 80))[3] == 211
 
 
+def test_polygon_completion_and_escape_are_explained_and_undoable(workspace):
+    painter, path = workspace
+    source = path / "polygon.png"
+    Image.new("RGBA", (128, 128), (30, 60, 90, 211)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._tool_btns["polygon"].click()
+    canvas.setFocus()
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=image_point(canvas, 40, 40))
+    QTest.keyClick(canvas, Qt.Key.Key_Return)
+    assert "at least three" in painter.get_status_bar_text()
+    assert len(canvas._poly_pts) == 1
+    for point in ((70, 40), (55, 70)):
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=image_point(canvas, *point))
+    QTest.keyClick(canvas, Qt.Key.Key_Return)
+    assert not canvas._poly_pts
+    assert canvas._masks[0][50, 55] != 0
+    canvas.undo_mask()
+    assert not canvas._masks[0].any()
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=image_point(canvas, 40, 40))
+    QTest.keyClick(canvas, Qt.Key.Key_Escape)
+    assert not canvas._poly_pts
+    assert not canvas._masks[0].any()
+    assert "cancelled" in painter.get_status_bar_text()
+
+
+@pytest.mark.parametrize("tool", [
+    "fill", "eraser", "restore", "linear_gradient", "radial_gradient", "transform",
+])
+def test_additional_tools_edit_with_pointer_and_save_result(workspace, tool):
+    painter, path = workspace
+    source, output = path / "additional.png", path / "additional-output.png"
+    Image.new("RGBA", (128, 128), (30, 60, 90, 211)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._ze_alpha_spin.setValue(0)
+    canvas.set_brush_size(2)
+    canvas.set_eraser_size(2)
+    if tool in ("eraser", "restore", "transform"):
+        painter._tool_btns["rect"].click()
+        gesture(canvas, (40, 40), (70, 70))
+    before = canvas._masks[0].copy()
+    painter._tool_btns[tool].click()
+    start, end = ((50, 50), (60, 50)) if tool == "transform" else ((50, 50), (70, 50))
+    gesture(canvas, start, end)
+    after = canvas._masks[0].copy()
+    assert not np.array_equal(before, after)
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._on_save()
+    with Image.open(output) as exported:
+        pixels = np.asarray(exported)
+        if tool == "fill":
+            assert pixels[50, 50, 3] == 0
+        elif tool in ("eraser", "restore"):
+            assert pixels[50, 60, 3] == 211
+            assert pixels[65, 65, 3] == 0
+        elif tool in ("linear_gradient", "radial_gradient"):
+            assert len(np.unique(pixels[:, :, 3])) > 2
+        else:
+            assert pixels[50, 78, 3] == 0
+            assert pixels[50, 42, 3] == 211
+    canvas.undo_mask()
+    np.testing.assert_array_equal(canvas._masks[0], before)
+
+
 @pytest.mark.parametrize("tool", ["freehand", "rect", "linear_gradient", "transform", "restore"])
 @pytest.mark.parametrize("change", ["zone", "lock", "tool"])
 def test_interrupted_gesture_does_not_edit_after_state_change(workspace, tool, change):

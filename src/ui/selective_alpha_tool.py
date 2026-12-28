@@ -1891,12 +1891,38 @@ class SelectiveAlphaCanvas(QWidget):
         if self._tool == "polygon" and event.button() == Qt.MouseButton.LeftButton:
             self.close_polygon()
 
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self._tool == "polygon" and event.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.close_polygon()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape and (
+                self._poly_pts or (
+                    self._drawing and self._tool in (
+                        "line", "rect", "ellipse", "linear_gradient", "radial_gradient"
+                    )
+                )):
+            self._end_interrupted_gesture()
+            self.edit_blocked.emit("Pending shape cancelled; no shape was applied.")
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def close_polygon(self) -> None:
         """Close and fill the in-progress polygon (≥3 points required)."""
-        if (len(self._poly_pts) < 3 or not self.has_image()
-                or self._zone_locked[self._active_zone]):
-            self._poly_pts.clear()
-            self.update()
+        if not self.has_image():
+            self.edit_blocked.emit("Open an image before painting.")
+            return
+        if self._zone_locked[self._active_zone]:
+            self.edit_blocked.emit(
+                "Active zone is protected from editing. Disable protection in advanced zone options."
+            )
+            return
+        if len(self._poly_pts) < 3:
+            self.edit_blocked.emit(
+                "Add at least three polygon points; press Enter to finish or Escape to cancel."
+            )
             return
         self._push_history()
         mask = self._masks[self._active_zone]
@@ -2215,6 +2241,7 @@ class _CanvasActionBar(QScrollArea):
         self._resize_timer.setSingleShot(True)
         self._resize_timer.timeout.connect(self._resize_to_content)
         self._content.installEventFilter(self)
+        self.viewport().installEventFilter(self)
 
     def addWidget(self, widget):
         self._row.addWidget(widget)
@@ -2233,6 +2260,12 @@ class _CanvasActionBar(QScrollArea):
             QEvent.Type.LayoutRequest, QEvent.Type.FontChange, QEvent.Type.StyleChange,
         ):
             self._resize_timer.start(0)
+        elif obj is self.viewport() and event.type() == QEvent.Type.Resize:
+            for index in range(self._row.count()):
+                widget = self._row.itemAt(index).widget()
+                timer = getattr(widget, "_position_timer", None)
+                if timer is not None:
+                    timer.start(0)
         elif event.type() == QEvent.Type.FocusIn and isinstance(obj, QWidget):
             self.ensureWidgetVisible(obj, 0, 0)
         return super().eventFilter(obj, event)
@@ -2463,6 +2496,24 @@ class _FloatingHistoryOverlay(QFrame):
 
     def _refresh_position(self):
         if self._docked:
+            parent = self.parentWidget()
+            while parent is not None and not isinstance(parent, _CanvasActionBar):
+                parent = parent.parentWidget()
+            available = parent.viewport().width() if parent is not None else self.width()
+            full_width = max(
+                self._chk_highlight.fontMetrics().horizontalAdvance("Highlight transparent") + 64,
+                self._btn_all_vis.fontMetrics().horizontalAdvance("👁  Show All Zones") + 24,
+            )
+            compact = available < full_width
+            for control, text in (
+                (self._chk_highlight, "α=0" if compact else "Highlight transparent"),
+                (self._chk_labels, "α labels" if compact else "Show α values"),
+                (self._btn_all_vis, "👁" if compact else (
+                    "👁  Show All Zones" if self._btn_all_vis.isChecked()
+                    else "👁  Hide All Zones")),
+            ):
+                if control.text() != text:
+                    control.setText(text)
             self._scroll_content.layout().activate()
             hint = self._scroll_content.sizeHint()
             self._scroll_area.setFixedSize(hint)
@@ -2504,6 +2555,7 @@ class _FloatingHistoryOverlay(QFrame):
         else:
             self._btn_all_vis.setText("👁  Hide All Zones")
         self._sync_visibility_tooltip()
+        self._position_timer.start(0)
         # Emit True = show all (not checked = visible), False = hide all (checked = hidden)
         self.all_zones_toggled.emit(not checked)
 
@@ -2514,6 +2566,7 @@ class _FloatingHistoryOverlay(QFrame):
         self._btn_all_vis.setText("👁  Show All Zones" if not visible else "👁  Hide All Zones")
         self._btn_all_vis.blockSignals(False)
         self._sync_visibility_tooltip()
+        self._position_timer.start(0)
 
     def set_undo_enabled(self, enabled: bool) -> None:
         self._btn_undo.setEnabled(enabled)
@@ -3206,8 +3259,8 @@ class SelectiveAlphaTool(QWidget):
             ("polygon",    "Polygon",   2, 1),
             ("eraser",     "Erase",     3, 0),
             ("transform",  "Move",      3, 1),
-            ("linear_gradient", "Linear", 4, 0),
-            ("radial_gradient", "Radial", 4, 1),
+            ("linear_gradient", "Linear gradient", 4, 0),
+            ("radial_gradient", "Radial gradient", 4, 1),
             ("restore", "Restore", 5, 0),
         ]
         self._tool_group = QButtonGroup(self)
@@ -3696,7 +3749,7 @@ class SelectiveAlphaTool(QWidget):
             self._select_zone_from_layer_row(row)
         )
         self._size_zone_layer_rows()
-        self._zone_advanced_toggle = QCheckBox("Advanced: protect zones from editing")
+        self._zone_advanced_toggle = QCheckBox("Advanced: show protection controls")
         self._zone_advanced_toggle.setAccessibleName("Show zone protection controls")
         self._zone_advanced_toggle.setToolTip(
             "Show the optional Protect column. Protected zones remain visible and "
@@ -5684,9 +5737,11 @@ class SelectiveAlphaTool(QWidget):
     def _update_status(self) -> None:
         """Refresh the persistent workspace status and active-tool context."""
         if not self._canvas.has_image():
-            self._tool_context_lbl.setText("Brush · choose a tool to begin")
-            self._status_lbl.clear()
-            self._status_lbl.hide()
+            tool = getattr(self._canvas, "_tool", "freehand")
+            label = self._tool_labels.get(tool, "Brush")
+            self._tool_context_lbl.setText(f"{label} · open an image to begin")
+            self._status_lbl.setText(f"{label} selected · open an image to begin")
+            self._status_lbl.show()
             self._refresh_session_status()
             return
         if self._canvas._fit_zoom_exceeded_limit:
@@ -5728,9 +5783,15 @@ class SelectiveAlphaTool(QWidget):
             flags.append("excluded from output")
         state = f" · {', '.join(flags)}" if flags else ""
         self._tool_context_lbl.setText(f"{active_tool} · {zone_name} · α {alpha}{state}")
+        guidance = (
+            "  ·  Click points; Enter finishes, Esc cancels" if tool == "polygon" else
+            "  ·  Drag; Esc cancels" if tool in (
+                "line", "rect", "ellipse", "linear_gradient", "radial_gradient"
+            ) else ""
+        )
         self._status_lbl.setText(
             f"{active_tool.split(' · ', 1)[0]}  ·  {zone_name}  ·  α {alpha}{state}"
-            f"  ·  {size} px  ·  {zoom}%"
+            f"  ·  {size} px  ·  {zoom}%{guidance}"
             + (f"  ·  {os.path.basename(self._src_path)}" if self._src_path else "")
         )
         self._status_lbl.setAccessibleDescription(
