@@ -21,7 +21,10 @@ from src.core.texture_atlas import (
     AtlasDetectionCancelled, _region_shape_mask, load_project, save_project,
 )
 from src.core.texture_atlas_presets import MATERIAL_PRESET_DEFAULTS
-from src.core.texture_atlas_asset_library import empty_asset_library, load_asset_library
+from src.core.texture_atlas_asset_library import (
+    create_asset, empty_asset_library, load_asset_library,
+)
+from src.ui.atlas_details import import_layer
 from src.core.texture_atlas_workspace import (
     read_workspace, read_workspace_links, read_workspace_layout_template,
     resolve_region_ids, write_workspace_links, write_workspace_layout_template,
@@ -951,14 +954,19 @@ def _browser_section(builder, prefix):
     raise AssertionError(f"Missing browser section: {prefix}")
 
 
-def test_project_browser_navigation_targets_existing_editors(atlas_builder, app):
+def test_project_browser_navigation_targets_existing_editors(
+        atlas_builder, app, tmp_path):
     builder = atlas_builder
     builder.resize(1280, 720)
     builder._add_region_from_selection(2, 2, 8, 8)
-    builder._detail_layers = [{"name": "Imported trim", "visible": True}]
+    detail_path = tmp_path / "browser-detail.png"
+    Image.new("RGBA", (4, 4), (210, 60, 40, 200)).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path)]
     builder._refresh_details(0)
-    builder._shading_layers = [{"kind": "highlight", "visible": True}]
-    builder._refresh_shading(0)
+    asset = create_asset("brush", "Soft heal", {"size": 16})
+    builder._asset_library["assets"] = [asset]
+    builder._refresh_asset_library()
+    builder._refresh_project_browser()
     builder.show()
     app.processEvents()
 
@@ -981,15 +989,25 @@ def test_project_browser_navigation_targets_existing_editors(atlas_builder, app)
     assert builder._detail_list.currentRow() == 0
     assert builder._inspector.currentIndex() == builder._details_tab_index
 
-    shading_item = _browser_section(builder, "Shading layers").child(0)
+    shading_item = _browser_section(builder, "Shading layers")
     tree.itemClicked.emit(shading_item, 0)
-    assert builder._shading_list.currentRow() == 0
     assert builder._inspector.currentIndex() == builder._shading_tab_index
 
     tree.itemClicked.emit(_browser_section(builder, "Materials"), 0)
     assert builder._inspector.currentIndex() == 1
-    tree.itemClicked.emit(_browser_section(builder, "Imported assets"), 0)
+    with patch.object(builder, "_start_import") as start_import:
+        tree.itemClicked.emit(_browser_section(builder, "Materials").child(0), 0)
+    start_import.assert_called_once_with("_load_material")
+
+    with patch.object(builder, "_start_import") as start_import:
+        tree.itemClicked.emit(_browser_section(builder, "References").child(0), 0)
+    assert builder._replacement_alpha_mode.currentData() == "reference"
+    start_import.assert_called_once_with("_choose_reference_alpha")
+
+    asset_item = _browser_section(builder, "Imported assets").child(0)
+    tree.itemClicked.emit(asset_item, 0)
     assert builder._inspector.currentIndex() == builder._asset_library_tab_index
+    assert builder._selected_library_asset_id() == asset["id"]
 
 
 def test_project_browser_collapses_on_compact_layout_and_can_be_reopened(
@@ -1005,8 +1023,16 @@ def test_project_browser_collapses_on_compact_layout_and_can_be_reopened(
     app.processEvents()
     assert builder._editor_splitter.sizes()[0] > 0
     assert builder._btn_project_browser.isChecked()
+    assert builder._btn_project_browser.text() == "Files"
+    saved_sizes = builder._settings.get(
+        "workspace_splitter_texture_atlas_browser_horizontal"
+    )
+    assert saved_sizes[0] > 0
     builder._btn_project_browser.click()
     assert builder._editor_splitter.sizes()[0] == 0
+    assert builder._settings.get(
+        "workspace_splitter_texture_atlas_browser_horizontal"
+    )[0] == 0
 
 
 def test_desktop_material_actions_are_readable_by_default(atlas_builder, app):

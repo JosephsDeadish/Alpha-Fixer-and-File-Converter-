@@ -348,7 +348,9 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_tile_radial_count": ("_tile_radial_segments",),
         "atlas_tile_preview": ("_btn_tile_preview",),
         "atlas_restore_atlas": ("_btn_restore_atlas",), "atlas_upscale": ("_upscale",),
-        "atlas_save_reconstruction": ("_btn_save_reconstruction",),
+        "atlas_save_reconstruction": (
+            "_btn_save_reconstruction", "_btn_export_atlas",
+        ),
         "atlas_export_lod": ("_btn_export_lod",),
         "atlas_workspace_lod": ("_btn_workspace_export_lod",),
         "atlas_save_template": ("_btn_save_template",),
@@ -447,6 +449,10 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         expected.extend(
             ("workspace_splitter", builder._workspace.handle(index))
             for index in range(1, builder._workspace.count())
+        )
+        expected.extend(
+        ("workspace_splitter", builder._editor_splitter.handle(index))
+        for index in range(1, builder._editor_splitter.count())
         )
         expected.extend(("atlas_region_geometry", widget)
                         for widget in builder._region_spins.values())
