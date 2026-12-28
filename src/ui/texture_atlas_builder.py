@@ -1492,6 +1492,7 @@ class TextureAtlasBuilder(QWidget):
         self._project_browser_filter = QLineEdit()
         self._project_browser_filter.setPlaceholderText("Filter project items")
         self._project_browser_filter.setAccessibleName("Filter Atlas project items")
+        self._project_browser_expansion_before_filter = None
         self._project_browser_filter.textChanged.connect(self._filter_project_browser)
         project_layout.addWidget(self._project_browser_filter)
         self._project_browser = QTreeWidget()
@@ -1843,7 +1844,7 @@ class TextureAtlasBuilder(QWidget):
         if self._shading_layers:
             for index, layer in enumerate(self._shading_layers):
                 label = ("● " if layer.get("visible", True) else "○ ") + layer.get(
-                    "name", f"Shading {index + 1}"
+                    "name", layer.get("kind", f"Shading {index + 1}").title()
                 )
                 item = QTreeWidgetItem(shading, [label])
                 item.setData(0, Qt.ItemDataRole.UserRole, ("shading", index))
@@ -1908,6 +1909,12 @@ class TextureAtlasBuilder(QWidget):
         if browser is None:
             return
         query = self._project_browser_filter.text().strip().casefold()
+        if query and self._project_browser_expansion_before_filter is None:
+            self._project_browser_expansion_before_filter = [
+                browser.topLevelItem(index).isExpanded()
+                for index in range(browser.topLevelItemCount())
+            ]
+        previous_expansion = self._project_browser_expansion_before_filter
         for index in range(browser.topLevelItemCount()):
             section = browser.topLevelItem(index)
             section_matches = bool(query and query in section.text(0).casefold())
@@ -1918,6 +1925,12 @@ class TextureAtlasBuilder(QWidget):
                 child.setHidden(not matches)
                 visible_children += int(matches)
             section.setHidden(bool(query) and not section_matches and not visible_children)
+            if query and visible_children:
+                section.setExpanded(True)
+            elif not query and previous_expansion is not None and index < len(previous_expansion):
+                section.setExpanded(previous_expansion[index])
+        if not query:
+            self._project_browser_expansion_before_filter = None
 
     def _project_browser_menu(self, item):
         navigation = item.data(0, Qt.ItemDataRole.UserRole)

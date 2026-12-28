@@ -44,6 +44,11 @@ SVG, XNB, and TIM can be saved after processing.
 An offline 2D workspace for atlas region editing and material application; it
 does not require a 3D model, internet access, or an external application.
 
+The project browser filters item names and region groups. Right-click a region
+to lock, unlock, duplicate or remove it, or a detail or shading layer to
+change visibility, order or remove it. These actions use the existing editor
+and undo history; locked regions cannot be removed.
+
 The **Shading & Depth** inspector provides editable, reorderable highlight and
 shadow layers with color, blend, strength, opacity, visibility, region
 snapshots and starting profiles. Canvas previews and exports use these layers

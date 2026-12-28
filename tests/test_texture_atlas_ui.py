@@ -1021,11 +1021,12 @@ def test_project_browser_filters_and_keeps_section_expansion(atlas_builder):
     builder._project_browser_filter.setText("character")
     assert not regions.isHidden()
     assert not regions.child(0).isHidden()
+    assert regions.isExpanded()
     assert _browser_section(builder, "Materials").isHidden()
 
     builder._refresh_project_browser()
     regions = _browser_section(builder, "Regions")
-    assert not regions.isExpanded()
+    assert regions.isExpanded()
     assert not regions.child(0).isHidden()
     assert _browser_section(builder, "Materials").isHidden()
     builder._project_browser_filter.setText("nothing matches")

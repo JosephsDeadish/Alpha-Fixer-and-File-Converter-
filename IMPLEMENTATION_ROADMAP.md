@@ -2966,6 +2966,34 @@ relevant code and validation scope are unchanged.
 
 #### Dedicated Atlas Builder workspace redesign — partial
 
+- [x] Add project-browser name/group filtering with expanded matching sections
+  and restoration of the previous expansion state. Context menus reuse the
+  editor's undoable region lock/duplicate/remove and detail/shading visibility,
+  order and removal actions; locked regions cannot be removed. Detail mirror
+  copy is also available. This is a partial management surface, not acceptance
+  of browser management for all item types.
+- [ ] Re-run the complete Atlas end-to-end suite in a stable Qt lifecycle
+  environment: on Linux/offscreen its run aborted during teardown after
+  `test_unsaved_workspace_drafts_recover_independently_for_multiple_members`
+  when a deferred layout restore accessed a deleted QSettings. The Atlas UI,
+  Details and Shading UI suites passed 127 tests together; three separately
+  selected Atlas brush, skin and workspace workflows also passed. This does
+  not establish native Windows, physical mixed-DPI or complete workflow
+  acceptance.
+- [ ] Close the structural milestone only when browser management covers
+  appropriate import/add, selection, organization, rename, preview, duplicate,
+  removal, visibility and protection for each supported item type; selection,
+  filters, undo, persistence and linked-atlas identity stay synchronized.
+- [ ] Close the inspector milestone only when each selection and active
+  operation exposes its basic properties and primary actions without excessive
+  navigation, advanced settings remain accessible, and existing capabilities
+  are retained and verified at compact and desktop sizes.
+- [ ] Close workflow acceptance only after representative atlas and material
+  files pass opening, import, editing, preview/cancel/apply, undo/redo,
+  save/reopen and export, with native-dialog alternatives and populated
+  layouts checked across available themes, font sizes and DPI scales.
+  Native Windows and physical mixed-DPI validation remain separate release
+  evidence; packaged validation remains deferred to milestone gates.
 - [x] Establish a compact primary action row for Open, Import, Save, Undo,
   Redo, and Export; keep secondary selection/project actions grouped below it.
   Theme-aware button borders and colors remain in effect while Atlas action
