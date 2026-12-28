@@ -2963,3 +2963,61 @@ relevant code and validation scope are unchanged.
   advanced surface/material/LOD requirements, lifecycle behavior, and the
   remaining roadmap requirements remain open. No requirement in these areas is
   marked complete based solely on widget presence or focused tests.
+
+#### Dedicated Atlas Builder workspace redesign — partial
+
+- [x] Establish a compact primary action row for Open, Import, Save, Undo,
+  Redo, and Export; keep secondary selection/project actions grouped below it.
+  Theme-aware button borders and colors remain in effect while Atlas action
+  padding is compacted so inherited theme styles and larger fonts do not force
+  the requested compact window to grow.
+- [x] Add a project-browser / canvas-and-inspector splitter structure. The
+  navigational browser projects the current atlas/workspace, editable regions,
+  Details and shading layers, material, reference alpha, and imported assets.
+  Selecting entries routes to the existing editor controls rather than creating
+  duplicate editing state; empty material/reference entries route to existing
+  import actions.
+- [x] Keep the central Atlas canvas persistent beside the existing contextual
+  inspector, with independent resizable splitter proportions and saved layout.
+  The browser collapses by default below 900 logical pixels and can be reopened
+  through a named Files control. The compact default and toggle state are
+  covered by UI tests.
+- [x] Exercise the loaded-atlas workflow with a real canvas pointer selection,
+  a TGA replacement import, material preview/cancel/apply, undo/redo, and PNG
+  export readback. The exported RGBA pixel, including preserved alpha, is
+  checked. The focused Atlas/browser/material/workflow/tooltip/workspace
+  selection passed **273 tests** on Linux/offscreen (three existing Pillow
+  deprecation warnings).
+- [x] Inspect populated synthetic 384×256 Atlas captures: dark desktop at
+  1280×800 / scale 1 and 2; light mid-size at 900×660 / scale 1.5; and light
+  compact at 640×520 / scales 1 and 2. The project browser and primary actions
+  remain visible at desktop sizes; compact captures keep a prominent canvas,
+  readable primary actions, and accessible browser toggle. The 900×660
+  inspector still scrolls vertically. These are synthetic Linux/offscreen
+  layout captures, not rendered-quality acceptance on representative game
+  textures, native Windows execution, or physical mixed-DPI hardware.
+- [ ] Complete contextual inspector redesign. Existing editor pages and
+  controls remain the source of functionality, but the inspector is still
+  crowded and vertically scrollable, and its existing workspace/page
+  organization has not yet been fully reworked around the agreed Atlas
+  workflows.
+- [ ] Complete the unified browser as a project-management surface rather than
+  a navigational projection; verify real imported asset/library navigation,
+  selection synchronization, native-dialog fallback, error/empty states, and
+  practical large-project browsing.
+- [ ] Verify opening an atlas through the primary toolbar and complete
+  import/select/edit/preview/cancel/apply/undo/save/export flows using
+  representative real assets and native file dialogs. Current automated pixel
+  coverage uses a generated fixture and patches the native file-dialog result.
+- [ ] Inspect actual populated Atlas editing screenshots at compact and desktop
+  dimensions across available themes, font extremes, and DPI 1/1.5/2, including
+  resizable panel behavior and each contextual workflow. Current captures do
+  not establish the full visual acceptance matrix or correct material/art
+  quality.
+- [ ] Continue the dedicated milestone without closing existing acceptance:
+  dialog geometry and contextual actions; opaque/material detection and
+  full-resolution memory bounds; editable contours and candidate review;
+  mapping, retouching, masks and deformation; character/surface reconstruction;
+  clothing/fabric, shading/depth and environmental editing; seams, wrapping,
+  cross-atlas LOD, recovery, and optional 3D remain governed by Stage 2 and the
+  final release gates above.
