@@ -199,7 +199,7 @@ def test_settings_restore_live_changes_and_backup_validation(painter, tmp_path):
     assert widget._alpha_label_size_spin.value() == 10
     assert not widget._alpha_label_background_chk.isChecked()
     assert not widget._alpha_label_selected_chk.isChecked()
-    assert not widget._tool_labels_toggle.isChecked()
+    assert widget._tool_labels_toggle.isChecked()
     widget._history_overlay.set_labels_checked(True)
     widget._alpha_label_size_spin.setValue(18)
     widget._alpha_label_background_chk.setChecked(True)

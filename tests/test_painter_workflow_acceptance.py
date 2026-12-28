@@ -475,6 +475,10 @@ def test_icon_palette_and_tool_labels_work_with_builtin_theme(painter, app, them
     painter.show()
     app.processEvents()
 
+    assert painter._tool_labels_toggle.isChecked()
+    assert painter._tool_btns["line"].text() == "Line"
+    painter._tool_labels_toggle.click()
+    app.processEvents()
     assert not painter._tool_labels_toggle.isChecked()
     assert painter._canvas_only_btn.isVisible()
     assert painter._tool_settings_btn.isVisible()

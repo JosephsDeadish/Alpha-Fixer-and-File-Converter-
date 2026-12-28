@@ -132,6 +132,44 @@ def test_locked_zone_and_transparent_highlight(workspace):
     assert not canvas._masks[0].any()
 
 
+def test_new_zone_is_editable_and_protection_explains_blocked_paint(workspace):
+    painter, path = workspace
+    source = path / "new-zone.png"
+    output = path / "new-zone-output.png"
+    Image.new("RGBA", (128, 128), (40, 50, 60, 211)).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    index = painter._zone_count
+    canvas.set_zone_locked(index, True)
+    canvas.set_zone_visible(index, False)
+    canvas.set_zone_output_enabled(index, False)
+    painter._btn_zone_add.click()
+    assert canvas.get_active_zone() == index
+    assert not canvas.is_zone_locked(index)
+    assert canvas._zone_visible[index]
+    assert canvas._zone_output_enabled[index]
+    assert painter._zone_layers.isColumnHidden(2)
+    painter._ze_alpha_spin.setValue(0)
+    assert "α 0" in painter.get_status_bar_text()
+    gesture(canvas, (50, 50), (70, 50))
+    assert canvas._masks[index].any()
+    painter._zone_advanced_toggle.setChecked(True)
+    assert not painter._zone_layers.isColumnHidden(2)
+    painter._zone_layers.item(index, 2).setCheckState(Qt.CheckState.Checked)
+    before = canvas._masks[index].copy()
+    gesture(canvas, (50, 80), (70, 80))
+    np.testing.assert_array_equal(before, canvas._masks[index])
+    assert "protected from editing" in painter.get_status_bar_text()
+    with patch("src.ui.selective_alpha_tool.QFileDialog.getSaveFileName",
+               return_value=(str(output), "PNG (*.png)")), \
+         patch.object(painter, "_offer_delete_original"), \
+         patch("main.log_action"):
+        painter._on_save()
+    with Image.open(output) as exported:
+        assert exported.getpixel((60, 50))[3] == 0
+        assert exported.getpixel((60, 80))[3] == 211
+
+
 @pytest.mark.parametrize("tool", ["freehand", "rect", "linear_gradient", "transform", "restore"])
 @pytest.mark.parametrize("change", ["zone", "lock", "tool"])
 def test_interrupted_gesture_does_not_edit_after_state_change(workspace, tool, change):

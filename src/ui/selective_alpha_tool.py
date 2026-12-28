@@ -403,6 +403,7 @@ class SelectiveAlphaCanvas(QWidget):
     paste_all_from_alpha_requested = pyqtSignal()   # context-menu: paste all zones from Alpha/RGBA tool
     cursor_moved        = pyqtSignal(int, int)  # image (x, y) when mouse moves over canvas (item 50)
     files_dropped       = pyqtSignal(list)
+    edit_blocked        = pyqtSignal(str)
 
     _OVERLAY_ALPHA = 160  # zone colour overlay opacity (0–255) — class default
 
@@ -1585,14 +1586,23 @@ class SelectiveAlphaCanvas(QWidget):
             event.accept()
             return
 
-        if btn != Qt.MouseButton.LeftButton or not self.has_image():
+        if btn != Qt.MouseButton.LeftButton:
+            return
+        if not self.has_image():
+            self.edit_blocked.emit("Open an image before painting.")
             return
         if self._tool == "restore":
             if (all(self._zone_locked)
                     and not (self._reference_restore_brush_enabled
                              and getattr(self, "_reference_alpha_available", False))):
+                self.edit_blocked.emit(
+                    "All zones are protected from editing. Disable protection in advanced zone options."
+                )
                 return
         elif self._zone_locked[self._active_zone]:
+            self.edit_blocked.emit(
+                "Active zone is protected from editing. Disable protection in advanced zone options."
+            )
             return
 
         self._reference_alpha_stroke = False
@@ -1615,6 +1625,9 @@ class SelectiveAlphaCanvas(QWidget):
             return
 
         if self._tool == "transform":
+            if not mask.any():
+                self.edit_blocked.emit("The active zone has no painted coverage to move.")
+                return
             self._drawing = True
             self._push_history()
             self._transform_start_mouse = (wx, wy)
@@ -3168,7 +3181,7 @@ class SelectiveAlphaTool(QWidget):
         self._tool_labels_toggle = QToolButton()
         self._tool_labels_toggle.setText("Labels")
         self._tool_labels_toggle.setCheckable(True)
-        self._tool_labels_toggle.setChecked(False)
+        self._tool_labels_toggle.setChecked(True)
         self._tool_labels_toggle.setAccessibleName("Show drawing-tool labels")
         self._tool_labels_toggle.setAccessibleDescription(
             "Show or hide tool names beside the scalable icons."
@@ -3209,6 +3222,11 @@ class SelectiveAlphaTool(QWidget):
                 else Qt.ToolButtonStyle.ToolButtonIconOnly
             )
             btn.setCheckable(True)
+            btn.setStyleSheet(
+                "QToolButton:checked { background-color: palette(highlight); "
+                "color: palette(highlighted-text); border: 2px solid palette(highlight); "
+                "border-radius: 4px; font-weight: bold; }"
+            )
             btn.setMinimumHeight(24)
             btn.setMinimumWidth(0)
             btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -3555,7 +3573,7 @@ class SelectiveAlphaTool(QWidget):
         self._zone_groups = ["Ungrouped"] * SELECTIVE_ALPHA_UI_ZONE_COUNT
         self._zone_layers = QTableWidget(SELECTIVE_ALPHA_UI_ZONE_COUNT, 6)
         self._zone_layers.setHorizontalHeaderLabels(
-            ["Layer", "View", "Lock", "Group", "Output", "Priority"]
+            ["Layer", "View", "Protect", "Group", "Output", "Priority"]
         )
         self._zone_layers.setAccessibleName("Alpha zone layers")
         self._zone_layers.setAccessibleDescription(
@@ -3564,7 +3582,7 @@ class SelectiveAlphaTool(QWidget):
         )
         self._zone_layers.setToolTip(
             "Visibility only hides the preview overlay. Output independently controls "
-            "whether a zone affects saved pixels. Lock prevents mask edits. Higher "
+            "whether a zone affects saved pixels. Protect prevents edits without changing output. Higher "
             "priority values win where enabled masks overlap."
         )
         self._zone_layers.setAlternatingRowColors(True)
@@ -3678,6 +3696,17 @@ class SelectiveAlphaTool(QWidget):
             self._select_zone_from_layer_row(row)
         )
         self._size_zone_layer_rows()
+        self._zone_advanced_toggle = QCheckBox("Advanced: protect zones from editing")
+        self._zone_advanced_toggle.setAccessibleName("Show zone protection controls")
+        self._zone_advanced_toggle.setToolTip(
+            "Show the optional Protect column. Protected zones remain visible and "
+            "included in output according to their separate settings."
+        )
+        self._zone_advanced_toggle.toggled.connect(
+            lambda visible: self._zone_layers.setColumnHidden(2, not visible)
+        )
+        self._zone_layers.setColumnHidden(2, True)
+        zv.addWidget(self._zone_advanced_toggle)
         zv.addWidget(self._zone_layers)
         self._btn_zone_add = QPushButton("Add alpha zone")
         self._btn_zone_add.setAccessibleName("Add alpha zone")
@@ -4508,8 +4537,8 @@ class SelectiveAlphaTool(QWidget):
         palette_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        palette_scroll.setMinimumWidth(60)
-        palette_scroll.setMaximumWidth(68)
+        palette_scroll.setMinimumWidth(150)
+        palette_scroll.setMaximumWidth(150)
         self._palette_scroll = palette_scroll
 
         # Keep the active zone and alpha visible while the inspector tabs change.
@@ -4859,6 +4888,7 @@ class SelectiveAlphaTool(QWidget):
         self._canvas.zoom_changed.connect(lambda _z: self._update_status())
         self._canvas.active_zone_changed.connect(lambda _idx: self._update_status())
         self._canvas.image_changed.connect(lambda *_args: self._update_status())
+        self._canvas.edit_blocked.connect(self._show_edit_blocked)
 
         # Auto-save settings when the user adjusts tool options.
         self._brush_spin.valueChanged.connect(lambda _: self._save_settings())
@@ -4940,9 +4970,9 @@ class SelectiveAlphaTool(QWidget):
         )
         compact_layer_headers = width < 420 or self.font().pixelSize() >= 20
         header_labels = (
-            ["Zone", "View", "Lock", "Group", "Use", "Order"]
+            ["Zone", "View", "Protect", "Group", "Use", "Order"]
             if compact_layer_headers
-            else ["Layer", "View", "Lock", "Group", "Output", "Priority"]
+            else ["Layer", "View", "Protect", "Group", "Output", "Priority"]
         )
         if any(
             self._zone_layers.horizontalHeaderItem(column).text() != text
@@ -4999,13 +5029,16 @@ class SelectiveAlphaTool(QWidget):
                 self._active_zone_card.updateGeometry()
                 changed = True
         buttons = list(self._tool_btns.values())
-        available = max(1, self._palette_scroll.viewport().width() - 8)
         show_labels = self._tool_labels_toggle.isChecked()
         full_button_width = max(
             button.fontMetrics().horizontalAdvance(self._tool_labels[key])
             + button.iconSize().width() + 28
             for key, button in self._tool_btns.items()
         )
+        palette_width = min(260, max(150, full_button_width + 24)) if show_labels else 68
+        self._palette_scroll.setMinimumWidth(palette_width)
+        self._palette_scroll.setMaximumWidth(palette_width)
+        available = max(1, self._palette_scroll.viewport().width() - 8)
         compact_icons = not show_labels or available < full_button_width
         for key, button in self._tool_btns.items():
             text = "" if compact_icons else self._tool_labels[key]
@@ -5416,7 +5449,7 @@ class SelectiveAlphaTool(QWidget):
                 )))
             self._refresh_brush_presets()
             self._tool_labels_toggle.setChecked(
-                bool(self._settings.get("sa_tool_labels", False))
+                bool(self._settings.get("sa_tool_labels", True))
             )
             # Restore autocorrect toggle
             self._autocorrect_chk.setChecked(bool(self._settings.get("sa_autocorrect", False)))
@@ -5671,6 +5704,9 @@ class SelectiveAlphaTool(QWidget):
             "polygon": "Polygon · P",
             "eraser": "Eraser · E",
             "transform": "Move · T",
+            "linear_gradient": "Linear gradient",
+            "radial_gradient": "Radial gradient",
+            "restore": "Restore alpha",
         }
         zone_index = min(max(getattr(self, "_ze_cur_idx", 0), 0), NUM_ZONES - 1)
         zone_name = (
@@ -5681,9 +5717,20 @@ class SelectiveAlphaTool(QWidget):
         size = self._eraser_spin.value() if tool == "eraser" else self._brush_spin.value()
         zoom = round(getattr(self._canvas, "_zoom", 1.0) * 100)
         active_tool = tool_names.get(tool, "Brush · B")
-        self._tool_context_lbl.setText(f"{active_tool} · {zone_name}")
+        alpha = self._canvas._zone_alphas[zone_index]
+        protected = self._canvas.is_zone_locked(zone_index)
+        flags = []
+        if protected:
+            flags.append("protected")
+        if not self._canvas._zone_visible[zone_index]:
+            flags.append("overlay hidden")
+        if not self._canvas._zone_output_enabled[zone_index]:
+            flags.append("excluded from output")
+        state = f" · {', '.join(flags)}" if flags else ""
+        self._tool_context_lbl.setText(f"{active_tool} · {zone_name} · α {alpha}{state}")
         self._status_lbl.setText(
-            f"{active_tool.split(' · ', 1)[0]}  ·  {zone_name}  ·  {size} px  ·  {zoom}%"
+            f"{active_tool.split(' · ', 1)[0]}  ·  {zone_name}  ·  α {alpha}{state}"
+            f"  ·  {size} px  ·  {zoom}%"
             + (f"  ·  {os.path.basename(self._src_path)}" if self._src_path else "")
         )
         self._status_lbl.setAccessibleDescription(
@@ -5696,6 +5743,11 @@ class SelectiveAlphaTool(QWidget):
 
     def get_status_bar_text(self) -> str:
         return self._status_lbl.text() if hasattr(self, "_status_lbl") else ""
+
+    def _show_edit_blocked(self, message: str) -> None:
+        self._status_lbl.setText(message)
+        self._status_lbl.setAccessibleDescription(message)
+        self._status_lbl.show()
 
     def _sync_guidance_palette(self) -> None:
         stylesheet = self.styleSheet()
@@ -7766,6 +7818,9 @@ class SelectiveAlphaTool(QWidget):
         self._zone_groups.append("Ungrouped")
         if not restoring:
             self._zone_ids[index] = str(uuid.uuid4())
+            self._canvas.set_zone_locked(index, False)
+            self._canvas.set_zone_visible(index, True)
+            self._canvas.set_zone_output_enabled(index, True)
         self._canvas.set_zone_priority(index, self._zone_count)
         for spin in self._zone_priority_spins:
             spin.setMaximum(self._zone_count)
@@ -7945,18 +8000,21 @@ class SelectiveAlphaTool(QWidget):
                 for index in range(self._zone_count)
             )
             self._history_overlay.set_all_zones_visible(all_visible)
+            self._update_status()
         elif column == 2:
             self._canvas.set_zone_locked(
                 row, item.checkState() == Qt.CheckState.Checked
             )
             if row == self._ze_cur_idx:
                 self._refresh_zone_editor(row)
+            self._update_status()
             self._save_settings()
         elif column == 4:
             self._canvas.set_zone_output_enabled(
                 row, item.checkState() == Qt.CheckState.Checked
             )
             self._invalidate_result()
+            self._update_status()
             self._save_settings()
 
     def _on_zone_priority_changed(self, zone_idx: int, priority: int) -> None:
@@ -8069,6 +8127,8 @@ class SelectiveAlphaTool(QWidget):
             self._ze_alpha_spin.blockSignals(True)
             self._ze_alpha_spin.setValue(self._canvas._zone_alphas[idx])
             self._ze_alpha_spin.blockSignals(False)
+            if hasattr(self, "_status_lbl"):
+                self._update_status()
 
     def _on_ze_pick_color(self) -> None:
         r, g, b, _ = self._canvas.get_zone_color(self._ze_cur_idx)

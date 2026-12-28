@@ -503,7 +503,7 @@ class SettingsManager:
         # Last-used drawing tool key
         "sa_last_tool": "freehand",
         # Whether to display text labels beside the Alpha Painter tool icons
-        "sa_tool_labels": False,
+        "sa_tool_labels": True,
         # Customizable keyboard shortcuts (item 20): JSON dict of {shortcut_id: key_sequence_str}
         "custom_shortcuts": "{}",
         # Hold-click effects (item 48)
