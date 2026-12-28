@@ -1339,7 +1339,7 @@ class TextureAtlasBuilder(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 4, 8, 4)
-        root.setSpacing(4)
+        root.setSpacing(3)
 
         title = QLabel("Atlas Builder")
         title.setObjectName("header")
@@ -1356,8 +1356,9 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_project_browser.setCheckable(True)
         self._btn_project_browser.setChecked(True)
-        self._btn_project_browser.setMinimumHeight(30)
+        self._btn_project_browser.setMinimumHeight(24)
         self._btn_project_browser.setMinimumWidth(0)
+        self._btn_project_browser.setStyleSheet("padding: 2px 8px;")
         self._btn_project_browser.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
@@ -1381,6 +1382,7 @@ class TextureAtlasBuilder(QWidget):
             button.setToolTip(accessible_name)
             button.setMinimumHeight(32)
             button.setMinimumWidth(0)
+            button.setStyleSheet("padding: 2px 8px;")
             button.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
@@ -1396,6 +1398,7 @@ class TextureAtlasBuilder(QWidget):
         )
         self._import_menu_button.setMinimumHeight(32)
         self._import_menu_button.setMinimumWidth(0)
+        self._import_menu_button.setStyleSheet("padding: 2px 8px;")
         self._import_menu_button.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
@@ -1422,6 +1425,7 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_export_atlas.setMinimumHeight(32)
         self._btn_export_atlas.setMinimumWidth(0)
+        self._btn_export_atlas.setStyleSheet("padding: 2px 8px;")
         self._btn_export_atlas.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
@@ -1440,6 +1444,7 @@ class TextureAtlasBuilder(QWidget):
             ("recover", "Recovery", self._recover, "Open Atlas recovery"),
         )
         actions_group = QGroupBox("Selection and project actions")
+        actions_group.setStyleSheet("padding: 0px;")
         actions_group.setMinimumWidth(0)
         actions_group.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
@@ -1454,6 +1459,7 @@ class TextureAtlasBuilder(QWidget):
             button.setToolTip(accessible_name)
             button.setMinimumHeight(28)
             button.setMinimumWidth(0)
+            button.setStyleSheet("padding: 2px 8px;")
             button.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
