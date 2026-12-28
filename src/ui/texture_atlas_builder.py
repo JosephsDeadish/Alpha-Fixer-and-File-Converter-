@@ -2173,11 +2173,20 @@ class TextureAtlasBuilder(QWidget):
         region_actions = QGridLayout()
         region_actions.addWidget(self._btn_duplicate, 0, 0)
         region_actions.addWidget(self._btn_delete, 0, 1)
-        region_actions.addWidget(self._btn_extract_selected, 1, 0)
-        region_actions.addWidget(self._btn_replace_selected, 1, 1)
+        for button in (
+            self._btn_duplicate, self._btn_delete,
+        ):
+            button.setMinimumHeight(26)
         region_layout.addLayout(region_actions)
         self._region_advanced_toggle = QToolButton()
         self._region_advanced_toggle.setText("Region properties")
+        self._region_advanced_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._region_advanced_toggle.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        self._region_advanced_toggle.setMinimumHeight(26)
         self._region_advanced_toggle.setAccessibleName(
             "Show advanced region group, geometry and protection properties"
         )
@@ -2194,12 +2203,15 @@ class TextureAtlasBuilder(QWidget):
         region_advanced_layout.addLayout(names)
         geometry = QGridLayout()
         geometry.setContentsMargins(0, 0, 0, 0)
-        for column, key in enumerate(("x", "y", "width", "height")):
-            geometry.addWidget(QLabel(key.title()), 0, column)
-            geometry.addWidget(self._region_spins[key], 1, column)
+        for index, key in enumerate(("x", "y", "width", "height")):
+            row = (index // 2) * 2
+            column = index % 2
+            geometry.addWidget(QLabel(key.title()), row, column)
+            geometry.addWidget(self._region_spins[key], row + 1, column)
         region_advanced_layout.addLayout(geometry)
         region_advanced_layout.addWidget(self._region_locked)
         region_advanced.setVisible(False)
+        self._region_advanced_content = region_advanced
         self._region_advanced_toggle.toggled.connect(region_advanced.setVisible)
         self._region_advanced_toggle.toggled.connect(
             lambda expanded: self._region_advanced_toggle.setArrowType(
@@ -2212,13 +2224,20 @@ class TextureAtlasBuilder(QWidget):
         material = QWidget()
         material_layout = QVBoxLayout(material)
         material_layout.setContentsMargins(0, 0, 0, 0)
-        material_layout.addWidget(self._material_name)
-        material_actions = QGridLayout()
-        material_actions.addWidget(self._btn_load_material, 0, 0)
-        material_actions.addWidget(self._btn_quick_material_preview, 0, 1)
-        material_actions.addWidget(self._btn_quick_material_cancel, 1, 0)
-        material_actions.addWidget(self._btn_apply_material, 1, 1)
-        material_layout.addLayout(material_actions)
+        self._btn_load_material.setText("Import…")
+        self._btn_quick_material_cancel.setText("Cancel")
+        self._btn_apply_material.setText("Apply")
+        for button in (
+            self._btn_load_material, self._btn_quick_material_preview,
+            self._btn_quick_material_cancel, self._btn_apply_material,
+        ):
+            button.setMinimumHeight(26)
+        material_layout.addWidget(self._btn_load_material)
+        preview_actions = QHBoxLayout()
+        preview_actions.addWidget(self._btn_quick_material_preview)
+        preview_actions.addWidget(self._btn_quick_material_cancel)
+        material_layout.addLayout(preview_actions)
+        material_layout.addWidget(self._btn_apply_material)
         self._contextual_material_page = self._contextual_stack.addWidget(material)
 
         details = QWidget()
@@ -2233,8 +2252,9 @@ class TextureAtlasBuilder(QWidget):
         details_layout.addWidget(self._contextual_detail_name)
         detail_actions = QGridLayout()
         detail_actions.addWidget(self._detail_visible, 0, 0)
-        for index, button in enumerate(self._detail_action_buttons):
-            detail_actions.addWidget(button, (index + 1) // 3, (index + 1) % 3)
+        for index, button in enumerate(self._detail_action_buttons[1:]):
+            button.setMinimumHeight(26)
+            detail_actions.addWidget(button, index // 3, index % 3)
         details_layout.addLayout(detail_actions)
         self._contextual_details_page = self._contextual_stack.addWidget(details)
 
@@ -2243,6 +2263,7 @@ class TextureAtlasBuilder(QWidget):
         shading_layout.setContentsMargins(0, 0, 0, 0)
         shading_layout.addWidget(self._shading_visible, 0, 0)
         for index, button in enumerate(self._shading_action_buttons):
+            button.setMinimumHeight(26)
             shading_layout.addWidget(button, (index + 1) // 3, (index + 1) % 3)
         self._contextual_shading_page = self._contextual_stack.addWidget(shading)
 
@@ -2279,6 +2300,39 @@ class TextureAtlasBuilder(QWidget):
             return
         page, title = entry
         self._contextual_stack.setCurrentIndex(page)
+        if context == 0:
+            if 0 <= self._selected < len(self._regions):
+                region = self._regions[self._selected]
+                state = "locked" if region.get("locked", False) else "editable"
+                title = f"{region.get('name') or 'Selected region'} · {state}"
+            else:
+                title = "No region selected · choose or create one on the canvas"
+        elif context == 1:
+            title = (
+                f"Material · {self._material.width} × {self._material.height}"
+                if self._material is not None
+                else "Material · import a texture to preview on an unlocked region"
+            )
+        elif context == self._details_tab_index:
+            index = self._detail_list.currentRow()
+            title = (
+                f"Detail layer · {self._detail_layers[index]['name']}"
+                if 0 <= index < len(self._detail_layers)
+                else "No detail layer selected"
+            )
+        elif context == self._shading_tab_index:
+            index = self._shading_list.currentRow()
+            title = (
+                f"Shading layer · {self._shading_layers[index]['kind'].title()}"
+                if 0 <= index < len(self._shading_layers)
+                else "No shading layer selected"
+            )
+        elif context == self._asset_library_tab_index:
+            asset = self._selected_library_asset()
+            title = (
+                f"Selected asset · {asset['name']}"
+                if asset is not None else "No asset selected · browse or import assets"
+            )
         self._contextual_title.setText(title)
         if context == 0:
             active = 0 <= self._selected < len(self._regions)
@@ -2304,8 +2358,10 @@ class TextureAtlasBuilder(QWidget):
             self._contextual_detail_name.setEnabled(active)
             self._contextual_detail_name.blockSignals(False)
             self._detail_visible.setEnabled(active)
-            for button in self._detail_action_buttons:
-                button.setEnabled(active)
+            for index, button in enumerate(self._detail_action_buttons):
+                button.setEnabled(
+                    (index == 0 and self._working_image is not None) or active
+                )
             if active:
                 self._detail_action_buttons[3].setEnabled(index > 0)
                 self._detail_action_buttons[4].setEnabled(
@@ -2351,7 +2407,6 @@ class TextureAtlasBuilder(QWidget):
         self._shading_list.currentRowChanged.connect(self._shading_selection_changed)
         layout.addWidget(self._shading_list)
         self._shading_tooltips.append((self._shading_list.viewport(), "atlas_shading_list"))
-        row = QHBoxLayout()
         self._shading_action_buttons = []
         for attr, text, key, slot in (
             ("_shading_add", "Add", "add", self._shading_add_layer),
@@ -2363,7 +2418,6 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             setattr(self, attr, button)
             self._shading_action_buttons.append(button)
-            row.addWidget(button)
         form = QFormLayout()
         self._shading_kind = tip(QComboBox(), "kind", "Shading kind")
         self._shading_kind.addItem("Highlight", "highlight")
@@ -2837,10 +2891,13 @@ class TextureAtlasBuilder(QWidget):
         self._detail_list.setAccessibleName("Detail layers, bottom to top")
         self._detail_list.currentRowChanged.connect(self._detail_selection_changed)
         layout.addWidget(self._detail_list)
-        row = QHBoxLayout()
         self._detail_action_buttons = []
+        detail_import_row = QHBoxLayout()
+        self._detail_action_buttons.append(
+            self._button("Import…", self._import_detail, detail_import_row)
+        )
+        layout.addLayout(detail_import_row)
         for text, name, slot in (
-            ("Import…", "Import detail layer", self._import_detail),
             ("Remove", "Remove selected detail layer", self._remove_detail),
             ("Mirror Copy", "Mirror-copy selected detail layer", self._mirror_detail),
             ("Down", "Move selected detail layer down", lambda: self._move_detail(-1)),
@@ -2849,7 +2906,6 @@ class TextureAtlasBuilder(QWidget):
             button = QPushButton(text)
             button.setAccessibleName(name)
             button.clicked.connect(slot)
-            row.addWidget(button)
             self._detail_action_buttons.append(button)
         mirror_axis_row = QHBoxLayout()
         self._detail_mirror_custom_axis = QCheckBox("Custom mirror axis")
@@ -5249,6 +5305,8 @@ class TextureAtlasBuilder(QWidget):
         self._btn_extract_selected.clicked.connect(self._extract_selected)
         self._btn_replace_selected = QPushButton("Replace…")
         self._btn_replace_selected.clicked.connect(self._replace_selected)
+        layout.addWidget(self._btn_extract_selected)
+        layout.addWidget(self._btn_replace_selected)
 
         layout.addWidget(QLabel("Create or reshape regions"))
         self._selection_mode = QComboBox()
@@ -5561,7 +5619,6 @@ class TextureAtlasBuilder(QWidget):
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
         layout.addWidget(self._material_name)
-        preview_row = QHBoxLayout()
         self._btn_quick_material_preview = QPushButton("Preview")
         self._btn_quick_material_preview.setAccessibleName("Preview material on selected scope")
         self._btn_quick_material_preview.setToolTip(
@@ -5574,8 +5631,6 @@ class TextureAtlasBuilder(QWidget):
             "Return to the committed atlas and turn off live material preview."
         )
         self._btn_quick_material_cancel.clicked.connect(self._cancel_material_preview)
-        preview_row.addWidget(self._btn_quick_material_preview)
-        preview_row.addWidget(self._btn_quick_material_cancel)
         self._btn_apply_material = QPushButton("Apply material")
         self._btn_apply_material.clicked.connect(self._apply_material)
         set_primary_action(self._btn_apply_material)
@@ -5584,6 +5639,10 @@ class TextureAtlasBuilder(QWidget):
             "Select material by features…",
             lambda: self._select_seed_color_region(material_candidate=True),
             layout,
+        )
+        self._btn_segment_material.setText("Select by features…")
+        self._btn_segment_material.setAccessibleName(
+            "Select material by features"
         )
         self._btn_segment_material.setAccessibleDescription(
             "Preview confidence-ranked color, texture, and edge candidates, then "
@@ -5601,7 +5660,7 @@ class TextureAtlasBuilder(QWidget):
             "the fitted preview before applying it."
         )
         self._btn_continuous_material = self._button(
-            "Across image copies…",
+            "Across copies…",
             self._open_continuous_material_dialog, layout,
         )
         self._btn_continuous_material.setToolTip(
@@ -5613,7 +5672,7 @@ class TextureAtlasBuilder(QWidget):
             "Continuous material across image copies"
         )
         self._btn_workspace_material = self._button(
-            "Apply to workspace regions…",
+            "Apply to workspace…",
             self._apply_material_to_workspace_dialog, layout,
         )
         self._btn_workspace_material.setAccessibleName(

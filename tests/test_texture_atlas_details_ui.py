@@ -39,8 +39,17 @@ def builder(tmp_path):
 
 
 def click(builder, text):
-    page = builder._inspector.widget(builder._details_tab_index)
-    next(button for button in page.findChildren(QPushButton) if button.text() == text).click()
+    if text in {"Remove", "Mirror Copy", "Down", "Up"}:
+        builder._inspector.setCurrentIndex(builder._details_tab_index)
+    buttons = builder._contextual_stack.currentWidget().findChildren(
+        QPushButton
+    )
+    buttons.extend(
+        builder._inspector.widget(builder._details_tab_index).findChildren(
+            QPushButton
+        )
+    )
+    next(button for button in buttons if button.text() == text).click()
 
 
 def import_image(builder, path):

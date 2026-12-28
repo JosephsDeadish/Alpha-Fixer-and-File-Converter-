@@ -1,4 +1,6 @@
 import copy
+import base64
+import io
 import os
 from threading import Event
 import time
@@ -1035,6 +1037,82 @@ def test_project_browser_navigation_targets_existing_editors(
     tree.itemClicked.emit(asset_item, 0)
     assert builder._inspector.currentIndex() == builder._asset_library_tab_index
     assert builder._selected_library_asset_id() == asset["id"]
+
+
+def test_contextual_region_properties_and_advanced_geometry_are_always_reachable(
+        atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    assert not builder._contextual_actions.isHidden()
+    assert not builder._region_name.isHidden()
+    assert not builder._btn_duplicate.isHidden()
+    assert builder._btn_delete.isEnabled()
+    assert not builder._region_advanced_toggle.isChecked()
+    assert not builder._region_advanced_content.isVisible()
+
+    builder._region_advanced_toggle.click()
+    assert not builder._region_group.isHidden()
+    assert not builder._region_spins["x"].isHidden()
+    builder._region_locked.setChecked(True)
+    assert not builder._btn_delete.isEnabled()
+    assert not builder._btn_replace_selected.isEnabled()
+    builder._region_locked.setChecked(False)
+    assert builder._btn_delete.isEnabled()
+
+
+def test_contextual_detail_rename_syncs_browser_and_history(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    path = tmp_path / "contextual-detail.png"
+    Image.new("RGBA", (4, 4), (210, 60, 40, 200)).save(path)
+    builder._detail_layers = [import_layer(path)]
+    builder._refresh_details(0)
+    builder._push_history()
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
+    assert not builder._contextual_actions.isHidden()
+    assert builder._contextual_detail_name.text() == "contextual-detail.png"
+    builder._contextual_detail_name.setText("Sleeve stitch")
+    builder._contextual_detail_name.editingFinished.emit()
+    assert builder._detail_layers[0]["name"] == "Sleeve stitch"
+    assert _browser_section(builder, "Detail layers").child(0).text(0).endswith(
+        "Sleeve stitch"
+    )
+    builder.undo()
+    assert builder._detail_layers[0]["name"] == "contextual-detail.png"
+    builder.redo()
+    assert builder._detail_layers[0]["name"] == "Sleeve stitch"
+
+
+def test_asset_material_quick_action_previews_before_undoable_apply(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    source_pixel = builder._working_image.getpixel((3, 3))
+    material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
+    encoded = io.BytesIO()
+    material.save(encoded, format="PNG")
+    builder._asset_library["assets"] = [create_asset(
+        "material", "Red cloth",
+        {"image_png": base64.b64encode(encoded.getvalue()).decode("ascii"),
+         "settings": {}},
+    )]
+    builder._refresh_asset_library()
+    builder._asset_list.setCurrentRow(0)
+    builder._apply_library_asset()
+
+    assert builder._inspector.currentIndex() == 1
+    assert builder._preview_kind == "material"
+    assert builder._working_image.getpixel((3, 3)) == source_pixel
+    assert builder._btn_apply_material.isEnabled()
+    builder._btn_quick_material_cancel.click()
+    assert builder._preview_kind is None
+    assert builder._working_image.getpixel((3, 3)) == source_pixel
+
+    builder._btn_quick_material_preview.click()
+    builder._btn_apply_material.click()
+    assert builder._preview_kind is None
+    assert builder._working_image.getpixel((3, 3)) != source_pixel
+    builder.undo()
+    assert builder._working_image.getpixel((3, 3)) == source_pixel
 
 
 def test_project_browser_filters_and_keeps_section_expansion(atlas_builder):
@@ -2230,13 +2308,15 @@ def test_smart_apply_mesh_keeps_primary_controls_visible_at_screen_sizes(
     page = builder._inspector.currentWidget()
     assert page.horizontalScrollBar().maximum() == 0
     assert builder._btn_smart_apply.isVisible()
+    assert not builder._contextual_actions.isHidden()
     assert builder._btn_apply_material.isVisible()
-    for button in (builder._btn_smart_apply, builder._btn_apply_material):
-        bounds = button.rect()
-        top_left = button.mapTo(page.viewport(), bounds.topLeft())
-        bottom_right = button.mapTo(page.viewport(), bounds.bottomRight())
-        assert page.viewport().rect().contains(top_left)
-        assert page.viewport().rect().contains(bottom_right)
+    bounds = builder._btn_smart_apply.rect()
+    top_left = builder._btn_smart_apply.mapTo(page.viewport(), bounds.topLeft())
+    bottom_right = builder._btn_smart_apply.mapTo(
+        page.viewport(), bounds.bottomRight()
+    )
+    assert page.viewport().rect().contains(top_left)
+    assert page.viewport().rect().contains(bottom_right)
     page.ensureWidgetVisible(builder._material_sampling_scroll)
     QTest.qWait(20)
     assert builder._material_sampling_scroll.horizontalScrollBar().maximum() > 0
