@@ -2951,7 +2951,7 @@ relevant code and validation scope are unchanged.
   are not accepted as product results. Only the serial, scoped high-DPI runs
   above are reported as passing.
 - The latest observed Windows build and fresh-machine runtime workflows for
-  commit `a83d0e7` ended `action_required` with zero jobs, so they provide no
+  commit `b7276af` ended `action_required` with zero jobs, so they provide no
   hosted build/runtime validation. The latest local theme/effect suite passed,
   but the native Qt theme-switch crash and Windows painting behavior remain
   unverified.
