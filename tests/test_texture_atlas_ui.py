@@ -1,7 +1,9 @@
 import copy
+import os
 from threading import Event
 import time
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -26,6 +28,7 @@ from src.core.texture_atlas_workspace import (
 )
 from src.ui.main_window import MainWindow
 from src.ui.texture_atlas_builder import AtlasCanvas, TextureAtlasBuilder
+from src.ui.theme_engine import DEFAULT_THEME, build_stylesheet
 
 
 @pytest.fixture(scope="module")
@@ -970,6 +973,7 @@ def test_region_filter_keeps_original_indices_and_undoable_edits(atlas_builder, 
     builder._region_group.editingFinished.emit()
 
     builder.resize(1280, 720)
+    builder.setStyleSheet(build_stylesheet(DEFAULT_THEME))
     builder.show()
     app.processEvents()
     QTest.keyClicks(builder._region_filter, "body")
@@ -1013,6 +1017,11 @@ def test_region_filter_keeps_original_indices_and_undoable_edits(atlas_builder, 
     builder._region_lock_filter.setCurrentIndex(0)
     assert builder._region_list.currentRow() == 1
     assert builder._region_locked.isChecked()
+    screenshot_dir = os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
+    if screenshot_dir:
+        output = Path(screenshot_dir)
+        output.mkdir(parents=True, exist_ok=True)
+        assert builder.grab().save(str(output / "atlas-populated-regions.png"))
 
 
 def test_filtered_region_duplicate_delete_and_history_keep_row_identity(atlas_builder):
@@ -1047,6 +1056,8 @@ def test_workspace_context_selector_tracks_tabs_at_compact_size(atlas_builder, a
     app.processEvents()
     context = builder._inspector_context
     assert context.count() == builder._inspector.count()
+    assert context.itemText(0) == "Regions"
+    assert context.itemData(0, Qt.ItemDataRole.ToolTipRole) == "Regions & Selection"
     assert not builder._inspector.tabBar().isVisible()
     context.setFocus()
     QTest.keyClick(context, Qt.Key.Key_End)
@@ -1058,6 +1069,7 @@ def test_workspace_context_selector_tracks_tabs_at_compact_size(atlas_builder, a
     assert builder._workspace.sizes()[0] >= builder._workspace.sizes()[1]
     assert builder._inspector_guidance.isVisible()
     assert "Region 1 · editable." in builder._inspector_guidance.text()
+    assert "Shading & Depth" in context.accessibleDescription()
 
 
 def test_atlas_context_guidance_explains_missing_and_locked_material_prerequisites(

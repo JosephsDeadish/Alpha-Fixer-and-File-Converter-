@@ -52,6 +52,8 @@ def test_six_tool_control_trees_have_registered_or_explicit_accessible_help(app)
     themed_stylesheet = build_stylesheet({**DEFAULT_THEME, "accent": "#123456"})
     assert 'QPushButton[primaryAction="true"]' in themed_stylesheet
     assert "background-color: #123456;" in themed_stylesheet
+    assert "QPushButton:focus" in themed_stylesheet
+    assert 'QPushButton[primaryAction="true"]:focus' in themed_stylesheet
 
     for tool_name, construct, primary_action in constructors:
         root = construct()

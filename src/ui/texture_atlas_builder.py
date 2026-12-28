@@ -1475,20 +1475,40 @@ class TextureAtlasBuilder(QWidget):
             self._build_clothing_panel(), "Clothing & Fabric"
         )
         context_names = (
-            "Regions & Selection",
-            "Texture & Material Mapping",
-            "Seams",
-            "Tiling",
-            "Workspace & Export",
-            "Character & Skin",
-            "Brushes",
-            "Details & Retouching",
-            "Shading & Depth",
-            "Asset Library",
-            "Clothing & Fabric",
+            ("Regions", "Regions & Selection"),
+            ("Materials", "Texture & Material Mapping"),
+            ("Seams", "Seams"),
+            ("Tiling", "Tiling"),
+            ("Workspace", "Workspace & Export"),
+            ("Character", "Character & Skin"),
+            ("Brushes", "Brushes"),
+            ("Details", "Details & Retouching"),
+            ("Shading", "Shading & Depth"),
+            ("Assets", "Asset Library"),
+            ("Clothing", "Clothing & Fabric"),
         )
-        for index, name in enumerate(context_names):
-            self._inspector_context.addItem(name, index)
+        for index, (label, full_name) in enumerate(context_names):
+            self._inspector_context.addItem(label, index)
+            self._inspector_context.setItemData(
+                index, full_name, Qt.ItemDataRole.ToolTipRole,
+            )
+
+        def describe_inspector_context(index):
+            if 0 <= index < len(context_names):
+                full_name = context_names[index][1]
+                self._inspector_context.setAccessibleDescription(
+                    f"Current workspace: {full_name}. Choose another workspace; "
+                    "the atlas canvas remains visible."
+                )
+                self._inspector_context.setToolTip(
+                    f"{full_name}. The atlas canvas remains visible while the "
+                    "inspector changes context."
+                )
+
+        self._inspector_context.currentIndexChanged.connect(
+            describe_inspector_context
+        )
+        describe_inspector_context(self._inspector_context.currentIndex())
         self._inspector.tabBar().hide()
         self._inspector_guidance = QLabel()
         self._inspector_guidance.setObjectName("atlasInspectorGuidance")

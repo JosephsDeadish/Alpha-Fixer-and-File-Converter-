@@ -731,7 +731,8 @@ def test_atlas_representative_workspace_screenshot(app, size, theme, font_size):
     try:
         image = builder.grab()
         assert not image.isNull()
-        assert (image.width(), image.height()) == size
+        ratio = max(1.0, float(image.devicePixelRatio()))
+        assert (round(image.width() / ratio), round(image.height() / ratio)) == size
         screenshot_dir = os.environ.get("UI_ACCEPTANCE_SCREENSHOT_DIR")
         if screenshot_dir:
             output = Path(screenshot_dir)

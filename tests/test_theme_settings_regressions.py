@@ -624,6 +624,7 @@ def test_theme_effect_runtime_matches_settings_display(dialog, use_theme, name):
     host = Mock()
     host._settings = manager
     host._click_effects = Mock()
+    host._settings_dialog_active = False
     MainWindow._apply_theme_effect(host)
     host._click_effects.set_effect.assert_called_once_with(widget._effect_combo.currentData())
     expected = (THEME_EFFECTS.get(name, manager.get_theme()["_effect"])

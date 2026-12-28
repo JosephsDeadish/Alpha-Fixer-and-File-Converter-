@@ -3870,6 +3870,9 @@ QPushButton:disabled {{
     background-color: {t['border']};
     color: {t['text_secondary']};
 }}
+QPushButton:focus {{
+    border: 2px solid {t['accent']};
+}}
 
 /* ===== Accent Buttons ===== */
 QPushButton#accent {{
@@ -3902,6 +3905,9 @@ QPushButton[primaryAction="true"]:pressed {{
 QPushButton[primaryAction="true"]:disabled {{
     background-color: {t['border']};
     color: {t['text_secondary']};
+}}
+QPushButton[primaryAction="true"]:focus {{
+    border: 2px solid {accent_focus};
 }}
 
 /* ===== Line Edits / Inputs ===== */
