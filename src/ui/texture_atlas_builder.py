@@ -1489,6 +1489,11 @@ class TextureAtlasBuilder(QWidget):
         self._project_browser_summary.setWordWrap(True)
         self._project_browser_summary.setAccessibleName("Atlas project summary")
         project_layout.addWidget(self._project_browser_summary)
+        self._project_browser_filter = QLineEdit()
+        self._project_browser_filter.setPlaceholderText("Filter project items")
+        self._project_browser_filter.setAccessibleName("Filter Atlas project items")
+        self._project_browser_filter.textChanged.connect(self._filter_project_browser)
+        project_layout.addWidget(self._project_browser_filter)
         self._project_browser = QTreeWidget()
         self._project_browser.setObjectName("atlasProjectBrowser")
         self._project_browser.setAccessibleName(
@@ -1501,6 +1506,12 @@ class TextureAtlasBuilder(QWidget):
         self._project_browser.setHeaderHidden(True)
         self._project_browser.setMinimumWidth(0)
         self._project_browser.setUniformRowHeights(True)
+        self._project_browser.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self._project_browser.customContextMenuRequested.connect(
+            self._show_project_browser_menu
+        )
         self._project_browser.itemClicked.connect(
             self._project_browser_item_clicked
         )
@@ -1744,10 +1755,14 @@ class TextureAtlasBuilder(QWidget):
             self._initial_editor_timer.start(0)
 
     def _refresh_project_browser(self) -> None:
-        """Refresh a navigational projection of the existing Atlas editor state."""
+        """Refresh the project browser from the existing Atlas editor state."""
         browser = getattr(self, "_project_browser", None)
         if browser is None or not hasattr(self, "_asset_library_tab_index"):
             return
+        expanded = [
+            browser.topLevelItem(index).isExpanded()
+            for index in range(browser.topLevelItemCount())
+        ]
         browser.blockSignals(True)
         browser.clear()
 
@@ -1758,7 +1773,8 @@ class TextureAtlasBuilder(QWidget):
                 ("context", context) if context is not None else None,
             )
             browser.addTopLevelItem(node)
-            node.setExpanded(True)
+            index = browser.topLevelItemCount() - 1
+            node.setExpanded(expanded[index] if index < len(expanded) else True)
             return node
 
         atlases = section("Atlases", 4)
@@ -1789,6 +1805,8 @@ class TextureAtlasBuilder(QWidget):
         if self._regions:
             for index, region in enumerate(self._regions):
                 label = region.get("name") or f"Region {index + 1}"
+                if region.get("group"):
+                    label = f"{region['group']} / {label}"
                 if region.get("locked", False):
                     label = "🔒 " + label
                 item = QTreeWidgetItem(regions, [label])
@@ -1873,8 +1891,8 @@ class TextureAtlasBuilder(QWidget):
                 ("context", self._asset_library_tab_index),
             )
 
-        browser.expandAll()
         browser.blockSignals(False)
+        self._filter_project_browser()
         if hasattr(self, "_project_browser_summary"):
             if self._working_image is None:
                 summary = "No atlas loaded"
@@ -1884,6 +1902,76 @@ class TextureAtlasBuilder(QWidget):
                     f"{len(self._regions)} regions · {len(self._detail_layers)} detail layers"
                 )
             self._project_browser_summary.setText(summary)
+
+    def _filter_project_browser(self, *_args) -> None:
+        browser = getattr(self, "_project_browser", None)
+        if browser is None:
+            return
+        query = self._project_browser_filter.text().strip().casefold()
+        for index in range(browser.topLevelItemCount()):
+            section = browser.topLevelItem(index)
+            section_matches = bool(query and query in section.text(0).casefold())
+            visible_children = 0
+            for child_index in range(section.childCount()):
+                child = section.child(child_index)
+                matches = not query or section_matches or query in child.text(0).casefold()
+                child.setHidden(not matches)
+                visible_children += int(matches)
+            section.setHidden(bool(query) and not section_matches and not visible_children)
+
+    def _project_browser_menu(self, item):
+        navigation = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(navigation, tuple) or not navigation:
+            return None
+        kind = navigation[0]
+        if kind not in ("region", "detail", "shading"):
+            return None
+        index = navigation[1]
+        records = {
+            "region": self._regions,
+            "detail": self._detail_layers,
+            "shading": self._shading_layers,
+        }[kind]
+        if not 0 <= index < len(records):
+            return None
+        self._project_browser_item_clicked(item)
+        menu = QMenu(self._project_browser)
+
+        def action(label, callback, enabled=True):
+            entry = menu.addAction(label)
+            entry.setEnabled(enabled)
+            entry.triggered.connect(callback)
+
+        if kind == "region":
+            locked = bool(records[index].get("locked", False))
+            action("Unlock region" if locked else "Lock region",
+                   lambda: self._region_locked.setChecked(not locked))
+            action("Duplicate region", self._duplicate_region)
+            action("Remove region", self._delete_region, not locked)
+        elif kind == "detail":
+            visible = bool(records[index].get("visible", True))
+            action("Hide layer" if visible else "Show layer",
+                   lambda: self._detail_visible.setChecked(not visible))
+            action("Mirror copy", self._mirror_detail)
+            action("Move down", lambda: self._move_detail(-1), index > 0)
+            action("Move up", lambda: self._move_detail(1), index + 1 < len(records))
+            action("Remove layer", self._remove_detail)
+        else:
+            visible = bool(records[index].get("visible", True))
+            action("Hide layer" if visible else "Show layer",
+                   lambda: self._shading_visible.setChecked(not visible))
+            action("Move down", lambda: self._shading_move(-1), index > 0)
+            action("Move up", lambda: self._shading_move(1), index + 1 < len(records))
+            action("Remove layer", self._shading_remove_layer)
+        return menu
+
+    def _show_project_browser_menu(self, position) -> None:
+        item = self._project_browser.itemAt(position)
+        if item is not None:
+            menu = self._project_browser_menu(item)
+            if menu is not None:
+                menu.exec(self._project_browser.viewport().mapToGlobal(position))
+                menu.deleteLater()
 
     def _project_browser_item_clicked(self, item, _column=0) -> None:
         navigation = item.data(0, Qt.ItemDataRole.UserRole)

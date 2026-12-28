@@ -1010,6 +1010,84 @@ def test_project_browser_navigation_targets_existing_editors(
     assert builder._selected_library_asset_id() == asset["id"]
 
 
+def test_project_browser_filters_and_keeps_section_expansion(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    builder._region_group.setText("Character")
+    builder._region_name.setText("Sleeve")
+    builder._commit_region_fields()
+    regions = _browser_section(builder, "Regions")
+    regions.setExpanded(False)
+    builder._project_browser_filter.setText("character")
+    assert not regions.isHidden()
+    assert not regions.child(0).isHidden()
+    assert _browser_section(builder, "Materials").isHidden()
+
+    builder._refresh_project_browser()
+    regions = _browser_section(builder, "Regions")
+    assert not regions.isExpanded()
+    assert not regions.child(0).isHidden()
+    assert _browser_section(builder, "Materials").isHidden()
+    builder._project_browser_filter.setText("nothing matches")
+    assert regions.isHidden()
+    builder._project_browser_filter.clear()
+    assert not regions.isHidden()
+    assert not regions.isExpanded()
+    assert not _browser_section(builder, "Materials").isHidden()
+
+
+def test_project_browser_region_actions_respect_locks_and_history(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+
+    def menu():
+        return builder._project_browser_menu(_browser_section(builder, "Regions").child(0))
+
+    first = menu()
+    assert [action.text() for action in first.actions()] == [
+        "Lock region", "Duplicate region", "Remove region",
+    ]
+    first.actions()[0].trigger()
+    assert builder._regions[0]["locked"]
+    locked = menu()
+    assert locked.actions()[0].text() == "Unlock region"
+    assert not locked.actions()[2].isEnabled()
+    locked.actions()[1].trigger()
+    assert len(builder._regions) == 2
+    assert not builder._regions[1]["locked"]
+    builder.undo()
+    assert len(builder._regions) == 1
+    assert builder._regions[0]["locked"]
+    builder.undo()
+    assert not builder._regions[0]["locked"]
+    builder.redo()
+    assert builder._regions[0]["locked"]
+
+
+def test_project_browser_layer_actions_use_existing_history(atlas_builder, tmp_path):
+    builder = atlas_builder
+    detail_path = tmp_path / "detail.png"
+    Image.new("RGBA", (4, 4), (210, 60, 40, 200)).save(detail_path)
+    builder._detail_layers = [import_layer(detail_path)]
+    builder._detail_commit(0, "Detail imported.")
+    builder._shading_add_layer()
+
+    for section, layers in (
+        ("Detail layers", "_detail_layers"),
+        ("Shading layers", "_shading_layers"),
+    ):
+        item = _browser_section(builder, section).child(0)
+        menu = builder._project_browser_menu(item)
+        assert menu.actions()[0].text() == "Hide layer"
+        assert not menu.actions()[-3].isEnabled()
+        menu.actions()[0].trigger()
+        assert not getattr(builder, layers)[0]["visible"]
+        builder.undo()
+        assert getattr(builder, layers)[0]["visible"]
+        builder.redo()
+        assert not getattr(builder, layers)[0]["visible"]
+
+
 def test_project_browser_collapses_on_compact_layout_and_can_be_reopened(
         atlas_builder, app):
     builder = atlas_builder
