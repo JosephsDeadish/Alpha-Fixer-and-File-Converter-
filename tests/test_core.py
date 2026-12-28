@@ -5843,6 +5843,14 @@ class TestSelectiveAlphaProcessor(unittest.TestCase):
         self.assertAlmostEqual(float(e.max()), 0.0, places=4)
         img.close()
 
+    def test_detect_edges_uniform_colored_image_allows_fill(self):
+        from src.core.selective_alpha_processor import detect_edges, edge_flood_fill
+        for color in ((30, 60, 90, 211), (40, 50, 60, 255), (1, 200, 30, 0)):
+            with self.subTest(color=color), Image.new("RGBA", (16, 16), color) as img:
+                edges = detect_edges(img)
+                self.assertEqual(float(edges.max()), 0.0)
+                self.assertTrue(edge_flood_fill((5, 5), edges).all())
+
     def test_detect_edges_checkerboard_has_edges(self):
         """A 2×2 checkerboard pattern should produce non-zero edges."""
         from src.core.selective_alpha_processor import detect_edges

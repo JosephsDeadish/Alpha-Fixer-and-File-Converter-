@@ -149,13 +149,15 @@ def detect_edges(img: Image.Image) -> np.ndarray:
 
     # Sobel X (horizontal gradient)
     gx = (
-        -padded[:-2, :-2] - 2.0 * padded[1:-1, :-2] - padded[2:, :-2]
-        + padded[:-2,  2:] + 2.0 * padded[1:-1,  2:] + padded[2:,  2:]
+        (padded[:-2, 2:] - padded[:-2, :-2])
+        + 2.0 * (padded[1:-1, 2:] - padded[1:-1, :-2])
+        + (padded[2:, 2:] - padded[2:, :-2])
     )
     # Sobel Y (vertical gradient)
     gy = (
-        -padded[:-2, :-2] - 2.0 * padded[:-2, 1:-1] - padded[:-2, 2:]
-        + padded[2:,  :-2] + 2.0 * padded[2:,  1:-1] + padded[2:,  2:]
+        (padded[2:, :-2] - padded[:-2, :-2])
+        + 2.0 * (padded[2:, 1:-1] - padded[:-2, 1:-1])
+        + (padded[2:, 2:] - padded[:-2, 2:])
     )
 
     mag = np.sqrt(gx * gx + gy * gy)

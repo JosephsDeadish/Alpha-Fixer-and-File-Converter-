@@ -1640,13 +1640,14 @@ class SelectiveAlphaCanvas(QWidget):
             return
 
         # freehand / eraser / fill
-        self._push_history(
-            include_reference=(
-                self._tool == "restore"
-                and self._reference_restore_brush_enabled
-                and getattr(self, "_reference_alpha_available", False)
+        if self._tool != "fill":
+            self._push_history(
+                include_reference=(
+                    self._tool == "restore"
+                    and self._reference_restore_brush_enabled
+                    and getattr(self, "_reference_alpha_available", False)
+                )
             )
-        )
         self._drawing = True
         is_erase = self._tool == "eraser"
         generation = (self._composite_generation
@@ -1657,7 +1658,9 @@ class SelectiveAlphaCanvas(QWidget):
         reference_delta = 0
 
         if self._tool == "fill":
-            self._do_fill(mask, img_x, img_y)
+            if not self._do_fill(mask, img_x, img_y):
+                self._drawing = False
+                return
             if self._autocorrect:
                 self._do_autocorrect(mask)
         elif self._tool == "restore":
@@ -2071,12 +2074,22 @@ class SelectiveAlphaCanvas(QWidget):
             draw.polygon(pts, fill=1)
             mask[:] = np.asarray(img)
 
-    def _do_fill(self, mask: np.ndarray, x: int, y: int) -> None:
+    def _do_fill(self, mask: np.ndarray, x: int, y: int) -> bool:
         if self._src_img is None:
-            return
+            return False
         edges = detect_edges(self._src_img)
         result = edge_flood_fill((x, y), edges)
+        if not result.any():
+            self.edit_blocked.emit(
+                "Fill starts on an edge. Click inside a region away from its boundary."
+            )
+            return False
+        if np.all((mask[result] == 1) | (mask[result] == 255)):
+            self.edit_blocked.emit("This region already has full coverage in the active zone.")
+            return False
+        self._push_history()
         mask[result] = 1
+        return True
 
     def _do_autocorrect(self, mask: np.ndarray) -> None:
         if self._src_img is None:

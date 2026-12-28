@@ -89,6 +89,24 @@ Preserve all existing requirements and use the owning sections below:
 
 #### Incremental correction evidence
 
+- **Painter first-use redesign — partial, Linux/offscreen evidence:** drawing
+  tools have labeled, visibly selected controls and persistent tool, zone,
+  alpha and output/protection guidance. New zones are selected, visible,
+  output-enabled and unprotected; saved protection remains respected and is
+  available in advanced zone controls. Polygon completion/cancellation and
+  blocked-edit messages are clearer. A uniform-color Sobel precision defect
+  that prevented Fill was corrected; blocked edge fills preserve undo/redo.
+  Real-window pointer tests exercise freehand, shapes, polygon, fill, eraser,
+  restore, gradients and transform with saved PNG alpha checks. Populated
+  1280×720 dark and 800×600 light screenshots were inspected at scale 1;
+  compact scrolling remains. Windows pointer behavior, other scales/themes,
+  exhaustive tools and full visual acceptance remain open.
+  Painter and queue-layout regressions passed (675 tests). A combined
+  Painter, queue-layout and core run produced 1,298 passes and
+  21 failures in core source-inspection assertions outside this repair.
+  Tooltip inventory separately failed on an unnamed Atlas line-edit tool
+  button; neither result establishes full-suite or cross-tool acceptance.
+
 - **Atlas import and material workflow — partial, Linux/offscreen evidence:**
   added a primary Import menu for material, detail, reference alpha, detail
   mask, shading depth and offline assets, with prerequisite messages. The

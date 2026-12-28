@@ -196,6 +196,30 @@ def test_polygon_completion_and_escape_are_explained_and_undoable(workspace):
     assert "cancelled" in painter.get_status_bar_text()
 
 
+def test_fill_on_edge_explains_block_without_discarding_redo(workspace):
+    painter, path = workspace
+    source = path / "edge.png"
+    pixels = np.full((128, 128, 4), (30, 60, 90, 255), dtype=np.uint8)
+    pixels[:, 64:] = (230, 220, 210, 255)
+    Image.fromarray(pixels).save(source)
+    assert painter.open_image_path(str(source))
+    canvas = painter._canvas
+    painter._tool_btns["rect"].click()
+    gesture(canvas, (40, 40), (50, 50))
+    canvas.undo_mask()
+    undo, redo = tuple(canvas._undo_stack), tuple(canvas._redo_stack)
+    assert redo
+    painter._tool_btns["fill"].click()
+    gesture(canvas, (64, 50), (64, 50))
+    assert "starts on an edge" in painter.get_status_bar_text()
+    assert not canvas._masks[0].any()
+    assert tuple(canvas._undo_stack) == undo
+    assert all(a is b for a, b in zip(canvas._redo_stack, redo))
+    assert len(canvas._redo_stack) == len(redo)
+    canvas.redo_mask()
+    assert canvas._masks[0].any()
+
+
 @pytest.mark.parametrize("tool", [
     "fill", "eraser", "restore", "linear_gradient", "radial_gradient", "transform",
 ])
