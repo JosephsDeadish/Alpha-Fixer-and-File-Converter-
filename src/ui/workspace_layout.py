@@ -1,7 +1,8 @@
 """Shared splitter sizing and accessibility helpers for tool workspaces."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6 import sip
+from PyQt6.QtCore import QObject, QTimer, Qt
 
 
 def configure_splitter_accessibility(splitter) -> None:
@@ -28,19 +29,39 @@ def register_splitter_tooltips(splitter, manager) -> None:
         manager.register(splitter.handle(index), "workspace_splitter")
 
 
-class SplitterLayoutMemory:
+class SplitterLayoutMemory(QObject):
     """Remember independent splitter proportions for horizontal/vertical layouts."""
 
     def __init__(self, splitter, settings, key: str) -> None:
+        super().__init__(splitter)
         self._splitter = splitter
         self._settings = settings
         self._key = f"workspace_splitter_{key}"
         configure_splitter_accessibility(splitter)
         splitter.splitterMoved.connect(self._save)
-        self._restore_timer = QTimer(splitter)
+        self._restore_timer = QTimer(self)
         self._restore_timer.setSingleShot(True)
         self._restore_timer.timeout.connect(self.restore_current)
-        self._restore_timer.start(0)
+        self._restore_pending = True
+        backend = getattr(settings, "_qs", None)
+        if isinstance(backend, QObject):
+            if sip.isdeleted(backend):
+                self._settings = None
+            else:
+                backend.destroyed.connect(self._settings_destroyed)
+        self.resume_pending_restore()
+
+    def _settings_destroyed(self, *_args) -> None:
+        self._restore_timer.stop()
+        self._restore_pending = False
+        self._settings = None
+
+    def cancel_pending_restore(self) -> None:
+        self._restore_timer.stop()
+
+    def resume_pending_restore(self) -> None:
+        if self._restore_pending and self._settings is not None:
+            self._restore_timer.start(0)
 
     def _orientation_key(self) -> str:
         orientation = (
@@ -50,7 +71,15 @@ class SplitterLayoutMemory:
         )
         return f"{self._key}_{orientation}"
 
+    def has_saved_layout(self) -> bool:
+        if self._settings is None:
+            return False
+        sizes = self._settings.get(self._orientation_key(), None)
+        return isinstance(sizes, (list, tuple)) and len(sizes) == self._splitter.count()
+
     def restore_current(self) -> None:
+        self._restore_timer.stop()
+        self._restore_pending = False
         if self._settings is None:
             return
         sizes = self._settings.get(self._orientation_key(), None)

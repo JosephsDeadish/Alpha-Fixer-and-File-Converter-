@@ -946,6 +946,34 @@ def test_compact_atlas_default_splitter_favors_canvas_and_restores_preference(at
     assert restored_inspector > restored_canvas
 
 
+def test_closed_atlas_cancels_pending_layout_restore_and_restarts_on_show(
+        app, tmp_path):
+    with patch("src.core.settings_manager._settings_ini_path",
+               return_value=str(tmp_path / "settings.ini")):
+        settings = SettingsManager()
+    settings.set("workspace_splitter_texture_atlas_horizontal", [6000, 4000])
+    builder = TextureAtlasBuilder(settings)
+    memory = builder._workspace_layout_memory
+    try:
+        assert memory._restore_timer.isActive()
+        builder.close()
+        assert not memory._restore_timer.isActive()
+        app.processEvents()
+        assert memory._restore_pending
+        builder.resize(1280, 720)
+        with patch.object(builder._workspace, "setSizes",
+                          wraps=builder._workspace.setSizes) as set_sizes:
+            builder.show()
+            app.processEvents()
+        set_sizes.assert_any_call([6000, 4000])
+        assert not memory._restore_pending
+    finally:
+        builder.close()
+        sip.delete(builder)
+        sip.delete(settings._qs)
+        app.processEvents()
+
+
 def _browser_section(builder, prefix):
     for index in range(builder._project_browser.topLevelItemCount()):
         item = builder._project_browser.topLevelItem(index)

@@ -119,6 +119,61 @@ def test_pending_layout_restore_is_cancelled_when_splitter_is_destroyed():
     assert settings.reads == []
 
 
+def test_destroyed_settings_cancel_pending_restore_and_later_saves(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "src.core.settings_manager._settings_ini_path",
+        lambda: str(tmp_path / "settings.ini"),
+    )
+    app = QApplication.instance() or QApplication([])
+    settings = SettingsManager()
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    splitter.addWidget(QLabel("queue"))
+    splitter.addWidget(QLabel("preview"))
+    memory = SplitterLayoutMemory(splitter, settings, "destroyed_settings")
+    assert memory._restore_timer.isActive()
+    sip.delete(settings._qs)
+    assert not memory._restore_timer.isActive()
+    app.processEvents()
+    memory.restore_current()
+    splitter.splitterMoved.emit(50, 1)
+    memory.resume_pending_restore()
+    assert not memory._restore_timer.isActive()
+    assert not memory.has_saved_layout()
+    later_memory = SplitterLayoutMemory(splitter, settings, "already_destroyed")
+    assert not later_memory._restore_timer.isActive()
+    later_memory.restore_current()
+    later_memory._save()
+    sip.delete(splitter)
+    app.processEvents()
+
+
+def test_cancelled_restore_resumes_when_requested(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "src.core.settings_manager._settings_ini_path",
+        lambda: str(tmp_path / "settings.ini"),
+    )
+    app = QApplication.instance() or QApplication([])
+    settings = SettingsManager()
+    settings.set("workspace_splitter_resume_horizontal", [7500, 2500])
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    splitter.addWidget(QLabel("queue"))
+    splitter.addWidget(QLabel("preview"))
+    splitter.resize(600, 300)
+    memory = SplitterLayoutMemory(splitter, settings, "resume")
+    memory.cancel_pending_restore()
+    app.processEvents()
+    assert memory._restore_pending
+    splitter.show()
+    memory.resume_pending_restore()
+    app.processEvents()
+    left, right = splitter.sizes()
+    assert abs(left / (left + right) - 0.75) < 0.03
+    sip.delete(splitter)
+    sip.delete(settings._qs)
+    app.processEvents()
+
+
 def test_splitter_layout_memory_without_settings_is_safe():
     app = QApplication.instance() or QApplication([])
     splitter = QSplitter(Qt.Orientation.Horizontal)

@@ -1676,11 +1676,7 @@ class TextureAtlasBuilder(QWidget):
         if self._initial_workspace_sized or not self.isVisible():
             return
         self._initial_workspace_sized = True
-        saved = (
-            self._settings.get("workspace_splitter_texture_atlas_horizontal", None)
-            if self._settings is not None else None
-        )
-        if isinstance(saved, (list, tuple)) and len(saved) == 2:
+        if self._workspace_layout_memory.has_saved_layout():
             return
         width = self._workspace.width()
         inspector = min(420, max(270, round(width * 0.37)))
@@ -1691,17 +1687,11 @@ class TextureAtlasBuilder(QWidget):
             return
         self._initial_editor_sized = True
         width = self._editor_splitter.width()
-        saved = (
-            self._settings.get(
-                "workspace_splitter_texture_atlas_browser_horizontal", None
-            )
-            if self._settings is not None else None
-        )
         if width < 900:
             self._editor_splitter.setSizes([0, max(1, width)])
             self._sync_project_browser_button(False)
             return
-        if isinstance(saved, (list, tuple)) and len(saved) == 2:
+        if self._browser_layout_memory.has_saved_layout():
             self._sync_project_browser_button(
                 bool(self._editor_splitter.sizes()[0])
             )
@@ -1750,6 +1740,9 @@ class TextureAtlasBuilder(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        if hasattr(self, "_workspace_layout_memory"):
+            self._workspace_layout_memory.resume_pending_restore()
+            self._browser_layout_memory.resume_pending_restore()
         if hasattr(self, "_initial_workspace_timer") and not self._initial_workspace_sized:
             self._initial_workspace_timer.start(0)
         if hasattr(self, "_initial_editor_timer") and not self._initial_editor_sized:
@@ -13287,6 +13280,10 @@ class TextureAtlasBuilder(QWidget):
         for dialog in (self._linked_edge_dialog, self._continuous_material_dialog):
             if dialog is not None:
                 dialog.reject()
+        self._workspace_layout_memory.cancel_pending_restore()
+        self._browser_layout_memory.cancel_pending_restore()
+        self._initial_workspace_timer.stop()
+        self._initial_editor_timer.stop()
         self._pending_detection_candidates = None
         self._canvas.set_detection_candidate_preview(None)
         self._material_preview_timer.stop()
