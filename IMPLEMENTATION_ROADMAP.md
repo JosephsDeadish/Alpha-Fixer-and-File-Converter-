@@ -3030,11 +3030,19 @@ relevant code and validation scope are unchanged.
   inspector still scrolls vertically. These are synthetic Linux/offscreen
   layout captures, not rendered-quality acceptance on representative game
   textures, native Windows execution, or physical mixed-DPI hardware.
-- [ ] Complete contextual inspector redesign. Existing editor pages and
-  controls remain the source of functionality, but the inspector is still
-  crowded and vertically scrollable, and its existing workspace/page
-  organization has not yet been fully reworked around the agreed Atlas
-  workflows.
+- [x] Add a fixed, selection-aware contextual action card above the existing
+  editing pages. It exposes selected-region naming, duplicate/remove and
+  expandable region properties; material import/preview/cancel/apply; and
+  detail/shading layer actions, including editable detail names. These actions
+  route through the existing editor controls and undoable operations rather
+  than duplicating state. Focused regressions cover region context, detail
+  rename/browser synchronization, and material preview/cancel/apply.
+- [ ] Complete contextual inspector redesign. The fixed card now keeps common
+  region and material actions visible in compact and desktop captures, but the
+  existing workspace selector and detailed pages remain; operation-specific
+  properties/actions for every supported selection, excessive navigation and
+  scrolling across populated workflows, and retention of every capability
+  still need complete acceptance.
 - [ ] Complete the unified browser as a project-management surface rather than
   a navigational projection; verify real imported asset/library navigation,
   selection synchronization, native-dialog fallback, error/empty states, and
@@ -3047,7 +3055,9 @@ relevant code and validation scope are unchanged.
   dimensions across available themes, font extremes, and DPI 1/1.5/2, including
   resizable panel behavior and each contextual workflow. Current captures do
   not establish the full visual acceptance matrix or correct material/art
-  quality.
+  quality. Latest synthetic Linux/offscreen captures at 640×480 and 1280×720
+  show the region and material contextual actions without overlap; this is
+  limited evidence, not the full visual acceptance matrix.
 - [ ] Continue the dedicated milestone without closing existing acceptance:
   dialog geometry and contextual actions; opaque/material detection and
   full-resolution memory bounds; editable contours and candidate review;

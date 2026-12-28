@@ -2161,6 +2161,7 @@ class TextureAtlasBuilder(QWidget):
         self._contextual_title.setWordWrap(True)
         action_layout.addWidget(self._contextual_title)
         self._contextual_stack = QStackedWidget()
+        self._contextual_stack.setMinimumHeight(142)
         action_layout.addWidget(self._contextual_stack)
 
         region = QWidget()
@@ -2168,6 +2169,7 @@ class TextureAtlasBuilder(QWidget):
         region_layout.setContentsMargins(0, 0, 0, 0)
         region_name = QFormLayout()
         region_name.setContentsMargins(0, 0, 0, 0)
+        self._region_name.setMinimumHeight(26)
         region_name.addRow("Name", self._region_name)
         region_layout.addLayout(region_name)
         region_actions = QGridLayout()
