@@ -54,6 +54,7 @@ from ._ui_utils import (
     fit_dialog_to_screen,
     scrollable_dialog_layout,
     reserve_space_for_focused_control,
+    set_primary_action,
 )
 from src.core.video_export import (
     VideoExportSettings, VideoExportWorker, VideoFrameExtractionWorker, mux_mp4_audio,
@@ -4760,6 +4761,7 @@ class VideoToolDialog(QDialog):
         ex_vl.addWidget(self._audio_group)
 
         self._btn_export = QPushButton("💾  Export…")
+        set_primary_action(self._btn_export)
         self._btn_export.setAccessibleName("Export Video Builder timeline")
         self._btn_export.setToolTip("Render and export the current timeline. Shortcut: Ctrl+S")
         self._btn_export.setMinimumHeight(34)

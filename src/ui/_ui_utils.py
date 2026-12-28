@@ -7,6 +7,15 @@ pulling in heavy Qt or Pillow dependencies.
 from src.core.atomic_output import staged_output_path
 
 
+def set_primary_action(button) -> None:
+    """Mark a workflow's main action for theme-aware shared styling."""
+    button.setProperty("primaryAction", True)
+    style = button.style()
+    style.unpolish(button)
+    style.polish(button)
+    button.update()
+
+
 def reserve_space_for_focused_control(dialog, event):
     """Let focused buttons and text editors handle Space before preview shortcuts."""
     from PyQt6.QtCore import QEvent, Qt

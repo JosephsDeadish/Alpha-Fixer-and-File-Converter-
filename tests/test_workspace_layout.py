@@ -117,3 +117,16 @@ def test_pending_layout_restore_is_cancelled_when_splitter_is_destroyed():
     app.processEvents()
 
     assert settings.reads == []
+
+
+def test_splitter_layout_memory_without_settings_is_safe():
+    app = QApplication.instance() or QApplication([])
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    splitter.addWidget(QLabel("queue"))
+    splitter.addWidget(QLabel("preview"))
+    memory = SplitterLayoutMemory(splitter, None, "optional")
+    app.processEvents()
+    memory._save()
+    assert memory._orientation_key() == "workspace_splitter_optional_horizontal"
+    sip.delete(splitter)
+    app.processEvents()

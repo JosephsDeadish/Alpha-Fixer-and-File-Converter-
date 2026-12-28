@@ -51,6 +51,8 @@ class SplitterLayoutMemory:
         return f"{self._key}_{orientation}"
 
     def restore_current(self) -> None:
+        if self._settings is None:
+            return
         sizes = self._settings.get(self._orientation_key(), None)
         if not isinstance(sizes, (list, tuple)) or len(sizes) != self._splitter.count():
             return
@@ -63,6 +65,8 @@ class SplitterLayoutMemory:
         self._splitter.setSizes(proportions)
 
     def _save(self, *_args) -> None:
+        if self._settings is None:
+            return
         sizes = self._splitter.sizes()
         total = sum(sizes)
         if total <= 0:

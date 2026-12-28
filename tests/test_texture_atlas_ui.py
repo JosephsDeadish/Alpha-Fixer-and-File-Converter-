@@ -1006,7 +1006,10 @@ def test_region_filter_keeps_original_indices_and_undoable_edits(atlas_builder, 
     )
     assert builder._region_filter_summary.text().startswith("0 of 3")
     assert builder._selected == 1
-    builder._region_filter.clear()
+    assert builder._region_filter_clear.isEnabled()
+    QTest.mouseClick(builder._region_filter_clear, Qt.MouseButton.LeftButton)
+    assert builder._region_filter.text() == ""
+    assert not builder._region_filter_clear.isEnabled()
     builder._region_lock_filter.setCurrentIndex(0)
     assert builder._region_list.currentRow() == 1
     assert builder._region_locked.isChecked()

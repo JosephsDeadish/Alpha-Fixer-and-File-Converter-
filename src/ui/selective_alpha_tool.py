@@ -47,6 +47,7 @@ from ..core.settings_manager import SELECTIVE_ALPHA_UI_ZONE_COUNT
 from ..core.app_paths import user_data_directory
 from ..core.atomic_output import staged_output_path
 from ..core.alpha_processor import prepare_reference_alpha, load_image
+from ._ui_utils import set_primary_action
 
 from PyQt6.QtCore import (
     Qt, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QTimer, pyqtSignal,
@@ -3198,6 +3199,7 @@ class SelectiveAlphaTool(QWidget):
         # Row 2: Save — alpha zones are applied automatically on save
         self._btn_save = QPushButton("\U0001f4be Save\u2026")
         self._save_full_text = self._btn_save.text()
+        set_primary_action(self._btn_save)
         self._btn_save.setMinimumHeight(26)
         self._btn_save.setToolTip(
             "Apply the painted zones and save the result to disk (Ctrl+S)\n"

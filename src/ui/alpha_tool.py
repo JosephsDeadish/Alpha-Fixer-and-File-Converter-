@@ -33,6 +33,7 @@ from ..core.alpha_processor import (
 from ..core.worker import AlphaWorker
 from .drop_list import DropFileList
 from .preview_pane import BeforeAfterWidget
+from ._ui_utils import set_primary_action
 from ..core.file_converter import svg_input_available
 
 
@@ -730,6 +731,7 @@ class AlphaFixerTab(QWidget):
         run_row = QHBoxLayout()
         self._btn_run = QPushButton("▶  Process All  [F5]")
         self._btn_run.setObjectName("accent")
+        set_primary_action(self._btn_run)
         self._btn_run.setMinimumHeight(40)
         self._btn_run.setAccessibleName("Process queued files")
         self._btn_run.setAccessibleDescription(

@@ -36,7 +36,10 @@ from src.core.editor_projects import MAX_TOTAL_PIXELS
 from src.core.sprite_sheets import (
     compose_sprite_sheet, slice_sprite_sheet, validate_sprite_sheet_grid,
 )
-from ._ui_utils import fit_dialog_to_screen, scrollable_dialog_layout, reserve_space_for_focused_control
+from ._ui_utils import (
+    fit_dialog_to_screen, scrollable_dialog_layout,
+    reserve_space_for_focused_control, set_primary_action,
+)
 
 from PyQt6.QtCore import (
     Qt, QTimer, QSize, QEvent, QModelIndex, QItemSelectionModel, QThread, QPoint, QRect, pyqtSignal,
@@ -1423,6 +1426,7 @@ class GifBuilderDialog(QDialog):
         # Export row
         export_row = QHBoxLayout()
         self._btn_export = QPushButton("💾  Export Animation…")
+        set_primary_action(self._btn_export)
         self._btn_export.setAccessibleName("Export animation timeline")
         self._btn_export.setToolTip(
             "Export the current frame timeline in the selected format. GIF supports binary "

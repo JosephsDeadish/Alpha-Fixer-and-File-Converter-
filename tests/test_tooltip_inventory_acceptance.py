@@ -14,6 +14,7 @@ from src.ui.gif_builder import GifBuilderDialog
 from src.ui.selective_alpha_tool import SelectiveAlphaTool
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
+from src.ui.theme_engine import DEFAULT_THEME, build_stylesheet
 from src.ui.video_tool import VideoToolDialog
 
 
@@ -40,16 +41,21 @@ def _settings():
 def test_six_tool_control_trees_have_registered_or_explicit_accessible_help(app):
     settings = _settings()
     constructors = (
-        ("Alpha Fixer", lambda: AlphaFixerTab(PresetManager(settings), settings)),
-        ("Converter", lambda: ConverterTab(settings)),
-        ("Alpha Painter", SelectiveAlphaTool),
-        ("GIF Builder", GifBuilderDialog),
-        ("Video Builder", VideoToolDialog),
-        ("Texture Atlas Builder", lambda: TextureAtlasBuilder(settings=settings)),
+        ("Alpha Fixer", lambda: AlphaFixerTab(PresetManager(settings), settings), "_btn_run"),
+        ("Converter", lambda: ConverterTab(settings), "_btn_run"),
+        ("Alpha Painter", SelectiveAlphaTool, "_btn_save"),
+        ("GIF Builder", GifBuilderDialog, "_btn_export"),
+        ("Video Builder", VideoToolDialog, "_btn_export"),
+        ("Texture Atlas Builder", lambda: TextureAtlasBuilder(settings=settings), "_btn_apply_material"),
     )
 
-    for tool_name, construct in constructors:
+    themed_stylesheet = build_stylesheet({**DEFAULT_THEME, "accent": "#123456"})
+    assert 'QPushButton[primaryAction="true"]' in themed_stylesheet
+    assert "background-color: #123456;" in themed_stylesheet
+
+    for tool_name, construct, primary_action in constructors:
         root = construct()
+        assert getattr(root, primary_action).property("primaryAction") is True, tool_name
         manager = TooltipManager(settings)
         if hasattr(root, "register_tooltips"):
             root.register_tooltips(manager)

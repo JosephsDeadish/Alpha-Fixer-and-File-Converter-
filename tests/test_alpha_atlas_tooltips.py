@@ -674,9 +674,9 @@ def test_smart_apply_tooltip_cycles_and_switches_modes_immediately(app):
         for selected_mode in ("Normal", "Beginner", "No Filter 🤬"):
             mode[0] = selected_mode
             variants = _MODE_TIPS[selected_mode][0]["atlas_smart_apply"]
-            assert len(variants) == len(set(variants)) == 5
+            assert len(variants) == len(set(variants)) >= 5
             shown = []
-            for _ in range(5):
+            for _ in range(len(variants)):
                 manager.eventFilter(
                     builder._btn_load_material,
                     QHelpEvent(QEvent.Type.ToolTip, QPoint(), QPoint()),

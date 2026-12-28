@@ -42,6 +42,7 @@ from .gif_frame_picker import GifFramePickerDialog
 from .gif_builder import GifBuilderDialog
 from .preview_pane import BeforeAfterWidget, _ConverterPreviewLoader
 from .converter_recipe_dialog import ConverterRecipeDialog
+from ._ui_utils import set_primary_action
 from .video_tool import _VIDEO_EXTS
 
 
@@ -654,6 +655,7 @@ class ConverterTab(QWidget):
         run_row = QHBoxLayout()
         self._btn_run = QPushButton("▶  Convert  [F5]")
         self._btn_run.setObjectName("accent")
+        set_primary_action(self._btn_run)
         self._btn_run.setMinimumHeight(40)
         self._btn_run.setAccessibleName("Convert queued files")
         self._btn_run.setAccessibleDescription(

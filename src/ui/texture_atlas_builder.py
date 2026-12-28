@@ -101,6 +101,7 @@ from ..core.texture_atlas_workspace_history import (
 )
 from ..core.alpha_processor import SUPPORTED_READ, load_image, prepare_reference_alpha
 from ..core.atomic_output import staged_output_path
+from ._ui_utils import set_primary_action
 from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
@@ -4508,10 +4509,23 @@ class TextureAtlasBuilder(QWidget):
         page, layout = self._page("Regions · select an entry to edit its existing UV bounds.")
         self._region_filter = QLineEdit()
         self._region_filter.setPlaceholderText("Filter regions by name or group")
-        self._region_filter.setClearButtonEnabled(True)
+        self._region_filter.setClearButtonEnabled(False)
         self._region_filter.setAccessibleName("Filter regions by name or group")
         self._region_filter.textChanged.connect(self._update_region_filter)
-        layout.addWidget(self._region_filter)
+        region_filter_row = QHBoxLayout()
+        region_filter_row.setContentsMargins(0, 0, 0, 0)
+        region_filter_row.addWidget(self._region_filter, 1)
+        self._region_filter_clear = QPushButton("×")
+        self._region_filter_clear.setFixedSize(32, 32)
+        self._region_filter_clear.setAccessibleName("Clear region filter")
+        self._region_filter_clear.setToolTip("Clear the region-name filter.")
+        self._region_filter_clear.setEnabled(False)
+        self._region_filter_clear.clicked.connect(self._region_filter.clear)
+        self._region_filter.textChanged.connect(
+            lambda text: self._region_filter_clear.setEnabled(bool(text))
+        )
+        region_filter_row.addWidget(self._region_filter_clear)
+        layout.addLayout(region_filter_row)
         self._region_lock_filter = QComboBox()
         self._region_lock_filter.setAccessibleName("Filter regions by lock state")
         self._region_lock_filter.addItem("All regions", "all")
@@ -4833,6 +4847,7 @@ class TextureAtlasBuilder(QWidget):
         self._btn_merge_detection.clicked.connect(self._merge_detection_candidates)
         review_buttons.addWidget(self._btn_merge_detection)
         self._btn_accept_detection = QPushButton("Add checked candidates")
+        set_primary_action(self._btn_accept_detection)
         self._btn_accept_detection.clicked.connect(
             self._accept_detection_candidates
         )
@@ -4888,6 +4903,7 @@ class TextureAtlasBuilder(QWidget):
         self._btn_apply_material = self._button(
             "Apply material", self._apply_material, layout,
         )
+        set_primary_action(self._btn_apply_material)
         self._btn_apply_material.setAccessibleName("Apply material to selected scope")
         self._btn_segment_material = self._button(
             "Select material by features…",

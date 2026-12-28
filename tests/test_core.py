@@ -1,6 +1,7 @@
 """
 Tests for core alpha processing and preset management.
 """
+import ast
 import re
 import sys
 import os
@@ -21,11 +22,27 @@ from src.core.presets import AlphaPreset, PresetManager, BUILTIN_PRESETS
 from src.core.alpha_processor import (
     apply_alpha_preset,
     apply_manual_alpha,
+    apply_alpha_postprocess,
     apply_rgba_adjust,
     collect_files,
     load_image,
     save_image,
 )
+
+
+def _class_method_source(source: str, class_name: str, method_name: str) -> str:
+    """Extract one class method without accidentally matching a nested class."""
+    tree = ast.parse(source)
+    target_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == class_name
+    )
+    target_method = next(
+        node for node in target_class.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == method_name
+    )
+    return ast.get_source_segment(source, target_method) or ""
 
 
 # ---------------------------------------------------------------------------
@@ -1767,16 +1784,28 @@ class TestAlphaDeltaSpinbox(unittest.TestCase):
                       "manual params dict in alpha_tool.py should include key 'a' for alpha delta")
 
     def test_worker_passes_alpha_delta(self):
-        """worker.py should forward alpha_delta from the rgb dict to apply_rgba_adjust."""
-        source = self._worker_source()
-        self.assertIn("alpha_delta=rgb.get(\"a\", 0)", source,
-                      "worker.py should pass alpha_delta to apply_rgba_adjust")
+        """Batch postprocessing must apply the alpha delta from RGBA controls."""
+        source = make_rgba_image(2, 1, alpha=128)
+        result = apply_alpha_postprocess(source, {"rgb": {"a": -50}})
+        try:
+            self.assertIsNot(result, source)
+            self.assertEqual(list(result.getchannel("A").getdata()), [78, 78])
+        finally:
+            result.close()
+            source.close()
 
     def test_alpha_delta_condition_in_worker(self):
-        """worker.py condition should check rgb.get('a') before skipping the call."""
-        source = self._worker_source()
-        self.assertIn('rgb.get("a")', source,
-                      "worker.py must check rgb.get('a') in the condition that guards apply_rgba_adjust")
+        """Alpha postprocessing must not skip an alpha-only RGBA adjustment."""
+        image = make_rgba_image(2, 1, alpha=128)
+        try:
+            result = apply_alpha_postprocess(image, {"rgb": {"a": -25}})
+            try:
+                self.assertEqual(list(result.getchannel("A").getdata()), [103, 103])
+            finally:
+                if result is not image:
+                    result.close()
+        finally:
+            image.close()
 
     def test_apply_rgba_check_label_updated(self):
         """The RGBA adjustments checkbox should say 'RGBA', not just 'RGB'."""
@@ -2459,9 +2488,7 @@ class TestCrashHangLagPrevention(unittest.TestCase):
         """closeEvent must stop preview loaders on both tabs so their threads
         do not emit signals into already-destroyed Qt objects."""
         src = self._main_window_source()
-        close_pos = src.find("def closeEvent(")
-        next_method = src.find("\n    def ", close_pos + 1)
-        close_section = src[close_pos:next_method]
+        close_section = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_preview_loader", close_section,
                       "closeEvent must reference _preview_loader to cancel it")
         self.assertIn(".stop()", close_section,
@@ -2471,9 +2498,7 @@ class TestCrashHangLagPrevention(unittest.TestCase):
         """closeEvent must stop preview debounce timers on both tabs to prevent
         pending timeouts firing after the tab is torn down."""
         src = self._main_window_source()
-        close_pos = src.find("def closeEvent(")
-        next_method = src.find("\n    def ", close_pos + 1)
-        close_section = src[close_pos:next_method]
+        close_section = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_preview_debounce", close_section,
                       "closeEvent must reference _preview_debounce to stop it")
 
@@ -2481,9 +2506,7 @@ class TestCrashHangLagPrevention(unittest.TestCase):
         """closeEvent must stop the main-window-level timers
         (_settings_apply_timer, _resize_timer)."""
         src = self._main_window_source()
-        close_pos = src.find("def closeEvent(")
-        next_method = src.find("\n    def ", close_pos + 1)
-        close_section = src[close_pos:next_method]
+        close_section = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_settings_apply_timer", close_section,
                       "closeEvent must stop _settings_apply_timer")
         self.assertIn("_resize_timer", close_section,
@@ -3055,13 +3078,14 @@ class TestRound3Hardening(unittest.TestCase):
                       "AlphaTool._run() must call .disconnect() on old worker signals")
 
     def test_converter_tool_run_disconnects_old_worker(self):
-        """ConverterTool._run() must disconnect the old worker's signals before
-        creating a new worker to prevent signal connection table growth."""
+        """Replacement batch launch must disconnect old worker signal handlers."""
         src = self._converter_tool_source()
-        run_src = self._run_method_source(src)
+        launch_src = _class_method_source(src, "ConverterTab", "_launch_saved_batch")
+        disconnect_src = _class_method_source(src, "ConverterTab", "_disconnect_worker_signals")
         self.assertTrue(
-            ".disconnect()" in run_src or "_disconnect_worker_signals()" in run_src,
-            "ConverterTool._run() must disconnect old worker signals before replacement",
+            "_disconnect_worker_signals()" in launch_src
+            and ".disconnect()" in disconnect_src,
+            "batch launch must call the worker-disconnect helper before replacement",
         )
 
     def test_alpha_tool_rom_banner_is_accessible_and_cover_art_copy_is_clear(self):
@@ -3231,9 +3255,7 @@ class TestRound4Hardening(unittest.TestCase):
         """closeEvent must call set_enabled(False) on _click_effects to remove
         the event filter and stop animation timers before teardown."""
         src = self._main_window_source()
-        close_pos = src.find("def closeEvent(")
-        next_method = src.find("\n    def ", close_pos + 1)
-        close_src = src[close_pos:next_method]
+        close_src = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_click_effects", close_src,
                       "closeEvent must handle _click_effects")
         self.assertIn("set_enabled(False)", close_src,
@@ -3243,9 +3265,7 @@ class TestRound4Hardening(unittest.TestCase):
         """closeEvent must call set_enabled(False) on _trail_overlay to stop
         the mouse trail timer and event filter before teardown."""
         src = self._main_window_source()
-        close_pos = src.find("def closeEvent(")
-        next_method = src.find("\n    def ", close_pos + 1)
-        close_src = src[close_pos:next_method]
+        close_src = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_trail_overlay", close_src,
                       "closeEvent must handle _trail_overlay")
 
@@ -4472,22 +4492,16 @@ class TestRound10ResourceHygiene(unittest.TestCase):
         self.assertGreater(abort_pos, inner_try_pos,
                            "abort check must be inside the inner try block")
 
-    def test_alpha_preview_loader_closes_old_processed_before_rgba_reassign(self):
-        """When apply_rgba_adjust creates a new processed image the old one
-        must be closed (if it is not orig) before reassignment."""
+    def test_alpha_preview_loader_closes_intermediate_image_when_postprocessing(self):
+        """Owned preset output is closed before replacing it with postprocessed output."""
         fn = self._alpha_preview_loader_run_src()
-        # _tmp is used for the rgba-adjust result
         self.assertIn(
-            "_tmp = apply_rgba_adjust(",
+            "if processed is not orig and postprocessed is not processed:",
             fn,
-            "_AlphaPreviewLoader.run must store rgba adjust result in '_tmp'",
+            "an owned intermediate must be closed when postprocessing replaces it",
         )
-        # processed is closed before reassignment when it differs from orig
-        self.assertIn(
-            "if processed is not orig:",
-            fn,
-            "must guard processed.close() with 'if processed is not orig:'",
-        )
+        self.assertIn("processed.close()", fn)
+        self.assertIn("processed = postprocessed", fn)
 
     # ------------------------------------------------------------------
     # Bug 4 — _ConvertedThumbLoader.run(): save_img not closed on success
@@ -7553,10 +7567,7 @@ class TestRound23AnimatedCursor(unittest.TestCase):
     def test_cursor_anim_timer_stopped_in_close_event(self):
         """closeEvent must stop the cursor animation timer."""
         src = self._src(self._MAIN_SRC)
-        # Find closeEvent body
-        start = src.find("def closeEvent(")
-        end_def = src.find("\n    def ", start + 1)
-        close_body = src[start:end_def]
+        close_body = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_cursor_anim_timer", close_body,
                       "closeEvent must include _cursor_anim_timer in its stop list")
 
@@ -7927,10 +7938,7 @@ class TestRound24LoadImageStateConsistency(unittest.TestCase):
         """MainWindow.closeEvent must invoke the Selective Alpha tab's closeEvent
         so that PIL images are released at application shutdown."""
         src = self._src(self._MAIN_SRC)
-        close_start = src.find("def closeEvent(self")
-        self.assertGreater(close_start, 0, "closeEvent not found in main_window.py")
-        end_def = src.find("\n    def ", close_start + 1)
-        body = src[close_start: end_def]
+        body = _class_method_source(src, "MainWindow", "closeEvent")
         self.assertIn("_selective_alpha_tab",
                       body,
                       "MainWindow.closeEvent must reference _selective_alpha_tab")
@@ -8764,27 +8772,16 @@ class TestRound36VulgarSAExpansion(unittest.TestCase):
 
     def test_vulgar_minimum_entry_count_is_at_least_6_for_all_keys(self):
         """Every key in _VULGAR must have ≥6 entries after Round 36."""
-        import re, statistics
-        src = self._src()
-        start_v = src.find("_VULGAR:")
-        vulgar_chunk = src[start_v:]
-        keys = re.findall(r'^\s{4}\"([a-z_]+)\":\s*\[', vulgar_chunk, re.MULTILINE)
-        low_keys = []
-        for key in keys:
-            k_start = vulgar_chunk.find(f'    "{key}": [')
-            if k_start < 0:
-                continue
-            k_end = vulgar_chunk.find("    ],", k_start)
-            if k_end < 0:
-                continue
-            block = vulgar_chunk[k_start : k_end + 6]
-            count = block.count('        "')
-            if count < 6:
-                low_keys.append((key, count))
+        from src.ui.tooltip_manager import _VULGAR
+
+        low_keys = [(key, len(variants)) for key, variants in _VULGAR.items()
+                    if len(variants) < 6]
         self.assertEqual(
             low_keys, [],
             f"Keys with <6 _VULGAR entries after Round 36: {low_keys}",
         )
+        self.assertTrue(all(len(set(variants)) == len(variants)
+                            for variants in _VULGAR.values()))
 
 
 # ---------------------------------------------------------------------------
@@ -9103,10 +9100,16 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
     def test_video_export_normalizes_output_extension(self):
         src = self._src("ui/video_tool.py")
         worker = self._src("core/video_export.py")
-        self.assertIn('target_suffix = ".gif" if fmt == "gif" else ".mp4"', src)
+        self.assertIn(
+            'target_suffix = {"gif": ".gif", "mp4": ".mp4", "webp": ".webp", "apng": ".apng"}[fmt]',
+            src,
+        )
         self.assertIn("current_suffix = Path(out_path).suffix.lower()", src)
         self.assertIn("if current_suffix in known_media_suffixes:", src)
-        self.assertIn("_KNOWN_MEDIA_SUFFIXES = _VIDEO_EXTS | _IMAGE_EXTS | {\".gif\", \".mp4\"}", src)
+        self.assertIn(
+            '_KNOWN_MEDIA_SUFFIXES = _VIDEO_EXTS | _IMAGE_EXTS | {".gif", ".mp4", ".apng"}',
+            src,
+        )
         self.assertIn("known_media_suffixes = _KNOWN_MEDIA_SUFFIXES", src)
         self.assertIn('out_path = str(Path(out_path).with_suffix(target_suffix))', src)
         self.assertIn('out_path = f"{out_path}{target_suffix}"', src)
@@ -9120,7 +9123,8 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("and self._imageio_ffmpeg_available", src)
         self.assertIn("first_frame = None", src)
         self.assertNotIn("QApplication.processEvents()", src[src.index("    def _export("):])
-        self.assertIn("writer.append_data(np.array(rgb))", worker)
+        self.assertIn("output_frame = np.array(rgb)", worker)
+        self.assertIn("writer.append_data(output_frame)", worker)
         self.assertIn('format="FFMPEG"', worker)
         self.assertIn("gif_writer = _IncrementalGifWriter(staged_path, settings.fps)", worker)
         self.assertIn("gif_writer.append(framed)", worker)
@@ -9403,7 +9407,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("--require-public-manifest-checks", src)
         self.assertIn("--require-public-manifest-group-checks", src)
         self.assertIn("--use-public-sample-manifests", src)
-        self.assertIn("--allow-sample-downloads", src)
+        self.assertIn("--sample-cache-dir .sample-cache", src)
         self.assertIn("sample-cache", src)
         self.assertIn("--require-ffmpeg-selfcheck", src)
         self.assertIn("--require-ffprobe-selfcheck", src)
@@ -9451,7 +9455,8 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("QTimer.singleShot(0, self._copy_export_source)", src)
         self.assertNotIn("append_video_frame = None", src)
         self.assertNotIn("append_video_frame = lambda frame: writer.append_data(np.array(frame))", src)
-        self.assertIn("writer.append_data(np.array(rgb))", worker)
+        self.assertIn("output_frame = np.array(rgb)", worker)
+        self.assertIn("writer.append_data(output_frame)", worker)
         self.assertNotIn("import numpy as np\n                        rgb =", src)
 
     def test_video_export_closes_mp4_writer_before_success(self):
@@ -9465,9 +9470,9 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
     def test_video_preview_closes_adjusted_and_filtered_images(self):
         src = self._src("ui/video_tool.py")
         self.assertIn("filtered = _apply_filter(adjusted, filter_key)", src)
-        self.assertIn("if filtered is not None and filtered is not adjusted:", src)
-        self.assertIn("if adjusted is not None and adjusted is not source:", src)
-        self.assertIn("if source is not None:", src)
+        self.assertIn("for image in (transformed, filtered, adjusted, source):", src)
+        self.assertIn("if image is not None:", src)
+        self.assertIn("image.close()", src)
 
     def test_video_probe_only_decodes_first_frame_as_last_resort(self):
         src = self._src("ui/video_tool.py")
@@ -9503,7 +9508,7 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
     def test_video_export_caches_adjustment_values_before_frame_loop(self):
         src = self._src("ui/video_tool.py")
         self.assertIn("@lru_cache(maxsize=1)", src)
-        self.assertIn("from threading import Lock", src)
+        self.assertIn("from threading import Event, Lock, local", src)
         self.assertIn("return _get_ffmpeg_exe() is not None", src)
         self.assertNotIn('["ffmpeg", "-version"]', src)
         worker = self._src("core/video_export.py")
@@ -9512,13 +9517,18 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("_apply_adjustments(source, **settings.adjustments)", worker)
         self.assertIn("rgba = pil_img.convert(\"RGBA\")", src)
         self.assertIn("rgba.close()", src)
-        self.assertIn("source = adjusted = filtered = framed = rgb = None", worker)
+        self.assertIn(
+            "source = adjusted = filtered = transformed = framed = rgb = None",
+            worker,
+        )
         self.assertIn("filtered = None", src)
         self.assertIn("self._lock = Lock()", src)
         self.assertIn("with self._lock:", src)
-        self.assertIn("for image in (rgb, framed, filtered, adjusted, source):", worker)
-        self.assertIn("adjusted.close()", src)
-        self.assertIn('source = clip["frame_getter"]', worker)
+        self.assertIn(
+            "for image in (rgb, framed, transformed, filtered, adjusted, source):",
+            worker,
+        )
+        self.assertIn('source = clip["frame_getter"](', worker)
         self.assertIn("canvas_size=settings.canvas_size", src)
 
     def test_converter_tab_accepts_video_inputs_for_gif_builder(self):
@@ -9552,7 +9562,12 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("*.jfif *.jpe", alpha_tool)
         self.assertIn('frozenset({".jpg", ".jpeg", ".jfif", ".jpe", ".bmp", ".gif"})', selective_alpha)
         self.assertIn("*.jfif *.jpe", selective_alpha)
-        self.assertIn('".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp"', gif_builder)
+        from src.ui.gif_builder import _IMAGE_EXTS
+
+        self.assertTrue(
+            {".png", ".apng", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp"}
+            <= _IMAGE_EXTS
+        )
         self.assertIn('image_patterns = " ".join(f"*{ext}" for ext in sorted(_IMAGE_EXTS))', settings)
 
     def test_gif_builder_caches_preview_pixmaps(self):
@@ -9653,7 +9668,9 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn("def register_tooltips(self, mgr) -> None:", gif_src)
         self.assertIn('mgr.register(self._btn_add, "gif_media_add")', gif_src)
         self.assertIn('mgr.register(self._btn_export, "gif_export")', gif_src)
-        self.assertIn("GifBuilderDialog(parent=self, tooltip_mgr=self._tooltip_mgr)", main_src)
+        self.assertIn("GifBuilderDialog(", main_src)
+        self.assertIn("settings=self._settings", main_src)
+        self.assertIn("tooltip_mgr=self._tooltip_mgr", main_src)
         self.assertIn("VideoToolDialog(parent=self, tooltip_mgr=self._tooltip_mgr)", main_src)
         self.assertIn("tooltip_mgr=getattr(self.window(), \"_tooltip_mgr\", None)", conv_src)
 
@@ -9744,7 +9761,10 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
         self.assertIn('source = clip["frame_getter"]', worker)
         self.assertIn('def _get_snapshot_frame(self, clip: dict[str, object], output_idx: int):', src)
         self.assertIn('"frame_getter": clip._get_frame,', src)
-        self.assertIn("framed = _fit_frame_to_canvas(filtered, settings.canvas_size, settings.format)", worker)
+        self.assertIn(
+            "framed = _fit_frame_to_canvas(transformed, settings.canvas_size, settings.format)",
+            worker,
+        )
         self.assertIn('pixelformat="yuv420p"', worker)
 
     def test_video_editor_exposes_insert_mode_and_canvas_summary(self):
@@ -10043,7 +10063,10 @@ class TestRound47HistoryPreviewVideoRegressions(unittest.TestCase):
 
     def test_converter_preview_clear_closes_undocked_popout(self):
         src = self._src("ui/converter_tool.py")
-        self.assertIn("def _clear_preview_state(self) -> None:", src)
+        self.assertIn(
+            "def _clear_preview_state(self, *, preserve_folder_monitor: bool = False) -> None:",
+            src,
+        )
         self.assertIn("self._compare.close_popout_dialog()", src)
 
     def test_preview_pane_closeevent_closes_popout_dialog(self):

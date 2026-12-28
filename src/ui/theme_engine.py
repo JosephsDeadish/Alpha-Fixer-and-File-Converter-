@@ -3883,6 +3883,26 @@ QPushButton#accent:hover {{
     background-color: {t['button_hover']};
     color: {hover_text};
 }}
+QPushButton[primaryAction="true"] {{
+    background-color: {t['accent']};
+    color: {accent_text};
+    border: 1px solid transparent;
+    font-weight: 700;
+    padding: 8px 16px;
+}}
+QPushButton[primaryAction="true"]:hover {{
+    background-color: {t['button_hover']};
+    color: {hover_text};
+    border-color: {t['accent']};
+}}
+QPushButton[primaryAction="true"]:pressed {{
+    background-color: {t['accent']};
+    color: {accent_text};
+}}
+QPushButton[primaryAction="true"]:disabled {{
+    background-color: {t['border']};
+    color: {t['text_secondary']};
+}}
 
 /* ===== Line Edits / Inputs ===== */
 QLineEdit, QTextEdit, QPlainTextEdit {{

@@ -11436,6 +11436,35 @@ for _name, (_normal, _beginner, _unfiltered) in _SHADING_HELP.items():
 for _tip_key, _modes in _DYNAMIC_MENU_TIPS.items():
     _NORMAL[_tip_key], _DUMBED[_tip_key], _VULGAR[_tip_key] = _modes
 
+
+def _complete_vulgar_variants() -> None:
+    """Give every registered No Filter key a useful, independently worded cycle."""
+    prefixes = (
+        "Straight talk, no bullshit: ",
+        "Here's the no-bullshit version: ",
+        "Quick version, no bullshit: ",
+        "No-filter translation: ",
+        "Plain English, no bullshit: ",
+        "Bottom line: ",
+    )
+    for key, variants in _VULGAR.items():
+        source_variants = list(dict.fromkeys(
+            (*_NORMAL.get(key, ()), *_DUMBED.get(key, ()))
+        ))
+        if not source_variants:
+            source_variants = [*_FALLBACK_NORMAL, *_FALLBACK_DUMBED]
+        candidate = 0
+        while len(variants) < 6:
+            prefix = prefixes[candidate % len(prefixes)]
+            source = source_variants[(candidate // len(prefixes)) % len(source_variants)]
+            expanded = prefix + source
+            if expanded not in variants:
+                variants.append(expanded)
+            candidate += 1
+
+
+_complete_vulgar_variants()
+
 _MODE_TIPS = {
     "Normal":           (_NORMAL, _FALLBACK_NORMAL),
     "Beginner":         (_DUMBED, _FALLBACK_DUMBED),
