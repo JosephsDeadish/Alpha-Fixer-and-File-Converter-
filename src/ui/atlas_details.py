@@ -800,7 +800,7 @@ def _render_conformed_layer(layer, regions):
         ))
         adjusted = stack.enter_context(_match_material_features(
             rotated, layer["match_profile"], layer["match_contrast"],
-            layer["match_lighting"], layer["match_grain"], layer["x"], layer["y"],
+            layer["match_lighting"], layer["match_grain"],
         ))
         mask = stack.enter_context(_decode_mask(layer, image.size))
         mask_scaled = stack.enter_context(mask.resize(size, Image.Resampling.LANCZOS))
@@ -847,7 +847,8 @@ def _match_detail_color(image, target, strength, brightness=0, warmth=0):
             return matched.copy()
 
 
-def _match_material_features(image, profile, contrast_strength, lighting_strength, grain_strength, x, y):
+def _match_material_features(
+        image, profile, contrast_strength, lighting_strength, grain_strength):
     if profile is None or not (contrast_strength or lighting_strength or grain_strength):
         return image.copy()
     with image.convert("RGBA") as rgba:
@@ -869,8 +870,8 @@ def _match_material_features(image, profile, contrast_strength, lighting_strengt
     if lighting_strength:
         yy, xx = np.mgrid[0:image.height, 0:image.width].astype(np.float32)
         gradient = np.asarray(profile["gradient_rgb"], dtype=np.float32)
-        centered_x = xx + x - image.width / 2
-        centered_y = yy + y - image.height / 2
+        centered_x = xx - image.width / 2
+        centered_y = yy - image.height / 2
         delta = (
             centered_x[:, :, None] * gradient[:, 0]
             + centered_y[:, :, None] * gradient[:, 1]
@@ -897,7 +898,7 @@ def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
         crop_box = (left - x, top - y, right - x, bottom - y)
         transformed = stack.enter_context(_match_material_features(
             rotated, layer["match_profile"], layer["match_contrast"],
-            layer["match_lighting"], layer["match_grain"], x, y,
+            layer["match_lighting"], layer["match_grain"],
         ))
         part = stack.enter_context(transformed.crop(crop_box))
         alpha = stack.enter_context(part.getchannel("A"))

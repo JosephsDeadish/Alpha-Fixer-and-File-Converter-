@@ -1252,6 +1252,37 @@ def test_material_profile_matches_contrast_lighting_and_grain_independently(tmp_
         validate_layers([malformed])
 
 
+def test_material_lighting_match_is_independent_of_atlas_placement(tmp_path):
+    from src.ui.atlas_details import import_layer
+
+    base = Image.new("RGBA", (32, 28), (120, 130, 140, 255))
+    detail_path = tmp_path / "placement-independent.png"
+    detail = np.zeros((6, 6, 4), dtype=np.uint8)
+    for y in range(6):
+        for x in range(6):
+            detail[y, x] = (110 + x * 12, 90 + y * 10, 100 + x * 3 + y * 4, 255)
+    Image.fromarray(detail).save(detail_path)
+    first_layer = import_layer(detail_path)
+    first_layer.update(
+        x=2, y=3, match_lighting=100, match_contrast=0, match_grain=0,
+        match_profile={
+            "color": [120, 130, 140],
+            "luminance_std": 25,
+            "gradient_rgb": [[24.0, -12.0], [8.0, 18.0], [16.0, 4.0]],
+            "grain_std": 0,
+        },
+    )
+    second_layer = copy.deepcopy(first_layer)
+    second_layer.update(x=18, y=14)
+
+    with render_details(base, [], [first_layer]) as first:
+        first_pixels = np.asarray(first.crop((2, 3, 8, 9))).copy()
+    with render_details(base, [], [second_layer]) as second:
+        second_pixels = np.asarray(second.crop((18, 14, 24, 20))).copy()
+
+    np.testing.assert_array_equal(first_pixels, second_pixels)
+
+
 @pytest.mark.parametrize("surface", ["character", "fabric", "environment"])
 def test_surface_detail_edit_roundtrip_workflow(builder, tmp_path, surface):
     yy, xx = np.mgrid[0:12, 0:12]
