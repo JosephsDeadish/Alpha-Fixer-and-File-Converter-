@@ -43,6 +43,9 @@ of 64,580 and 64,888 KiB respectively; they did not render or retain a full
 atlas. Focused material and shading suites passed 149 and 97 tests
 respectively, while 37 existing Details UI tests passed. A synthetic Details
 comparison was inspected; representative production assets were not.
+CodeQL reported no alerts before the final material cancellation fix; the
+post-commit scan timed out, so security validation of the final change remains
+open.
 
 The 1-million-pixel Details source, 4-million-pixel Details transform and
 16-million-pixel atlas limits still prevent the requested 4096² and 8192²
