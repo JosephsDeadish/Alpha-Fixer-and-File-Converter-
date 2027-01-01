@@ -5568,7 +5568,9 @@ class TextureAtlasBuilder(QWidget):
             layer.update({
                 "x": region["x"], "y": region["y"], "scale": 100,
                 "rotation": 0, "opacity": 100, "blend_mode": "normal",
-                "feather": 3,
+                "feather": min(24, max(
+                    3, min(region["width"], region["height"]) // 8,
+                )),
             })
             shape = _region_shape_mask(
                 (region["width"], region["height"]), region,
@@ -5589,17 +5591,9 @@ class TextureAtlasBuilder(QWidget):
 
             match_note = ""
             try:
-                # Sample the unchanged interior around a centered half-scale
-                # preview footprint so the target region itself supplies a
-                # local material profile without reading outside its mask.
-                profile_layer = dict(layer)
-                profile_layer.update({
-                    "x": region["x"] + region["width"] // 4,
-                    "y": region["y"] + region["height"] // 4,
-                    "scale": 50,
-                })
                 profile = sample_surrounding_profile(
-                    self._working_image, self._regions, profile_layer,
+                    self._working_image, self._regions, layer,
+                    include_unclassified_context=True,
                 )
                 layer.update({
                     "match_profile": profile,

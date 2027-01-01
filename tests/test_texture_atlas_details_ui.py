@@ -1051,10 +1051,67 @@ def test_nearby_color_match_and_feather_preserve_alpha_and_locked_pixels(tmp_pat
     assert not np.array_equal(feathered_pixels[4:6, 4:6, :3], sharp_pixels[4:6, 4:6, :3])
     np.testing.assert_array_equal(feathered_pixels[:, :, 3], np.array(base)[:, :, 3])
 
+    full_detail_path = tmp_path / "full-detail.png"
+    with Image.new("RGBA", (8, 8), (220, 100, 30, 255)) as full_detail:
+        full_detail.save(full_detail_path)
+    full_layer = import_layer(full_detail_path)
+    full_layer.update(x=0, y=0, feather=2)
+    with render_details(base, [], [full_layer]) as edge_feathered:
+        edge_pixels = np.array(edge_feathered)
+    original_pixels = np.array(base)
+    edge_change = np.abs(
+        edge_pixels[1, 4, :3].astype(int) - original_pixels[1, 4, :3]
+    ).sum()
+    center_change = np.abs(
+        edge_pixels[4, 4, :3].astype(int) - original_pixels[4, 4, :3]
+    ).sum()
+    assert 0 < edge_change < center_change
+    np.testing.assert_array_equal(
+        edge_pixels[0, 4, :3], original_pixels[0, 4, :3]
+    )
+    np.testing.assert_array_equal(edge_pixels[:, :, 3], original_pixels[:, :, 3])
+
     invalid = layer.copy()
     invalid["feather"] = 33
     with pytest.raises(ValueError, match="feather"):
         validate_layers([invalid])
+
+
+def test_surface_profile_can_use_unclassified_neighbors_but_not_locked_pixels():
+    from src.ui.atlas_details import sample_surrounding_profile
+
+    base = Image.new("RGBA", (12, 12), (80, 90, 100, 255))
+    with Image.new("RGBA", (4, 4), (0, 0, 0, 255)) as damaged:
+        base.paste(damaged, (4, 4))
+    with Image.new("RGBA", (2, 8), (250, 0, 0, 255)) as locked_pixels:
+        base.paste(locked_pixels, (2, 2))
+    target_region = {
+        "x": 4, "y": 4, "width": 4, "height": 4,
+        "points": None, "locked": False,
+    }
+    protected_region = {
+        "x": 2, "y": 2, "width": 2, "height": 8,
+        "points": None, "locked": True,
+    }
+    layer = {
+        "name": "reference", "png": "", "mask_png": "",
+        "visible": True, "opacity": 100, "x": 4, "y": 4,
+        "scale": 100, "rotation": 0, "blend_mode": "normal",
+        "match_strength": 0, "match_color": None, "feather": 0,
+        "match_contrast": 0, "match_lighting": 0, "match_grain": 0,
+        "match_profile": None, "conform": None, "brightness": 0, "warmth": 0,
+    }
+    with Image.new("RGBA", (4, 4), (150, 100, 80, 255)) as reference:
+        with io.BytesIO() as buffer:
+            reference.save(buffer, format="PNG")
+            layer["png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    with pytest.raises(ValueError, match="surround"):
+        sample_surrounding_profile(base, [target_region, protected_region], layer)
+    profile = sample_surrounding_profile(
+        base, [target_region, protected_region], layer,
+        include_unclassified_context=True,
+    )
+    assert profile["color"] == [80, 90, 100]
 
 
 def test_detail_sample_actions_and_before_after_preview(builder, tmp_path):

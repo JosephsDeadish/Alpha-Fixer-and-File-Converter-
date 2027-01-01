@@ -621,7 +621,8 @@ def sample_surrounding_color(base, regions, layer):
     return sample_surrounding_profile(base, regions, layer)["color"]
 
 
-def sample_surrounding_profile(base, regions, layer):
+def sample_surrounding_profile(
+        base, regions, layer, *, include_unclassified_context=False):
     """Measure bounded local color, contrast, lighting slope, and texture grain."""
     with _decode(layer) as image:
         width, height = _transformed_size(image.size, layer)
@@ -646,13 +647,21 @@ def sample_surrounding_profile(base, regions, layer):
     ring_pixels = np.asarray(ring) > 0
     ring.close()
     if regions:
-        unlocked = [dict(region, locked=True) for region in regions if not region.get("locked", False)]
-        with build_locked_region_mask(base.size, unlocked) as allowed:
-            with allowed.crop((left, top, right, bottom)) as allowed_crop:
-                valid &= np.asarray(allowed_crop) > 0
-        with build_locked_region_mask(base.size, regions) as protected:
-            with protected.crop((left, top, right, bottom)) as protected_crop:
-                valid &= np.asarray(protected_crop) == 0
+        if include_unclassified_context:
+            with build_locked_region_mask(base.size, regions) as protected:
+                with protected.crop((left, top, right, bottom)) as protected_crop:
+                    valid &= np.asarray(protected_crop) == 0
+        else:
+            unlocked = [
+                dict(region, locked=True) for region in regions
+                if not region.get("locked", False)
+            ]
+            with build_locked_region_mask(base.size, unlocked) as allowed:
+                with allowed.crop((left, top, right, bottom)) as allowed_crop:
+                    valid &= np.asarray(allowed_crop) > 0
+            with build_locked_region_mask(base.size, regions) as protected:
+                with protected.crop((left, top, right, bottom)) as protected_crop:
+                    valid &= np.asarray(protected_crop) == 0
     valid &= ring_pixels
     if not np.any(valid):
         raise ValueError("No opaque, unlocked pixels surround this detail")
@@ -902,7 +911,35 @@ def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
         strength = stack.enter_context(alpha.point(lambda a: a * layer["opacity"] // 100))
         strength = stack.enter_context(ImageChops.multiply(strength, detail_mask))
         if layer["feather"]:
-            strength = stack.enter_context(strength.filter(ImageFilter.GaussianBlur(layer["feather"])))
+            padding = math.ceil(layer["feather"] * 3)
+            padded = stack.enter_context(Image.new(
+                "L", (strength.width + 2 * padding, strength.height + 2 * padding), 0,
+            ))
+            padded.paste(strength, (padding, padding))
+            blurred = stack.enter_context(
+                padded.filter(ImageFilter.GaussianBlur(layer["feather"]))
+            )
+            strength = stack.enter_context(blurred.crop((
+                padding, padding,
+                padding + strength.width, padding + strength.height,
+            )))
+            fade_width = min(
+                layer["feather"] * 3,
+                max(1, min(strength.size) // 3),
+            )
+            x = np.arange(strength.width, dtype=np.float32)
+            y = np.arange(strength.height, dtype=np.float32)
+            x_weight = np.clip(
+                np.minimum(x, strength.width - 1 - x) / fade_width, 0, 1,
+            )
+            y_weight = np.clip(
+                np.minimum(y, strength.height - 1 - y) / fade_width, 0, 1,
+            )
+            edge_weight = np.minimum(y_weight[:, None], x_weight[None, :])
+            edge_weight = edge_weight * edge_weight * (3 - 2 * edge_weight)
+            with Image.fromarray(
+                    np.rint(edge_weight * 255).astype(np.uint8), mode="L") as edge:
+                strength = stack.enter_context(ImageChops.multiply(strength, edge))
         permit = stack.enter_context(allowed.crop(box))
         strength = stack.enter_context(ImageChops.multiply(strength, permit))
         old_rgba = stack.enter_context(result.crop(box))
