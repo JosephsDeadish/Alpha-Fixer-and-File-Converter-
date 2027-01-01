@@ -43,10 +43,19 @@ def atlas_builder(app, tmp_path):
         yield builder
     finally:
         builder.close()
+        _wait_for_material(builder)
         sip.delete(builder)
         settings.sync()
         sip.delete(settings._qs)
         app.processEvents()
+
+
+def _wait_for_material(builder):
+    for _ in range(500):
+        if not builder._material_workers and builder._material_pending is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for material processing")
 
 
 def load_pixels(builder, pixels, path):
@@ -2080,6 +2089,7 @@ def test_soft_alpha_foliage_material_undo_project_and_reconstruction(
     builder._material_shading.setChecked(False)
 
     builder._apply_material()
+    _wait_for_material(builder)
     applied = np.asarray(builder._working_image).copy()
     assert np.array_equal(applied[:, :, 3], before[:, :, 3])
     assert tuple(applied[5, 5]) == (188, 132, 42, 42)
@@ -2138,6 +2148,7 @@ def test_curved_creature_material_changes_sampling_without_changing_shape(atlas_
     builder._material_bend_x.setValue(45)
     builder._material_bend_y.setValue(-35)
     builder._apply_material()
+    _wait_for_material(builder)
     curved = np.asarray(builder._working_image).copy()
     straight_pixels = np.asarray(straight)
     assert builder._status.text().startswith("Material applied"), builder._status.text()
@@ -2197,6 +2208,7 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
         return_value=(str(material_path), "Images"),
     ):
         builder._smart_apply_material()
+        _wait_for_material(builder)
 
     assert builder._selected == 1
     assert builder._material_mapping.currentData() == "silhouette_mesh"
@@ -2212,6 +2224,7 @@ def test_smart_apply_guides_region_material_preview_apply_and_undo(
     )
 
     builder._apply_material()
+    _wait_for_material(builder)
     applied = np.asarray(builder._working_image).copy()
     assert not np.array_equal(applied[:, :, :3], original[:, :, :3])
     np.testing.assert_array_equal(applied[:, :, 3], original[:, :, 3])
@@ -2238,6 +2251,7 @@ def test_smart_apply_reuses_loaded_fabric_asset_without_reopening_source(
         "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
     ) as choose_file:
         builder._smart_apply_material()
+        _wait_for_material(builder)
     choose_file.assert_not_called()
     assert builder._material is fabric
     assert builder._preview_kind == "material"
@@ -2280,12 +2294,14 @@ def test_smart_apply_button_uses_straight_fit_and_preserves_cancelled_setup(
         return_value=(str(material_path), "Images"),
     ):
         QTest.mouseClick(builder._btn_smart_apply, Qt.MouseButton.LeftButton)
+        _wait_for_material(builder)
     assert builder._material_mapping.currentData() == "planar"
     assert builder._material_bend_x.value() == builder._material_bend_y.value() == 0
     assert builder._preview_kind == "material"
     assert builder._material_shading.isChecked()
     np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
     QTest.mouseClick(builder._btn_apply_material, Qt.MouseButton.LeftButton)
+    _wait_for_material(builder)
     assert not np.array_equal(np.asarray(builder._working_image), pixels)
     builder.undo()
     np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
@@ -2315,6 +2331,7 @@ def test_smart_apply_reports_failed_flow_and_preview(atlas_builder, tmp_path):
         builder, "_validate_interior_handles", side_effect=ValueError("invalid mesh"),
     ):
         builder._smart_apply_material()
+        _wait_for_material(builder)
     assert builder._preview_kind == "material", builder._status.text()
     assert "invalid mesh" in builder._status.text().lower()
     np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
@@ -2325,10 +2342,12 @@ def test_smart_apply_reports_failed_flow_and_preview(atlas_builder, tmp_path):
     ), patch(
         "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
         return_value=(str(material_path), "Images"),
-    ), patch.object(
-        builder, "_render_material", side_effect=ValueError("preview failure"),
+    ), patch(
+        "src.ui.texture_atlas_builder._render_material_snapshot",
+        side_effect=ValueError("preview failure"),
     ):
         builder._smart_apply_material()
+        _wait_for_material(builder)
     assert "Material preview unavailable: preview failure" in builder._status.text()
     np.testing.assert_array_equal(np.asarray(builder._working_image), pixels)
 
@@ -2361,6 +2380,7 @@ def test_irregular_building_wood_material_stays_inside_selected_silhouette(
     builder._material_offset_y.setValue(-2)
     builder._material_mirror_x.setChecked(True)
     builder._apply_material()
+    _wait_for_material(builder)
 
     result = np.asarray(builder._working_image)
     assert np.array_equal(result[:, :, 3], before[:, :, 3])

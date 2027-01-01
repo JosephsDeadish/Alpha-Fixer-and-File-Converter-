@@ -21,6 +21,44 @@ def solid_image(size, color, alpha=255):
 
 
 class LinkedEdgeCorrectionTests(unittest.TestCase):
+    def test_protected_anchor_matches_both_directions_without_changing_alpha(self):
+        first = solid_image((1, 4), (20, 40, 60), alpha=80)
+        second = solid_image((1, 4), (220, 140, 80), alpha=180)
+        first.putpixel((0, 3), (20, 40, 60, 0))
+        first_mask = Image.new("L", (1, 4))
+        second_mask = Image.new("L", (1, 4))
+        first_mask.putpixel((0, 0), 255)
+        second_mask.putpixel((0, 1), 255)
+        first_mask.putpixel((0, 2), 255)
+        second_mask.putpixel((0, 2), 255)
+        region = {"x": 0, "y": 0, "width": 1, "height": 4}
+        link = EdgeLink(EdgeRef("a", region, "left"), EdgeRef("b", region, "left"))
+        results = []
+        try:
+            for options in ({}, {"anchor_protected": True},
+                            {"anchor_protected": True, "strength": 0.5},
+                            {"anchor_protected": True, "color_tolerance": 10}):
+                results.append(correct_linked_edges_batch(
+                    {"a": first, "b": second}, [link],
+                    protected={"a": first_mask, "b": second_mask}, **options))
+            self.assertEqual(results[0]["b"].getpixel((0, 0)), (120, 90, 70, 180))
+            self.assertEqual(results[1]["b"].getpixel((0, 0)), (20, 40, 60, 180))
+            self.assertEqual(results[1]["a"].getpixel((0, 1)), (220, 140, 80, 80))
+            self.assertEqual(results[1]["a"].getpixel((0, 2)), (20, 40, 60, 80))
+            self.assertEqual(results[1]["b"].getpixel((0, 2)), (220, 140, 80, 180))
+            self.assertEqual(results[1]["b"].getpixel((0, 3)), (220, 140, 80, 180))
+            self.assertEqual(results[2]["b"].getpixel((0, 0)), (120, 90, 70, 180))
+            self.assertEqual(results[3]["b"].getpixel((0, 0)), (220, 140, 80, 180))
+            with self.assertRaisesRegex(ValueError, "anchor_protected"):
+                correct_linked_edges_batch({"a": first, "b": second}, [link],
+                                           anchor_protected=1)
+        finally:
+            for image in (first, second, first_mask, second_mask):
+                image.close()
+            for result in results:
+                for image in result.values():
+                    image.close()
+
     def test_corner_unification_excludes_offset_interior_pixels(self):
         first = solid_image((1, 3), (0, 0, 0))
         second = solid_image((1, 3), (100, 0, 0))

@@ -56,10 +56,19 @@ def atlas_builder(app, tmp_path):
         yield widget
     finally:
         widget.close()
+        _wait_for_material(widget)
         sip.delete(widget)
         settings.sync()
         sip.delete(settings._qs)
         app.processEvents()
+
+
+def _wait_for_material(builder):
+    for _ in range(500):
+        if not builder._material_workers and builder._material_pending is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for material processing")
 
 
 def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
@@ -77,6 +86,7 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
     builder._tile_rows.setValue(2)
     builder._tile_mirror_x.setChecked(True)
     builder._apply_material()
+    _wait_for_material(builder)
     assert builder._working_image.getpixel((4, 4)) == (220, 30, 40, 180)
     builder.undo()
     assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
@@ -890,6 +900,7 @@ def test_merge_real_opaque_candidates_review_apply_and_export(atlas_builder, tmp
     builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
     builder._material_shading.setChecked(False)
     builder._apply_material()
+    _wait_for_material(builder)
     assert builder._working_image.getpixel((2, 5)) == (220, 30, 40, 100)
     assert builder._working_image.getpixel((3, 3)) == tuple(pixels[3, 3])
     assert builder._working_image.getpixel((9, 8)) == tuple(pixels[8, 9])
@@ -1136,6 +1147,7 @@ def test_asset_material_quick_action_previews_before_undoable_apply(atlas_builde
     builder._refresh_asset_library()
     builder._asset_list.setCurrentRow(0)
     builder._apply_library_asset()
+    _wait_for_material(builder)
 
     assert builder._inspector.currentIndex() == 1
     assert builder._preview_kind == "material"
@@ -1147,6 +1159,7 @@ def test_asset_material_quick_action_previews_before_undoable_apply(atlas_builde
 
     builder._btn_quick_material_preview.click()
     builder._btn_apply_material.click()
+    _wait_for_material(builder)
     assert builder._preview_kind is None
     assert builder._working_image.getpixel((3, 3)) != source_pixel
     builder.undo()
@@ -1192,6 +1205,7 @@ def test_material_asset_drop_cancel_preserves_settings_handles_and_redo(atlas_bu
     builder._asset_library["assets"] = [asset]
 
     builder._handle_library_asset_drop(asset["id"], QPointF(3, 3))
+    _wait_for_material(builder)
 
     assert builder._preview_kind == "material"
     assert builder._material_opacity.value() == 27
@@ -1232,6 +1246,7 @@ def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_bu
     asset = _material_asset(settings={"material_opacity": 100})
     builder._asset_library["assets"] = [asset]
     builder._handle_library_asset_drop(asset["id"], QPointF(3, 3))
+    _wait_for_material(builder)
 
     applied_pixels = builder._preview_image.tobytes()
     assert builder._project_browser.currentItem().data(
@@ -1241,6 +1256,7 @@ def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_bu
     material_node = _browser_section(builder, "Materials").child(0)
     assert "Dropped cloth" in material_node.text(0)
     builder._apply_material()
+    _wait_for_material(builder)
     assert builder._material_drop_transaction is None
     assert builder._working_image.tobytes() == applied_pixels
     assert builder._material_opacity.value() == 100
@@ -1278,6 +1294,7 @@ def test_asset_library_drag_drop_reaches_canvas_material_transaction(
     )
     QApplication.sendEvent(builder._canvas.viewport(), enter)
     QApplication.sendEvent(builder._canvas.viewport(), drop)
+    _wait_for_material(builder)
     assert enter.isAccepted() and drop.isAccepted()
     assert builder._preview_kind == "material"
     assert builder._material_drop_transaction is not None
@@ -1696,6 +1713,7 @@ def test_guided_material_import_pointer_preview_cancel_apply_and_export(
     assert load_asset_library(builder._asset_library_path)["assets"][0]["type"] == "material"
     builder._material_shading.setChecked(False)
     builder._btn_quick_material_preview.click()
+    _wait_for_material(builder)
     assert builder._preview_kind == "material"
     assert builder._preview_image.getpixel((4, 4)) == (210, 40, 20, 180)
     assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
@@ -1703,6 +1721,7 @@ def test_guided_material_import_pointer_preview_cancel_apply_and_export(
     assert builder._preview_kind is None
     assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
     builder._btn_apply_material.click()
+    _wait_for_material(builder)
     assert builder._working_image.getpixel((4, 4)) == (210, 40, 20, 180)
     builder.undo()
     assert builder._working_image.getpixel((4, 4)) == (70, 90, 110, 180)
@@ -1878,6 +1897,7 @@ def test_refine_checked_detection_bounds_from_alpha_is_reviewable_and_undoable(
     builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
     builder._material_shading.setChecked(False)
     builder._apply_material()
+    _wait_for_material(builder)
     assert builder._working_image.getpixel((3, 3)) == (220, 30, 40, 180)
     assert builder._working_image.getpixel((5, 5)) == tuple(pixels[5, 5])
     assert builder._working_image.getpixel((15, 5)) == tuple(pixels[5, 15])
@@ -2425,6 +2445,7 @@ def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder
     builder._material = Image.new("RGBA", (2, 2), (220, 30, 40, 255))
     builder._material_shading.setChecked(False)
     builder._apply_material()
+    _wait_for_material(builder)
     discarded_redo = builder._history[-1][0]
     builder.undo()
     builder._regions[0]["name"] = "renamed"

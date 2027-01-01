@@ -707,7 +707,7 @@ def test_mesh_rejects_incompatible_space_points_and_tiny_region():
                                      image, mapping="mesh")
 
 
-def test_mesh_respects_mask_and_rejects_oversized_region():
+def test_mesh_respects_mask():
     image = Image.new("RGBA", (13, 13), (12, 15, 20, 99))
     material = Image.new("RGB", (2, 2), "red")
     region = {"x": 0, "y": 0, "width": 13, "height": 13,
@@ -717,11 +717,6 @@ def test_mesh_respects_mask_and_rejects_oversized_region():
         mesh_points=[[.4, .4], [.67, .33], [.33, .67], [.67, .67]])
     assert result.getpixel((1, 1)) == (255, 0, 0, 99)
     assert result.getpixel((12, 12)) == (12, 15, 20, 99)
-    large = Image.new("RGBA", (2049, 2048))
-    with pytest.raises(ValueError, match="pixel working limit"):
-        texture_atlas.apply_material(large, {"x": 0, "y": 0, "width": 2049, "height": 2048},
-                                     material, mapping="mesh")
-    large.close()
 
 
 def _color_grid():
@@ -1149,7 +1144,7 @@ def test_perspective_quad_maps_corners_and_leaves_outside_pixels_unchanged():
     material.close()
 
 
-def test_perspective_rejects_degenerate_quad_and_region_size_limit(monkeypatch):
+def test_perspective_rejects_degenerate_quad():
     original = Image.new("RGBA", (4, 4), (0, 0, 0, 255))
     material = Image.new("RGB", (1, 1), (255, 255, 255))
     region = {"x": 0, "y": 0, "width": 4, "height": 4}
@@ -1163,9 +1158,6 @@ def test_perspective_rejects_degenerate_quad_and_region_size_limit(monkeypatch):
             perspective_points=((0, 0), (2, 0), (4, 0), (6, 0)),
         )
 
-    monkeypatch.setattr(texture_atlas, "_MATERIAL_FULL_RES_PIXELS", 15)
-    with pytest.raises(ValueError, match="pixel working limit"):
-        texture_atlas.apply_material(original, region, material)
     original.close()
     material.close()
 
@@ -1529,10 +1521,149 @@ def test_full_resolution_memory_budget_rejects_before_image_allocation(monkeypat
     original = Image.new("RGBA", (4, 4))
     material = Image.new("RGBA", (2, 2))
     region = {"x": 0, "y": 0, "width": 4, "height": 4}
-    monkeypatch.setattr(texture_atlas, "MAX_MATERIAL_PIXELS", 15)
     monkeypatch.setattr(texture_atlas, "_MATERIAL_FULL_RES_BUDGET_BYTES", 1)
     with patch.object(original, "crop", side_effect=AssertionError("allocated")):
         with pytest.raises(ValueError, match="memory working limit"):
             texture_atlas.apply_material(original, region, material)
+    original.close()
+    material.close()
+
+
+@pytest.mark.parametrize("mapping,extra", [
+    ("planar", {"bend": (.3, -.2), "coordinate_space": "atlas"}),
+    ("radial", {"radial_center": (.2, .7), "radial_aspect": 1.4}),
+    ("perspective", {"perspective_points": ((0, 0), (12, 1), (11, 9), (1, 8))}),
+    ("mesh", {"mesh_points": [[.4, .4], [.67, .33], [.33, .67], [.67, .67]]}),
+    ("silhouette_mesh", {"mesh_rows": 3, "mesh_columns": 3}),
+])
+@pytest.mark.parametrize("repeat", [True, False])
+def test_material_blocks_match_whole_region_across_seams(monkeypatch, mapping, extra, repeat):
+    monkeypatch.setattr(texture_atlas, "MATERIAL_MAP_CHUNK_PIXELS", 7)
+    rng = np.random.default_rng(42)
+    original = Image.fromarray(rng.integers(0, 256, (13, 17, 4), dtype=np.uint8), "RGBA")
+    material = Image.fromarray(rng.integers(0, 256, (4, 5, 4), dtype=np.uint8), "RGBA")
+    mask = Image.fromarray(rng.integers(0, 256, (10, 13), dtype=np.uint8), "L")
+    region = {"x": 2, "y": 2, "width": 13, "height": 10,
+              "points": [[0, 0], [12, 0], [9, 9], [0, 8]]}
+    options = dict(mapping=mapping, mask=mask, opacity=.63, rotation=23,
+                   repeat=repeat, mirror=(True, False), preserve_shading=True, **extra)
+    if repeat:
+        options["variation"] = .4
+    with texture_atlas.apply_material(original, region, material, **options) as whole:
+        monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_WIDTH", 4)
+        monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_HEIGHT", 3)
+        with texture_atlas.apply_material(original, region, material, **options) as tiled:
+            assert tiled.tobytes() == whole.tobytes()
+            with original.crop((2, 2, 15, 12)) as crop:
+                assert tiled.getchannel("A").tobytes() == crop.getchannel("A").tobytes()
+    mask.close()
+    original.close()
+    material.close()
+
+
+def test_material_blocks_are_bounded_and_cancel_closes_partial_result(monkeypatch):
+    original = Image.new("RGBA", (30, 20), (10, 20, 30, 87))
+    material = Image.new("RGBA", (3, 3), "red")
+    event = Event()
+    sizes = []
+    outputs = []
+    sample = texture_atlas._material_map
+    new = Image.new
+
+    def capture_new(mode, size, *args, **kwargs):
+        image = new(mode, size, *args, **kwargs)
+        if mode == "RGBA" and size == original.size:
+            outputs.append(image)
+        return image
+
+    def cancel_after_second(*args, **kwargs):
+        result = sample(*args, **kwargs)
+        sizes.append(result.size)
+        if len(sizes) == 2:
+            event.set()
+        return result
+
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_WIDTH", 7)
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_HEIGHT", 5)
+    monkeypatch.setattr(texture_atlas, "_material_map", cancel_after_second)
+    monkeypatch.setattr(Image, "new", capture_new)
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        texture_atlas.apply_material(
+            original, {"x": 0, "y": 0, "width": 30, "height": 20},
+            material, cancel_event=event,
+        )
+    assert sizes == [(7, 5), (7, 5)]
+    assert len(outputs) == 1
+    with pytest.raises(ValueError, match="closed"):
+        outputs[0].getpixel((0, 0))
+    assert original.getpixel((0, 0)) == (10, 20, 30, 87)
+    original.close()
+    material.close()
+
+
+def test_uhd_material_mapping_is_bounded_and_preserves_alpha(monkeypatch):
+    original = Image.new("RGBA", (3840, 2160), (60, 120, 180, 91))
+    original.putpixel((1024, 256), (10, 20, 30, 0))
+    material = Image.new("RGBA", (2, 2), (200, 30, 10, 3))
+    region = {"x": 0, "y": 0, "width": 3840, "height": 2160}
+    sizes = []
+    sample = texture_atlas._material_map
+
+    def track_blocks(*args, **kwargs):
+        result = sample(*args, **kwargs)
+        sizes.append(result.size)
+        return result
+
+    monkeypatch.setattr(texture_atlas, "_material_map", track_blocks)
+    with texture_atlas.apply_material(original, region, material, preserve_shading=False) as result:
+        for point in ((0, 0), (1023, 255), (1024, 255), (1023, 256), (3839, 2159)):
+            assert result.getpixel(point) == (200, 30, 10, 91)
+        assert result.getpixel((1024, 256)) == (200, 30, 10, 0)
+    assert len(sizes) > 1
+    assert all(w <= 1024 and h <= 256 for w, h in sizes)
+    assert original.getpixel((0, 0)) == (60, 120, 180, 91)
+    original.close()
+    material.close()
+
+
+@pytest.mark.parametrize("size", [(4096, 4096), (7680, 4320)])
+def test_material_mapping_rejects_images_above_global_atlas_limit(size):
+    with Image.new("1", size) as original, Image.new("RGB", (1, 1)) as material:
+        with pytest.raises(ValueError, match="16,000,000-pixel working limit"):
+            texture_atlas.apply_material(
+                original, {"x": 0, "y": 0, "width": size[0], "height": size[1]}, material,
+            )
+
+
+def test_material_progress_reports_pixels_and_stops_before_completion_on_cancel(monkeypatch):
+    original = Image.new("RGBA", (11, 8), "white")
+    material = Image.new("RGB", (2, 2), "red")
+    regions = [{"x": 0, "y": 0, "width": 7, "height": 8},
+               {"x": 7, "y": 0, "width": 4, "height": 8}]
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_WIDTH", 3)
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_HEIGHT", 3)
+    updates = []
+    with texture_atlas.apply_material_regions(
+        original, regions, material, progress_callback=lambda done, total: updates.append((done, total))
+    ):
+        pass
+    assert updates[0] == (0, 88)
+    assert updates[-1] == (88, 88)
+    assert all(total == 88 for _, total in updates)
+    assert all(a[0] < b[0] for a, b in zip(updates, updates[1:]))
+    event = Event()
+    updates.clear()
+
+    def cancel(done, total):
+        updates.append((done, total))
+        if done:
+            event.set()
+
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        texture_atlas.apply_material_regions(
+            original, regions, material, progress_callback=cancel, cancel_event=event,
+        )
+    assert updates[0] == (0, 88)
+    assert updates[-1][0] < 88
     original.close()
     material.close()

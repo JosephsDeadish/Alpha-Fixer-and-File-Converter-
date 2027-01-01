@@ -17,6 +17,7 @@ from threading import Event
 import uuid
 
 from PIL import Image, ImageChops, ImageOps
+from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtCore import QMimeData
 from PyQt6.QtGui import (
@@ -27,12 +28,12 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QGroupBox, QMenu, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QTreeWidget,
+    QGroupBox, QMenu, QProgressBar, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core.texture_atlas import (
-    AtlasDetectionCancelled, MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, MAX_REGIONS,
+    AtlasDetectionCancelled, AtlasMaterialCancelled, MAX_ATLAS_PIXELS, MAX_PROJECT_BYTES, MAX_REGIONS,
     apply_material, apply_material_regions,
     build_fold_guided_sampling_mesh, build_silhouette_mapping_triangles,
     correct_linked_edges,
@@ -121,6 +122,11 @@ logger = logging.getLogger(__name__)
 _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
+_MATERIAL_WORKERS = set()
+
+
+def _material_image_fingerprint(image):
+    return image.mode, image.size, hashlib.blake2b(image.tobytes(), digest_size=16).digest()
 
 
 class _AtlasDetectionWorker(QThread):
@@ -154,6 +160,96 @@ class _AtlasDetectionWorker(QThread):
         finally:
             self._image.close()
         self.result_ready.emit(self._generation, regions, error, cancelled)
+
+
+def _render_material_snapshot(snapshot, cancel_event, progress_callback=None):
+    image = snapshot["image"]
+    material = snapshot["material"]
+    regions = snapshot["regions"]
+    options = snapshot["options"]
+    if snapshot["scope"] == "all":
+        return apply_material_regions(
+            image, regions, material, **options, cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        )
+    region = regions[snapshot["selected"]]
+    box = (region["x"], region["y"],
+           region["x"] + region["width"], region["y"] + region["height"])
+    with image.crop(box) as original, original.getchannel("A") as alpha:
+        shape = alpha.point(lambda value: 255 if value else 0)
+    try:
+        if region.get("points") is not None:
+            with polygon_mask((region["width"], region["height"]), region["points"]) as polygon:
+                combined = ImageChops.multiply(shape, polygon)
+            shape.close()
+            shape = combined
+        if any(item.get("locked", False) for item in regions):
+            with build_locked_region_mask(image.size, regions) as protected, protected.crop(box) as local:
+                combined = ImageChops.subtract(shape, local)
+            shape.close()
+            shape = combined
+        with apply_material(
+            image, region, material, mask=shape, **options, cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        ) as mapped:
+            return reconstruct_atlas(image, [region], {0: mapped})
+    finally:
+        shape.close()
+
+
+class _MaterialWorker(QThread):
+    result_ready = pyqtSignal(object, object, str, bool)
+    progress = pyqtSignal(int, int)
+
+    def __init__(self, snapshot, preview, parent=None):
+        super().__init__(parent)
+        self.snapshot = snapshot
+        self.preview = preview
+        self.cancel_event = Event()
+        self._last_percent = -1
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def report_progress(self, completed, total):
+        percent = min(100, completed * 100 // total) if total else 0
+        if percent != self._last_percent:
+            self._last_percent = percent
+            self.progress.emit(completed, total)
+
+    def run(self):
+        result = composite = None
+        error = ""
+        cancelled = False
+        try:
+            if self.cancel_event.is_set():
+                raise AtlasMaterialCancelled()
+            self.image_fingerprint = _material_image_fingerprint(self.snapshot["image"])
+            self.material_fingerprint = _material_image_fingerprint(self.snapshot["material"])
+            result = _render_material_snapshot(
+                self.snapshot, self.cancel_event, self.report_progress,
+            )
+            if self.preview and not self.cancel_event.is_set():
+                composite = _render_atlas(
+                    result, self.snapshot["regions"], self.snapshot["details"],
+                    self.snapshot["shading"],
+                )
+            cancelled = self.cancel_event.is_set()
+        except AtlasMaterialCancelled:
+            cancelled = True
+        except Exception as exception:
+            error = str(exception)
+        finally:
+            self.snapshot["image"].close()
+            self.snapshot["material"].close()
+        if cancelled or error:
+            if result is not None:
+                result.close()
+                result = None
+            if composite is not None:
+                composite.close()
+                composite = None
+        self.result_ready.emit(result, composite, error, cancelled)
 
 
 def _dropped_image_path(mime_data):
@@ -1072,6 +1168,10 @@ class TextureAtlasBuilder(QWidget):
         self._material_drop_transaction = None
         self._material_drop_committing = False
         self._material_drop_restoring = False
+        self._material_workers = set()
+        self._material_generation = 0
+        self._material_pending = None
+        self._close_after_material = False
         self._preview_image: Image.Image | None = None
         self._preview_kind: str | None = None
         self._linked_edge_dialog = None
@@ -3500,20 +3600,12 @@ class TextureAtlasBuilder(QWidget):
             self._material_live_preview.setChecked(True)
             self._material_preview_timer.stop()
             self._show_material_preview()
-            if self._preview_kind != "material":
-                self._restore_material_drop_transaction(
-                    "Material preview failed; the prior material and settings were restored."
-                )
-            else:
-                self._set_status(
-                    f"Previewing {asset['name']} on {self._regions[target]['name']}. "
-                    "Apply commits one undoable edit; Cancel restores prior settings."
-                )
 
     def _restore_material_drop_transaction(self, message: str) -> None:
         transaction = self._material_drop_transaction
         if transaction is None:
             return
+        self._invalidate_material_workers()
         self._material_drop_transaction = None
         self._material_drop_restoring = True
         try:
@@ -5992,6 +6084,12 @@ class TextureAtlasBuilder(QWidget):
         self._material_name = QLabel("No material loaded")
         self._material_name.setWordWrap(True)
         layout.addWidget(self._material_name)
+        self._material_progress = QProgressBar()
+        self._material_progress.setRange(0, 0)
+        self._material_progress.setTextVisible(False)
+        self._material_progress.setAccessibleName("Material processing in progress")
+        self._material_progress.hide()
+        layout.addWidget(self._material_progress)
         self._btn_quick_material_preview = QPushButton("Preview")
         self._btn_quick_material_preview.setAccessibleName("Preview material on selected scope")
         self._btn_quick_material_preview.setToolTip(
@@ -6001,7 +6099,7 @@ class TextureAtlasBuilder(QWidget):
         self._btn_quick_material_cancel = QPushButton("Cancel preview")
         self._btn_quick_material_cancel.setAccessibleName("Cancel material preview")
         self._btn_quick_material_cancel.setToolTip(
-            "Return to the committed atlas and turn off live material preview."
+            "Cancel material processing and return to the committed atlas."
         )
         self._btn_quick_material_cancel.clicked.connect(self._cancel_material_preview)
         self._btn_apply_material = QPushButton("Apply material")
@@ -8507,11 +8605,12 @@ class TextureAtlasBuilder(QWidget):
         elif curved_flow and not self._auto_fit_curved_flow():
             flow_message = f" {self._status.text()}"
         self._material_preview_timer.stop()
-        if self._show_material_preview():
-            self._set_status(
+        self._show_material_preview(
+            success_message=(
                 "Smart Apply preview ready. Adjust the mapping if needed, then apply "
                 "to commit this reversible atlas edit." + flow_message
             )
+        )
 
     @staticmethod
     def _default_material_points(region: dict) -> tuple:
@@ -9807,6 +9906,7 @@ class TextureAtlasBuilder(QWidget):
             self._refresh_canvas()
 
     def _schedule_material_preview(self, *_args) -> None:
+        self._invalidate_material_workers()
         if (not hasattr(self, "_inspector") or not hasattr(self, "_material_live_preview")
                 or self._inspector.currentIndex() != 1
                 or not self._material_live_preview.isChecked()
@@ -9838,7 +9938,7 @@ class TextureAtlasBuilder(QWidget):
         if hasattr(self, "_btn_quick_material_preview"):
             self._btn_quick_material_preview.setEnabled(ready)
             self._btn_quick_material_cancel.setEnabled(
-                self._preview_kind == "material"
+                self._preview_kind == "material" or bool(self._material_workers)
             )
         self._refresh_contextual_properties()
 
@@ -9848,6 +9948,7 @@ class TextureAtlasBuilder(QWidget):
         self._show_material_preview()
 
     def _cancel_material_preview(self) -> None:
+        self._invalidate_material_workers()
         self._material_live_preview.setChecked(False)
         self._material_preview_timer.stop()
         if self._material_drop_transaction is not None:
@@ -9858,6 +9959,205 @@ class TextureAtlasBuilder(QWidget):
         if self._preview_kind == "material":
             self._restore_atlas_view()
         self._set_status("Material preview cancelled; atlas pixels are unchanged.")
+
+    def _invalidate_material_workers(self):
+        self._material_generation += 1
+        self._material_pending = None
+        for worker in self._material_workers:
+            worker.cancel()
+
+    def _material_request_state(self):
+        return (
+            self._working_image, self._material, self._selected, self._history_index,
+            copy.deepcopy(self._regions), self._material_history_snapshot(),
+            copy.deepcopy(self._contour_sampling_records),
+            copy.deepcopy(self._interior_sampling_records),
+            copy.deepcopy(self._detail_layers), copy.deepcopy(self._shading_layers),
+            self._material_drop_transaction,
+        )
+
+    def _material_snapshot(self):
+        mapping = self._material_mapping.currentData()
+        scope = self._material_scope.currentData()
+        options = dict(
+            opacity=self._material_opacity.value() / 100,
+            scale=self._material_scale.value(),
+            rotation=self._material_rotation.value(),
+            offset=(self._material_offset_x.value(), self._material_offset_y.value()),
+            repeat=self._material_repeat.isChecked(),
+            repeat_x=self._material_repeat_x.value(),
+            repeat_y=self._material_repeat_y.value(),
+            preserve_shading=self._material_shading.isChecked(),
+            variation=(self._material_variation.value()
+                       if self._material_repeat.isChecked() else 0.0),
+            mapping=mapping, direction=self._material_direction.value(),
+            radial_center=(self._material_radial_center_x.value() / 100,
+                           self._material_radial_center_y.value() / 100),
+            radial_radius=self._material_radial_radius.value() / 100,
+            radial_aspect=self._material_radial_aspect.value() / 100,
+            radial_seam_width=self._material_radial_seam_width.value(),
+            bend=((self._material_bend_x.value() / 100, self._material_bend_y.value() / 100)
+                  if mapping == "planar" or scope == "all" else (0.0, 0.0)),
+            mirror=(self._material_mirror_x.isChecked(), self._material_mirror_y.isChecked()),
+        )
+        if scope != "all":
+            region = self._regions[self._selected]
+            options.update(
+                perspective_points=(
+                    (tuple(tuple(spin.value() for spin in point) for point in self._material_points)
+                     if self._material_custom_points.isChecked()
+                     else self._default_material_points(region))
+                    if mapping == "perspective" else None
+                ),
+                mesh_points=(self._mesh_control_values()
+                             if mapping == "mesh" and self._material_mesh_custom.isChecked()
+                             else None),
+                mesh_rows=self._material_mesh_rows.value(),
+                mesh_columns=self._material_mesh_columns.value(),
+                mesh_sample_points=(copy.deepcopy(self._material_sampling_values)
+                                    if mapping == "silhouette_mesh"
+                                    and self._material_mesh_custom.isChecked() else None),
+                contour_sample_points=(self._contour_overrides()
+                                       if mapping == "silhouette_mesh" else None),
+                interior_sample_points=(self._interior_handle_entries(pixel_influence=True)
+                                        if mapping == "silhouette_mesh" else None),
+            )
+        image = self._working_image.copy()
+        material = None
+        try:
+            material = self._material.copy()
+            return dict(image=image, material=material, regions=copy.deepcopy(self._regions),
+                        details=copy.deepcopy(self._detail_layers),
+                        shading=copy.deepcopy(self._shading_layers), scope=scope,
+                        selected=self._selected, options=copy.deepcopy(options))
+        except Exception:
+            image.close()
+            if material is not None:
+                material.close()
+            raise
+
+    def _start_material_worker(self, preview, success_message=None):
+        self._invalidate_material_workers()
+        state = self._material_request_state()
+        if self._material_workers:
+            self._material_pending = (preview, state, self._material_generation, success_message)
+            self._set_status("Cancelling previous material rendering…")
+            return
+        snapshot = self._material_snapshot()
+        worker = _MaterialWorker(snapshot, preview)
+        worker.generation = self._material_generation
+        worker.state = state
+        worker.success_message = success_message
+        self._material_workers.add(worker)
+        _MATERIAL_WORKERS.add(worker)
+        self.destroyed.connect(worker.cancel)
+        worker.result_ready.connect(
+            lambda result, composite, error, cancelled, w=worker:
+                self._material_result(w, result, composite, error, cancelled)
+        )
+        worker.progress.connect(
+            lambda completed, total, w=worker: self._material_progress_changed(
+                w, completed, total
+            )
+        )
+        worker.finished.connect(lambda w=worker: self._material_worker_finished(w))
+        self._set_status("Rendering material preview…" if preview else "Applying material…")
+        self._material_progress.setRange(0, 0)
+        self._material_progress.show()
+        self._update_material_action_state()
+        worker.start()
+
+    def _material_progress_changed(self, worker, completed, total):
+        if (sip.isdeleted(self) or worker.generation != self._material_generation
+                or total <= 0):
+            return
+        self._material_progress.setRange(0, 100)
+        self._material_progress.setValue(min(100, completed * 100 // total))
+        if completed >= total and worker.preview:
+            self._set_status("Compositing material preview…")
+
+    def _material_result(self, worker, result, composite, error, cancelled):
+        if sip.isdeleted(self):
+            if result is not None:
+                result.close()
+            if composite is not None:
+                composite.close()
+            return
+        try:
+            valid = (
+                not self._close_after_material
+                and worker.generation == self._material_generation
+                and self._material_state_matches(worker.state)
+            )
+            if valid and not cancelled and not error:
+                valid = (
+                    _material_image_fingerprint(self._working_image) == worker.image_fingerprint
+                    and _material_image_fingerprint(self._material) == worker.material_fingerprint
+                )
+        except Exception:
+            valid = False
+        if not valid or cancelled or error:
+            if result is not None:
+                result.close()
+            if composite is not None:
+                composite.close()
+            if valid and error:
+                if self._material_drop_transaction is not None:
+                    self._restore_material_drop_transaction(
+                        f"Material processing failed; prior settings restored: {error}"
+                    )
+                else:
+                    if worker.preview and self._preview_kind == "material":
+                        self._restore_atlas_view()
+                    if worker.preview:
+                        self._set_status(f"Material preview unavailable: {error}")
+                    else:
+                        self._show_error("Material application failed", RuntimeError(error))
+            elif not valid and worker.generation == self._material_generation:
+                if self._material_drop_transaction is not None:
+                    self._restore_material_drop_transaction(
+                        "Material result discarded because its target or settings changed."
+                    )
+                else:
+                    self._set_status("Material result discarded because the atlas or settings changed.")
+            return
+        if worker.preview:
+            result.close()
+            if self._present_material_preview(composite) and worker.success_message:
+                self._set_status(worker.success_message)
+        else:
+            self._commit_material_result(result, self._material_drop_transaction)
+
+    def _material_state_matches(self, state):
+        current = self._material_request_state()
+        return (current[0] is state[0] and current[1] is state[1]
+                and current[-1] is state[-1] and current[2:-1] == state[2:-1])
+
+    def _material_worker_finished(self, worker):
+        _MATERIAL_WORKERS.discard(worker)
+        self._material_workers.discard(worker)
+        worker.deleteLater()
+        if sip.isdeleted(self):
+            return
+        self._material_progress.setVisible(bool(self._material_workers))
+        self._update_material_action_state()
+        if self._close_after_material and not self._material_workers:
+            self.close()
+        elif self._material_pending and not self._material_workers:
+            preview, state, generation, success_message = self._material_pending
+            self._material_pending = None
+            try:
+                if generation == self._material_generation and self._material_state_matches(state):
+                    self._start_material_worker(preview, success_message)
+                else:
+                    self._set_status("Pending material request discarded because its state changed.")
+            except Exception as error:
+                if self._material_drop_transaction is not None:
+                    self._restore_material_drop_transaction(
+                        f"Material processing failed; prior settings restored: {error}"
+                    )
+                else:
+                    self._set_status(f"Material processing failed: {error}")
 
     def _align_material_to_region(self) -> None:
         if not 0 <= self._selected < len(self._regions):
@@ -9989,14 +10289,25 @@ class TextureAtlasBuilder(QWidget):
             if material_region is not None:
                 material_region.close()
 
-    def _show_material_preview(self) -> bool:
+    def _show_material_preview(self, *, success_message=None) -> bool:
         if (self._inspector.currentIndex() != 1 or not self._material_live_preview.isChecked()
                 or self._working_image is None or self._material is None
                 or not self._material_targets_available()):
             return False
         try:
-            with self._render_material() as material_preview:
-                preview = _render_atlas(material_preview, self._regions, self._detail_layers, self._shading_layers)
+            self._start_material_worker(True, success_message)
+            return True
+        except Exception as error:
+            if self._material_drop_transaction is not None:
+                self._restore_material_drop_transaction(
+                    f"Material preview failed; prior settings restored: {error}"
+                )
+            else:
+                self._set_status(f"Material preview unavailable: {error}")
+            return False
+
+    def _present_material_preview(self, preview) -> bool:
+        try:
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = preview
@@ -10095,7 +10406,12 @@ class TextureAtlasBuilder(QWidget):
         except Exception as error:
             if self._preview_kind == "material":
                 self._restore_atlas_view()
-            self._set_status(f"Material preview unavailable: {error}")
+            if self._material_drop_transaction is not None:
+                self._restore_material_drop_transaction(
+                    f"Material preview failed; prior settings restored: {error}"
+                )
+            else:
+                self._set_status(f"Material preview unavailable: {error}")
             return False
 
     def _apply_material(self) -> None:
@@ -10126,10 +10442,19 @@ class TextureAtlasBuilder(QWidget):
                     "Material apply refused because its target region changed or became protected."
                 )
                 return
-        rendered = None
+        try:
+            self._start_material_worker(False)
+        except Exception as error:
+            if transaction is not None:
+                self._restore_material_drop_transaction(
+                    f"Material application failed; prior state restored: {error}"
+                )
+            else:
+                self._show_error("Material application failed", error)
+
+    def _commit_material_result(self, rendered, transaction) -> None:
         previous = self._working_image
         try:
-            rendered = self._render_material()
             history_index = (
                 transaction["history_index"] if transaction is not None
                 else self._history_index
@@ -10313,6 +10638,7 @@ class TextureAtlasBuilder(QWidget):
             self._show_tiling_preview()
 
     def _restore_atlas_view(self) -> None:
+        self._invalidate_material_workers()
         self._material_preview_timer.stop()
         if self._preview_image is not None:
             self._preview_image.close()
@@ -14029,6 +14355,13 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        if self._material_workers:
+            self._close_after_material = True
+            self._material_preview_timer.stop()
+            self._invalidate_material_workers()
+            self._set_status("Cancelling material processing before closing…")
+            event.ignore()
+            return
         if self._material_drop_transaction is not None:
             self._restore_material_drop_transaction(
                 "Uncommitted material preview cancelled before closing."

@@ -78,6 +78,61 @@ def test_preview_controls_alpha_and_stale_preview(dialog):
     assert dialog._results["first"].getpixel((0, 0)) == (70, 65, 65, 33)
 
 
+def test_protected_anchor_preview_invalidates_stale_result(dialog):
+    load_pair(dialog)
+    mask = Image.new("L", (2, 2), 255)
+    try:
+        with patch("src.ui.linked_edge_dialog.Image.open", return_value=mask.copy()):
+            dialog.load_mask("first", "protected", "protect.png")
+        dialog.refresh_preview()
+        assert dialog._results["second"].getpixel((0, 0)) == (120, 90, 70, 177)
+        dialog.anchor_protected.setChecked(True)
+        assert not dialog.save_buttons["second"].isEnabled()
+        dialog.refresh_preview()
+        assert dialog._results["first"].getpixel((1, 0)) == (20, 40, 60, 33)
+        assert dialog._results["second"].getpixel((0, 0)) == (20, 40, 60, 177)
+    finally:
+        mask.close()
+
+
+def test_protected_anchor_project_roundtrip_and_legacy_default(dialog):
+    load_pair(dialog)
+    dialog.anchor_protected.setChecked(True)
+
+    class OpenBuffer(BytesIO):
+        def close(self):
+            pass
+
+    @contextmanager
+    def stage(_path, *, overwrite):
+        yield "memory.json"
+
+    output = OpenBuffer()
+    with patch("src.ui.linked_edge_dialog.Path.is_file", return_value=True), \
+         patch("src.ui.linked_edge_dialog.staged_output_path", stage), \
+         patch("builtins.open", return_value=output):
+        dialog.save_project("project.json")
+    data = json.loads(output.getvalue())
+    assert data["controls"]["anchor_protected"] is True
+
+    def restore(document):
+        with patch("builtins.open", return_value=BytesIO(json.dumps(document).encode())), \
+             patch("src.ui.linked_edge_dialog.Image.open",
+                   side_effect=lambda path: Image.new("RGBA", (2, 2))):
+            dialog.load_project("project.json")
+
+    dialog.anchor_protected.setChecked(False)
+    restore(data)
+    assert dialog.anchor_protected.isChecked()
+    del data["controls"]["anchor_protected"]
+    restore(data)
+    assert not dialog.anchor_protected.isChecked()
+    data["controls"]["anchor_protected"] = 1
+    with pytest.raises(ValueError, match="protected anchor"):
+        restore(data)
+    assert not dialog.anchor_protected.isChecked()
+
+
 def test_queued_horizontal_vertical_links_preview_together_with_protection(dialog):
     load_pair(dialog)
     dialog._images["second"].putpixel((0, 1), (100, 20, 40, 177))
@@ -423,6 +478,7 @@ def test_project_roundtrip_portable_queue_draft_masks_and_controls(dialog, tmp_p
     dialog.color_tolerance_box.setValue(43.2)
     dialog.color_tolerance_enabled.setChecked(True)
     dialog.unify_corners.setChecked(True)
+    dialog.anchor_protected.setChecked(True)
     dialog.refresh_preview()
     expected = {slot: image.tobytes() for slot, image in dialog._results.items()}
     project = assets / "seams.json"
@@ -442,6 +498,7 @@ def test_project_roundtrip_portable_queue_draft_masks_and_controls(dialog, tmp_p
     assert dialog.color_tolerance_enabled.isChecked()
     assert dialog.color_tolerance_box.value() == 43.2
     assert dialog.unify_corners.isChecked()
+    assert dialog.anchor_protected.isChecked()
     assert not dialog._results
     dialog.refresh_preview()
     assert {slot: image.tobytes() for slot, image in dialog._results.items()} == expected
@@ -454,13 +511,16 @@ def test_legacy_project_defaults_corner_unification_off(dialog, tmp_path):
     dialog.load_image("second", str(assets / "second.png"))
     project = assets / "seams.json"
     dialog.unify_corners.setChecked(True)
+    dialog.anchor_protected.setChecked(True)
     dialog.save_project(str(project))
     data = json.loads(project.read_text())
     del data["controls"]["unify_corners"]
+    del data["controls"]["anchor_protected"]
     project.write_text(json.dumps(data))
     dialog.unify_corners.setChecked(True)
     dialog.load_project(str(project))
     assert not dialog.unify_corners.isChecked()
+    assert not dialog.anchor_protected.isChecked()
     data["controls"]["unify_corners"] = 1
     project.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="unify corners"):

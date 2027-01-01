@@ -79,7 +79,8 @@ and interactive height-map painting are not yet available in the inspector.
   Confidence is heuristic, not semantic recognition. Locked regions and
   transparent pixels are excluded, and source pixels are unchanged.
   Stability compares candidate-mask overlap across neighboring sensitivity
-  settings; it does not evaluate manual corrections.
+  settings; it does not evaluate manual corrections. Texture and boundary
+  evidence account for alpha so hidden RGB does not distort soft-edge scores.
   Expand or contract the reviewed mask one pixel at a time using the selected
   connectivity; expansion does not follow material boundaries. Refinement
   processes bounded row chunks and can be cancelled; candidate preview still
@@ -88,7 +89,9 @@ and interactive height-map painting are not yet available in the inspector.
   detection. For small, fully opaque images with a uniform border, textured
   islands may also be detected when grid detection is inconclusive. Opaque
   grid boundaries require broad line coverage, so partial boundaries can be
-  missed even when they are visually apparent.
+  missed even when they are visually apparent. A fallback can detect soft or
+  unevenly spaced full-length boundaries between relatively flat color
+  plateaus; artwork with similar bands can still be mistaken for a grid.
 - Save and recover projects, undo edits, create tiled previews, and queue
   multiple linked region edges for one simultaneous correction. Blend distance
   and strength are adjustable; shared corners are averaged from the same source
@@ -157,10 +160,11 @@ and interactive height-map painting are not yet available in the inspector.
   one atlas-coordinate pattern across rectangular and polygon regions. Locked
   shapes remain unchanged, including where they overlap unlocked regions.
   Without repetition, the material is fitted to the atlas once per preview or
-  application. A single region can reach 2048 × 2048 pixels subject to an
-  estimated memory budget; the sum of all region bounding-box areas remains
-  limited to 16 million pixels. Atlas Builder material rendering is synchronous;
-  the core mapping API supports cooperative cancellation.
+  application. Material sampling uses bounded blocks and cooperative
+  cancellation; Builder preview and Apply run in the background with progress.
+  The atlas and sum of region bounding-box areas remain limited to 16 million
+  pixels, and other mapping and mesh limits still apply. Full 4096² and 8K
+  atlases are not yet supported.
 - The separate two-image continuous-material preview offers cover, contain and
   stretch fits when repetition is off. Contain leaves margins unchanged and
   currently requires zero rotation, offset and bend. This tool exports copies

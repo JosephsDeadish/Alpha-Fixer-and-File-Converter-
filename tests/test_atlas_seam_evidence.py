@@ -2,6 +2,7 @@
 import numpy as np
 import pytest
 
+from src.core import alpha_processor
 from src.core.alpha_processor import (
     AtlasDetectionCancelled,
     capture_atlas_evidence,
@@ -202,3 +203,101 @@ def test_cancel_hook_does_not_change_numeric_results():
 
     assert actual == expected
     assert checked_evidence == baseline_evidence
+
+
+def _irregular_atlas(texture=6, gutter=0):
+    """Four unevenly sized, lightly textured cells (widths 72/24, heights 20/76)."""
+    rng = np.random.default_rng(7)
+    rgb = np.full((96, 96, 3), 20, dtype=np.float32)
+    rgb[:20, :72] = (60, 50, 40)
+    rgb[:20, 72 + gutter:] = (190, 140, 90)
+    rgb[20 + gutter:, :72] = (140, 90, 60)
+    rgb[20 + gutter:, 72 + gutter:] = (100, 130, 90)
+    rgb += rng.uniform(-texture, texture, rgb.shape)
+    return rgb
+
+
+def _blur(rgb, width):
+    for axis in (0, 1):
+        pad = [(width // 2, width // 2) if a == axis else (0, 0) for a in range(3)]
+        windows = np.lib.stride_tricks.sliding_window_view(
+            np.pad(rgb, pad, mode="edge"), width, axis=axis,
+        )
+        rgb = windows.mean(axis=-1)
+    return rgb
+
+
+@pytest.mark.parametrize("width", (5, 9))
+def test_soft_textured_boundaries_in_irregular_atlas(width):
+    rgb = np.rint(_blur(_irregular_atlas(), width)).astype(np.uint8)
+    alpha = np.full((96, 96), 255, dtype=np.uint8)
+
+    cells, evidence = scan(alpha, rgb=rgb)
+
+    assert evidence["method"] == "soft_boundaries"
+    expected = [(0, 0, 72, 20), (72, 0, 24, 20), (0, 20, 72, 76), (72, 20, 24, 76)]
+    assert len(cells) == 4
+    for cell, wanted in zip(cells, expected):
+        assert np.abs(np.subtract(cell, wanted)).max() <= 1
+    for axis in ("rows", "columns"):
+        assert evidence["soft_boundaries"][axis]["accepted"] == 1
+
+
+def test_uneven_sharp_boundaries_and_closely_spaced_cells():
+    alpha = np.full((96, 96), 255, dtype=np.uint8)
+    rgb = _irregular_atlas().astype(np.uint8)
+    cells, _ = scan(alpha, rgb=rgb)
+    assert cells == [(0, 0, 72, 20), (72, 0, 24, 20),
+                     (0, 20, 72, 76), (72, 20, 24, 76)]
+
+    # Neighbouring boundaries only 10 px apart must not merge.
+    colors = np.array([(200, 40, 40), (40, 200, 40), (40, 40, 200)])
+    bands = np.repeat([0, 1, 2], (30, 10, 24))
+    rgb = colors[(bands[:, None] + bands[None, :]) % 3].astype(np.float32)
+    rgb = np.rint(_blur(rgb, 3)).astype(np.uint8)
+    cells, _ = scan(np.full((64, 64), 255, dtype=np.uint8), rgb=rgb)
+    assert len(cells) == 9
+    assert sorted({cell[2] for cell in cells}) == [10, 24, 30]
+
+
+@pytest.mark.parametrize("kind", ("gradient", "steep", "waves", "noise", "one_axis"))
+def test_smooth_or_textured_content_is_not_split(kind):
+    y, x = np.indices((96, 96)).astype(np.float32)
+    rng = np.random.default_rng(3)
+    if kind == "gradient":
+        red, green = x * 2, y * 2
+    elif kind == "steep":
+        red, green = np.clip(x * 8 - 256, 0, 255), np.clip(y * 8 - 256, 0, 255)
+    elif kind == "waves":
+        red = 128 + 90 * np.sin(x * np.pi / 16)
+        green = 128 + 90 * np.sin(y * np.pi / 16)
+    elif kind == "noise":
+        red, green = rng.uniform(60, 190, (2, 96, 96))
+    else:
+        red = np.where(x < 48, 60.0, 180.0)
+        red = _blur(np.dstack([red] * 3), 7)[:, :, 0]
+        green = y
+    rgb = np.dstack([red, green, np.full_like(x, 90)]).astype(np.uint8)
+
+    cells, evidence = scan(np.full((96, 96), 255, dtype=np.uint8), rgb=rgb)
+
+    assert cells == []
+    assert evidence["method"] == "inconclusive"
+
+
+def test_soft_boundary_pass_is_cancellable(monkeypatch):
+    rgb = _blur(_irregular_atlas(), 7).astype(np.uint8)
+    original = alpha_processor._atlas_plateau_boundaries
+    entered = []
+
+    def tracked(*args):
+        entered.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(alpha_processor, "_atlas_plateau_boundaries", tracked)
+    with pytest.raises(AtlasDetectionCancelled):
+        detect_atlas_cells(
+            np.full((96, 96), 255, dtype=np.uint8), rgb=rgb,
+            cancel_check=lambda: bool(entered),
+        )
+    assert len(entered) == 1

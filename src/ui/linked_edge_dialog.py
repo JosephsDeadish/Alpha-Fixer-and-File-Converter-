@@ -263,6 +263,14 @@ class LinkedEdgeDialog(_ResponsiveAtlasDialog):
         )
         self.unify_corners.toggled.connect(self._invalidate)
         form.addRow(self.unify_corners)
+        self.anchor_protected = QCheckBox("Match unprotected edges to protected pixels")
+        self.anchor_protected.setToolTip(
+            "Use a protected pixel's original color as the target for its "
+            "unprotected partner. Conflicting links and partial strength can "
+            "leave a difference."
+        )
+        self.anchor_protected.toggled.connect(self._invalidate)
+        form.addRow(self.anchor_protected)
         layout.addLayout(form)
         self.link_list = QListWidget()
         self.link_list.setAccessibleName("Queued edge links")
@@ -590,6 +598,7 @@ class LinkedEdgeDialog(_ResponsiveAtlasDialog):
                 if self.color_tolerance_enabled.isChecked() else None
             ),
             unify_corners=self.unify_corners.isChecked(),
+            anchor_protected=self.anchor_protected.isChecked(),
         )
         self._invalidate()
         self._results = results
@@ -638,6 +647,8 @@ class LinkedEdgeDialog(_ResponsiveAtlasDialog):
         }
         if self.unify_corners.isChecked():
             project["controls"]["unify_corners"] = True
+        if self.anchor_protected.isChecked():
+            project["controls"]["anchor_protected"] = True
         data = json.dumps(project, ensure_ascii=True, allow_nan=False, indent=2).encode("utf-8")
         if len(data) > _PROJECT_MAX_BYTES or len(self._link_queue) > MAX_LINKS:
             raise ValueError("Project exceeds the size or link limit")
@@ -703,10 +714,12 @@ class LinkedEdgeDialog(_ResponsiveAtlasDialog):
                             "color_tolerance"}
             if (not isinstance(controls, dict)
                     or not control_keys <= set(controls)
-                    or not set(controls) <= control_keys | {"unify_corners"}):
+                    or not set(controls) <= control_keys | {"unify_corners", "anchor_protected"}):
                 raise ValueError("Invalid controls")
             if type(controls.get("unify_corners", False)) is not bool:
                 raise ValueError("Invalid unify corners")
+            if type(controls.get("anchor_protected", False)) is not bool:
+                raise ValueError("Invalid protected anchor")
             _number(controls["blend_width"], 1, 1024, "blend width", integer=True)
             _number(controls["strength"], 0, 1, "strength")
             if type(controls["color_tolerance_enabled"]) is not bool:
@@ -738,6 +751,7 @@ class LinkedEdgeDialog(_ResponsiveAtlasDialog):
         self.color_tolerance_box.setValue(controls["color_tolerance"])
         self.color_tolerance_enabled.setChecked(controls["color_tolerance_enabled"])
         self.unify_corners.setChecked(controls.get("unify_corners", False))
+        self.anchor_protected.setChecked(controls.get("anchor_protected", False))
         self._invalidate()
         self._update_queue_controls()
 

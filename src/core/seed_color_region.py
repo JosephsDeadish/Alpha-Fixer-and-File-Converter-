@@ -67,6 +67,69 @@ def _luminance_u8(pixels, cancel_check=None, progress_callback=None) -> np.ndarr
     return luminance
 
 
+def _weighted_box_mean(values, alpha, cancel_check=None):
+    """Box mean of straight colors weighted by alpha, in bounded tiles."""
+    height, width = alpha.shape
+    result = np.empty_like(values)
+    for rows, cols in _tiles(height, width):
+        _check_cancelled(cancel_check)
+        top, bottom = max(0, rows.start - 2), min(height, rows.stop + 2)
+        left, right = max(0, cols.start - 2), min(width, cols.stop + 2)
+        padding = (
+            (max(0, 2 - rows.start), max(0, rows.stop + 2 - height)),
+            (max(0, 2 - cols.start), max(0, cols.stop + 2 - width)),
+        )
+        weights = np.pad(alpha[top:bottom, left:right], padding, mode="edge")
+
+        def sums(plane):
+            integral = np.pad(
+                np.cumsum(np.cumsum(plane, axis=0, dtype=np.int64),
+                          axis=1, dtype=np.int64),
+                ((1, 0), (1, 0)),
+            )
+            return (integral[5:, 5:] - integral[:-5, 5:]
+                    - integral[5:, :-5] + integral[:-5, :-5])
+
+        denominator = sums(weights)
+        channels = 1 if values.ndim == 2 else values.shape[2]
+        for channel in range(channels):
+            source = values if values.ndim == 2 else values[:, :, channel]
+            plane = np.pad(source[top:bottom, left:right], padding, mode="edge")
+            numerator = sums(plane.astype(np.int32) * weights)
+            mean = np.zeros_like(denominator)
+            np.floor_divide(numerator + denominator // 2, denominator,
+                            out=mean, where=denominator != 0)
+            target = result[rows, cols]
+            if values.ndim != 2:
+                target = target[:, :, channel]
+            target[:] = mean
+    return result
+
+
+def _material_features(pixels, cancel_check=None, progress_callback=None):
+    """Compute local color and texture without sampling invisible RGB."""
+    alpha = pixels[:, :, 3]
+    _check_cancelled(cancel_check)
+    opaque = bool(np.all(alpha == 255))
+
+    def mean(values, mode):
+        _check_cancelled(cancel_check)
+        if not opaque:
+            return _weighted_box_mean(values, alpha, cancel_check)
+        with Image.fromarray(values, mode) as source:
+            with source.filter(ImageFilter.BoxBlur(2)) as filtered:
+                return np.asarray(filtered).copy()
+
+    color = mean(pixels[:, :, :3], "RGB")
+    luminance = _luminance_u8(pixels, cancel_check, progress_callback)
+    local_mean = mean(luminance, "L")
+    residual = np.subtract(luminance, local_mean, dtype=np.int16)
+    np.abs(residual, out=residual)
+    texture = mean(residual.astype(np.uint8), "L")
+    _check_cancelled(cancel_check)
+    return color, texture
+
+
 def detect_seed_color_region(
     image: Image.Image,
     seed: tuple[int, int],
@@ -87,7 +150,9 @@ def detect_seed_color_region(
     per-channel difference between each pair of neighboring pixels; color and
     alpha tolerances still bound drift from the seed. Fully transparent pixels
     are always excluded, regardless of their hidden RGB. Partially transparent
-    pixels are selected normally; their original alpha is not changed.
+    pixels are selected normally; their original alpha is not changed. Texture
+    mode uses alpha-weighted local color and texture, so invisible RGB cannot
+    distort material matching near soft or transparent boundaries.
 
     The result has atlas-compatible x, y, width, height, and mask_runs fields.
     Runs are sorted [relative_y, inclusive_left, exclusive_right] spans; their
@@ -140,28 +205,11 @@ def detect_seed_color_region(
         comparison_rgb = pixels[:, :, :3]
         texture = None
         if texture_tolerance is not None:
-            with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
-                with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
-                    local_rgb = np.asarray(smooth).copy()
-            comparison_rgb = local_rgb
-            _check_cancelled(cancel_check)
-            luminance = _luminance_u8(
+            comparison_rgb, texture = _material_features(
                 pixels, cancel_check,
                 (lambda _completed, _total: progress_callback(0, height))
                 if progress_callback is not None else None,
             )
-            with Image.fromarray(luminance, "L") as luma_image:
-                with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
-                    local_mean = np.asarray(local_mean_image).copy()
-            _check_cancelled(cancel_check)
-            residual = np.subtract(luminance, local_mean, dtype=np.int16)
-            np.abs(residual, out=residual)
-            residual = residual.astype(np.uint8)
-            with Image.fromarray(residual, "L") as residual_image:
-                with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
-                    texture = np.asarray(texture_image).copy()
-            del luminance, local_mean, residual
-            _check_cancelled(cancel_check)
             texture_seed = int(texture[y, x])
 
         eligible = np.empty((height, width), dtype=bool)
@@ -341,7 +389,12 @@ def rank_seed_color_candidates(
     cancel_check=None,
     progress_callback=None,
 ) -> list[dict]:
-    """Return distinct sensitivity candidates ranked by heuristic confidence."""
+    """Return distinct sensitivity candidates ranked by heuristic confidence.
+
+    Boundary strength includes alpha changes, and discounts RGB contrast where
+    either side is translucent. Confidence is a relative heuristic, not a
+    calibrated probability.
+    """
     if not isinstance(image, Image.Image):
         raise ValueError("image must be a Pillow image")
     width, height = image.size
@@ -368,29 +421,13 @@ def rank_seed_color_candidates(
     feature_rgb = pixels[:, :, :3]
     texture_feature = None
     if texture_tolerance is not None:
-        with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
-            with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
-                feature_rgb = np.asarray(smooth).copy()
-        _check_cancelled(cancel_check)
-        luminance = _luminance_u8(
+        feature_rgb, texture_feature = _material_features(
             pixels, cancel_check,
             (lambda _completed, _total: progress_callback(
                 0, len(profiles) * (height + 7),
             ))
             if progress_callback is not None else None,
         )
-        with Image.fromarray(luminance, "L") as luma_image:
-            with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
-                local_mean = np.asarray(local_mean_image).copy()
-        _check_cancelled(cancel_check)
-        residual = np.subtract(luminance, local_mean, dtype=np.int16)
-        np.abs(residual, out=residual)
-        residual = residual.astype(np.uint8)
-        with Image.fromarray(residual, "L") as residual_image:
-            with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
-                texture_feature = np.asarray(texture_image).copy()
-        del luminance, local_mean, residual
-        _check_cancelled(cancel_check)
     x, y = seed
     candidates = []
     detect = detector or detect_seed_color_region
@@ -518,13 +555,24 @@ def rank_seed_color_candidates(
                 boundary = mask[current] & ~mask[neighbor]
                 if np.any(boundary):
                     edge_count += int(boundary.sum()) * 3
+                    alpha_difference = np.subtract(
+                        pixels[current][:, :, 3], pixels[neighbor][:, :, 3],
+                        dtype=np.int16,
+                    )
+                    np.abs(alpha_difference, out=alpha_difference)
+                    shared_alpha = np.minimum(
+                        pixels[current][:, :, 3], pixels[neighbor][:, :, 3],
+                    ).astype(np.int16)
                     for channel in range(3):
                         difference = np.subtract(
                             feature_rgb[current][:, :, channel],
                             feature_rgb[neighbor][:, :, channel],
-                            dtype=np.int16,
+                            dtype=np.int32,
                         )
                         np.abs(difference, out=difference)
+                        difference *= shared_alpha
+                        difference //= 255
+                        np.maximum(difference, alpha_difference, out=difference)
                         edge_sum += int(np.sum(
                             difference, where=boundary, dtype=np.uint64,
                         ))

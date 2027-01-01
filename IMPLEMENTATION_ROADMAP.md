@@ -50,14 +50,36 @@ these changes and the existing protection and geometry behavior. A native 2K
 Poly Haven CC0 wood texture was mapped over a 2K region with shading and alpha
 preserved; measured peak RSS was 200,164 KiB on Linux. This does not establish
 full 4K/8K support: the 16-million-pixel atlas/seed cap, region and mesh work
-limits, full-image preview buffers, and synchronous Builder material rendering
-remain. Cancellation is cooperative and cannot interrupt individual Pillow
+limits and full-image preview buffers remained at that checkpoint. Cancellation
+is cooperative and cannot interrupt individual Pillow
 operations. Real-world multi-category visual acceptance remains open.
 An offscreen Builder workflow using native 2K Poly Haven wood and pine-bark
 textures also verified preview, apply, undo and redo with synthetic varied alpha,
 a polygon and a locked area; peak RSS was 445 MiB including test arrays.
 Seed selection on both textures produced valid results at some settings; the
 pine texture exceeded the existing 8,192-run cap at broader settings.
+
+Advanced Atlas follow-up — partial: Builder material preview and Apply now use
+background workers with progress, cooperative cancellation, stale-result
+checks and transactional undo. Mapping samples bounded blocks; native 4K UHD
+(3840×2160) wood and bark mapping was measured at 232 MiB peak RSS on Linux.
+The 16-million-pixel atlas/seed cap still excludes 4096² and 8K, and full-image
+buffers and mesh limits remain. Opaque-grid detection adds a conservative
+soft-boundary fallback for full-length, relatively flat color plateaus;
+alpha-aware texture and boundary evidence reduces hidden-RGB contamination in
+seed suggestions. The separate linked-edge dialog can optionally anchor an
+unprotected edge to its protected partner. These are heuristics, not semantic
+recognition or general contour fitting; conflicting links and partial strength
+can leave seams unmatched. Detection of fully textured grids, representative
+character/creature/armor/vegetation workflows, 4096²/8K processing, automatic
+orientation and broad real-asset visual acceptance remain open.
+Core checks on native 2K wood, bark, denim, dirt and metal used irregular masks,
+varied alpha and protected pixels. A before/after contact sheet was visually
+inspected for four manually drawn planar replacements on a 2K composite made
+from real texture crops. The metal and dirt results were very dark and the
+curved denim did not follow the bend; this is not Builder Smart Apply or
+production-atlas acceptance. On Linux, 195 UI tests passed and one failed due
+to a test mocking error; that test passed separately after correction.
 
 ## Verified starting point
 

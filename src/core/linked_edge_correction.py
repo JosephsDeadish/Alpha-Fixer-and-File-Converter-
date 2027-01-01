@@ -63,6 +63,7 @@ def correct_linked_edges_batch(
     protected: Mapping[Hashable, Image.Image] | None = None,
     color_tolerance: float | None = None,
     unify_corners: bool = False,
+    anchor_protected: bool = False,
 ) -> dict[Hashable, Image.Image]:
     """Return corrected RGBA copies for all images, using a shared snapshot.
 
@@ -92,6 +93,9 @@ def correct_linked_edges_batch(
     unprotected endpoint groups sharing their original-color mean.
     Full-strength matches then agree at these junctions; protected pixels and
     partially blended seams need not.
+    With ``anchor_protected``, a protected pixel supplies the target color
+    for its unprotected partner instead of their average. This applies per
+    paired sample and does not change protected or transparent pixels.
     """
     if not isinstance(images, Mapping) or not 1 <= len(images) <= MAX_IMAGES:
         raise ValueError(f"images must contain 1 to {MAX_IMAGES} images")
@@ -99,6 +103,8 @@ def correct_linked_edges_batch(
         raise ValueError("blend_width must be an integer from 1 to 1024")
     if type(unify_corners) is not bool:
         raise ValueError("unify_corners must be a boolean")
+    if type(anchor_protected) is not bool:
+        raise ValueError("anchor_protected must be a boolean")
     if (type(strength) not in (int, float)
             or not math.isfinite(strength) or not 0 <= strength <= 1):
         raise ValueError("strength must be a finite number from 0 to 1")
@@ -374,6 +380,13 @@ def correct_linked_edges_batch(
         second_allowed = (np.ones(second_flat.size, dtype=bool)
                           if protections[second_index] is None
                           else ~protections[second_index].ravel()[second_flat])
+        if anchor_protected:
+            first_anchored = ~first_allowed & second_allowed
+            second_anchored = first_allowed & ~second_allowed
+            first_colors = first_pixels[first_y, first_x, :3][valid]
+            second_colors = second_pixels[second_y, second_x, :3][valid]
+            valid_targets[first_anchored] = first_colors[first_anchored]
+            valid_targets[second_anchored] = second_colors[second_anchored]
         if unify_corners:
             for along_index in {0, first_length - 1}:
                 if (not valid[along_index, 0]

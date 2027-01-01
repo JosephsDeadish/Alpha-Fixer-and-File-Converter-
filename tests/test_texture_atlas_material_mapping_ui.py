@@ -25,9 +25,23 @@ def builder(tmp_path):
     })
     widget._material = Image.new("RGBA", (2, 2), (240, 20, 40, 255))
     widget._inspector.setCurrentIndex(1)
+    apply = widget._apply_material
+
+    def apply_and_wait():
+        apply()
+        for _ in range(500):
+            if not widget._material_workers:
+                break
+            QTest.qWait(10)
+
+    widget._apply_material = apply_and_wait
     yield widget
     widget._autosave_timer.stop()
     widget.close()
+    for _ in range(500):
+        if not widget._material_workers:
+            break
+        QTest.qWait(10)
     sip.delete(widget)
     app.processEvents()
 

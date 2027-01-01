@@ -1156,6 +1156,73 @@ def _atlas_line_mask(
     return result
 
 
+_ATLAS_PROFILE_SEGMENTS = 16
+# (half-width of the ignored transition, plateau length required on each side).
+# Plateaus are longer than the transition so ramps and waves do not qualify.
+_ATLAS_SOFT_SCALES = ((0, 4), (2, 6), (4, 10), (8, 18))
+
+
+def _atlas_plateau_boundaries(
+    colors: "np.ndarray", axis: int, cancel_check=None,
+) -> list[int]:
+    """Find full-length steps between two flat colour plateaus along one axis.
+
+    Each line is reduced to a few segment means, which suppresses fine texture
+    and keeps working memory proportional to the line count. A position counts
+    only when almost every segment changes colour and is flat on both sides.
+    """
+    lines, cross = colors.shape[axis], colors.shape[1 - axis]
+    segments = min(_ATLAS_PROFILE_SEGMENTS, cross // 4)
+    if segments < 2:
+        return []
+    starts = np.arange(segments) * cross // segments
+    sizes = np.diff(np.append(starts, cross)).astype(np.float32)
+    profile = np.empty((lines, segments, 3), dtype=np.float32)
+    batch_size = max(1, min(128, _ATLAS_MAX_BATCH_PIXELS // cross))
+    for start in range(0, lines, batch_size):
+        _check_atlas_cancelled(cancel_check)
+        end = start + batch_size
+        if axis == 0:
+            sums = np.add.reduceat(
+                colors[start:end], starts, axis=1, dtype=np.float32,
+            )
+            profile[start:end] = sums / sizes[:, None]
+        else:
+            sums = np.add.reduceat(
+                colors[:, start:end], starts, axis=0, dtype=np.float32,
+            )
+            profile[start:end] = (sums / sizes[:, None, None]).transpose(1, 0, 2)
+
+    boundaries: list[int] = []
+    for gap, length in _ATLAS_SOFT_SCALES:
+        _check_atlas_cancelled(cancel_check)
+        reach = gap + length
+        if lines < 2 * reach:
+            break
+        windows = np.lib.stride_tricks.sliding_window_view(
+            profile, length, axis=0,
+        )
+        means = windows.mean(axis=-1)
+        spread = (windows.max(axis=-1) - windows.min(axis=-1)).max(axis=2)
+        # Candidate p compares [p-reach, p-gap) with [p+gap, p+reach).
+        count = lines - 2 * reach + 1
+        after = reach + gap
+        step = np.abs(means[after:after + count] - means[:count]).max(axis=2)
+        roughness = np.maximum(spread[:count], spread[after:after + count])
+        plateau_step = (step >= 10.0) & (roughness <= 2.0 + 0.12 * step)
+        matches = np.flatnonzero(plateau_step.mean(axis=1) >= 0.85) + reach
+        _check_atlas_cancelled(cancel_check)
+        if not matches.size:
+            continue
+        # A run is centred on the transition. Smaller scales win, so a wider
+        # window cannot merge boundaries already resolved between close cells.
+        for run in np.split(matches, np.flatnonzero(np.diff(matches) > 1) + 1):
+            middle = int(run[0] + run[-1] + 1) // 2
+            if all(abs(middle - other) >= reach for other in boundaries):
+                boundaries.append(middle)
+    return sorted(boundaries)
+
+
 def detect_atlas_cells(
     alpha: "np.ndarray",
     min_size: int = 4,
@@ -1190,7 +1257,16 @@ def detect_atlas_cells(
         gutter lines and strong aligned color boundaries can be used as a
         conservative fallback for regular opaque or tightly packed grids.
         This fallback is opt-in; transparent-gutter detection remains the
-        default.
+        default. If the sharp-edge test finds no grid, a last pass looks for
+        soft (up to about 16 px wide) or unevenly spaced boundaries between
+        flat colour plateaus.
+
+        These are heuristics with known limitations: the colour fallbacks
+        only produce full-width/height grids, not freely packed or staggered
+        rectangles; the soft pass needs boundaries on both axes; textured or
+        shaded cells, low-contrast neighbours and very narrow cells are often
+        missed; and artwork that really consists of flat full-length bands
+        cannot be told apart from an atlas.
     cancel_check:
         Optional zero-argument callable. If it returns true, detection raises
         ``AtlasDetectionCancelled`` instead of returning partial results.
@@ -1418,8 +1494,30 @@ def detect_atlas_cells(
         w, _strong_boundaries(col_edges, col_coverage, "columns"),
     )
     _check_atlas_cancelled(cancel_check)
+
+    def _soft_cells() -> list[tuple[int, int, int, int]]:
+        spans = []
+        for axis, name in enumerate(("rows", "columns")):
+            size = colors.shape[axis]
+            found = _atlas_plateau_boundaries(colors, axis, cancel_check)
+            accepted = [b for b in found if min_size <= b <= size - min_size]
+            if evidence is not None:
+                evidence.setdefault("soft_boundaries", {})[name] = {
+                    "count": len(found),
+                    "accepted": len(accepted),
+                    "samples": found[:_ATLAS_EVIDENCE_SAMPLE_LIMIT],
+                }
+            if not accepted:
+                return []
+            spans.append(_segments(size, accepted))
+        cells = _valid_cells(*spans, alpha)
+        _check_atlas_cancelled(cancel_check)
+        if cells and evidence is not None:
+            evidence["method"] = "soft_boundaries"
+        return cells
+
     if len(tight_rows) <= 1 or len(tight_cols) <= 1:
-        return []
+        return _soft_cells()
 
     # Reject irregular/high-frequency layouts where edge peaks cannot support
     # a stable grid estimate. The opt-in mode favors missed detections over
@@ -1428,10 +1526,12 @@ def detect_atlas_cells(
         _check_atlas_cancelled(cancel_check)
         lengths = np.asarray([end - start for start, end in spans], dtype=np.float32)
         if lengths.size > 1 and float(np.std(lengths) / max(float(np.mean(lengths)), 1.0)) > 0.45:
-            return []
+            return _soft_cells()
     cells = _valid_cells(tight_rows, tight_cols, alpha)
     _check_atlas_cancelled(cancel_check)
-    if cells and evidence is not None:
+    if not cells:
+        return _soft_cells()
+    if evidence is not None:
         evidence["method"] = "opaque_boundaries"
     return cells
 

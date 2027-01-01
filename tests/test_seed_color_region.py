@@ -535,11 +535,93 @@ def test_candidate_edge_scoring_matches_reference_across_tiles(monkeypatch):
         for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             ny, nx = y + dy, x + dx
             if 0 <= ny < 5 and 0 <= nx < 7 and not mask[ny, nx]:
-                differences.extend(np.abs(
+                alpha = int(pixels[y, x, 3])
+                neighbor_alpha = int(pixels[ny, nx, 3])
+                rgb_difference = np.abs(
                     pixels[y, x, :3].astype(int) - pixels[ny, nx, :3].astype(int)
+                ) * min(alpha, neighbor_alpha) // 255
+                differences.extend(np.maximum(
+                    rgb_difference, abs(alpha - neighbor_alpha),
                 ))
     expected = min(100.0, np.mean(differences) / (255 * 0.72) * 100)
     assert candidate["edge_score"] == pytest.approx(expected)
+
+
+def test_alpha_weighted_box_mean_matches_reference_across_tiles(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 7)
+    rng = np.random.default_rng(42)
+    rgb = rng.integers(0, 256, (6, 9, 3), dtype=np.uint8)
+    alpha = rng.integers(0, 256, (6, 9), dtype=np.uint8)
+    alpha[:3, :3] = 0
+    expected = np.zeros_like(rgb)
+    padded_rgb = np.pad(rgb, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    padded_alpha = np.pad(alpha, 2, mode="edge").astype(np.int64)
+    for y in range(6):
+        for x in range(9):
+            weights = padded_alpha[y:y + 5, x:x + 5]
+            denominator = weights.sum()
+            if denominator:
+                total = (padded_rgb[y:y + 5, x:x + 5].astype(np.int64)
+                         * weights[:, :, None]).sum(axis=(0, 1))
+                expected[y, x] = (total + denominator // 2) // denominator
+    assert np.array_equal(seed_region._weighted_box_mean(rgb, alpha), expected)
+
+
+def test_alpha_weighted_box_mean_cancels_between_tiles(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 8)
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        return checks == 2
+
+    with pytest.raises(SeedSelectionCancelled):
+        seed_region._weighted_box_mean(
+            np.ones((5, 5, 3), dtype=np.uint8),
+            np.ones((5, 5), dtype=np.uint8), cancel,
+        )
+    assert checks == 2
+
+
+@pytest.mark.parametrize("texture_tolerance", [None, 4])
+def test_hidden_rgb_does_not_change_selection_or_suggestion_confidence(texture_tolerance):
+    rng = np.random.default_rng(13)
+    pixels = np.zeros((14, 18, 4), dtype=np.uint8)
+    pixels[3:11, 4:14] = (100, 145, 75, 255)
+    pixels[3, 5:13, 3] = np.arange(8, dtype=np.uint8) * 28 + 20
+    variant = pixels.copy()
+    hidden = variant[:, :, 3] == 0
+    variant[hidden, :3] = rng.integers(0, 256, (hidden.sum(), 3), dtype=np.uint8)
+    options = dict(color_tolerance=10, texture_tolerance=texture_tolerance)
+    with Image.fromarray(pixels) as first, Image.fromarray(variant) as second:
+        region = detect_seed_color_region(first, (8, 6), **options)
+        assert region == detect_seed_color_region(second, (8, 6), **options)
+        assert selected(region, first.size)[3:11, 4:14].all()
+        assert rank_seed_color_candidates(first, (8, 6), **options) == (
+            rank_seed_color_candidates(second, (8, 6), **options)
+        )
+
+
+def test_candidate_edge_confidence_recognizes_alpha_boundary():
+    region = {"x": 1, "y": 1, "width": 3, "height": 3,
+              "mask_runs": [[row, 0, 3] for row in range(3)]}
+    pixels = np.full((5, 5, 4), (80, 90, 100, 255), dtype=np.uint8)
+
+    def score(data):
+        with Image.fromarray(data) as image:
+            return rank_seed_color_candidates(
+                image, (2, 2), gradient_tolerance=24,
+                detector=lambda *_args, **_kwargs: region,
+            )[0]
+
+    flat = score(pixels)
+    pixels[:, :, 3] = 0
+    pixels[1:4, 1:4, 3] = 255
+    outlined = score(pixels)
+    assert flat["edge_score"] == 0
+    assert outlined["edge_score"] == 100
+    assert outlined["confidence"] > flat["confidence"]
 
 
 def test_candidate_scoring_cancels_within_long_run(monkeypatch):
