@@ -168,7 +168,8 @@ def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
     previews = []
 
     def cancel_preview(
-            before, after, region_name, *, candidate_layer, render_candidate):
+            before, after, region_name, *, candidate_layer, anchor_bounds,
+            render_candidate):
         previews.append((before.tobytes(), after.tobytes(), region_name))
         candidate_layer["match_lighting"] = 0
         refreshed = render_candidate()
@@ -193,7 +194,8 @@ def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
     np.testing.assert_array_equal(np.asarray(builder._working_image), original)
 
     def adjust_preview(
-            _before, _after, _region_name, *, candidate_layer, render_candidate):
+            _before, _after, _region_name, *, candidate_layer, anchor_bounds,
+            render_candidate):
         candidate_layer["match_strength"] = 25
         refreshed = render_candidate()
         refreshed.close()

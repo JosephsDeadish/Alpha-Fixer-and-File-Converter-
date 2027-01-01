@@ -1317,6 +1317,10 @@ def test_reconstruction_preview_updates_tuning_before_apply(builder):
     before = Image.new("RGBA", (8, 8), (40, 60, 80, 255))
     after = Image.new("RGBA", (8, 8), (100, 120, 140, 255))
     candidate_layer = {
+        "x": 10,
+        "y": 12,
+        "scale": 100,
+        "rotation": 0,
         "match_strength": 65,
         "match_contrast": 60,
         "match_lighting": 65,
@@ -1326,7 +1330,11 @@ def test_reconstruction_preview_updates_tuning_before_apply(builder):
     refreshed_settings = []
 
     def render_candidate():
-        refreshed_settings.append(candidate_layer["match_lighting"])
+        refreshed_settings.append((
+            candidate_layer["match_lighting"], candidate_layer["scale"],
+            candidate_layer["rotation"], candidate_layer["x"],
+            candidate_layer["y"],
+        ))
         return Image.new("RGBA", (8, 8), (200, 180, 160, 255))
 
     def adjust_dialog(dialog):
@@ -1335,8 +1343,20 @@ def test_reconstruction_preview_updates_tuning_before_apply(builder):
         )
         assert lighting is not None
         lighting.setValue(27)
+        dialog.findChild(
+            QSpinBox, "reconstruction_scale",
+        ).setValue(115)
+        dialog.findChild(
+            QSpinBox, "reconstruction_rotation",
+        ).setValue(15)
+        dialog.findChild(
+            QSpinBox, "reconstruction_anchor_x",
+        ).setValue(2)
+        dialog.findChild(
+            QSpinBox, "reconstruction_anchor_y",
+        ).setValue(-1)
         QTest.qWait(220)
-        assert refreshed_settings == [27]
+        assert refreshed_settings == [(27, 115, 15, 12, 11)]
         buttons = dialog.findChild(QDialogButtonBox)
         assert buttons is not None
         buttons.button(QDialogButtonBox.StandardButton.Apply).click()
@@ -1347,6 +1367,7 @@ def test_reconstruction_preview_updates_tuning_before_apply(builder):
             accepted = builder._confirm_reconstruction_preview(
                 before, after, "Fabric patch",
                 candidate_layer=candidate_layer,
+                anchor_bounds=(8, 8),
                 render_candidate=render_candidate,
             )
     finally:
@@ -1355,7 +1376,10 @@ def test_reconstruction_preview_updates_tuning_before_apply(builder):
 
     assert accepted
     assert candidate_layer["match_lighting"] == 27
-    assert refreshed_settings == [27]
+    assert candidate_layer["scale"] == 115
+    assert candidate_layer["rotation"] == 15
+    assert (candidate_layer["x"], candidate_layer["y"]) == (12, 11)
+    assert refreshed_settings == [(27, 115, 15, 12, 11)]
 
 
 @pytest.mark.parametrize("surface", ["character", "fabric", "environment"])

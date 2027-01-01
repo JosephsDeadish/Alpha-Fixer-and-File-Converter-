@@ -5659,6 +5659,7 @@ class TextureAtlasBuilder(QWidget):
             if not self._confirm_reconstruction_preview(
                     before, after, region.get("name", "Selected surface"),
                     candidate_layer=candidate_layer,
+                    anchor_bounds=(region["width"], region["height"]),
                     render_candidate=render_candidate):
                 self._set_status(
                     "Surface reconstruction cancelled; atlas, Details and history are unchanged."
@@ -5695,16 +5696,16 @@ class TextureAtlasBuilder(QWidget):
 
     def _confirm_reconstruction_preview(
             self, before, after, region_name, *, candidate_layer,
-            render_candidate) -> bool:
+            render_candidate, anchor_bounds=(0, 0)) -> bool:
         dialog = QDialog(self)
         dialog.setWindowTitle("Surface Reconstruction Preview")
         dialog.resize(900, 700)
         layout = QVBoxLayout(dialog)
         note = QLabel(
-            f"Reference fitted to {region_name}. Tune the material match and edge "
-            "blend; the selected-region preview refreshes as you adjust. Apply "
-            "adds one editable Details layer; the base atlas is unchanged. Texture "
-            "edits do not change model geometry."
+            f"Reference fitted to {region_name}. Adjust its scale, rotation, "
+            "placement and material match; the selected-region preview refreshes "
+            "as you adjust. Apply adds one editable Details layer; the base atlas "
+            "is unchanged. Texture edits do not change model geometry."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -5727,17 +5728,30 @@ class TextureAtlasBuilder(QWidget):
         controls_box = QGroupBox("Adaptive match and edge blend")
         controls_layout = QFormLayout(controls_box)
         controls = {}
-        for key, label, maximum, suffix in (
-                ("match_strength", "Color and undertone", 100, "%"),
-                ("match_contrast", "Contrast", 100, "%"),
-                ("match_lighting", "Directional lighting", 100, "%"),
-                ("match_grain", "Surface grain", 100, "%"),
-                ("feather", "Contour edge blend", 32, " px")):
+        specifications = (
+            ("scale", "Reference scale", 1, 400, "%"),
+            ("rotation", "Reference rotation", -180, 180, "°"),
+            ("anchor_x", "Horizontal anchor shift", -anchor_bounds[0],
+             anchor_bounds[0], " px"),
+            ("anchor_y", "Vertical anchor shift", -anchor_bounds[1],
+             anchor_bounds[1], " px"),
+            ("match_strength", "Color and undertone", 0, 100, "%"),
+            ("match_contrast", "Contrast", 0, 100, "%"),
+            ("match_lighting", "Directional lighting", 0, 100, "%"),
+            ("match_grain", "Surface grain", 0, 100, "%"),
+            ("feather", "Contour edge blend", 0, 32, " px"),
+        )
+        original_x, original_y = candidate_layer["x"], candidate_layer["y"]
+        for key, label, minimum, maximum, suffix in specifications:
             control = QSpinBox(dialog)
             control.setObjectName(f"reconstruction_{key}")
-            control.setRange(0, maximum)
+            control.setRange(minimum, maximum)
             control.setSuffix(suffix)
-            control.setValue(candidate_layer[key])
+            value = (
+                candidate_layer[key] if key not in ("anchor_x", "anchor_y")
+                else 0
+            )
+            control.setValue(value)
             control.setAccessibleName(f"Reconstruction {label.lower()}")
             controls_layout.addRow(label, control)
             controls[key] = control
@@ -5757,8 +5771,12 @@ class TextureAtlasBuilder(QWidget):
         preview_state = {"dirty": False, "image": None}
 
         def refresh_preview():
-            for key, control in controls.items():
-                candidate_layer[key] = control.value()
+            for key in (
+                    "scale", "rotation", "match_strength",
+                    "match_contrast", "match_lighting", "match_grain", "feather"):
+                candidate_layer[key] = controls[key].value()
+            candidate_layer["x"] = original_x + controls["anchor_x"].value()
+            candidate_layer["y"] = original_y + controls["anchor_y"].value()
             try:
                 updated = render_candidate()
                 updated.thumbnail((420, 300), Image.Resampling.LANCZOS)
