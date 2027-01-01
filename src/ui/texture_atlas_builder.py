@@ -5599,9 +5599,9 @@ class TextureAtlasBuilder(QWidget):
                     "match_profile": profile,
                     "match_color": profile["color"],
                     "match_strength": 65,
-                    "match_contrast": 60,
-                    "match_lighting": 65,
-                    "match_grain": 50,
+                    "match_contrast": 0,
+                    "match_lighting": 0,
+                    "match_grain": 0,
                 })
             except ValueError:
                 match_note = (

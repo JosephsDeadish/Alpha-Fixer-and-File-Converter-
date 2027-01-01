@@ -122,6 +122,37 @@ to 1,000,000 pixels, Details rendering to 4,000,000 pixels and atlas
 processing to 16,000,000 pixels; cancellable, memory-aware 4K-square/8K
 processing and varied real-asset visual acceptance are not delivered.
 
+#### Surface-reconstruction follow-up — partial
+
+The adaptive Details matcher now applies its lighting gradient in layer-local
+coordinates, avoiding atlas-position-dependent shifts, and contrast scaling
+preserves the matched RGB channel means instead of moving the reference toward
+neutral gray. Reconstruction preview is a selected-region view with debounced
+controls for reference scale, rotation, horizontal/vertical anchoring, color
+and undertone, contrast, lighting, grain, and contour feather. It rerenders
+only the bounded candidate region on top of the current composite; Apply
+flushes pending adjustments, while Cancel leaves the layer stack and history
+unchanged. The base image remains untouched and accepted settings remain in
+the editable Details layer/project history. Default fitting is conservative:
+color matching starts enabled, while contrast, lighting, and grain require
+artist adjustment after preview. This is texture-space compensation only.
+
+An offscreen workflow was exercised on a real 240×320 electronics-on-wood
+photo and a 550×368 mountain/vegetation photo, each with an irregular repair
+mask and a reference crop from the same photograph. The zoomed before/after
+reviews showed that defaults avoid the strong warm cast from earlier
+high-strength lighting/grain matching, and rotation/anchor/match adjustments
+are previewable; however, the wood replacement still has visible pattern
+discontinuity and the terrain replacement is not accepted as a seamless
+repair. These are workflow and failure-discovery checks, **not successful
+visual acceptance**. Reference selection/alignment and pattern continuity
+still need substantial improvement and representative multi-category
+acceptance. Material segmentation/confidence, production wrapping and contour
+recognition, seam concealment, integrated depth/shadow/relighting, and
+cancellable memory-aware 4K/8K processing remain open at their existing
+limits. The focused Atlas core, UI, workflow, and tooltip selection passed
+691 tests on Linux/offscreen (eight existing Pillow deprecation warnings).
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27

@@ -171,7 +171,7 @@ def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
             before, after, region_name, *, candidate_layer, anchor_bounds,
             render_candidate):
         previews.append((before.tobytes(), after.tobytes(), region_name))
-        candidate_layer["match_lighting"] = 0
+        candidate_layer["feather"] = 0
         refreshed = render_candidate()
         previews.append((after.tobytes(), refreshed.tobytes(), region_name))
         refreshed.close()
@@ -213,6 +213,9 @@ def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
     layer = builder._detail_layers[0]
     assert layer["name"].startswith("Damaged fabric reference")
     assert layer["match_strength"] == 25
+    assert layer["match_contrast"] == 0
+    assert layer["match_lighting"] == 0
+    assert layer["match_grain"] == 0
     assert layer["match_profile"] is not None
     assert layer["feather"] == 3
     assert layer["conform"]["region_signature"] == region_signature(
