@@ -22,10 +22,36 @@ repairing existing functionality over major new features, in this order:
 The historical section numbers below do not change this priority. A partially
 working feature or focused test result does not complete a stage.
 
-For the current milestone, prioritize Atlas detection, selection and material
-replacement over further layout polish, while still addressing critical
-usability defects. The remaining cross-tool, workspace, browser, shading,
-reconstruction, seam, LOD and optional 3D requirements remain open below.
+For the current milestone, prioritize full-resolution Atlas processing over
+additional detection heuristics or layout polish, while still addressing
+critical usability defects. The remaining detection, cross-tool, workspace,
+browser, shading, reconstruction, seam, LOD and optional 3D requirements
+remain open below.
+
+Full-resolution Atlas foundation — **incomplete**: shared tile traversal now
+supports cooperative cancellation; Details compositing, shading and depth
+lighting/normal rendering use bounded working tiles, and material mask
+preparation processes blocks. PNG export forwards cancellation into Details
+and shading. Tile-equivalence tests cover feathering, blending, alpha and
+protected pixels, but individual Pillow operations are not interruptible.
+On Linux, a synthetic 2048² Details render with a 1000² layer took 0.136 s
+and peaked at 146,748 KiB process RSS; a 4096² core shading render took
+1.053 s and peaked at 218,496 KiB. These are isolated measurements, not
+end-to-end application or responsiveness acceptance. Sampler-only material
+benchmarks took 4.09 s at 4096² and 15.19 s at 8192², with peak process RSS
+of 64,580 and 64,888 KiB respectively; they did not render or retain a full
+atlas. Focused material and shading suites passed 149 and 97 tests
+respectively, while 37 existing Details UI tests passed. A synthetic Details
+comparison was inspected; representative production assets were not.
+
+The 1-million-pixel Details source, 4-million-pixel Details transform and
+16-million-pixel atlas limits still prevent the requested 4096² and 8192²
+Builder workflows. Full-image buffers, mask preparation, transforms,
+neutralization, depth brushes, preview, project persistence/recovery, undo
+and PNG encoding require further memory-aware work. Complete import, edit,
+preview, apply, undo, save, reopen and full-resolution export at both sizes,
+including peak memory, responsiveness and visual/tile-boundary inspection,
+remain unverified. Do not treat this foundation as full-resolution acceptance.
 
 Atlas milestone — partial: opaque grid scoring now uses bounded batches and
 requires broad line coverage; candidate confidence compares mask overlap

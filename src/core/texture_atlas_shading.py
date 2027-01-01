@@ -8,10 +8,12 @@ import math
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
+from .atlas_processing import check_cancelled, iter_tiles
 from .texture_atlas_brushes import MAX_BRUSH_SIZE, MAX_BRUSH_WORK_PIXELS, _validate_points
 
 MAX_SHADING_PIXELS = 16_777_216
 MAX_SHADING_LAYERS = 16
+_TILE_SIZE = 512
 _BLEND_MODES = {"normal", "multiply", "screen", "overlay", "add"}
 _SHADING_PROFILES = {
     "character_soft_volume": (
@@ -65,6 +67,37 @@ _SHADING_PROFILES = {
          "color": (80, 78, 60), "blend_mode": "multiply"},
     ),
 }
+
+
+def _progress_start(size, cancel_check, progress_callback):
+    if cancel_check is not None and not callable(cancel_check):
+        raise ValueError("cancel_check must be callable")
+    if progress_callback is not None and not callable(progress_callback):
+        raise ValueError("progress_callback must be callable")
+    total = math.ceil(size[0] / _TILE_SIZE) * math.ceil(size[1] / _TILE_SIZE)
+    _progress_update(0, total, cancel_check, progress_callback)
+    return total
+
+
+def _progress_update(completed, total, cancel_check, progress_callback):
+    check_cancelled(cancel_check)
+    if progress_callback is not None:
+        progress_callback(completed, total)
+    check_cancelled(cancel_check)
+
+
+def _height_gradients(height_map, box, expanded):
+    x0, y0, x1, y1 = box
+    with height_map.crop(expanded) as crop:
+        patch = np.asarray(crop, dtype=np.float32) / 255.0
+    padded = np.pad(
+        patch,
+        ((int(y0 == 0), int(y1 == height_map.height)),
+         (int(x0 == 0), int(x1 == height_map.width))),
+        mode="edge",
+    )
+    return ((padded[1:-1, 2:] - padded[1:-1, :-2]) * 0.5,
+            (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5)
 
 
 def create_shading_profile(name: str) -> list[dict]:
@@ -191,11 +224,13 @@ def paint_height_map(
 
 def directional_lighting_mask(
     height_map: Image.Image, *, azimuth: float, elevation: float, ambient: float = 0.0,
+    cancel_check=None, progress_callback=None,
 ) -> Image.Image:
     """Return an L mask from a height map and directional light.
 
     Azimuth is measured in degrees from image-right toward image-down; elevation
     is measured above the image plane. The output is suitable as a soft layer mask.
+    Optional callbacks cancel or report completed/total tiles.
     """
     if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
             or height_map.width < 1 or height_map.height < 1
@@ -213,45 +248,37 @@ def directional_lighting_mask(
     light_x = math.cos(elevation_radians) * math.cos(azimuth_radians)
     light_y = math.cos(elevation_radians) * math.sin(azimuth_radians)
     light_z = math.sin(elevation_radians)
+    total = _progress_start(height_map.size, cancel_check, progress_callback)
     result = Image.new("L", height_map.size)
     try:
-        tile_width = tile_height = 512
-        for y0 in range(0, height_map.height, tile_height):
-            y1 = min(y0 + tile_height, height_map.height)
-            ylo, yhi = max(0, y0 - 1), min(height_map.height, y1 + 1)
-            for x0 in range(0, height_map.width, tile_width):
-                x1 = min(x0 + tile_width, height_map.width)
-                xlo, xhi = max(0, x0 - 1), min(height_map.width, x1 + 1)
-                with height_map.crop((xlo, ylo, xhi, yhi)) as crop:
-                    patch = np.asarray(crop, dtype=np.float32) / 255.0
-                padded = np.pad(
-                    patch,
-                    ((int(y0 == 0), int(y1 == height_map.height)),
-                     (int(x0 == 0), int(x1 == height_map.width))),
-                    mode="edge",
-                )
-                dx = (padded[1:-1, 2:] - padded[1:-1, :-2]) * 0.5
-                dy = (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5
-                normal_length = np.sqrt(dx * dx + dy * dy + 1.0)
-                illumination = np.maximum(
-                    0.0, (-dx * light_x - dy * light_y + light_z) / normal_length,
-                )
-                values = np.rint((ambient + (1.0 - ambient) * illumination) * 255).astype(
-                    np.uint8
-                )
-                with Image.fromarray(values, mode="L") as tile:
-                    result.paste(tile, (x0, y0))
+        tiles = iter_tiles((0, 0, *height_map.size), tile_size=_TILE_SIZE, halo=1,
+                           cancel_check=cancel_check)
+        for index, (box, expanded) in enumerate(tiles, 1):
+            dx, dy = _height_gradients(height_map, box, expanded)
+            normal_length = np.sqrt(dx * dx + dy * dy + 1.0)
+            illumination = np.maximum(
+                0.0, (-dx * light_x - dy * light_y + light_z) / normal_length,
+            )
+            values = np.rint((ambient + (1.0 - ambient) * illumination) * 255).astype(
+                np.uint8
+            )
+            with Image.fromarray(values, mode="L") as tile:
+                result.paste(tile, box[:2])
+            _progress_update(index, total, cancel_check, progress_callback)
         return result
     except Exception:
         result.close()
         raise
 
 
-def height_to_normal_map(height_map: Image.Image, alpha: Image.Image) -> Image.Image:
+def height_to_normal_map(
+    height_map: Image.Image, alpha: Image.Image, *, cancel_check=None, progress_callback=None,
+) -> Image.Image:
     """Create an RGBA normal map: red +X, green +image-down Y, blue +Z.
 
     Central differences use the same height scale and edge extension as
-    directional lighting. The provided alpha is copied exactly.
+    directional lighting. The provided alpha is copied exactly. Optional
+    callbacks cancel or report completed/total tiles.
     """
     if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
             or min(height_map.size) < 1
@@ -259,31 +286,24 @@ def height_to_normal_map(height_map: Image.Image, alpha: Image.Image) -> Image.I
             or not isinstance(alpha, Image.Image) or alpha.mode != "L"
             or alpha.size != height_map.size):
         raise ValueError("Normal map requires matching bounded grayscale height and alpha")
+    total = _progress_start(height_map.size, cancel_check, progress_callback)
     result = Image.new("RGBA", height_map.size)
     try:
-        for y0 in range(0, height_map.height, 512):
-            y1 = min(y0 + 512, height_map.height)
-            for x0 in range(0, height_map.width, 512):
-                x1 = min(x0 + 512, height_map.width)
-                xlo, xhi = max(0, x0 - 1), min(height_map.width, x1 + 1)
-                ylo, yhi = max(0, y0 - 1), min(height_map.height, y1 + 1)
-                with height_map.crop((xlo, ylo, xhi, yhi)) as crop:
-                    patch = np.asarray(crop, dtype=np.float32) / 255.0
-                padded = np.pad(
-                    patch, ((int(y0 == 0), int(y1 == height_map.height)),
-                            (int(x0 == 0), int(x1 == height_map.width))), mode="edge"
-                )
-                dx = (padded[1:-1, 2:] - padded[1:-1, :-2]) * 0.5
-                dy = (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5
-                length = np.sqrt(dx * dx + dy * dy + 1.0)
-                channels = np.empty((y1 - y0, x1 - x0, 4), dtype=np.uint8)
-                channels[:, :, 0] = np.rint((-dx / length * 0.5 + 0.5) * 255).astype(np.uint8)
-                channels[:, :, 1] = np.rint((-dy / length * 0.5 + 0.5) * 255).astype(np.uint8)
-                channels[:, :, 2] = np.rint((1 / length * 0.5 + 0.5) * 255).astype(np.uint8)
-                with alpha.crop((x0, y0, x1, y1)) as opacity:
-                    channels[:, :, 3] = np.asarray(opacity)
-                with Image.fromarray(channels) as tile:
-                    result.paste(tile, (x0, y0))
+        tiles = iter_tiles((0, 0, *height_map.size), tile_size=_TILE_SIZE, halo=1,
+                           cancel_check=cancel_check)
+        for index, (box, expanded) in enumerate(tiles, 1):
+            x0, y0, x1, y1 = box
+            dx, dy = _height_gradients(height_map, box, expanded)
+            length = np.sqrt(dx * dx + dy * dy + 1.0)
+            channels = np.empty((y1 - y0, x1 - x0, 4), dtype=np.uint8)
+            channels[:, :, 0] = np.rint((-dx / length * 0.5 + 0.5) * 255).astype(np.uint8)
+            channels[:, :, 1] = np.rint((-dy / length * 0.5 + 0.5) * 255).astype(np.uint8)
+            channels[:, :, 2] = np.rint((1 / length * 0.5 + 0.5) * 255).astype(np.uint8)
+            with alpha.crop(box) as opacity:
+                channels[:, :, 3] = np.asarray(opacity)
+            with Image.fromarray(channels) as tile:
+                result.paste(tile, box[:2])
+            _progress_update(index, total, cancel_check, progress_callback)
         return result
     except Exception:
         result.close()
@@ -386,6 +406,7 @@ def neutralize_texture_shading(
 
 def render_shading_layers(
     base: Image.Image, layers: list[dict], *, permitted_mask: Image.Image | None = None,
+    cancel_check=None, progress_callback=None,
 ) -> Image.Image:
     """Render bounded highlight/shadow layers; preserve alpha and protected pixels.
 
@@ -395,6 +416,8 @@ def render_shading_layers(
     shading. A matching grayscale ``depth_map`` gates highlights or shadows
     through its directional illumination; ``softness`` feathers the final mask
     in pixels. Masks and inputs remain caller-owned; the result is a new image.
+    Optional callbacks cooperatively cancel and report completed/total tiles;
+    cancellation raises ``AtlasProcessingCancelled`` without returning a partial image.
     """
     if (not isinstance(base, Image.Image) or base.mode != "RGBA"
             or base.width < 1 or base.height < 1
@@ -445,76 +468,88 @@ def render_shading_layers(
                 or depth_map.mode != "L" or depth_map.size != base.size):
             raise ValueError("Shading depth map must match the atlas")
 
+    total = _progress_start(base.size, cancel_check, progress_callback)
+    active = [layer for layer in layers if layer["visible"] and layer["strength"]]
+    halo = max((3 * (layer.get("softness", 0) + 1)
+                for layer in active if layer.get("softness", 0)), default=0)
     result = base.copy()
     try:
-        with ExitStack() as stack:
-            alpha = stack.enter_context(base.getchannel("A"))
-            visible_pixels = stack.enter_context(alpha.point(lambda value: 255 if value else 0))
-            allowed = visible_pixels
-            if permitted_mask is not None:
-                allowed = stack.enter_context(ImageChops.multiply(allowed, permitted_mask))
-            for layer in layers:
-                if not layer["visible"] or not layer["strength"]:
-                    continue
-                with ExitStack() as layer_stack:
-                    rgb = layer_stack.enter_context(result.convert("RGB"))
-                    color = layer.get("color")
-                    if color is None:
-                        color = (255, 255, 255) if layer["kind"] == "highlight" else (0, 0, 0)
-                    else:
-                        color = tuple(color)
-                    solid = layer_stack.enter_context(Image.new("RGB", base.size, color))
-                    blend_mode = layer.get("blend_mode", "normal")
-                    if blend_mode == "normal":
-                        blended = solid
-                    elif blend_mode == "multiply":
-                        blended = layer_stack.enter_context(ImageChops.multiply(rgb, solid))
-                    elif blend_mode == "screen":
-                        blended = layer_stack.enter_context(ImageChops.screen(rgb, solid))
-                    elif blend_mode == "overlay":
-                        blended = layer_stack.enter_context(ImageChops.overlay(rgb, solid))
-                    elif blend_mode == "add":
-                        blended = layer_stack.enter_context(ImageChops.add(rgb, solid))
-                    adjusted = layer_stack.enter_context(
-                        Image.blend(rgb, blended, layer["strength"] / 100)
-                    )
-                    mask = allowed
-                    if layer.get("mask") is not None:
-                        mask = layer_stack.enter_context(
-                            ImageChops.multiply(mask, layer["mask"])
+        tiles = iter_tiles((0, 0, *base.size), tile_size=_TILE_SIZE, halo=halo,
+                           cancel_check=cancel_check)
+        for index, (box, expanded) in enumerate(tiles, 1):
+            with ExitStack() as stack:
+                expanded_base = stack.enter_context(base.crop(expanded))
+                alpha = stack.enter_context(expanded_base.getchannel("A"))
+                allowed = stack.enter_context(alpha.point(lambda value: 255 if value else 0))
+                if permitted_mask is not None:
+                    permitted = stack.enter_context(permitted_mask.crop(expanded))
+                    allowed = stack.enter_context(ImageChops.multiply(allowed, permitted))
+                local_box = (box[0] - expanded[0], box[1] - expanded[1],
+                             box[2] - expanded[0], box[3] - expanded[1])
+                core = stack.enter_context(expanded_base.crop(local_box))
+                core_alpha = stack.enter_context(core.getchannel("A"))
+                rgb = stack.enter_context(core.convert("RGB"))
+                for layer in active:
+                    check_cancelled(cancel_check)
+                    with ExitStack() as layer_stack:
+                        color = layer.get("color")
+                        if color is None:
+                            color = (255, 255, 255) if layer["kind"] == "highlight" else (0, 0, 0)
+                        else:
+                            color = tuple(color)
+                        solid = layer_stack.enter_context(Image.new("RGB", core.size, color))
+                        blend_mode = layer.get("blend_mode", "normal")
+                        if blend_mode == "normal":
+                            blended = solid
+                        elif blend_mode == "multiply":
+                            blended = layer_stack.enter_context(ImageChops.multiply(rgb, solid))
+                        elif blend_mode == "screen":
+                            blended = layer_stack.enter_context(ImageChops.screen(rgb, solid))
+                        elif blend_mode == "overlay":
+                            blended = layer_stack.enter_context(ImageChops.overlay(rgb, solid))
+                        elif blend_mode == "add":
+                            blended = layer_stack.enter_context(ImageChops.add(rgb, solid))
+                        adjusted = layer_stack.enter_context(
+                            Image.blend(rgb, blended, layer["strength"] / 100)
                         )
-                    if layer.get("depth_map") is not None:
-                        illumination = layer_stack.enter_context(
-                            directional_lighting_mask(
-                                layer["depth_map"],
-                                azimuth=layer.get("azimuth", 315),
+                        mask = allowed
+                        if layer.get("mask") is not None:
+                            layer_mask = layer_stack.enter_context(layer["mask"].crop(expanded))
+                            mask = layer_stack.enter_context(ImageChops.multiply(mask, layer_mask))
+                        if layer.get("depth_map") is not None:
+                            depth_box = (max(0, expanded[0] - 1), max(0, expanded[1] - 1),
+                                         min(base.width, expanded[2] + 1),
+                                         min(base.height, expanded[3] + 1))
+                            depth = layer_stack.enter_context(layer["depth_map"].crop(depth_box))
+                            full_light = layer_stack.enter_context(directional_lighting_mask(
+                                depth, azimuth=layer.get("azimuth", 315),
                                 elevation=layer.get("elevation", 45),
                                 ambient=layer.get("ambient", 20) / 100,
+                                cancel_check=cancel_check,
+                            ))
+                            light_box = (expanded[0] - depth_box[0], expanded[1] - depth_box[1],
+                                         expanded[2] - depth_box[0], expanded[3] - depth_box[1])
+                            illumination = layer_stack.enter_context(full_light.crop(light_box))
+                            if layer["kind"] == "shadow":
+                                illumination = layer_stack.enter_context(ImageOps.invert(illumination))
+                            mask = layer_stack.enter_context(ImageChops.multiply(mask, illumination))
+                        softness = layer.get("softness", 0)
+                        if softness:
+                            softened = layer_stack.enter_context(
+                                mask.filter(ImageFilter.GaussianBlur(radius=softness))
                             )
-                        )
-                        if layer["kind"] == "shadow":
-                            illumination = layer_stack.enter_context(
-                                ImageOps.invert(illumination)
+                            mask = layer_stack.enter_context(ImageChops.multiply(allowed, softened))
+                        opacity = layer.get("opacity", 100)
+                        if opacity != 100:
+                            mask = layer_stack.enter_context(
+                                mask.point(lambda value: (value * opacity + 50) // 100)
                             )
-                        mask = layer_stack.enter_context(
-                            ImageChops.multiply(mask, illumination)
-                        )
-                    softness = layer.get("softness", 0)
-                    if softness:
-                        softened = layer_stack.enter_context(
-                            mask.filter(ImageFilter.GaussianBlur(radius=softness))
-                        )
-                        mask = layer_stack.enter_context(
-                            ImageChops.multiply(allowed, softened)
-                        )
-                    opacity = layer.get("opacity", 100)
-                    if opacity != 100:
-                        mask = layer_stack.enter_context(
-                            mask.point(lambda value: (value * opacity + 50) // 100)
-                        )
-                    composite = layer_stack.enter_context(Image.composite(adjusted, rgb, mask))
-                    result.paste(composite, (0, 0), mask=None)
-            result.putalpha(alpha)
+                        core_mask = layer_stack.enter_context(mask.crop(local_box))
+                        composite = stack.enter_context(Image.composite(adjusted, rgb, core_mask))
+                        rgb = composite
+                rgb.putalpha(core_alpha)
+                result.paste(rgb, box[:2])
+            _progress_update(index, total, cancel_check, progress_callback)
         return result
     except Exception:
         result.close()

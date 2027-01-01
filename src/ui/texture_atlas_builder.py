@@ -50,6 +50,7 @@ from ..core.texture_atlas import (
     _validate_mask_runs,
 )
 from ..core.app_paths import legacy_application_data_directory
+from ..core.atlas_processing import AtlasProcessingCancelled
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_complexion import (
     MAX_COMPLEXION_PIXELS, apply_complexion_tone, sample_complexion_color,
@@ -287,6 +288,7 @@ class _AtlasExportWorker(QThread):
             with _render_atlas(
                 self.snapshot["image"], self.snapshot["regions"],
                 self.snapshot["details"], self.snapshot["shading"],
+                cancel_check=self.cancel_event.is_set,
             ) as composite:
                 self._check_cancelled()
                 with reconstruct_atlas(
@@ -307,7 +309,7 @@ class _AtlasExportWorker(QThread):
                     finally:
                         if locked:
                             self._publish_lock.release()
-        except _AtlasExportCancelled:
+        except (_AtlasExportCancelled, AtlasProcessingCancelled):
             cancelled = True
         except Exception as exception:
             error = str(exception)
@@ -340,11 +342,14 @@ def _load_import_image(path, pixel_limit=MAX_ATLAS_PIXELS):
     return image
 
 
-def _render_atlas(base, regions, details, shading, *, include_details=True):
+def _render_atlas(
+        base, regions, details, shading, *, include_details=True,
+        cancel_check=None):
     with materialize_shading_layers(shading, base.size) as layers:
         return render_details(
             base, regions, details, include_details=include_details,
             shading_layers=layers if layers else None,
+            cancel_check=cancel_check,
         )
 
 

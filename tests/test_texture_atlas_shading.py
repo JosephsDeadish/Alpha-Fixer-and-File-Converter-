@@ -2,6 +2,8 @@ import numpy as np
 import pytest
 from PIL import Image, ImageChops, ImageOps
 
+from src.core.atlas_processing import AtlasProcessingCancelled
+from src.core import texture_atlas_shading as shading
 from src.core.texture_atlas_shading import (
     MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, create_height_map,
     create_shading_profile, directional_lighting_mask, height_to_normal_map,
@@ -331,3 +333,84 @@ def test_shading_rejects_mismatched_mask():
             render_shading_layers(
                 base, [{"kind": "shadow", "strength": 50, "visible": True, "mask": mask}],
             )
+
+
+@pytest.mark.parametrize("size", [(129, 97), (1, 97), (129, 1)])
+def test_tiled_shading_and_depth_match_single_tile(monkeypatch, size):
+    rng = np.random.default_rng(42)
+    width, height = size
+    pixels = rng.integers(0, 256, (height, width, 4), dtype=np.uint8)
+    pixels[0, 0, 3] = 0
+    protection = rng.integers(0, 256, (height, width), dtype=np.uint8)
+    protection[height // 2, width // 2] = 0
+    with Image.fromarray(pixels, "RGBA") as base, \
+            Image.fromarray(protection, "L") as permitted, \
+            Image.fromarray(rng.integers(0, 256, (height, width), dtype=np.uint8), "L") as mask, \
+            Image.fromarray(rng.integers(0, 256, (height, width), dtype=np.uint8), "L") as depth:
+        layers = [
+            {"kind": "highlight", "visible": True, "strength": 77, "mask": mask,
+             "depth_map": depth, "softness": 9, "blend_mode": "screen", "opacity": 61},
+            {"kind": "shadow", "visible": True, "strength": 83, "mask": mask,
+             "depth_map": depth, "softness": 3, "blend_mode": "overlay",
+             "color": (31, 170, 239)},
+        ]
+        before = base.tobytes(), permitted.tobytes(), mask.tobytes(), depth.tobytes()
+        monkeypatch.setattr(shading, "_TILE_SIZE", 512)
+        with render_shading_layers(base, layers, permitted_mask=permitted) as expected, \
+                directional_lighting_mask(depth, azimuth=35, elevation=25) as light, \
+                base.getchannel("A") as alpha, height_to_normal_map(depth, alpha) as normal:
+            monkeypatch.setattr(shading, "_TILE_SIZE", 23)
+            with render_shading_layers(base, layers, permitted_mask=permitted) as actual, \
+                    directional_lighting_mask(depth, azimuth=35, elevation=25) as tiled_light, \
+                    height_to_normal_map(depth, alpha) as tiled_normal:
+                assert actual.tobytes() == expected.tobytes()
+                assert tiled_light.tobytes() == light.tobytes()
+                assert tiled_normal.tobytes() == normal.tobytes()
+                output = np.asarray(actual)
+                np.testing.assert_array_equal(output[:, :, 3], pixels[:, :, 3])
+                protected = (protection == 0) | (pixels[:, :, 3] == 0)
+                np.testing.assert_array_equal(output[protected], pixels[protected])
+        assert (base.tobytes(), permitted.tobytes(), mask.tobytes(), depth.tobytes()) == before
+
+
+def test_maximum_softness_matches_single_tile_across_boundaries(monkeypatch):
+    rng = np.random.default_rng(17)
+    with Image.new("RGBA", (453, 317), (81, 122, 153, 71)) as base, \
+            Image.fromarray(rng.integers(0, 256, (317, 453), dtype=np.uint8), "L") as mask:
+        layer = {"kind": "shadow", "visible": True, "strength": 90,
+                 "mask": mask, "softness": 64}
+        monkeypatch.setattr(shading, "_TILE_SIZE", 512)
+        with render_shading_layers(base, [layer]) as expected:
+            monkeypatch.setattr(shading, "_TILE_SIZE", 73)
+            with render_shading_layers(base, [layer]) as actual:
+                assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("operation", ["render", "lighting", "normal"])
+def test_tiled_operations_report_progress_and_cancel(monkeypatch, operation):
+    monkeypatch.setattr(shading, "_TILE_SIZE", 8)
+    with Image.new("RGBA", (17, 9), (50, 80, 120, 71)) as base, \
+            Image.new("L", base.size, 128) as depth, base.getchannel("A") as alpha:
+        def run(**kwargs):
+            if operation == "render":
+                return render_shading_layers(
+                    base, [{"kind": "highlight", "strength": 40, "visible": True,
+                            "depth_map": depth, "softness": 2}], **kwargs)
+            if operation == "lighting":
+                return directional_lighting_mask(depth, azimuth=0, elevation=45, **kwargs)
+            return height_to_normal_map(depth, alpha, **kwargs)
+
+        progress = []
+        with run(progress_callback=lambda done, total: progress.append((done, total))):
+            assert progress == [(i, 6) for i in range(7)]
+        progress.clear()
+        with pytest.raises(AtlasProcessingCancelled):
+            run(progress_callback=lambda done, total: progress.append((done, total)),
+                cancel_check=lambda: bool(progress and progress[-1][0] == 2))
+        assert progress[-1] == (2, 6)
+        with pytest.raises(ValueError, match="callable"):
+            run(progress_callback=1)
+        with pytest.raises(AtlasProcessingCancelled):
+            run(cancel_check=lambda: True)
+        assert base.getpixel((0, 0)) == (50, 80, 120, 71)
+        assert depth.getpixel((0, 0)) == 128

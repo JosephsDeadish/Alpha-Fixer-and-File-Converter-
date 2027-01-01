@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from src.core import texture_atlas
 
@@ -1689,5 +1689,178 @@ def test_material_progress_reports_pixels_and_stops_before_completion_on_cancel(
         )
     assert updates[0] == (0, 88)
     assert updates[-1][0] < 88
+    original.close()
+    material.close()
+
+
+def test_material_combines_masks_per_block_with_legacy_rounding(monkeypatch):
+    rng = np.random.default_rng(938)
+    original = Image.fromarray(rng.integers(0, 256, (12, 16, 4), dtype=np.uint8))
+    material = Image.fromarray(rng.integers(0, 256, (4, 5, 3), dtype=np.uint8))
+    mask = Image.fromarray(rng.integers(0, 256, (9, 13, 3), dtype=np.uint8))
+    region = {"x": 1, "y": 2, "width": 13, "height": 9,
+              "points": [[0, 0], [12, 1], [10, 8], [1, 7]]}
+    quad = ((1, 0), (12, 1), (10, 8), (0, 7))
+    polygon = texture_atlas._region_shape_mask((13, 9), region)
+    perspective = Image.new("L", (13, 9), 0)
+    ImageDraw.Draw(perspective).polygon(quad, fill=255)
+    with mask.convert("L") as provided, ImageChops.multiply(provided, polygon) as first, \
+            ImageChops.multiply(first, perspective) as combined:
+        rectangular = {key: region[key] for key in ("x", "y", "width", "height")}
+        with texture_atlas.apply_material(
+            original, rectangular, material, mask=combined, mapping="perspective",
+            perspective_points=quad, opacity=.47, preserve_shading=True,
+        ) as expected:
+            monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_WIDTH", 4)
+            monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_HEIGHT", 3)
+            multiply = ImageChops.multiply
+            sizes = []
+
+            def track_multiply(a, b):
+                sizes.append(a.size)
+                return multiply(a, b)
+
+            monkeypatch.setattr(ImageChops, "multiply", track_multiply)
+            with texture_atlas.apply_material(
+                original, region, material, mask=mask, mapping="perspective",
+                perspective_points=quad, opacity=.47, preserve_shading=True,
+            ) as actual:
+                assert actual.tobytes() == expected.tobytes()
+            assert sizes and all(w <= 4 and h <= 3 for w, h in sizes)
+    for image in (polygon, perspective, mask, original, material):
+        image.close()
+
+
+def test_multi_region_mask_preparation_matches_full_region_and_is_bounded(monkeypatch):
+    rng = np.random.default_rng(102)
+    original = Image.fromarray(rng.integers(0, 256, (12, 17, 4), dtype=np.uint8))
+    original.putpixel((3, 3), (10, 20, 30, 0))
+    material = Image.fromarray(rng.integers(0, 256, (3, 4, 3), dtype=np.uint8))
+    region = {"x": 1, "y": 1, "width": 13, "height": 9,
+              "mask_runs": [[y, 1, 12] for y in range(9)]}
+    locked_region = {"x": 5, "y": 3, "width": 5, "height": 5, "locked": True,
+                     "points": [[0, 0], [4, 1], [1, 4]]}
+    with original.crop((1, 1, 14, 10)) as crop, crop.getchannel("A") as alpha, \
+            alpha.point(lambda value: 255 if value else 0) as visible, \
+            texture_atlas._region_shape_mask((13, 9), region) as region_mask, \
+            texture_atlas._region_shape_mask((5, 5), locked_region) as locked_shape, \
+            Image.new("L", original.size, 0) as protected:
+        protected.paste(255, (5, 3), locked_shape)
+        with ImageChops.multiply(visible, region_mask) as shaped, \
+                protected.crop((1, 1, 14, 10)) as locked, \
+                ImageChops.invert(locked) as allowed, \
+                ImageChops.multiply(shaped, allowed) as shape, \
+                original.convert("RGBA") as expected:
+            with texture_atlas.apply_material(
+                original, region, material, mask=shape, coordinate_space="atlas",
+                opacity=.53, preserve_shading=True,
+            ) as replacement:
+                expected.paste(replacement, (1, 1), shape)
+            monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_WIDTH", 4)
+            monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_HEIGHT", 3)
+            crop_sizes = []
+            crop_method = Image.Image.crop
+
+            def track_crop(image, box=None):
+                result = crop_method(image, box)
+                if image is original:
+                    crop_sizes.append(result.size)
+                return result
+
+            monkeypatch.setattr(Image.Image, "crop", track_crop)
+            with texture_atlas.apply_material_regions(
+                original, [region, locked_region], material,
+                opacity=.53, preserve_shading=True,
+            ) as actual:
+                assert actual.tobytes() == expected.tobytes()
+            assert crop_sizes and all(w <= 4 and h <= 3 for w, h in crop_sizes)
+    original.close()
+    material.close()
+
+
+def test_multi_region_cancel_during_mask_preparation_closes_partial_images(monkeypatch):
+    original = Image.new("RGBA", (12, 8), (1, 2, 3, 100))
+    material = Image.new("RGB", (2, 2), "red")
+    event = Event()
+    images = []
+    new = Image.new
+    crop = Image.Image.crop
+
+    def capture_new(mode, size, *args, **kwargs):
+        image = new(mode, size, *args, **kwargs)
+        if size == original.size:
+            images.append(image)
+        return image
+
+    def cancel_crop(image, box=None):
+        result = crop(image, box)
+        if image is original:
+            event.set()
+        return result
+
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_WIDTH", 4)
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_RENDER_BLOCK_HEIGHT", 3)
+    monkeypatch.setattr(Image, "new", capture_new)
+    monkeypatch.setattr(Image.Image, "crop", cancel_crop)
+    monkeypatch.setattr(texture_atlas, "_material_map", lambda *a, **k: pytest.fail("sampled"))
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        texture_atlas.apply_material_regions(
+            original, [{"x": 0, "y": 0, "width": 12, "height": 8}],
+            material, cancel_event=event,
+        )
+    assert len(images) == 2  # protected atlas and partial region mask
+    for image in images:
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+    assert original.getpixel((0, 0)) == (1, 2, 3, 100)
+    original.close()
+    material.close()
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_final_progress_cancellation_discards_result_and_tile(monkeypatch, multi):
+    original = Image.new("RGBA", (7, 5), (10, 20, 30, 100))
+    material = Image.new("RGB", (2, 2), "red")
+    region = {"x": 0, "y": 0, "width": 7, "height": 5}
+    event = Event()
+    outputs = []
+    tiles = []
+    updates = []
+    new, convert, sample = Image.new, Image.Image.convert, texture_atlas._material_map
+
+    def capture_new(mode, size, *args, **kwargs):
+        image = new(mode, size, *args, **kwargs)
+        if not multi and mode == "RGBA" and size == original.size:
+            outputs.append(image)
+        return image
+
+    def capture_convert(image, *args, **kwargs):
+        result = convert(image, *args, **kwargs)
+        if multi and image is original and args and args[0] == "RGBA":
+            outputs.append(result)
+        return result
+
+    def capture_tile(*args, **kwargs):
+        tiles.append(args[1])
+        return sample(*args, **kwargs)
+
+    def cancel_on_completion(done, total):
+        updates.append((done, total))
+        if done == total:
+            event.set()
+
+    monkeypatch.setattr(Image, "new", capture_new)
+    monkeypatch.setattr(Image.Image, "convert", capture_convert)
+    monkeypatch.setattr(texture_atlas, "_material_map", capture_tile)
+    operation = texture_atlas.apply_material_regions if multi else texture_atlas.apply_material
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        operation(original, [region] if multi else region, material,
+                  cancel_event=event, progress_callback=cancel_on_completion)
+    assert updates[-1] == (35, 35)
+    assert len(outputs) == 1 and tiles
+    for image in (outputs[0], tiles[0]):
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+    assert original.getpixel((0, 0)) == (10, 20, 30, 100)
     original.close()
     material.close()

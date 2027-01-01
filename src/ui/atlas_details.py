@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from ..core.alpha_processor import load_image
+from ..core.atlas_processing import check_cancelled, iter_tiles
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, MESH_MAX_PIXEL_TESTS, build_silhouette_mapping_triangles,
@@ -1076,8 +1077,10 @@ def _match_material_features(
         return adjusted
 
 
-def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
+def _composite_detail(
+        result, allowed, layer, image, rotated, box, x, y, *, cancel_check=None):
     with ExitStack() as stack:
+        check_cancelled(cancel_check)
         left, top, right, bottom = box
         crop_box = (left - x, top - y, right - x, bottom - y)
         transformed = stack.enter_context(_match_material_features(
@@ -1125,25 +1128,40 @@ def _composite_detail(result, allowed, layer, image, rotated, box, x, y):
             with Image.fromarray(
                     np.rint(edge_weight * 255).astype(np.uint8), mode="L") as edge:
                 strength = stack.enter_context(ImageChops.multiply(strength, edge))
-        permit = stack.enter_context(allowed.crop(box))
-        strength = stack.enter_context(ImageChops.multiply(strength, permit))
-        old_rgba = stack.enter_context(result.crop(box))
-        old = stack.enter_context(old_rgba.convert("RGB"))
-        source = stack.enter_context(part.convert("RGB"))
-        if layer["blend_mode"] == "multiply":
-            blended = stack.enter_context(ImageChops.multiply(old, source))
-        elif layer["blend_mode"] == "screen":
-            blended = stack.enter_context(ImageChops.screen(old, source))
-        elif layer["blend_mode"] == "add":
-            blended = stack.enter_context(ImageChops.add(old, source))
-        else:
-            blended = source
-        composite = stack.enter_context(Image.composite(blended, old, strength))
-        result.paste(composite, box)
+        for tile_box, _halo in iter_tiles(box, cancel_check=cancel_check):
+            local = (
+                tile_box[0] - left, tile_box[1] - top,
+                tile_box[2] - left, tile_box[3] - top,
+            )
+            with ExitStack() as tile_stack:
+                permit = tile_stack.enter_context(allowed.crop(tile_box))
+                local_strength = tile_stack.enter_context(strength.crop(local))
+                effective = tile_stack.enter_context(
+                    ImageChops.multiply(local_strength, permit)
+                )
+                old_rgba = tile_stack.enter_context(result.crop(tile_box))
+                old = tile_stack.enter_context(old_rgba.convert("RGB"))
+                source_rgba = tile_stack.enter_context(part.crop(local))
+                source = tile_stack.enter_context(source_rgba.convert("RGB"))
+                if layer["blend_mode"] == "multiply":
+                    blended = tile_stack.enter_context(ImageChops.multiply(old, source))
+                elif layer["blend_mode"] == "screen":
+                    blended = tile_stack.enter_context(ImageChops.screen(old, source))
+                elif layer["blend_mode"] == "add":
+                    blended = tile_stack.enter_context(ImageChops.add(old, source))
+                else:
+                    blended = source
+                composite = tile_stack.enter_context(
+                    Image.composite(blended, old, effective)
+                )
+                result.paste(composite, tile_box)
 
 
-def render_details(base, regions, layers, *, include_details=True, shading_layers=None):
+def render_details(
+        base, regions, layers, *, include_details=True, shading_layers=None,
+        cancel_check=None):
     """Composite shading and detail layers within unlocked shapes without changing alpha."""
+    check_cancelled(cancel_check)
     result = base.copy()
     if shading_layers is None and (
             not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers)):
@@ -1162,12 +1180,15 @@ def render_details(base, regions, layers, *, include_details=True, shading_layer
                         with ImageChops.invert(opaque_shape) as transparent:
                             allowed.paste(0, (0, 0), transparent)
                     if shading_layers is not None:
+                        check_cancelled(cancel_check)
                         shaded = render_shading_layers(
                             base, shading_layers, permitted_mask=allowed,
+                            cancel_check=cancel_check,
                         )
                         result.close()
                         result = shaded
                     for layer in layers if include_details else ():
+                        check_cancelled(cancel_check)
                         if not layer["visible"] or not layer["opacity"]:
                             continue
                         if layer["conform"] is not None:
@@ -1180,6 +1201,7 @@ def render_details(base, regions, layers, *, include_details=True, shading_layer
                                     _composite_detail(
                                         result, allowed, effective, image, image,
                                         (left, top, right, bottom), x, y,
+                                        cancel_check=cancel_check,
                                     )
                             continue
                         with _decode(layer) as image:
@@ -1197,7 +1219,11 @@ def render_details(base, regions, layers, *, include_details=True, shading_layer
                                         if right <= left or bottom <= top:
                                             continue
                                         box = (left, top, right, bottom)
-                                        _composite_detail(result, allowed, layer, matched, rotated, box, x, y)
+                                        _composite_detail(
+                                            result, allowed, layer, matched, rotated,
+                                            box, x, y, cancel_check=cancel_check,
+                                        )
+                    check_cancelled(cancel_check)
                     result.putalpha(original_alpha)
         return result
     except Exception:
