@@ -1329,6 +1329,7 @@ class TextureAtlasBuilder(QWidget):
             (self._material_repeat_y, "atlas_material_repeat_y"),
             (self._material_variation, "atlas_material_variation"),
             (self._material_shading, "atlas_material_shading"),
+            (self._material_neutralize_shading, "atlas_material_neutralize_shading"),
             (self._material_mapping, "atlas_material_mapping"),
             (self._material_scope, "atlas_material_scope"),
             (self._material_direction, "atlas_material_direction"),
@@ -6216,6 +6217,13 @@ class TextureAtlasBuilder(QWidget):
         self._material_variation.setSingleStep(0.1)
         self._material_shading = QCheckBox("Preserve original shading")
         self._material_shading.setChecked(True)
+        self._material_neutralize_shading = QCheckBox(
+            "Neutralize broad lighting in material"
+        )
+        self._material_neutralize_shading.setToolTip(
+            "Reduce broad illumination baked into the imported material before fitting. "
+            "This changes texture pixels, not model geometry."
+        )
         self._material_mapping = QComboBox()
         for label, value in (("Planar", "planar"), ("Radial / curved", "radial"),
                              ("Perspective", "perspective"), ("Mesh", "mesh"),
@@ -6397,6 +6405,7 @@ class TextureAtlasBuilder(QWidget):
         basic_form.addRow("Pattern scale", self._material_scale)
         basic_form.addRow("Rotation °", self._material_rotation)
         basic_form.addRow("", self._material_shading)
+        basic_form.addRow("", self._material_neutralize_shading)
         basic_form.addRow("", self._material_live_preview)
         layout.insertLayout(layout.indexOf(operations_group) + 1, basic_form)
         form.addRow("Direction °", self._material_direction)
@@ -6468,10 +6477,12 @@ class TextureAtlasBuilder(QWidget):
             control.valueChanged.connect(self._schedule_material_preview)
         self._material_repeat_x.valueChanged.connect(self._schedule_autosave)
         self._material_repeat_y.valueChanged.connect(self._schedule_autosave)
-        for control in (self._material_repeat, self._material_shading, self._material_mirror_x,
+        for control in (self._material_repeat, self._material_shading,
+                        self._material_neutralize_shading, self._material_mirror_x,
                         self._material_mirror_y, self._material_custom_points,
                         self._material_live_preview, self._material_mesh_custom):
             control.toggled.connect(self._schedule_material_preview)
+        self._material_neutralize_shading.toggled.connect(self._schedule_autosave)
         self._material_mesh_rows.valueChanged.connect(self._resize_sampling_mesh_controls)
         self._material_mesh_columns.valueChanged.connect(self._resize_sampling_mesh_controls)
         self._material_mesh_rows.valueChanged.connect(self._resize_mesh_grid)
@@ -6647,6 +6658,7 @@ class TextureAtlasBuilder(QWidget):
             for key, control in (
                 ("material_repeat", self._material_repeat),
                 ("material_shading", self._material_shading),
+                ("material_neutralize_shading", self._material_neutralize_shading),
                 ("material_mirror_x", self._material_mirror_x),
                 ("material_mirror_y", self._material_mirror_y),
                 ("material_custom_points", self._material_custom_points),
@@ -6937,6 +6949,7 @@ class TextureAtlasBuilder(QWidget):
             self._material_mapping.findData("silhouette_mesh")
         )
         self._material_shading.setChecked(True)
+        self._material_neutralize_shading.setChecked(False)
         self._material_live_preview.setChecked(True)
         self._schedule_material_preview()
         self._set_status(
@@ -8552,6 +8565,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_repeat.setChecked(False)
         self._material_variation.setValue(0)
         self._material_shading.setChecked(True)
+        self._material_neutralize_shading.setChecked(False)
         self._material_mirror_x.setChecked(False)
         self._material_mirror_y.setChecked(False)
         self._material_direction.setValue(0)
@@ -9988,6 +10002,9 @@ class TextureAtlasBuilder(QWidget):
             repeat_x=self._material_repeat_x.value(),
             repeat_y=self._material_repeat_y.value(),
             preserve_shading=self._material_shading.isChecked(),
+            neutralize_material_shading=(
+                self._material_neutralize_shading.isChecked()
+            ),
             variation=(self._material_variation.value()
                        if self._material_repeat.isChecked() else 0.0),
             mapping=mapping, direction=self._material_direction.value(),
@@ -10189,6 +10206,9 @@ class TextureAtlasBuilder(QWidget):
                 repeat_x=self._material_repeat_x.value(),
                 repeat_y=self._material_repeat_y.value(),
                 preserve_shading=self._material_shading.isChecked(),
+                neutralize_material_shading=(
+                    self._material_neutralize_shading.isChecked()
+                ),
                 variation=(self._material_variation.value()
                            if self._material_repeat.isChecked() else 0.0),
                 mapping=self._material_mapping.currentData(),
@@ -10245,6 +10265,9 @@ class TextureAtlasBuilder(QWidget):
                 repeat_x=self._material_repeat_x.value(),
                 repeat_y=self._material_repeat_y.value(),
                 preserve_shading=self._material_shading.isChecked(),
+                neutralize_material_shading=(
+                    self._material_neutralize_shading.isChecked()
+                ),
                 variation=(self._material_variation.value()
                            if self._material_repeat.isChecked() else 0.0),
                 mapping=mapping,
@@ -12766,6 +12789,9 @@ class TextureAtlasBuilder(QWidget):
                         repeat_x=self._material_repeat_x.value(),
                         repeat_y=self._material_repeat_y.value(),
                         preserve_shading=self._material_shading.isChecked(),
+                        neutralize_material_shading=(
+                            self._material_neutralize_shading.isChecked()
+                        ),
                         variation=(self._material_variation.value()
                                    if self._material_repeat.isChecked() else 0.0),
                         mapping=mapping,
@@ -13335,6 +13361,9 @@ class TextureAtlasBuilder(QWidget):
             "material_repeat_x": self._material_repeat_x.value(),
             "material_repeat_y": self._material_repeat_y.value(),
             "material_shading": self._material_shading.isChecked(),
+            "material_neutralize_shading": (
+                self._material_neutralize_shading.isChecked()
+            ),
             "material_mapping": self._material_mapping.currentData(),
             "material_scope": self._material_scope.currentData(),
             "material_direction": self._material_direction.value(),
@@ -13575,6 +13604,10 @@ class TextureAtlasBuilder(QWidget):
         )
         if type(settings.get("material_shading")) is bool:
             self._material_shading.setChecked(settings["material_shading"])
+        if type(settings.get("material_neutralize_shading")) is bool:
+            self._material_neutralize_shading.setChecked(
+                settings["material_neutralize_shading"]
+            )
         mapping = settings.get("material_mapping")
         index = self._material_mapping.findData(mapping)
         self._material_mapping.setCurrentIndex(index if index >= 0 else 0)
@@ -13912,6 +13945,7 @@ class TextureAtlasBuilder(QWidget):
         for key, control in (
             ("material_repeat", self._material_repeat),
             ("material_shading", self._material_shading),
+            ("material_neutralize_shading", self._material_neutralize_shading),
             ("material_mirror_x", self._material_mirror_x),
             ("material_mirror_y", self._material_mirror_y),
             ("material_custom_points", self._material_custom_points),

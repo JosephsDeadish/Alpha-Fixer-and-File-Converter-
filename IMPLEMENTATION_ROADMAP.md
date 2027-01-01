@@ -81,6 +81,22 @@ curved denim did not follow the bend; this is not Builder Smart Apply or
 production-atlas acceptance. On Linux, 195 UI tests passed and one failed due
 to a test mocking error; that test passed separately after correction.
 
+Material-lighting compensation follow-up — partial: Material Mapping now has
+an opt-in bounded pass that attenuates broad illumination in the imported
+texture before fitting. A mask localizes the core operation; alpha and
+unselected/protected atlas pixels remain unchanged. The Builder exposes the
+option in preview/apply and persists it in project, recovery, history, and
+material presets. This is a texture-space illusion, not actual model
+deformation, relighting, or material recognition. The combined Linux/offscreen
+material, shading, preset, tooltip, core, reconstruction and workflow
+selection passed 409 tests (eight existing Pillow deprecation warnings);
+following an autosave review fix, the Builder UI and tooltip subset passed
+another 75 tests. A synthetic rendered comparison verifies changed
+lighting and exact alpha; representative real-asset visual quality remains
+unverified. The prior milestone remains partial: general opaque/material
+segmentation, production contour fitting, intelligent wrapping, full
+4K-square/8K support, and broader rendered acceptance are still open.
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27
@@ -1575,7 +1591,13 @@ distinct cycling Normal, Beginner and No Filter tooltips and keyboard access.
   The shading renderer is currently limited to 16,777,216 pixels (at most
   4096²); 8192² depth lighting and adaptive memory processing are not
   supported or verified. Depth painting, localized raise/lower/smoothing,
-  baked height/normal export and broader relighting remain open. The focused
+  baked height/normal export and broader relighting remain open. Material
+  Mapping additionally offers an opt-in pass to reduce broad illumination
+  baked into an imported texture before fitting; the adjustment is clipped by
+  the existing region/protection masks and project, recovery, and material
+  preset state. This is texture-space compensation, not material recognition,
+  relighting, or geometry deformation; representative asset acceptance remains
+  open. The focused
   shading/depth core and UI suites passed (71 tests); the broad Atlas core,
   UI, workflow, shading, material and lifecycle run passed (471 tests, eight
   existing Pillow deprecation warnings), with the focused 71-test suite

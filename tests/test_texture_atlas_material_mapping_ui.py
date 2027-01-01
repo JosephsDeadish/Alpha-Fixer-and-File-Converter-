@@ -88,6 +88,9 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     builder._material_repeat_x.setValue(3)
     builder._material_repeat_y.setValue(2)
     builder._material_variation.setValue(0.6)
+    builder._autosave_timer.stop()
+    builder._material_neutralize_shading.setChecked(True)
+    assert builder._autosave_timer.isActive()
     builder._material_repeat.setChecked(False)
     builder._material_mirror_x.setChecked(True)
     with patch("src.ui.texture_atlas_builder.apply_material", wraps=apply_material) as render:
@@ -97,14 +100,18 @@ def test_controls_pass_mapping_parameters_and_persist(builder):
     assert kwargs["perspective_points"] == ((0, 0), (8, 0), (9, 9), (0, 9))
     assert (kwargs["direction"], kwargs["rotation"], kwargs["scale"], kwargs["offset"]) == (30, -10, 2, (3, 0))
     assert kwargs["repeat"] is False
+    assert kwargs["neutralize_material_shading"] is True
     assert (kwargs["repeat_x"], kwargs["repeat_y"]) == (3, 2)
     assert kwargs["variation"] == 0
     assert not builder._material_variation.isEnabled()
     assert kwargs["mirror"] == (True, False)
     settings = builder._project_settings()
+    assert settings["material_neutralize_shading"] is True
     builder._material_mapping.setCurrentIndex(0)
     builder._material_mirror_x.setChecked(False)
+    builder._material_neutralize_shading.setChecked(False)
     builder._restore_project_settings(settings)
+    assert builder._material_neutralize_shading.isChecked()
     assert builder._material_mapping.currentData() == "perspective"
     assert builder._material_mirror_x.isChecked()
     assert builder._material_points[1][0].value() == 8

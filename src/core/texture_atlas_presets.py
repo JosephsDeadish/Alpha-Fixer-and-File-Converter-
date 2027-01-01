@@ -129,6 +129,7 @@ MATERIAL_PRESET_DEFAULTS = {
     "material_repeat_x": 1,
     "material_repeat_y": 1,
     "material_shading": True,
+    "material_neutralize_shading": False,
     "material_mapping": "planar",
     "material_direction": 0.0,
     "material_bend_x": 0.0,
@@ -181,6 +182,7 @@ _FLOAT_RANGES = {
 _BOOLEAN_KEYS = {
     "material_repeat",
     "material_shading",
+    "material_neutralize_shading",
     "material_mirror_x",
     "material_mirror_y",
     "material_custom_points",

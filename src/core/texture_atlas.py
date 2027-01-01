@@ -25,7 +25,9 @@ from .contour_triangulation import (
     insert_interior_vertices, triangulate_contours, triangulate_mask,
 )
 from .seed_color_region import detect_seed_color_region
-from .texture_atlas_shading import preserve_reference_shading
+from .texture_atlas_shading import (
+    neutralize_texture_shading, preserve_reference_shading,
+)
 
 MAX_ATLAS_PIXELS = 16_000_000
 MAX_REGIONS = 4096
@@ -2255,6 +2257,7 @@ def apply_material(
     repeat_x: int = 1,
     repeat_y: int = 1,
     preserve_shading: bool = True,
+    neutralize_material_shading: bool = False,
     variation: float = 0.0,
     mapping: str = "planar",
     direction: float = 0.0,
@@ -2302,9 +2305,12 @@ def apply_material(
     texture coordinates, not the region silhouette; it is not a mesh warp.
 
     The result retains source alpha and, by default, modulates material color
-    with source luminance. The returned image is the region crop, not a full
-    atlas. Sampling and compositing use bounded blocks, subject to the atlas
-    pixel limit, a conservative memory estimate and mesh raster-work limits.
+    with source luminance. ``neutralize_material_shading`` optionally reduces
+    broad illumination baked into the supplied material before mapping; this
+    is a texture adjustment, not geometry deformation. The returned image is
+    the region crop, not a full atlas. Sampling and compositing use bounded
+    blocks, subject to the atlas pixel limit, a conservative memory estimate
+    and mesh raster-work limits.
     Atlas coordinates are available for planar mapping;
     a non-repeating material is fitted to the atlas instead of the region.
     ``contour_sample_points`` optionally overrides material coordinates at
@@ -2351,6 +2357,7 @@ def apply_material(
             or type(radial_seam_width) is not int or not 0 <= radial_seam_width <= 64
             or (mapping != "planar" and any(bend))
             or type(repeat) is not bool or type(preserve_shading) is not bool
+            or type(neutralize_material_shading) is not bool
             or (variation > 0 and not repeat)):
         raise ValueError("Invalid material transform")
     if type(mirror) is bool:
@@ -2444,6 +2451,8 @@ def apply_material(
         + original.width * original.height * 9
         + block_pixels * 48 + 16 * 1024 * 1024
     )
+    if neutralize_material_shading:
+        estimated_bytes += material.width * material.height * 48
     if estimated_bytes > _MATERIAL_FULL_RES_BUDGET_BYTES:
         raise ValueError("Material region exceeds the estimated memory working limit")
     generated_mask = None
@@ -2492,6 +2501,10 @@ def apply_material(
         else:
             material_rgba = material.convert("RGBA")
             try:
+                if neutralize_material_shading:
+                    normalized = neutralize_texture_shading(material_rgba)
+                    material_rgba.close()
+                    material_rgba = normalized
                 if repeat:
                     tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
                 elif mapping in ("planar", "mesh"):

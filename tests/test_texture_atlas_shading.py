@@ -5,7 +5,7 @@ from PIL import Image, ImageChops, ImageOps
 from src.core.texture_atlas_shading import (
     MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, create_height_map,
     create_shading_profile, directional_lighting_mask, height_to_normal_map,
-    paint_height_map, preserve_reference_shading,
+    neutralize_texture_shading, paint_height_map, preserve_reference_shading,
     render_shading_layers,
 )
 from src.ui.atlas_details import import_layer, render_details
@@ -22,6 +22,38 @@ def test_reference_shading_matches_existing_material_transfer():
                     with preserve_reference_shading(material, reference) as actual:
                         assert actual.tobytes() == expected.tobytes()
         assert (material.tobytes(), reference.tobytes()) == before
+
+
+def test_neutralize_texture_shading_reduces_broad_light_preserves_alpha_and_mask():
+    pixels = np.empty((5, 32, 4), dtype=np.uint8)
+    pixels[:, :16, :3] = (48, 32, 16)
+    pixels[:, 16:, :3] = (160, 128, 96)
+    pixels[:, :, 3] = np.arange(160, dtype=np.uint8).reshape(5, 32) + 60
+    with Image.fromarray(pixels, "RGBA") as source, Image.new("L", source.size, 255) as mask:
+        mask.paste(0, (0, 0, 16, 5))
+        before = source.tobytes()
+        with neutralize_texture_shading(source, radius=8, mask=mask) as neutralized:
+            output = np.asarray(neutralized)
+            assert output[:, 16:, :3].mean() < pixels[:, 16:, :3].mean()
+            np.testing.assert_array_equal(output[:, :16], pixels[:, :16])
+            np.testing.assert_array_equal(output[:, :, 3], pixels[:, :, 3])
+        assert source.tobytes() == before
+        with neutralize_texture_shading(source, strength=0) as unchanged:
+            assert unchanged.tobytes() == before
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"strength": True}, {"strength": 101}, {"radius": 0}, {"radius": 65},
+])
+def test_neutralize_texture_shading_rejects_invalid_controls(kwargs):
+    with Image.new("RGBA", (2, 2)) as source, pytest.raises(ValueError):
+        neutralize_texture_shading(source, **kwargs)
+
+
+def test_neutralize_texture_shading_rejects_mismatched_masks():
+    with Image.new("RGB", (2, 2)) as source, Image.new("L", (1, 1)) as mask:
+        with pytest.raises(ValueError, match="mask"):
+            neutralize_texture_shading(source, mask=mask)
 
 
 def test_shading_layers_are_non_destructive_and_preserve_alpha_and_masks():

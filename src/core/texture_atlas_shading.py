@@ -301,6 +301,89 @@ def preserve_reference_shading(material: Image.Image, reference: Image.Image) ->
             return ImageChops.multiply(material, shade)
 
 
+def neutralize_texture_shading(
+    image: Image.Image, *, strength: int = 100, radius: int = 12,
+    mask: Image.Image | None = None,
+) -> Image.Image:
+    """Reduce broad baked-in lighting while retaining local texture and alpha.
+
+    A blurred, alpha-weighted luminance field estimates broad illumination.
+    Pixel color is scaled toward the median visible illumination, with bounded
+    gain to avoid amplifying near-black areas without limit. A grayscale mask
+    localizes the adjustment; inputs and alpha are preserved.
+    """
+    if (not isinstance(image, Image.Image) or image.mode not in ("RGB", "RGBA")
+            or image.width < 1 or image.height < 1
+            or image.width * image.height > MAX_SHADING_PIXELS):
+        raise ValueError("Shading-neutralization input must be a bounded RGB or RGBA image")
+    if (type(strength) is not int or not 0 <= strength <= 100
+            or type(radius) is not int or not 1 <= radius <= 64):
+        raise ValueError("Shading-neutralization strength or radius is invalid")
+    if mask is not None and (
+            not isinstance(mask, Image.Image) or mask.mode != "L" or mask.size != image.size):
+        raise ValueError("Shading-neutralization mask must match the image")
+    result = image.copy()
+    if strength == 0:
+        return result
+    try:
+        with ExitStack() as stack:
+            rgb = stack.enter_context(image.convert("RGB"))
+            luminance = stack.enter_context(ImageOps.grayscale(rgb))
+            if image.mode == "RGBA":
+                alpha = stack.enter_context(image.getchannel("A"))
+            else:
+                alpha = stack.enter_context(Image.new("L", image.size, 255))
+            weighted = np.rint(
+                np.asarray(luminance, dtype=np.float32)
+                * (np.asarray(alpha, dtype=np.float32) / 255)
+            ).astype(np.uint8)
+            weighted_image = stack.enter_context(Image.fromarray(weighted, "L"))
+            blurred_weighted = stack.enter_context(
+                weighted_image.filter(ImageFilter.GaussianBlur(radius=radius))
+            )
+            blurred_alpha = stack.enter_context(
+                alpha.filter(ImageFilter.GaussianBlur(radius=radius))
+            )
+            field = np.asarray(blurred_weighted, dtype=np.float32)
+            coverage = np.asarray(blurred_alpha, dtype=np.float32) / 255
+            np.divide(field, coverage, out=field, where=coverage > 1e-4)
+            visible = np.asarray(alpha) > 0
+            if not np.any(visible):
+                return result
+            target = float(np.median(field[visible]))
+            gain = np.ones_like(field, dtype=np.float32)
+            np.divide(target, field, out=gain, where=field > 1)
+            np.clip(gain, 0.5, 2.0, out=gain)
+            gain = 1 + (gain - 1) * (strength / 100)
+            gain[~visible] = 1
+            source = np.asarray(rgb, dtype=np.float32)
+            corrected = np.clip(source * gain[:, :, None], 0, 255)
+            if mask is not None:
+                coverage = np.asarray(mask, dtype=np.float32)[:, :, None] / 255
+                corrected = source * (1 - coverage) + corrected * coverage
+            normalized = np.rint(corrected).astype(np.uint8)
+            with Image.fromarray(normalized, "RGB") as normalized_rgb:
+                if image.mode == "RGBA":
+                    alpha_channel = image.getchannel("A")
+                    try:
+                        channels = normalized_rgb.split()
+                        try:
+                            result.close()
+                            result = Image.merge("RGBA", (*channels, alpha_channel))
+                        finally:
+                            for channel in channels:
+                                channel.close()
+                    finally:
+                        alpha_channel.close()
+                else:
+                    result.close()
+                    result = normalized_rgb.copy()
+        return result
+    except Exception:
+        result.close()
+        raise
+
+
 def render_shading_layers(
     base: Image.Image, layers: list[dict], *, permitted_mask: Image.Image | None = None,
 ) -> Image.Image:

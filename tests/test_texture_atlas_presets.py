@@ -53,6 +53,7 @@ def test_material_preset_defaults_and_invalid_records_are_safe():
     assert settings["material_repeat"] is True
     assert settings["material_repeat_x"] == settings["material_repeat_y"] == 1
     assert settings["material_custom_points"] is False
+    assert settings["material_neutralize_shading"] is False
 
 
 def test_independent_repeat_factors_roundtrip_and_reject_invalid_values():
@@ -115,6 +116,7 @@ def test_radial_material_settings_roundtrip_and_validate_ranges():
     ("material_points", [[0, 0]]),
     ("material_mesh_points", [[0, 0]]),
     ("material_mesh_custom", 1),
+    ("material_neutralize_shading", 1),
 ])
 def test_material_preset_settings_reject_invalid_values(key, value):
     with pytest.raises(ValueError):

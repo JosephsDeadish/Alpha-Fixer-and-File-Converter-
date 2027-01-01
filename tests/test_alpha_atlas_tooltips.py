@@ -303,6 +303,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         "atlas_material_repeat_y": ("_material_repeat_y",),
         "atlas_material_variation": ("_material_variation",),
         "atlas_material_shading": ("_material_shading",),
+        "atlas_material_neutralize_shading": ("_material_neutralize_shading",),
         "atlas_material_mapping": ("_material_mapping",),
         "atlas_material_scope": ("_material_scope",),
         "atlas_material_direction": ("_material_direction",),

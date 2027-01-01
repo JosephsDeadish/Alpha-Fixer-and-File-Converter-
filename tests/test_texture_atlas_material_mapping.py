@@ -1635,6 +1635,30 @@ def test_material_mapping_rejects_images_above_global_atlas_limit(size):
             )
 
 
+def test_material_application_can_neutralize_broad_input_lighting():
+    original = Image.new("RGBA", (32, 5), (80, 80, 80, 73))
+    material = Image.new("RGBA", (32, 5), (0, 0, 0, 255))
+    for y in range(5):
+        for x in range(32):
+            value = 48 if x < 16 else 160
+            material.putpixel((x, y), (value, value, value, 255))
+    region = {"x": 0, "y": 0, "width": 32, "height": 5}
+    before = material.tobytes()
+    with texture_atlas.apply_material(
+        original, region, material, repeat=False, preserve_shading=False,
+    ) as untreated, texture_atlas.apply_material(
+        original, region, material, repeat=False, preserve_shading=False,
+        neutralize_material_shading=True,
+    ) as neutralized:
+        assert neutralized.getpixel((4, 2))[0] > untreated.getpixel((4, 2))[0]
+        assert neutralized.getpixel((27, 2))[0] < untreated.getpixel((27, 2))[0]
+        with neutralized.getchannel("A") as output_alpha, original.getchannel("A") as source_alpha:
+            assert output_alpha.tobytes() == source_alpha.tobytes()
+    assert material.tobytes() == before
+    original.close()
+    material.close()
+
+
 def test_material_progress_reports_pixels_and_stops_before_completion_on_cancel(monkeypatch):
     original = Image.new("RGBA", (11, 8), "white")
     material = Image.new("RGB", (2, 2), "red")
