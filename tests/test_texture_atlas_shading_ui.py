@@ -45,6 +45,27 @@ def rendered(builder):
         return image.copy()
 
 
+def test_shading_page_actions_and_depth_disclosure_preserve_edits(builder):
+    builder._inspector.setCurrentIndex(builder._shading_tab_index)
+    page = builder._inspector.currentWidget()
+    assert page.isAncestorOf(builder._shading_list)
+    assert page.isAncestorOf(builder._shading_add)
+    assert page.isAncestorOf(builder._shading_strength)
+    assert page.isAncestorOf(builder._depth_size)
+    builder._shading_add.click()
+    assert len(builder._shading_layers) == 1
+    builder._shading_strength.setValue(73)
+    depth = builder._depth_size.parentWidget()
+    assert not depth.isVisibleTo(page)
+    builder._depth_settings_toggle.click()
+    assert depth.isVisibleTo(page)
+    builder._depth_settings_toggle.click()
+    assert not depth.isVisibleTo(page)
+    assert builder._shading_layers[0]["strength"] == 73
+    builder.undo()
+    assert builder._shading_layers[0]["strength"] != 73
+
+
 def test_inspector_preview_export_history_recovery_and_legacy(builder, tmp_path):
     before = builder._working_image.tobytes()
     builder._inspector.setCurrentIndex(builder._shading_tab_index)

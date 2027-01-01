@@ -2966,6 +2966,13 @@ relevant code and validation scope are unchanged.
 
 #### Dedicated Atlas Builder workspace redesign — partial
 
+- [ ] Keep acceptance states separate: structural completion requires coherent
+  selection-specific inspector sections and a functional project browser;
+  functional acceptance requires the full populated editing, history and
+  persistence workflows; visual acceptance requires representative rendered
+  results and layouts across supported sizes, themes and scales; native Windows
+  and physical mixed-DPI verification remain separate release evidence.
+  Do not start the next tool redesign on the basis of partial Atlas controls.
 - [x] Add project-browser name/group filtering with expanded matching sections
   and restoration of the previous expansion state. Context menus reuse the
   editor's undoable region lock/duplicate/remove and detail/shading visibility,
@@ -3036,13 +3043,17 @@ relevant code and validation scope are unchanged.
   detail/shading layer actions, including editable detail names. These actions
   route through the existing editor controls and undoable operations rather
   than duplicating state. Focused regressions cover region context, detail
-  rename/browser synchronization, and material preview/cancel/apply.
-- [ ] Complete contextual inspector redesign. The fixed card now keeps common
-  region and material actions visible in compact and desktop captures, but the
-  existing workspace selector and detailed pages remain; operation-specific
-  properties/actions for every supported selection, excessive navigation and
-  scrolling across populated workflows, and retention of every capability
-  still need complete acceptance.
+  rename/browser synchronization, and material preview/cancel/apply. This was
+  an intermediate design: its controls have subsequently been moved into their
+  corresponding editor pages.
+- [ ] Complete contextual inspector redesign. The separate fixed card has
+  been removed: region, material, detail, shading and asset actions now live in
+  their respective editing sections, with expandable detail, depth and
+  material settings.
+  The existing workspace selector and other detailed pages remain;
+  operation-specific properties/actions for every supported selection,
+  excessive navigation and scrolling across populated workflows, and
+  retention of every capability still need complete acceptance.
 - [ ] Complete the unified browser as a project-management surface rather than
   a navigational projection; verify real imported asset/library navigation,
   selection synchronization, native-dialog fallback, error/empty states, and

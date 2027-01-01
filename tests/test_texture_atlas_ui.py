@@ -15,7 +15,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QGroupBox, QMessageBox
 
 from src.core.settings_manager import SettingsManager
 from src.core.tim_handler import load_tim, save_tim
@@ -1037,13 +1037,20 @@ def test_project_browser_navigation_targets_existing_editors(
     tree.itemClicked.emit(asset_item, 0)
     assert builder._inspector.currentIndex() == builder._asset_library_tab_index
     assert builder._selected_library_asset_id() == asset["id"]
+    asset_page = builder._inspector.currentWidget()
+    assert builder._asset_selection_summary.text() == "Selected asset · Soft heal"
+    for button in (builder._btn_asset_import, builder._btn_asset_browse,
+                   builder._btn_asset_apply):
+        assert asset_page.isAncestorOf(button)
+    assert builder._btn_asset_apply.isEnabled()
 
 
 def test_contextual_region_properties_and_advanced_geometry_are_always_reachable(
         atlas_builder):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 8, 8)
-    assert not builder._contextual_actions.isHidden()
+    assert builder._inspector.widget(0).isAncestorOf(builder._region_name)
+    assert builder.findChild(QGroupBox, "atlasContextualActions") is None
     assert not builder._region_name.isHidden()
     assert not builder._btn_duplicate.isHidden()
     assert builder._btn_delete.isEnabled()
@@ -1060,6 +1067,34 @@ def test_contextual_region_properties_and_advanced_geometry_are_always_reachable
     assert builder._btn_delete.isEnabled()
 
 
+def test_region_and_material_actions_follow_selection_in_editor_pages(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 8, 8)
+    region_page = builder._inspector.widget(0)
+    assert region_page.isAncestorOf(builder._region_list)
+    assert region_page.isAncestorOf(builder._btn_duplicate)
+    assert builder._region_page_layout.indexOf(builder._region_list) < (
+        builder._region_page_layout.indexOf(builder._region_name.parentWidget())
+    )
+    builder._btn_duplicate.click()
+    assert len(builder._regions) == 2
+    builder.undo()
+    assert len(builder._regions) == 1
+
+    builder._inspector.setCurrentIndex(1)
+    material_page = builder._inspector.widget(1)
+    assert material_page.isAncestorOf(builder._btn_apply_material)
+    assert material_page.isAncestorOf(builder._material_mapping)
+    assert material_page.isAncestorOf(builder._material_sampling_scroll)
+    assert not builder._material_advanced_toggle.isChecked()
+    advanced = builder._material_sampling_scroll.parentWidget()
+    assert not advanced.isVisibleTo(material_page)
+    builder._material_advanced_toggle.click()
+    assert advanced.isVisibleTo(material_page)
+    builder._material_advanced_toggle.click()
+    assert not advanced.isVisibleTo(material_page)
+
+
 def test_contextual_detail_rename_syncs_browser_and_history(
         atlas_builder, tmp_path):
     builder = atlas_builder
@@ -1069,7 +1104,10 @@ def test_contextual_detail_rename_syncs_browser_and_history(
     builder._refresh_details(0)
     builder._push_history()
     builder._inspector.setCurrentIndex(builder._details_tab_index)
-    assert not builder._contextual_actions.isHidden()
+    assert builder._inspector.widget(builder._details_tab_index).isAncestorOf(
+        builder._contextual_detail_name
+    )
+    assert builder.findChild(QGroupBox, "atlasContextualActions") is None
     assert builder._contextual_detail_name.text() == "contextual-detail.png"
     builder._contextual_detail_name.setText("Sleeve stitch")
     builder._contextual_detail_name.editingFinished.emit()
@@ -2308,7 +2346,8 @@ def test_smart_apply_mesh_keeps_primary_controls_visible_at_screen_sizes(
     page = builder._inspector.currentWidget()
     assert page.horizontalScrollBar().maximum() == 0
     assert builder._btn_smart_apply.isVisible()
-    assert not builder._contextual_actions.isHidden()
+    assert page.isAncestorOf(builder._btn_apply_material)
+    assert builder.findChild(QGroupBox, "atlasContextualActions") is None
     assert builder._btn_apply_material.isVisible()
     bounds = builder._btn_smart_apply.rect()
     top_left = builder._btn_smart_apply.mapTo(page.viewport(), bounds.topLeft())
@@ -2317,6 +2356,7 @@ def test_smart_apply_mesh_keeps_primary_controls_visible_at_screen_sizes(
     )
     assert page.viewport().rect().contains(top_left)
     assert page.viewport().rect().contains(bottom_right)
+    builder._material_advanced_toggle.setChecked(True)
     page.ensureWidgetVisible(builder._material_sampling_scroll)
     QTest.qWait(20)
     assert builder._material_sampling_scroll.horizontalScrollBar().maximum() > 0
@@ -2333,6 +2373,7 @@ def test_material_mesh_controls_scroll_inside_inspector_without_page_overflow(
     builder._material_mapping.setCurrentIndex(
         builder._material_mapping.findData("mesh")
     )
+    builder._material_advanced_toggle.setChecked(True)
     builder._material_mesh_columns.setValue(16)
     app.processEvents()
 

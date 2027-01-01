@@ -39,15 +39,9 @@ def builder(tmp_path):
 
 
 def click(builder, text):
-    if text in {"Remove", "Mirror Copy", "Down", "Up"}:
-        builder._inspector.setCurrentIndex(builder._details_tab_index)
-    buttons = builder._contextual_stack.currentWidget().findChildren(
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
+    buttons = builder._inspector.widget(builder._details_tab_index).findChildren(
         QPushButton
-    )
-    buttons.extend(
-        builder._inspector.widget(builder._details_tab_index).findChildren(
-            QPushButton
-        )
     )
     next(button for button in buttons if button.text() == text).click()
 
@@ -60,6 +54,38 @@ def import_image(builder, path):
 def pixels(builder):
     with render_details(builder._working_image, builder._regions, builder._detail_layers) as image:
         return np.array(image)
+
+
+def test_detail_page_selection_actions_and_advanced_disclosure(builder, tmp_path):
+    builder._load_atlas(
+        str(tmp_path / "atlas.png"), Image.new("RGBA", (8, 8), (100, 100, 100, 255)))
+    for name in ("first.png", "second.png"):
+        path = tmp_path / name
+        Image.new("RGBA", (2, 2), (200, 30, 40, 255)).save(path)
+        builder._detail_layers.append(import_layer(path))
+    builder._refresh_details(0)
+    builder._reset_history()
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
+    page = builder._inspector.currentWidget()
+    assert page.isAncestorOf(builder._detail_list)
+    assert page.isAncestorOf(builder._contextual_detail_name)
+    assert page.isAncestorOf(builder._detail_action_buttons[3])
+    assert not builder._detail_action_buttons[3].isEnabled()
+    assert builder._detail_action_buttons[4].isEnabled()
+    builder._detail_list.setCurrentRow(1)
+    assert builder._detail_action_buttons[3].isEnabled()
+    assert not builder._detail_action_buttons[4].isEnabled()
+    builder._detail_action_buttons[3].click()
+    assert builder._detail_layers[0]["name"] == "second.png"
+    builder.undo()
+    assert builder._detail_layers[0]["name"] == "first.png"
+
+    advanced = builder._detail_controls["match_strength"].parentWidget()
+    assert not advanced.isVisibleTo(page)
+    builder._detail_advanced_toggle.click()
+    assert advanced.isVisibleTo(page)
+    builder._detail_advanced_toggle.click()
+    assert not advanced.isVisibleTo(page)
 
 
 def test_reframe_detail_pixels_to_linked_shape_preserves_mask_and_alpha():
