@@ -153,6 +153,25 @@ cancellable memory-aware 4K/8K processing remain open at their existing
 limits. The focused Atlas core, UI, workflow, and tooltip selection passed
 691 tests on Linux/offscreen (eight existing Pillow deprecation warnings).
 
+#### Context-aligned reference sampling — partial
+
+Reference reconstruction now scores bounded scale/anchor crops against
+adjacent opaque, unprotected surface pixels and selects the best pattern
+continuation before the reference is stored in its existing masked, editable
+Details layer. The search uses downsampled candidates and falls back to the
+previous centered fit when no candidate improves the edge score. On generated
+directional-wood and terrain fixtures, measured boundary RGB MAE improved from
+24.31 to 17.73 (27.1%) and from 11.45 to 4.16 (63.7%), respectively; a
+synthetic before/after contact sheet was visually reviewed. The reconstruction,
+Details UI, and end-to-end suites passed 93 tests on Linux/offscreen (three
+pre-existing Pillow deprecation warnings). These are synthetic metrics and
+visuals, not a re-review of the earlier real-photo examples or successful
+production acceptance. The prior wood and terrain failure reports remain
+unresolved for representative assets. Directional synthesis, material
+segmentation/confidence, intelligent contour/wrapping and seam handling,
+integrated depth/shadow/relighting, and cancellable memory-aware 4K/8K
+processing remain open; the existing pixel limits are unchanged.
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27

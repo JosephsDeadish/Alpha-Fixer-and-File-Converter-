@@ -621,6 +621,184 @@ def sample_surrounding_color(base, regions, layer):
     return sample_surrounding_profile(base, regions, layer)["color"]
 
 
+def fit_reference_to_context(
+        reference, base, region, selection_mask, protected_mask=None):
+    """Choose a reference crop whose pattern best continues adjacent surface pixels."""
+    width, height = region["width"], region["height"]
+    x, y = region["x"], region["y"]
+    if (width < 1 or height < 1 or x < 0 or y < 0
+            or x + width > base.width or y + height > base.height
+            or selection_mask.size != (width, height)
+            or (protected_mask is not None
+                and protected_mask.size != base.size)):
+        raise ValueError("Invalid reference reconstruction context")
+
+    baseline = ImageOps.fit(
+        reference, (width, height), method=Image.Resampling.LANCZOS,
+    )
+    try:
+        shape = np.asarray(selection_mask, dtype=np.uint8) > 0
+        if not np.any(shape):
+            return baseline.copy()
+        padded = np.pad(shape, 1)
+        paired_samples = []
+        for dy, dx in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+            adjacent_shape = padded[
+                1 + dy:1 + dy + height, 1 + dx:1 + dx + width
+            ]
+            boundary_y, boundary_x = np.nonzero(shape & ~adjacent_shape)
+            if not boundary_x.size:
+                continue
+            context_x = x + boundary_x + dx
+            context_y = y + boundary_y + dy
+            in_bounds = (
+                (context_x >= 0) & (context_x < base.width)
+                & (context_y >= 0) & (context_y < base.height)
+            )
+            boundary_x, boundary_y = boundary_x[in_bounds], boundary_y[in_bounds]
+            context_x, context_y = context_x[in_bounds], context_y[in_bounds]
+            if not context_x.size:
+                continue
+            with base.crop((
+                    max(0, int(context_x.min())),
+                    max(0, int(context_y.min())),
+                    min(base.width, int(context_x.max()) + 1),
+                    min(base.height, int(context_y.max()) + 1))) as context_crop:
+                with context_crop.convert("RGBA") as context_rgba_image:
+                    context_rgba = np.asarray(context_rgba_image).copy()
+            crop_left = max(0, int(context_x.min()))
+            crop_top = max(0, int(context_y.min()))
+            context_rgb = context_rgba[
+                context_y - crop_top, context_x - crop_left, :3
+            ]
+            valid = context_rgba[
+                context_y - crop_top, context_x - crop_left, 3
+            ] > 0
+            if protected_mask is not None and np.any(valid):
+                with protected_mask.crop((
+                        int(context_x.min()), int(context_y.min()),
+                        int(context_x.max()) + 1, int(context_y.max()) + 1,
+                )) as protected_crop:
+                    protected = np.asarray(protected_crop) > 0
+                valid &= ~protected[
+                    context_y - int(context_y.min()),
+                    context_x - int(context_x.min()),
+                ]
+            boundary_x, boundary_y = boundary_x[valid], boundary_y[valid]
+            context_rgb = context_rgb[valid]
+            if boundary_x.size > 1024:
+                stride = math.ceil(boundary_x.size / 1024)
+                boundary_x = boundary_x[::stride]
+                boundary_y = boundary_y[::stride]
+                context_rgb = context_rgb[::stride]
+            if boundary_x.size:
+                paired_samples.append((boundary_x, boundary_y, context_rgb))
+
+        if not paired_samples:
+            return baseline.copy()
+
+        score_width = min(width, 128)
+        score_height = min(height, 128)
+        with reference.convert("RGBA") as reference_rgba:
+            scoring_source = reference_rgba.copy()
+        try:
+            scoring_source.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            base_scale = max(
+                score_width / scoring_source.width,
+                score_height / scoring_source.height,
+            )
+            cover_width = max(score_width, round(scoring_source.width * base_scale))
+            cover_height = max(score_height, round(scoring_source.height * base_scale))
+            sample_locations = [
+                (
+                    np.clip(
+                        np.rint((points_x + 0.5) * score_width / width - 0.5),
+                        0, score_width - 1,
+                    ).astype(np.int32),
+                    np.clip(
+                        np.rint((points_y + 0.5) * score_height / height - 0.5),
+                        0, score_height - 1,
+                    ).astype(np.int32),
+                    context_rgb,
+                )
+                for points_x, points_y, context_rgb in paired_samples
+            ]
+
+            def score_candidate(candidate):
+                with candidate.convert("RGBA") as candidate_rgba:
+                    pixels = np.asarray(candidate_rgba, dtype=np.float32).copy()
+                side_scores = []
+                for sample_x, sample_y, context_rgb in sample_locations:
+                    sampled_rgba = pixels[sample_y, sample_x]
+                    sampled = sampled_rgba[:, :3]
+                    target = context_rgb.astype(np.float32)
+                    weights = sampled_rgba[:, 3] / 255
+                    valid = weights > 0
+                    if not np.any(valid):
+                        continue
+                    sampled, target, weights = (
+                        sampled[valid], target[valid], weights[valid]
+                    )
+                    sampled_mean = np.average(sampled, axis=0, weights=weights)
+                    target_mean = np.average(target, axis=0, weights=weights)
+                    texture_error = np.average(
+                        np.abs(
+                            (sampled - sampled_mean)
+                            - (target - target_mean)
+                        ).mean(axis=1),
+                        weights=weights,
+                    )
+                    color_error = np.abs(sampled_mean - target_mean).mean()
+                    side_scores.append(texture_error + 0.2 * color_error)
+                return float(np.mean(side_scores)) if side_scores else math.inf
+
+            best_score = score_candidate(baseline)
+            best_choice = None
+            for pattern_scale in (1.15, 1.35, 1.65, 2.0):
+                candidate_width = max(
+                    score_width, round(cover_width * pattern_scale),
+                )
+                candidate_height = max(
+                    score_height, round(cover_height * pattern_scale),
+                )
+                excess_x = candidate_width - score_width
+                excess_y = candidate_height - score_height
+                with scoring_source.resize(
+                        (candidate_width, candidate_height),
+                        Image.Resampling.LANCZOS) as scaled:
+                    for anchor_y in (0.0, 0.25, 0.5, 0.75, 1.0):
+                        top = round(excess_y * anchor_y)
+                        for anchor_x in (0.0, 0.25, 0.5, 0.75, 1.0):
+                            left = round(excess_x * anchor_x)
+                            with scaled.crop((
+                                    left, top,
+                                    left + score_width, top + score_height,
+                            )) as candidate:
+                                score = score_candidate(candidate)
+                            if score < best_score - 1e-6:
+                                best_score = score
+                                best_choice = (pattern_scale, anchor_x, anchor_y)
+
+            if best_choice is None:
+                return baseline.copy()
+            pattern_scale, anchor_x, anchor_y = best_choice
+            full_scale = max(
+                width / reference.width, height / reference.height,
+            ) * pattern_scale
+            fitted_width = max(width, round(reference.width * full_scale))
+            fitted_height = max(height, round(reference.height * full_scale))
+            excess_x, excess_y = fitted_width - width, fitted_height - height
+            left, top = round(excess_x * anchor_x), round(excess_y * anchor_y)
+            with reference.resize(
+                    (fitted_width, fitted_height),
+                    Image.Resampling.LANCZOS) as scaled:
+                return scaled.crop((left, top, left + width, top + height))
+        finally:
+            scoring_source.close()
+    finally:
+        baseline.close()
+
+
 def sample_surrounding_profile(
         base, regions, layer, *, include_unclassified_context=False):
     """Measure bounded local color, contrast, lighting slope, and texture grain."""

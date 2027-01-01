@@ -110,7 +110,7 @@ from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
     MAX_LAYER_PIXELS, MAX_LAYERS, _decode, _decode_mask, _encode_png,
-    _transformed_size, import_layer,
+    _transformed_size, fit_reference_to_context, import_layer,
     import_layer_mask, map_atlas_points_to_detail, mirror_layer,
     map_atlas_points_to_uv,
     reframe_layer_to_region,
@@ -5558,10 +5558,6 @@ class TextureAtlasBuilder(QWidget):
                 region["x"], region["y"],
                 region["x"] + region["width"], region["y"] + region["height"],
             )
-            with _decode(layer) as reference, ImageOps.fit(
-                    reference, (region["width"], region["height"]),
-                    method=Image.Resampling.LANCZOS) as fitted:
-                layer["png"] = _encode_png(fitted)
             layer["name"] = (
                 f"{region.get('name', 'Surface')} reference — {Path(path).name}"
             )[:256]
@@ -5582,10 +5578,16 @@ class TextureAtlasBuilder(QWidget):
                         self._working_image.size, self._regions) as protected, \
                         protected.crop(box) as local_protection:
                     allowed_shape = ImageChops.subtract(shape, local_protection)
-                try:
-                    layer["mask_png"] = _encode_png(allowed_shape)
-                finally:
-                    allowed_shape.close()
+                    try:
+                        with _decode(layer) as reference, \
+                                fit_reference_to_context(
+                                    reference, self._working_image, region,
+                                    allowed_shape, protected,
+                                ) as fitted:
+                            layer["png"] = _encode_png(fitted)
+                        layer["mask_png"] = _encode_png(allowed_shape)
+                    finally:
+                        allowed_shape.close()
             finally:
                 shape.close()
 

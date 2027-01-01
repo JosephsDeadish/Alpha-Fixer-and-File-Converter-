@@ -21,7 +21,8 @@ from src.core.texture_atlas_workspace import (
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
 from src.ui.atlas_details import (
-    _decode, _decode_mask, import_layer, import_layer_mask, region_signature,
+    _decode, _decode_mask, fit_reference_to_context, import_layer,
+    import_layer_mask, region_signature,
 )
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
 from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
@@ -74,6 +75,91 @@ def add_polygon(builder, name, x, y, width, height, points):
         "height": height,
         "points": points,
     })
+
+
+@pytest.mark.parametrize("material", ["wood", "terrain"])
+def test_context_sampling_improves_pattern_boundary_match(material):
+    height, width = 48, 64
+    yy, xx = np.mgrid[:height, :width].astype(np.float32)
+    if material == "wood":
+        grain = np.sin(2 * np.pi * (xx / 8 + 0.12 * np.sin(yy / 9)))
+        pixels = np.stack((
+            126 + 36 * grain + 9 * np.sin(yy / 7),
+            78 + 22 * grain + 5 * np.sin(yy / 8),
+            39 + 11 * grain + 3 * np.sin(yy / 6),
+        ), axis=-1)
+    else:
+        terrain = (
+            0.55 * np.sin(xx / 7 + yy / 11)
+            + 0.3 * np.cos(xx / 13 - yy / 6)
+            + 0.15 * np.sin((xx + yy) / 3)
+        )
+        pixels = np.stack((
+            112 + 42 * terrain,
+            126 + 35 * terrain,
+            78 + 27 * terrain,
+        ), axis=-1)
+    rgba = np.dstack((
+        np.clip(np.rint(pixels), 0, 255).astype(np.uint8),
+        np.full((height, width), 211, dtype=np.uint8),
+    ))
+    region = {"x": 6, "y": 4, "width": 20, "height": 16}
+    shape = Image.new("L", (region["width"], region["height"]), 255)
+    protected = Image.new("L", (width, height), 0)
+    try:
+        with Image.fromarray(rgba, "RGBA") as base, \
+                Image.fromarray(rgba, "RGBA") as reference:
+            baseline = ImageOps.fit(
+                reference, shape.size, method=Image.Resampling.LANCZOS,
+            )
+            matched = fit_reference_to_context(
+                reference, base, region, shape, protected,
+            )
+            try:
+                with base.convert("RGB") as base_rgb:
+                    context = np.asarray(base_rgb, dtype=np.int16).copy()
+                selection = np.asarray(shape) > 0
+                padded = np.pad(selection, 1)
+
+                def boundary_error(candidate):
+                    with candidate.convert("RGB") as candidate_rgb:
+                        candidate_pixels = np.asarray(
+                            candidate_rgb, dtype=np.int16,
+                        ).copy()
+                    errors = []
+                    for dy, dx in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+                        adjacent = padded[
+                            1 + dy:1 + dy + shape.height,
+                            1 + dx:1 + dx + shape.width,
+                        ]
+                        inside_y, inside_x = np.nonzero(selection & ~adjacent)
+                        outside_y = region["y"] + inside_y + dy
+                        outside_x = region["x"] + inside_x + dx
+                        valid = (
+                            (outside_x >= 0) & (outside_x < width)
+                            & (outside_y >= 0) & (outside_y < height)
+                        )
+                        inside_y, inside_x = inside_y[valid], inside_x[valid]
+                        outside_y, outside_x = outside_y[valid], outside_x[valid]
+                        target_rgb = context[outside_y, outside_x]
+                        candidate_rgb = candidate_pixels[inside_y, inside_x]
+                        errors.extend(np.abs(candidate_rgb - target_rgb).mean(axis=1))
+                    return float(np.mean(errors))
+
+                baseline_error = boundary_error(baseline)
+                matched_error = boundary_error(matched)
+                assert matched.size == shape.size
+                with matched.getchannel("A") as alpha:
+                    assert alpha.getextrema() == (211, 211)
+                assert matched_error < baseline_error * 0.9, (
+                    material, baseline_error, matched_error,
+                )
+            finally:
+                baseline.close()
+                matched.close()
+    finally:
+        shape.close()
+        protected.close()
 
 
 def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
