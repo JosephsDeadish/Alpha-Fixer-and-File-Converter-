@@ -21,10 +21,10 @@ from src.core.texture_atlas_workspace import (
 )
 from src.core.texture_atlas_workspace_history import read_history, write_history
 from src.ui.atlas_details import (
-    _decode, _decode_mask, import_layer, import_layer_mask,
+    _decode, _decode_mask, import_layer, import_layer_mask, region_signature,
 )
 from src.ui.seed_color_region_dialog import SeedColorRegionDialog
-from src.ui.texture_atlas_builder import TextureAtlasBuilder
+from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
 
 
 @pytest.fixture(scope="module")
@@ -119,6 +119,125 @@ def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
     assert builder._brush_mode.currentData() == "stamp"
     assert builder._brush_size.value() == 17
     assert builder._brush_adaptation["grain"].value() == 42
+
+
+def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.empty((14, 18, 4), dtype=np.uint8)
+    for y in range(14):
+        for x in range(18):
+            pixels[y, x] = (48 + x * 4, 56 + y * 5, 68 + (x + y) * 2, 173)
+    pixels[0, 0] = (10, 20, 30, 0)
+    original = pixels.copy()
+    load_pixels(builder, pixels, tmp_path / "surface-atlas.png")
+    add_polygon(
+        builder, "Damaged fabric", 2, 2, 12, 9,
+        [[0, 0], [11, 0], [11, 3], [7, 3], [7, 8], [0, 8]],
+    )
+    add_polygon(
+        builder, "Protected emblem", 6, 4, 2, 2,
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+    )
+    builder._regions[1]["locked"] = True
+    builder._selected = 0
+    builder._material_mesh_rows.setValue(3)
+    builder._material_mesh_columns.setValue(3)
+    builder._material_mapping.setCurrentIndex(
+        builder._material_mapping.findData("silhouette_mesh")
+    )
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
+    for button, tab_index in zip(
+            builder._surface_workflow_buttons,
+            (builder._brush_tab_index, builder._material_tab_index,
+             builder._shading_tab_index, builder._seam_tab_index)):
+        button.click()
+        assert builder._inspector.currentIndex() == tab_index
+    builder._inspector.setCurrentIndex(builder._details_tab_index)
+    reference_path = tmp_path / "woven-reference.png"
+    reference_pixels = np.empty((8, 12, 4), dtype=np.uint8)
+    for y in range(8):
+        for x in range(12):
+            weave = 35 if (x + y) % 2 else 0
+            reference_pixels[y, x] = (
+                145 + weave, 74 + (x % 3) * 14, 42 + (y % 2) * 24, 255,
+            )
+    with Image.fromarray(reference_pixels, "RGBA") as reference:
+        reference.save(reference_path)
+
+    previews = []
+
+    def cancel_preview(before, after, region_name):
+        previews.append((before.tobytes(), after.tobytes(), region_name))
+        return False
+
+    with patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+            return_value=(str(reference_path), "PNG")), patch.object(
+                builder, "_confirm_reconstruction_preview",
+                side_effect=cancel_preview), patch.object(
+                    builder, "_show_error",
+                    side_effect=lambda title, error: pytest.fail(f"{title}: {error}")):
+        history_before = builder._history_index
+        builder._reconstruct_surface_from_reference()
+    assert previews and previews[0][0] != previews[0][1]
+    assert previews[0][2] == "Damaged fabric"
+    assert builder._detail_layers == []
+    assert builder._history_index == history_before
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+
+    with patch(
+            "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+            return_value=(str(reference_path), "PNG")), patch.object(
+                builder, "_confirm_reconstruction_preview", return_value=True), patch.object(
+                    builder, "_show_error",
+                    side_effect=lambda title, error: pytest.fail(f"{title}: {error}")):
+        builder._reconstruct_surface_from_reference()
+    assert len(builder._detail_layers) == 1
+    layer = builder._detail_layers[0]
+    assert layer["name"].startswith("Damaged fabric reference")
+    assert layer["match_strength"] > 0
+    assert layer["match_profile"] is not None
+    assert layer["feather"] == 3
+    assert layer["conform"]["region_signature"] == region_signature(
+        builder._regions[0]
+    )
+    with _decode(layer) as detail:
+        assert detail.size == (12, 9)
+    with _decode_mask(layer, (12, 9)) as mask:
+        assert mask.getpixel((11, 8)) == 0
+        assert mask.getpixel((5, 3)) == 0
+        assert mask.getpixel((0, 0)) > 0
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+    assert builder._history_index == history_before + 1
+    rendered = _render_atlas(
+        builder._working_image, builder._regions,
+        builder._detail_layers, builder._shading_layers,
+    )
+    try:
+        assert rendered.getpixel((7, 5)) == tuple(original[5, 7])
+        assert rendered.getpixel((0, 0)) == tuple(original[0, 0])
+        assert rendered.getpixel((3, 3)) != tuple(original[3, 3])
+        np.testing.assert_array_equal(
+            np.asarray(rendered)[:, :, 3], original[:, :, 3]
+        )
+    finally:
+        rendered.close()
+
+    project_path = tmp_path / "surface-reconstruction.atlas.json"
+    save_project(
+        project_path, str(tmp_path / "surface-atlas.png"),
+        builder._working_image.size, builder._regions,
+        builder._project_settings(), builder._working_image,
+    )
+    reopened = load_project(project_path)
+    assert reopened["settings"]["details"][0]["mask_png"] == layer["mask_png"]
+    builder.undo()
+    assert builder._detail_layers == []
+    np.testing.assert_array_equal(np.asarray(builder._working_image), original)
+    builder.redo()
+    assert len(builder._detail_layers) == 1
+    assert builder._detail_layers[0]["match_profile"] == layer["match_profile"]
 
 
 def test_character_skin_workflow_previews_applies_persists_and_undoes(

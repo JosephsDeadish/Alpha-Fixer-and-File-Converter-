@@ -109,7 +109,8 @@ from .continuous_material_dialog import ContinuousMaterialDialog
 from .linked_edge_dialog import LinkedEdgeDialog
 from .seed_color_region_dialog import SeedColorRegionDialog
 from .atlas_details import (
-    MAX_LAYERS, _decode, _decode_mask, _encode_png, _transformed_size, import_layer,
+    MAX_LAYER_PIXELS, MAX_LAYERS, _decode, _decode_mask, _encode_png,
+    _transformed_size, import_layer,
     import_layer_mask, map_atlas_points_to_detail, mirror_layer,
     map_atlas_points_to_uv,
     reframe_layer_to_region,
@@ -1451,6 +1452,11 @@ class TextureAtlasBuilder(QWidget):
             mgr.register(widget, key)
         for button in self._detail_action_buttons:
             mgr.register(button, "atlas_detail_layer_actions")
+        mgr.register(
+            self._btn_reconstruct_from_reference, "atlas_surface_reconstruction",
+        )
+        for button in self._surface_workflow_buttons:
+            mgr.register(button, "atlas_surface_reconstruction")
         for button in self._detail_mask_buttons:
             mgr.register(button, "atlas_detail_mask_actions")
         for button in self._detail_color_match_buttons:
@@ -1701,8 +1707,12 @@ class TextureAtlasBuilder(QWidget):
         inspector_layout.addWidget(self._inspector_context)
         self._inspector = QTabWidget()
         self._inspector.addTab(self._build_region_panel(), "Regions")
-        self._inspector.addTab(self._build_material_panel(), "Materials & Wrapping")
-        self._inspector.addTab(self._build_seam_panel(), "Seams")
+        self._material_tab_index = self._inspector.addTab(
+            self._build_material_panel(), "Materials & Wrapping"
+        )
+        self._seam_tab_index = self._inspector.addTab(
+            self._build_seam_panel(), "Seams"
+        )
         self._inspector.addTab(self._build_tiling_panel(), "Tiling")
         self._inspector.addTab(
             self._build_reconstruction_panel(), "Workspace / Export"
@@ -2523,6 +2533,11 @@ class TextureAtlasBuilder(QWidget):
             self._contextual_detail_name.setEnabled(active)
             self._contextual_detail_name.blockSignals(False)
             self._detail_visible.setEnabled(active)
+            self._btn_reconstruct_from_reference.setEnabled(
+                self._working_image is not None
+                and 0 <= self._selected < len(self._regions)
+                and not self._regions[self._selected].get("locked", False)
+            )
             for button_index, button in enumerate(self._detail_action_buttons):
                 button.setEnabled(
                     (button_index == 0 and self._working_image is not None) or active
@@ -3052,10 +3067,39 @@ class TextureAtlasBuilder(QWidget):
     def _build_details_panel(self) -> QWidget:
         page, layout = self._page(
             "Imported image layers appear in atlas and PNG previews without changing the base. "
-            "Layers are clipped to unlocked regions (or the atlas if there are no regions); "
-            "locked shapes and atlas alpha are preserved."
+            "Reference reconstruction fits a source to the selected contour, adapts it to "
+            "the existing surface, and previews it as an editable layer. Use Brushes for "
+            "localized repair, Materials for pattern fitting, Shading & Depth for lighting, "
+            "and Seams for edge continuity. Texture edits never deform the model."
         )
         self._details_page_layout = layout
+        workflow = QGroupBox("Surface reconstruction workflow")
+        workflow_layout = QVBoxLayout(workflow)
+        workflow_note = QLabel(
+            "Select an unlocked region, add a reference reconstruction below, then refine "
+            "the layer and move between existing tools. Each committed edit remains "
+            "undoable; canceling its preview leaves the atlas and project unchanged."
+        )
+        workflow_note.setWordWrap(True)
+        workflow_layout.addWidget(workflow_note)
+        workflow_actions = QGridLayout()
+        self._surface_workflow_buttons = []
+        for index, (label, tab_name, accessible) in enumerate((
+            ("Brush repair", "_brush_tab_index", "Open localized surface brush repair"),
+            ("Material fit", "_material_tab_index", "Open material fitting and wrapping"),
+            ("Shading / depth", "_shading_tab_index", "Open surface shading and depth tools"),
+            ("Seams", "_seam_tab_index", "Open surface seam correction tools"),
+        )):
+            button = QPushButton(label)
+            button.setAccessibleName(accessible)
+            button.clicked.connect(
+                lambda _checked=False, key=tab_name:
+                    self._inspector.setCurrentIndex(getattr(self, key))
+            )
+            workflow_actions.addWidget(button, index // 2, index % 2)
+            self._surface_workflow_buttons.append(button)
+        workflow_layout.addLayout(workflow_actions)
+        layout.addWidget(workflow)
         self._detail_list = QListWidget()
         self._detail_list.setAccessibleName("Detail layers, bottom to top")
         self._detail_list.currentRowChanged.connect(self._detail_selection_changed)
@@ -3065,6 +3109,21 @@ class TextureAtlasBuilder(QWidget):
         self._detail_action_buttons.append(
             self._button("Import…", self._import_detail, detail_import_row)
         )
+        self._btn_reconstruct_from_reference = QPushButton(
+            "Reconstruct from reference…"
+        )
+        self._btn_reconstruct_from_reference.setAccessibleName(
+            "Reconstruct selected surface from reference texture"
+        )
+        self._btn_reconstruct_from_reference.setAccessibleDescription(
+            "Fit an imported reference to the selected region, adapt its color, "
+            "lighting and texture to nearby pixels, mask it to the editable contour, "
+            "preview the composite, then add it as one undoable Details layer."
+        )
+        self._btn_reconstruct_from_reference.clicked.connect(
+            self._reconstruct_surface_from_reference
+        )
+        detail_import_row.addWidget(self._btn_reconstruct_from_reference)
         layout.addLayout(detail_import_row)
         for text, name, slot in (
             ("Remove", "Remove selected detail layer", self._remove_detail),
@@ -5466,6 +5525,185 @@ class TextureAtlasBuilder(QWidget):
                     image.close()
         except Exception as error:
             self._show_error("Cannot synchronize linked Details", error)
+
+    def _reconstruct_surface_from_reference(self) -> None:
+        if not self._require_image():
+            return
+        if not 0 <= self._selected < len(self._regions):
+            self._set_status("Select a surface region before reconstructing from a reference.")
+            return
+        region = self._regions[self._selected]
+        if region.get("locked", False):
+            self._set_status("Unlock the selected region before reconstructing its surface.")
+            return
+        if len(self._detail_layers) >= MAX_LAYERS:
+            self._set_status("The Details layer limit is reached; remove a layer first.")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose Surface Reconstruction Reference", "",
+            "Images (*.png *.tif *.tiff *.bmp *.webp *.jpg *.jpeg)",
+        )
+        if not path:
+            return
+        before = after = None
+        try:
+            if region["width"] * region["height"] > MAX_LAYER_PIXELS:
+                raise ValueError(
+                    "Surface reference reconstruction is limited to 1,000,000 "
+                    "pixels per Details layer; this region exceeds that existing "
+                    "working limit."
+                )
+            layer = import_layer(path)
+            box = (
+                region["x"], region["y"],
+                region["x"] + region["width"], region["y"] + region["height"],
+            )
+            with _decode(layer) as reference, ImageOps.fit(
+                    reference, (region["width"], region["height"]),
+                    method=Image.Resampling.LANCZOS) as fitted:
+                layer["png"] = _encode_png(fitted)
+            layer["name"] = (
+                f"{region.get('name', 'Surface')} reference — {Path(path).name}"
+            )[:256]
+            layer.update({
+                "x": region["x"], "y": region["y"], "scale": 100,
+                "rotation": 0, "opacity": 100, "blend_mode": "normal",
+                "feather": 3,
+            })
+            shape = _region_shape_mask(
+                (region["width"], region["height"]), region,
+            )
+            if shape is None:
+                shape = Image.new("L", (region["width"], region["height"]), 255)
+            try:
+                with build_locked_region_mask(
+                        self._working_image.size, self._regions) as protected, \
+                        protected.crop(box) as local_protection:
+                    allowed_shape = ImageChops.subtract(shape, local_protection)
+                try:
+                    layer["mask_png"] = _encode_png(allowed_shape)
+                finally:
+                    allowed_shape.close()
+            finally:
+                shape.close()
+
+            match_note = ""
+            try:
+                # Sample the unchanged interior around a centered half-scale
+                # preview footprint so the target region itself supplies a
+                # local material profile without reading outside its mask.
+                profile_layer = dict(layer)
+                profile_layer.update({
+                    "x": region["x"] + region["width"] // 4,
+                    "y": region["y"] + region["height"] // 4,
+                    "scale": 50,
+                })
+                profile = sample_surrounding_profile(
+                    self._working_image, self._regions, profile_layer,
+                )
+                layer.update({
+                    "match_profile": profile,
+                    "match_color": profile["color"],
+                    "match_strength": 65,
+                    "match_contrast": 60,
+                    "match_lighting": 65,
+                    "match_grain": 50,
+                })
+            except ValueError:
+                match_note = (
+                    " Nearby material was unavailable, so matching remains "
+                    "editable but starts disabled."
+                )
+
+            if self._material_mapping.currentData() == "silhouette_mesh":
+                rows = self._material_mesh_rows.value()
+                columns = self._material_mesh_columns.value()
+                points = (
+                    copy.deepcopy(self._material_sampling_values)
+                    if self._material_mesh_custom.isChecked()
+                    else self._default_sampling_mesh_values()
+                )
+                contour_points = self._contour_overrides()
+                interior_points = self._interior_handle_entries(pixel_influence=True)
+                try:
+                    build_silhouette_mapping_triangles(
+                        region, points, rows, columns,
+                        contour_points, interior_points,
+                    )
+                except ValueError:
+                    match_note += (
+                        " The active contour mesh was invalid for this region; "
+                        "the fitted reference remains editable without conformation."
+                    )
+                else:
+                    layer["conform"] = {
+                        "region_index": self._selected,
+                        "region_signature": region_signature(region),
+                        "rows": rows, "columns": columns,
+                        "mesh_points": points,
+                        "contour_points": copy.deepcopy(contour_points),
+                        "interior_points": copy.deepcopy(interior_points),
+                    }
+            layers = validate_layers(self._detail_layers + [layer])
+            before = _render_atlas(
+                self._working_image, self._regions,
+                self._detail_layers, self._shading_layers,
+            )
+            before.thumbnail((420, 300), Image.Resampling.LANCZOS)
+            after = _render_atlas(
+                self._working_image, self._regions, layers, self._shading_layers,
+            )
+            after.thumbnail((420, 300), Image.Resampling.LANCZOS)
+            if not self._confirm_reconstruction_preview(
+                    before, after, region.get("name", "Selected surface")):
+                self._set_status(
+                    "Surface reconstruction cancelled; atlas, Details and history are unchanged."
+                )
+                return
+            self._detail_layers = layers
+            self._detail_commit(
+                len(layers) - 1,
+                f"Reference reconstruction added as an editable, undoable Details layer.{match_note}",
+            )
+        except Exception as error:
+            self._show_error("Cannot reconstruct surface from reference", error)
+        finally:
+            for image in (before, after):
+                if image is not None:
+                    image.close()
+
+    def _confirm_reconstruction_preview(self, before, after, region_name) -> bool:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Surface Reconstruction Preview")
+        dialog.resize(780, 500)
+        layout = QVBoxLayout(dialog)
+        note = QLabel(
+            f"Reference fitted to {region_name}. Review the contour-aware, "
+            "adaptively matched composite. Apply adds one editable Details layer; "
+            "the base atlas is unchanged. Texture edits do not change model geometry."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        images = QHBoxLayout()
+        for caption, image in (("Before", before), ("Reference reconstruction", after)):
+            panel = QVBoxLayout()
+            preview = QLabel()
+            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            preview.setPixmap(_pil_to_pixmap(image))
+            label = QLabel(caption)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            panel.addWidget(preview, 1)
+            panel.addWidget(label)
+            images.addLayout(panel, 1)
+        layout.addLayout(images, 1)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Apply
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        return dialog.exec() == QDialog.DialogCode.Accepted
 
     def _import_detail(self) -> None:
         if not self._require_image():

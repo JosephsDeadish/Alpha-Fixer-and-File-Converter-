@@ -290,6 +290,7 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
             "_btn_clothing_smart_apply",
         ),
         "atlas_continuous_material": ("_btn_continuous_material",),
+        "atlas_surface_reconstruction": ("_btn_reconstruct_from_reference",),
         "atlas_material_preset": ("_material_preset_combo",),
         "atlas_apply_preset": ("_btn_apply_material_preset",),
         "atlas_save_preset": ("_btn_save_material_preset",),
@@ -462,6 +463,10 @@ def test_atlas_control_inventory_has_explicit_runtime_help(app, mode):
         expected.extend(
             ("atlas_detail_layer_actions", widget)
             for widget in builder._detail_action_buttons
+        )
+        expected.extend(
+            ("atlas_surface_reconstruction", widget)
+            for widget in builder._surface_workflow_buttons
         )
         expected.extend(
             ("atlas_detail_mask_actions", widget)
