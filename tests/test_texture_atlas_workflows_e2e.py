@@ -162,6 +162,31 @@ def test_context_sampling_improves_pattern_boundary_match(material):
         protected.close()
 
 
+def test_context_sampling_bounds_extreme_aspect_ratio_references():
+    region = {"x": 4, "y": 4, "width": 32, "height": 32}
+    shape = Image.new("L", (32, 32), 255)
+    protected = Image.new("L", (40, 40), 0)
+    grayscale = np.linspace(0, 255, 10_000, dtype=np.uint8)[:, None, None]
+    reference_pixels = np.empty((10_000, 1, 4), dtype=np.uint8)
+    reference_pixels[:, :, :3] = grayscale
+    reference_pixels[:, :, 3] = 255
+    try:
+        with Image.new("RGBA", (40, 40), (0, 0, 0, 255)) as base, \
+                Image.fromarray(reference_pixels, "RGBA") as reference:
+            result = fit_reference_to_context(
+                reference, base, region, shape, protected,
+            )
+            try:
+                assert result.size == shape.size
+                with result.getchannel("A") as alpha:
+                    assert alpha.getextrema() == (255, 255)
+            finally:
+                result.close()
+    finally:
+        shape.close()
+        protected.close()
+
+
 def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
         atlas_builder, tmp_path):
     builder = atlas_builder

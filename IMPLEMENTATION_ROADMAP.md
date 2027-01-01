@@ -159,15 +159,17 @@ Reference reconstruction now scores bounded scale/anchor crops against
 adjacent opaque, unprotected surface pixels and selects the best pattern
 continuation before the reference is stored in its existing masked, editable
 Details layer. The search uses downsampled candidates and falls back to the
-previous centered fit when no candidate improves the edge score. On generated
-directional-wood and terrain fixtures, measured boundary RGB MAE improved from
-24.31 to 17.73 (27.1%) and from 11.45 to 4.16 (63.7%), respectively; a
-synthetic before/after contact sheet was visually reviewed. The reconstruction,
-Details UI, and end-to-end suites passed 93 tests on Linux/offscreen (three
-pre-existing Pillow deprecation warnings). These are synthetic metrics and
-visuals, not a re-review of the earlier real-photo examples or successful
-production acceptance. The prior wood and terrain failure reports remain
-unresolved for representative assets. Directional synthesis, material
+previous centered fit when no candidate improves the edge score. Final sampling
+uses a bounded destination transform rather than allocating a full scaled
+reference, including for extreme aspect ratios. On generated directional-wood
+and terrain fixtures, measured boundary RGB MAE improved for wood from 21.53
+to 18.40 (14.5%) and for terrain from 15.21 to 5.48 (64.0%); a synthetic
+before/after contact sheet was visually reviewed. The reconstruction, Details
+UI, and end-to-end suites passed 94 tests on Linux/offscreen (three pre-existing
+Pillow deprecation warnings). These are synthetic metrics and visuals, not a
+re-review of the earlier real-photo examples or successful production
+acceptance. The prior wood and terrain failure reports remain unresolved for
+representative assets. Directional synthesis, material
 segmentation/confidence, intelligent contour/wrapping and seam handling,
 integrated depth/shadow/relighting, and cancellable memory-aware 4K/8K
 processing remain open; the existing pixel limits are unchanged.

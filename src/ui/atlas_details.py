@@ -785,14 +785,20 @@ def fit_reference_to_context(
             full_scale = max(
                 width / reference.width, height / reference.height,
             ) * pattern_scale
-            fitted_width = max(width, round(reference.width * full_scale))
-            fitted_height = max(height, round(reference.height * full_scale))
-            excess_x, excess_y = fitted_width - width, fitted_height - height
+            scaled_width = max(width, round(reference.width * full_scale))
+            scaled_height = max(height, round(reference.height * full_scale))
+            excess_x, excess_y = scaled_width - width, scaled_height - height
             left, top = round(excess_x * anchor_x), round(excess_y * anchor_y)
-            with reference.resize(
-                    (fitted_width, fitted_height),
-                    Image.Resampling.LANCZOS) as scaled:
-                return scaled.crop((left, top, left + width, top + height))
+            source_box = (
+                max(0.0, left / full_scale),
+                max(0.0, top / full_scale),
+                min(reference.width, (left + width) / full_scale),
+                min(reference.height, (top + height) / full_scale),
+            )
+            return reference.transform(
+                (width, height), Image.Transform.EXTENT, source_box,
+                resample=Image.Resampling.BICUBIC,
+            )
         finally:
             scoring_source.close()
     finally:
