@@ -81,6 +81,8 @@ and interactive height-map painting are not yet available in the inspector.
   Stability compares candidate-mask overlap across neighboring sensitivity
   settings; it does not evaluate manual corrections. Texture and boundary
   evidence account for alpha so hidden RGB does not distort soft-edge scores.
+  Texture matching also considers local pattern direction where sufficient
+  gradient evidence exists; it does not identify materials semantically.
   Expand or contract the reviewed mask one pixel at a time using the selected
   connectivity; expansion does not follow material boundaries. Refinement
   processes bounded row chunks and can be cancelled; candidate preview still
@@ -98,6 +100,9 @@ and interactive height-map painting are not yet available in the inspector.
   image, while locked regions and alpha remain unchanged. Queued same-atlas
   links are saved in projects, templates and recovery, and cleared when regions
   change or an undo/redo checkpoint is restored.
+- Reconstructed PNG export uses a background snapshot and can be cancelled
+  before publication. Cancellation waits for any ongoing rendering or PNG
+  encoding step to finish; existing processing and image-size limits still apply.
 - The **Details** tab imports up to 16 image layers. Adjust visibility, opacity,
   position (the top-left of the rotated image), scale and rotation, or reorder
   and remove layers. Edits are undoable; project and recovery files embed the

@@ -17,6 +17,14 @@ from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
 
 
+def _wait_for_export(builder):
+    for _ in range(500):
+        if builder._export_worker is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for atlas export")
+
+
 @pytest.fixture
 def builder(tmp_path):
     app = QApplication.instance() or QApplication([])
@@ -83,6 +91,7 @@ def test_inspector_preview_export_history_recovery_and_legacy(builder, tmp_path)
     path = tmp_path / "export.png"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(path), "")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(path) as output:
         assert output.tobytes() == expected
 

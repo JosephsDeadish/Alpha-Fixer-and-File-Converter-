@@ -174,6 +174,48 @@ segmentation/confidence, intelligent contour/wrapping and seam handling,
 integrated depth/shadow/relighting, and cancellable memory-aware 4K/8K
 processing remain open; the existing pixel limits are unchanged.
 
+#### Direction-aware material selection — partial
+
+The existing seed-based material selector now compares an alpha-aware local
+gradient structure tensor in addition to its color, texture, alpha, and
+optional neighbor-gradient criteria. Reliable direction contributes to the
+existing heuristic candidate confidence; low-energy areas do not force a
+direction match. The existing Material candidate workflow enables texture and
+direction matching by default. Local feature fields are computed once and
+reused across the three sensitivity candidates. Tensor preparation uses
+cancellable haloed tiles, ignores invisible RGB, and retains exact run-mask
+coordinates and original alpha.
+
+On a synthetic pair of touching, equal-color perpendicular stripe patterns,
+the previous color/texture selection leaked into the second material; the
+direction-aware selection separated the surfaces. The rendered mask was
+visually inspected, and automated tests compare features across tile
+boundaries, verify hidden-RGB independence, cancellation, alpha, confidence,
+and shared feature preparation. The seed and dialog suites passed 90 tests on
+Linux/offscreen. Isolated tensor preparation was also run on 4096² and 8192²
+synthetic arrays, taking 1.56 s / 175,036 KiB peak RSS and 5.80 s / 521,632
+KiB respectively; these are process-level measurements for that helper only,
+not full-resolution selection, preview, export, or application acceptance.
+
+The existing 1M Details, 4M render, 16M Atlas/seed and run limits remain.
+Material direction is a local heuristic, not semantic segmentation; weak or
+isotropic texture, irregular contours and visually similar materials remain
+unresolved. Full-resolution 4K/8K workflows, memory budgets, progressive
+previews, representative real character, clothing, wood, brick, vegetation
+and terrain acceptance, synthesis, wrapping, geometry compensation and
+advanced relighting all remain open. No existing roadmap gates are complete
+on the strength of the synthetic checks above.
+
+Reconstructed PNG export now renders an immutable snapshot in a worker and
+publishes through the existing atomic output path. Cancel or closing the
+Builder prevents publication when cancellation wins the publication race;
+rendering and PNG encoding themselves are not interruptible. The implementing
+agent reports 211 Atlas/export tests and a further nine focused tests passed
+before the final material-selection default adjustment, followed by direct
+execution of the two adjusted selection regressions. This is not a full-suite
+or 4K/8K export acceptance run. Export still retains full-image snapshots and
+intermediates and the existing pixel and memory limits remain.
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27

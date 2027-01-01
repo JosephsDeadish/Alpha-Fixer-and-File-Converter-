@@ -59,6 +59,14 @@ def _wait_for_material(builder):
     pytest.fail("Timed out waiting for material processing")
 
 
+def _wait_for_export(builder):
+    for _ in range(500):
+        if builder._export_worker is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for atlas export")
+
+
 def load_pixels(builder, pixels, path):
     with Image.fromarray(pixels, "RGBA") as image:
         builder._load_atlas(str(path), image)
@@ -2134,8 +2142,11 @@ def test_workspace_material_transaction_rolls_back_all_files_on_history_failure(
 
 
 def test_connected_color_selection_does_not_cross_locked_regions(
-        atlas_builder, tmp_path):
+        atlas_builder, tmp_path, monkeypatch):
     builder = atlas_builder
+    monkeypatch.setattr(
+        builder, "_show_error", lambda title, error: pytest.fail(f"{title}: {error}")
+    )
     data = np.full((4, 7, 4), (70, 90, 110, 173), dtype=np.uint8)
     load_pixels(builder, data, tmp_path / "atlas.png")
     builder._regions = [
@@ -2146,6 +2157,8 @@ def test_connected_color_selection_does_not_cross_locked_regions(
     builder._reset_history()
 
     def select(dialog):
+        assert not dialog.texture_mode.isChecked()
+        assert dialog.color_tolerance.value() == 0
         dialog._select_seed(1, 1)
         assert dialog.selected_region()["width"] == 3
         dialog.manual_brush.setValue(1)
@@ -2174,8 +2187,11 @@ def test_connected_color_selection_does_not_cross_locked_regions(
 
 
 def test_material_segmentation_accepts_ranked_mask_around_locked_region(
-        atlas_builder, tmp_path):
+        atlas_builder, tmp_path, monkeypatch):
     builder = atlas_builder
+    monkeypatch.setattr(
+        builder, "_show_error", lambda title, error: pytest.fail(f"{title}: {error}")
+    )
     pixels = np.full((6, 10, 4), (22, 24, 26, 190), dtype=np.uint8)
     pixels[1:5, 1:9] = (100, 80, 60, 210)
     load_pixels(builder, pixels, tmp_path / "material-atlas.png")
@@ -2187,9 +2203,15 @@ def test_material_segmentation_accepts_ranked_mask_around_locked_region(
     builder._reset_history()
 
     def accept_candidate(dialog):
-        dialog.color_tolerance.setValue(10)
+        assert dialog.texture_mode.isChecked()
+        assert dialog.color_tolerance.value() == 24
         dialog.alpha_tolerance.setValue(0)
         dialog._select_seed(1, 1)
+        exploratory = next(
+            index for index, option in enumerate(dialog._candidate_options)
+            if option["label"] == "Exploratory"
+        )
+        dialog.candidates.setCurrentRow(exploratory)
         assert dialog.selected_region()["width"] == 3
         assert dialog.selected_confidence() is not None
         dialog.accept()
@@ -2370,6 +2392,7 @@ def test_soft_alpha_foliage_material_undo_project_and_reconstruction(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(reconstructed_path), "PNG Image (*.png)")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(reconstructed_path) as reconstructed:
         np.testing.assert_array_equal(np.asarray(reconstructed), applied)
     foliage_mask.close()
@@ -2739,5 +2762,6 @@ def test_queued_protected_seams_blend_together_with_undo_and_project_round_trip(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(reconstructed_path), "PNG Image (*.png)")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(reconstructed_path) as reconstructed:
         np.testing.assert_array_equal(np.asarray(reconstructed), blended)

@@ -130,6 +130,61 @@ def _material_features(pixels, cancel_check=None, progress_callback=None):
     return color, texture
 
 
+def _material_direction(pixels, cancel_check=None, progress_callback=None):
+    """Estimate an alpha-aware local structure tensor in bounded haloed tiles."""
+    height, width = pixels.shape[:2]
+    output = np.empty((height, width, 3), dtype=np.uint8)
+    for rows, cols in _tiles(height, width):
+        _check_cancelled(cancel_check)
+        if progress_callback is not None:
+            progress_callback(0, max(1, height))
+            _check_cancelled(cancel_check)
+        top, bottom = max(0, rows.start - 3), min(height, rows.stop + 3)
+        left, right = max(0, cols.start - 3), min(width, cols.stop + 3)
+        tile = pixels[top:bottom, left:right]
+        alpha = tile[:, :, 3]
+        rgb = tile[:, :, :3].astype(np.float32)
+        luminance = np.rint(
+            rgb[:, :, 0] * 0.2126 + rgb[:, :, 1] * 0.7152
+            + rgb[:, :, 2] * 0.0722
+        ).astype(np.int16)
+        padded_luma = np.pad(luminance, 1, mode="edge")
+        padded_alpha = np.pad(alpha, 1, mode="edge")
+        gx = padded_luma[1:-1, 2:] - padded_luma[1:-1, :-2]
+        gy = padded_luma[2:, 1:-1] - padded_luma[:-2, 1:-1]
+        weights = np.minimum.reduce((
+            alpha, padded_alpha[1:-1, 2:], padded_alpha[1:-1, :-2],
+            padded_alpha[2:, 1:-1], padded_alpha[:-2, 1:-1],
+        ))
+        gx = gx.astype(np.int32)
+        gy = gy.astype(np.int32)
+        tensor = np.stack((
+            gx * gx // 255,
+            gy * gy // 255,
+            (gx * gy + 65025) // 510,
+        ), axis=-1).astype(np.uint8)
+        averaged = _weighted_box_mean(tensor, weights, cancel_check).astype(np.int16)
+        xx, yy = averaged[:, :, 0], averaged[:, :, 1]
+        xy = (averaged[:, :, 2] - 127) * 2
+        energy = xx + yy
+        denominator = np.maximum(energy, 1)
+        direction_x = np.clip(
+            np.rint((xx - yy) * 127.0 / denominator) + 128, 0, 255,
+        ).astype(np.uint8)
+        direction_y = np.clip(
+            np.rint(xy * 127.0 / denominator) + 128, 0, 255,
+        ).astype(np.uint8)
+        inner = (
+            slice(rows.start - top, rows.stop - top),
+            slice(cols.start - left, cols.stop - left),
+        )
+        output[rows, cols, 0] = direction_x[inner]
+        output[rows, cols, 1] = direction_y[inner]
+        output[rows, cols, 2] = np.clip(energy[inner], 0, 255)
+    _check_cancelled(cancel_check)
+    return output
+
+
 def detect_seed_color_region(
     image: Image.Image,
     seed: tuple[int, int],
@@ -138,9 +193,11 @@ def detect_seed_color_region(
     alpha_tolerance: int = 255,
     gradient_tolerance: int | None = None,
     texture_tolerance: int | None = None,
+    direction_tolerance: int | None = None,
     connectivity: int = 4,
     cancel_check=None,
     progress_callback=None,
+    _prepared=None,
 ) -> dict | None:
     """Return the seed's bounded connected color region, or None for transparency.
 
@@ -153,6 +210,8 @@ def detect_seed_color_region(
     pixels are selected normally; their original alpha is not changed. Texture
     mode uses alpha-weighted local color and texture, so invisible RGB cannot
     distort material matching near soft or transparent boundaries.
+    Optional direction matching compares local gradient structure against the
+    seed where both samples have enough texture energy to estimate orientation.
 
     The result has atlas-compatible x, y, width, height, and mask_runs fields.
     Runs are sorted [relative_y, inclusive_left, exclusive_right] spans; their
@@ -185,6 +244,10 @@ def detect_seed_color_region(
             and (type(texture_tolerance) is not int
                  or not 0 <= texture_tolerance <= 255)):
         raise ValueError("texture tolerance must be an integer between 0 and 255")
+    if (direction_tolerance is not None
+            and (type(direction_tolerance) is not int
+                 or not 0 <= direction_tolerance <= 255)):
+        raise ValueError("direction tolerance must be an integer between 0 and 255")
     if type(connectivity) is not int or connectivity not in (4, 8):
         raise ValueError("connectivity must be 4 or 8")
     if cancel_check is not None and not callable(cancel_check):
@@ -193,24 +256,30 @@ def detect_seed_color_region(
         raise ValueError("progress_callback must be callable")
 
     _check_cancelled(cancel_check)
-    rgba = image.convert("RGBA")
+    rgba = image.convert("RGBA") if _prepared is None else None
     try:
-        pixels = np.asarray(rgba).copy()
+        pixels = np.asarray(rgba).copy() if rgba is not None else _prepared[0]
         _check_cancelled(cancel_check)
         x, y = seed
         reference = pixels[y, x]
         if reference[3] == 0:
             return None
 
-        comparison_rgb = pixels[:, :, :3]
-        texture = None
-        if texture_tolerance is not None:
+        comparison_rgb = pixels[:, :, :3] if _prepared is None else _prepared[1]
+        texture = None if _prepared is None else _prepared[2]
+        direction = None if _prepared is None else _prepared[3]
+        if texture_tolerance is not None and _prepared is None:
             comparison_rgb, texture = _material_features(
                 pixels, cancel_check,
                 (lambda _completed, _total: progress_callback(0, height))
                 if progress_callback is not None else None,
             )
+        if texture_tolerance is not None:
             texture_seed = int(texture[y, x])
+        if direction_tolerance is not None and _prepared is None:
+            direction = _material_direction(
+                pixels, cancel_check, progress_callback,
+            )
 
         eligible = np.empty((height, width), dtype=bool)
         color_reference = comparison_rgb[y, x]
@@ -230,8 +299,22 @@ def detect_seed_color_region(
                 plane = texture[tile]
                 result &= plane >= max(0, texture_seed - texture_tolerance)
                 result &= plane <= min(255, texture_seed + texture_tolerance)
+            if direction is not None and direction[y, x, 2] >= 8:
+                local = direction[tile]
+                confident = local[:, :, 2] >= 8
+                difference_x = np.abs(
+                    local[:, :, 0].astype(np.int16) - int(direction[y, x, 0])
+                )
+                difference_y = np.abs(
+                    local[:, :, 1].astype(np.int16) - int(direction[y, x, 1])
+                )
+                result &= ~confident | (
+                    (difference_x <= direction_tolerance)
+                    & (difference_y <= direction_tolerance)
+                )
     finally:
-        rgba.close()
+        if rgba is not None:
+            rgba.close()
 
     horizontal_links = vertical_links = None
     diagonal_down_right = diagonal_down_left = None
@@ -383,6 +466,7 @@ def rank_seed_color_candidates(
     alpha_tolerance: int = 255,
     gradient_tolerance: int | None = None,
     texture_tolerance: int | None = None,
+    direction_tolerance: int | None = None,
     connectivity: int = 4,
     sensitivity: int = 100,
     detector=None,
@@ -402,6 +486,10 @@ def rank_seed_color_candidates(
         raise ValueError(f"image exceeds the {MAX_SEED_IMAGE_PIXELS:,}-pixel limit")
     if type(sensitivity) is not int or not 25 <= sensitivity <= 200:
         raise ValueError("sensitivity must be an integer between 25 and 200")
+    if (direction_tolerance is not None
+            and (type(direction_tolerance) is not int
+                 or not 0 <= direction_tolerance <= 255)):
+        raise ValueError("direction tolerance must be an integer between 0 and 255")
     if cancel_check is not None and not callable(cancel_check):
         raise ValueError("cancel_check must be callable")
     if progress_callback is not None and not callable(progress_callback):
@@ -428,6 +516,15 @@ def rank_seed_color_candidates(
             ))
             if progress_callback is not None else None,
         )
+    direction_feature = (
+        _material_direction(
+            pixels, cancel_check,
+            (lambda _completed, _total: progress_callback(
+                0, len(profiles) * (height + 7),
+            )) if progress_callback is not None else None,
+        )
+        if direction_tolerance is not None else None
+    )
     x, y = seed
     candidates = []
     detect = detector or detect_seed_color_region
@@ -464,6 +561,14 @@ def rank_seed_color_candidates(
             ),
             connectivity=connectivity,
         )
+        if direction_tolerance is not None:
+            detect_options["direction_tolerance"] = min(
+                255, round(direction_tolerance * factor),
+            )
+        if detect is detect_seed_color_region:
+            detect_options["_prepared"] = (
+                pixels, feature_rgb, texture_feature, direction_feature,
+            )
         if cancel_check is not None and detect is detect_seed_color_region:
             detect_options["cancel_check"] = cancel_check
         if progress_callback is not None and detect is detect_seed_color_region:
@@ -484,6 +589,8 @@ def rank_seed_color_candidates(
         count = 0
         color_distance_sum = 0
         texture_distance_sum = 0
+        direction_distance_sum = 0
+        direction_count = 0
         seed_rgb = feature_rgb[y, x]
         seed_texture = (
             int(texture_feature[y, x]) if texture_feature is not None else 0
@@ -513,6 +620,16 @@ def rank_seed_color_candidates(
                     )
                     np.abs(differences, out=differences)
                     texture_distance_sum += int(differences.sum(dtype=np.uint64))
+                if direction_feature is not None and direction_feature[y, x, 2] >= 8:
+                    values = direction_feature[absolute_y, start:end]
+                    valid_direction = values[:, 2] >= 8
+                    if np.any(valid_direction):
+                        difference = np.abs(
+                            values[valid_direction, :2].astype(np.int16)
+                            - direction_feature[y, x, :2].astype(np.int16)
+                        )
+                        direction_distance_sum += int(difference.sum(dtype=np.uint64))
+                        direction_count += int(valid_direction.sum()) * 2
         if progress_callback is not None:
             progress_callback(
                 candidate_index * work_per_candidate + height + 1,
@@ -529,6 +646,12 @@ def rank_seed_color_candidates(
             texture_score = 100 * max(
                 0.0,
                 1.0 - texture_distance / max(1.0, texture_tolerance * factor),
+            )
+        direction_score = None
+        if direction_count:
+            direction_score = 100 * max(
+                0.0, 1.0 - direction_distance_sum / direction_count
+                / max(1.0, direction_tolerance * factor),
             )
         if progress_callback is not None:
             progress_callback(
@@ -589,6 +712,7 @@ def rank_seed_color_candidates(
             "label": label, "region": region, "pixels": count,
             "factor": factor, "color_score": color_score,
             "texture_score": texture_score, "edge_score": edge_score,
+            "direction_score": direction_score,
         })
         seen[signature] = len(candidates) - 1
         profile_candidates[candidate_index] = len(candidates) - 1
@@ -625,10 +749,15 @@ def rank_seed_color_candidates(
         color_weight, texture_weight = (
             (0.40, 0.15) if texture_tolerance is not None else (0.55, 0.0)
         )
+        direction_weight = 0.0
+        if candidate["direction_score"] is not None:
+            direction_weight = 0.10
+            color_weight -= direction_weight
         candidate["stability_score"] = round(stability * 100)
         candidate["confidence"] = round(
             color_weight * candidate["color_score"]
             + texture_weight * candidate["texture_score"]
+            + direction_weight * (candidate["direction_score"] or 0)
             + 0.20 * candidate["edge_score"]
             + 0.25 * candidate["stability_score"]
         )

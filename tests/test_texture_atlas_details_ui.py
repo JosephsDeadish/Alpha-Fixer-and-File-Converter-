@@ -25,6 +25,14 @@ from src.ui.atlas_details import (
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
 
+def _wait_for_export(builder):
+    for _ in range(500):
+        if builder._export_worker is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for atlas export")
+
+
 @pytest.fixture
 def builder(tmp_path):
     app = QApplication.instance() or QApplication([])
@@ -213,6 +221,7 @@ def test_detail_workflow_undo_redo_and_embedded_project_recovery(builder, tmp_pa
     exported = tmp_path / "result.png"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(exported), "")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(exported) as image:
         np.testing.assert_array_equal(np.array(image), edited)
 
@@ -1435,6 +1444,7 @@ def test_surface_detail_edit_roundtrip_workflow(builder, tmp_path, surface):
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(output_path), "")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(output_path) as output:
         np.testing.assert_array_equal(np.array(output), result)
 
@@ -1631,6 +1641,7 @@ def test_detail_conforms_to_contour_mesh_and_roundtrips(builder, tmp_path):
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(export_path), "")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(export_path) as exported:
         np.testing.assert_array_equal(np.array(exported), deformed)
 

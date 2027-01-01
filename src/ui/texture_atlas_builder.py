@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from threading import Event
+from threading import Event, Lock
 import uuid
 
 from PIL import Image, ImageChops, ImageOps
@@ -124,6 +124,7 @@ _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_WORKERS = set()
+_EXPORT_WORKERS = set()
 
 
 def _material_image_fingerprint(image):
@@ -251,6 +252,68 @@ class _MaterialWorker(QThread):
                 composite.close()
                 composite = None
         self.result_ready.emit(result, composite, error, cancelled)
+
+
+class _AtlasExportCancelled(Exception):
+    pass
+
+
+class _AtlasExportWorker(QThread):
+    result_ready = pyqtSignal(str, bool)
+
+    def __init__(self, snapshot, path):
+        super().__init__()
+        self.snapshot = snapshot
+        self.path = path
+        self.cancel_event = Event()
+        self._publish_lock = Lock()
+        self._published = False
+
+    def cancel(self):
+        with self._publish_lock:
+            if not self._published:
+                self.cancel_event.set()
+
+    def _check_cancelled(self):
+        if self.cancel_event.is_set():
+            raise _AtlasExportCancelled()
+
+    def run(self):
+        error = ""
+        cancelled = False
+        locked = False
+        try:
+            self._check_cancelled()
+            with _render_atlas(
+                self.snapshot["image"], self.snapshot["regions"],
+                self.snapshot["details"], self.snapshot["shading"],
+            ) as composite:
+                self._check_cancelled()
+                with reconstruct_atlas(
+                    composite, self.snapshot["regions"], upscale=self.snapshot["upscale"],
+                ) as atlas:
+                    self._check_cancelled()
+
+                    def before_publish(_staged):
+                        nonlocal locked
+                        self._publish_lock.acquire()
+                        locked = True
+                        self._check_cancelled()
+
+                    try:
+                        with staged_output_path(self.path, before_publish=before_publish) as staged:
+                            atlas.save(staged, format="PNG")
+                        self._published = True
+                    finally:
+                        if locked:
+                            self._publish_lock.release()
+        except _AtlasExportCancelled:
+            cancelled = True
+        except Exception as exception:
+            error = str(exception)
+        finally:
+            self.snapshot["image"].close()
+        self.result_ready.emit(error, cancelled)
 
 
 def _dropped_image_path(mime_data):
@@ -1173,6 +1236,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_generation = 0
         self._material_pending = None
         self._close_after_material = False
+        self._export_worker = None
+        self._close_after_export = False
         self._preview_image: Image.Image | None = None
         self._preview_kind: str | None = None
         self._linked_edge_dialog = None
@@ -1576,6 +1641,11 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_export_atlas.clicked.connect(self._save_reconstruction)
         primary_toolbar.addWidget(self._btn_export_atlas, 1)
+        self._btn_cancel_export = QPushButton("Cancel export")
+        self._btn_cancel_export.setAccessibleName("Cancel reconstructed Atlas export")
+        self._btn_cancel_export.clicked.connect(self._cancel_reconstruction_export)
+        self._btn_cancel_export.hide()
+        primary_toolbar.addWidget(self._btn_cancel_export)
         root.addLayout(primary_toolbar)
 
         quick_actions = (
@@ -1880,7 +1950,7 @@ class TextureAtlasBuilder(QWidget):
             return
         has_atlas = self._working_image is not None
         self._btn_save_project.setEnabled(has_atlas)
-        self._btn_export_atlas.setEnabled(has_atlas)
+        self._btn_export_atlas.setEnabled(has_atlas and self._export_worker is None)
         undo_available = self._history_index > 0 or (
             self._active_workspace_transaction(self._workspace_history_index - 1)
             is not None
@@ -8459,6 +8529,9 @@ class TextureAtlasBuilder(QWidget):
         dialog = SeedColorRegionDialog(self)
         finished = False
         try:
+            if material_candidate:
+                dialog.texture_mode.setChecked(True)
+                dialog.color_tolerance.setValue(24)
             dialog.load_button.setEnabled(False)
             self._register_seed_dialog_tooltips(dialog)
             with self._working_image.copy() as selection_image:
@@ -11265,7 +11338,7 @@ class TextureAtlasBuilder(QWidget):
             )
 
     def _save_reconstruction(self) -> None:
-        if not self._require_image():
+        if self._export_worker is not None or not self._require_image():
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Reconstructed Atlas", "", "PNG Image (*.png)"
@@ -11274,20 +11347,63 @@ class TextureAtlasBuilder(QWidget):
             return
         if not path.lower().endswith(".png"):
             path += ".png"
-        atlas = None
+        image = None
         try:
-            with _render_atlas(self._working_image, self._regions, self._detail_layers, self._shading_layers) as composite:
-                atlas = reconstruct_atlas(
-                    composite, self._regions, upscale=self._upscale.value()
-                )
-            with staged_output_path(path) as staged:
-                atlas.save(staged, format="PNG")
-            self._set_status(f"Reconstructed PNG saved to {path}; all regions kept at their UV coordinates.")
+            image = self._working_image.copy()
+            snapshot = dict(
+                image=image, regions=copy.deepcopy(self._regions),
+                details=copy.deepcopy(self._detail_layers),
+                shading=copy.deepcopy(self._shading_layers), upscale=self._upscale.value(),
+            )
+            worker = _AtlasExportWorker(snapshot, path)
         except Exception as error:
+            if image is not None:
+                image.close()
             self._show_error("Atlas reconstruction failed", error)
-        finally:
-            if atlas is not None:
-                atlas.close()
+            return
+        self._export_worker = worker
+        _EXPORT_WORKERS.add(worker)
+        self.destroyed.connect(worker.cancel)
+        worker.result_ready.connect(
+            lambda error, cancelled, w=worker: self._reconstruction_export_result(w, error, cancelled)
+        )
+        worker.finished.connect(lambda w=worker: _EXPORT_WORKERS.discard(w))
+        worker.finished.connect(lambda w=worker: self._reconstruction_export_finished(w))
+        self._btn_export_atlas.setEnabled(False)
+        self._btn_save_reconstruction.setEnabled(False)
+        self._btn_cancel_export.setEnabled(True)
+        self._btn_cancel_export.show()
+        self._set_status("Exporting reconstructed PNG…")
+        worker.start()
+
+    def _cancel_reconstruction_export(self):
+        if self._export_worker is not None:
+            self._export_worker.cancel()
+            self._btn_cancel_export.setEnabled(False)
+            self._set_status("Cancelling reconstructed PNG export…")
+
+    def _reconstruction_export_result(self, worker, error, cancelled):
+        if sip.isdeleted(self) or self._close_after_export:
+            return
+        if cancelled:
+            self._set_status("Reconstructed PNG export cancelled.")
+        elif error:
+            self._show_error("Atlas reconstruction failed", RuntimeError(error))
+        else:
+            self._set_status(
+                f"Reconstructed PNG saved to {worker.path}; all regions kept at their UV coordinates."
+            )
+
+    def _reconstruction_export_finished(self, worker):
+        worker.deleteLater()
+        if sip.isdeleted(self):
+            return
+        self._export_worker = None
+        self._btn_cancel_export.hide()
+        self._btn_save_reconstruction.setEnabled(True)
+        self._update_primary_action_state()
+        if self._close_after_export:
+            self.close()
 
     def _resize_atlas_dialog(self) -> None:
         if not self._require_image():
@@ -14746,6 +14862,11 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        if self._export_worker is not None:
+            self._close_after_export = True
+            self._cancel_reconstruction_export()
+            event.ignore()
+            return
         if self._material_workers:
             self._close_after_material = True
             self._material_preview_timer.stop()

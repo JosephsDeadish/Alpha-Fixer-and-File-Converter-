@@ -71,6 +71,14 @@ def _wait_for_material(builder):
     pytest.fail("Timed out waiting for material processing")
 
 
+def _wait_for_export(builder):
+    for _ in range(500):
+        if builder._export_worker is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for atlas export")
+
+
 def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
         app, atlas_builder, tmp_path):
     builder = atlas_builder
@@ -229,6 +237,7 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
         return_value=(str(target), "PNG Image (*.png)"),
     ):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(target) as reconstructed:
         assert reconstructed.size == builder._working_image.size
         assert np.array_equal(np.asarray(reconstructed), np.asarray(builder._working_image))
@@ -909,6 +918,7 @@ def test_merge_real_opaque_candidates_review_apply_and_export(atlas_builder, tmp
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(output), "PNG")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(output) as exported:
         np.testing.assert_array_equal(np.asarray(exported), np.asarray(builder._working_image))
 
@@ -1730,6 +1740,7 @@ def test_guided_material_import_pointer_preview_cancel_apply_and_export(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(output), "PNG Image")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(output) as exported:
         assert exported.getpixel((4, 4)) == (210, 40, 20, 180)
         assert exported.getpixel((18, 15)) == (70, 90, 110, 180)
@@ -1906,6 +1917,7 @@ def test_refine_checked_detection_bounds_from_alpha_is_reviewable_and_undoable(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(output), "PNG")):
         builder._save_reconstruction()
+    _wait_for_export(builder)
     with Image.open(output) as exported:
         np.testing.assert_array_equal(np.asarray(exported), np.asarray(builder._working_image))
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",

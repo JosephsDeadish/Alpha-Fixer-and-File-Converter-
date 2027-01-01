@@ -1,4 +1,5 @@
 from collections import deque
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -103,6 +104,94 @@ def test_material_candidates_rank_distinct_sensitivity_previews():
         }
     finally:
         image.close()
+
+
+def test_direction_aware_material_selection_separates_touching_stripes():
+    yy, xx = np.mgrid[:64, :64]
+    vertical = np.where((xx // 3) % 2, 170, 70)
+    horizontal = np.where((yy // 3) % 2, 170, 70)
+    value = np.where(xx < 32, vertical, horizontal).astype(np.uint8)
+    pixels = np.dstack((
+        value, value, value, np.full((64, 64), 199, dtype=np.uint8),
+    ))
+    pixels[20:24, 16:20, 3] = 0
+    with Image.fromarray(pixels, "RGBA") as image:
+        options = dict(color_tolerance=255, texture_tolerance=255)
+        plain = detect_seed_color_region(image, (12, 30), **options)
+        directional = detect_seed_color_region(
+            image, (12, 30), direction_tolerance=64, **options,
+        )
+        candidates = rank_seed_color_candidates(
+            image, (12, 30), direction_tolerance=64, **options,
+        )
+        plain_mask = selected(plain, image.size)
+        mask = selected(directional, image.size)
+        assert plain_mask[:, 40:].sum() > 1000
+        assert mask[:, :28].sum() > 1500
+        assert mask[:, 40:].sum() == 0
+        assert not mask[20:24, 16:20].any()
+        assert any(item["direction_score"] is not None for item in candidates)
+        assert all(0 <= item["confidence"] <= 100 for item in candidates)
+        with extract_region(image, directional) as extracted:
+            with extracted.getchannel("A") as alpha:
+                alpha_pixels = np.asarray(alpha)
+                assert 199 in alpha_pixels
+                assert set(np.unique(alpha_pixels)) <= {0, 199}
+
+
+def test_direction_features_match_across_tile_boundaries_and_ignore_hidden_rgb():
+    rng = np.random.default_rng(42)
+    pixels = rng.integers(0, 256, (33, 47, 4), dtype=np.uint8)
+    pixels[:, :, 3] = 255
+    pixels[8:17, 15:23, 3] = 0
+    altered = pixels.copy()
+    altered[8:17, 15:23, :3] = 255 - altered[8:17, 15:23, :3]
+    with patch.object(seed_region, "_WORK_CHUNK_PIXELS", 100_000):
+        expected = seed_region._material_direction(pixels)
+    with patch.object(seed_region, "_WORK_CHUNK_PIXELS", 141):
+        tiled = seed_region._material_direction(pixels)
+        hidden_changed = seed_region._material_direction(altered)
+    np.testing.assert_array_equal(tiled, expected)
+    np.testing.assert_array_equal(hidden_changed, expected)
+
+
+def test_material_candidate_features_are_prepared_once_and_cancellable():
+    _, xx = np.mgrid[:64, :64]
+    value = np.where((xx // 3) % 2, 170, 70).astype(np.uint8)
+    pixels = np.dstack((
+        value, value, value, np.full((64, 64), 255, dtype=np.uint8),
+    ))
+    with Image.fromarray(pixels, "RGBA") as image, patch.object(
+            seed_region, "_material_features",
+            wraps=seed_region._material_features) as features, patch.object(
+                seed_region, "_material_direction",
+                wraps=seed_region._material_direction) as direction:
+        candidates = rank_seed_color_candidates(
+            image, (12, 30), color_tolerance=255, texture_tolerance=255,
+            direction_tolerance=64,
+        )
+        assert candidates
+        assert features.call_count == 1
+        assert direction.call_count == 1
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        return checks > 4
+
+    with patch.object(seed_region, "_WORK_CHUNK_PIXELS", 512):
+        with pytest.raises(SeedSelectionCancelled):
+            seed_region._material_direction(pixels, cancel)
+
+
+@pytest.mark.parametrize("value", [-1, 256, True, 2.5])
+def test_invalid_direction_tolerance(value):
+    with Image.new("RGBA", (4, 4), (0, 0, 0, 255)) as image:
+        with pytest.raises(ValueError, match="direction tolerance"):
+            detect_seed_color_region(image, (0, 0), direction_tolerance=value)
+        with pytest.raises(ValueError, match="direction tolerance"):
+            rank_seed_color_candidates(image, (0, 0), direction_tolerance=value)
 
 
 def test_candidate_confidence_rewards_mask_stability_across_sensitivity():

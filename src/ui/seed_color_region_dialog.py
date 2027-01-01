@@ -319,8 +319,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self.gradient_tolerance.setEnabled(False)
         self.texture_mode = QCheckBox("Match local material texture")
         self.texture_mode.setToolTip(
-            "Compare bounded local-average color and luminance texture features "
-            "instead of requiring individual pixels to match the seed color."
+            "Compare local-average color, luminance texture and reliable pattern "
+            "direction instead of requiring individual pixels to match the seed color."
         )
         self.texture_tolerance = QSpinBox()
         self.texture_tolerance.setRange(0, 255)
@@ -683,6 +683,7 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
                     color_tolerance=cache_key[1], alpha_tolerance=cache_key[2],
                     gradient_tolerance=cache_key[3],
                     texture_tolerance=cache_key[4],
+                    **({"direction_tolerance": 64} if cache_key[4] is not None else {}),
                     connectivity=cache_key[5], sensitivity=cache_key[6],
                     detector=detect_seed_color_region,
                     cancel_check=progress.wasCanceled,
