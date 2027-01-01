@@ -171,6 +171,16 @@ class ContinuousMaterialDialog(QDialog):
         self.mapping_box = QComboBox()
         self.mapping_box.addItems(("Repeat planar material", "Fit material once"))
         options.addRow("Planar mapping", self.mapping_box)
+        self.fit_mode_box = QComboBox()
+        self.fit_mode_box.addItem("Cover (crop to fill)", "cover")
+        self.fit_mode_box.addItem("Contain (leave margins unchanged)", "contain")
+        self.fit_mode_box.addItem("Stretch (allow distortion)", "stretch")
+        self.fit_mode_box.setAccessibleName("Non-repeating material fit mode")
+        self.fit_mode_box.setToolTip(
+            "Contain preserves the full material and leaves uncovered region pixels unchanged. "
+            "For containment, rotation, offset, and bend must be zero."
+        )
+        options.addRow("Fit mode", self.fit_mode_box)
         self.scale_box = QDoubleSpinBox()
         self.scale_box.setRange(0.05, 16)
         self.scale_box.setValue(1)
@@ -260,7 +270,7 @@ class ContinuousMaterialDialog(QDialog):
             for control in controls:
                 control.valueChanged.connect(self._settings_changed)
         for control in (
-            self.mapping_box, self.scale_box, self.rotation_box,
+            self.mapping_box, self.fit_mode_box, self.scale_box, self.rotation_box,
             self.repeat_x_box, self.repeat_y_box,
             self.offset_x, self.offset_y, self.opacity_box, self.variation_box,
             self.direction_box, self.bend_x, self.bend_y,
@@ -270,6 +280,7 @@ class ContinuousMaterialDialog(QDialog):
         for control in (self.shading_box, self.mirror_x, self.mirror_y):
             control.toggled.connect(self._settings_changed)
         self.mapping_box.currentIndexChanged.connect(self._update_mapping_controls)
+        self._update_mapping_controls()
         self.live_preview_box.toggled.connect(self._live_preview_toggled)
 
     @staticmethod
@@ -289,6 +300,7 @@ class ContinuousMaterialDialog(QDialog):
 
     def _update_mapping_controls(self, *_args):
         repeating = self.mapping_box.currentIndex() == 0
+        self.fit_mode_box.setEnabled(not repeating)
         self.variation_box.setEnabled(repeating)
         self.repeat_x_box.setEnabled(repeating)
         self.repeat_y_box.setEnabled(repeating)
@@ -467,6 +479,7 @@ class ContinuousMaterialDialog(QDialog):
             variation=self.variation_box.value() if self.mapping_box.currentIndex() == 0 else 0.0,
             direction=self.direction_box.value(),
             bend=(self.bend_x.value(), self.bend_y.value()),
+            fit_mode=self.fit_mode_box.currentData(),
         )
         self._invalidate()
         self._results = results
@@ -494,6 +507,7 @@ class ContinuousMaterialDialog(QDialog):
             "direction": self.direction_box, "bend_x": self.bend_x,
             "bend_y": self.bend_y, "preserve_shading": self.shading_box,
             "mirror_x": self.mirror_x, "mirror_y": self.mirror_y,
+            "fit_mode": self.fit_mode_box,
         }
 
     def _check_project_regions(self):
@@ -524,7 +538,11 @@ class ContinuousMaterialDialog(QDialog):
                 },
             }
         controls = {
-            name: control.isChecked() if isinstance(control, QCheckBox) else control.value()
+            name: (
+                control.isChecked() if isinstance(control, QCheckBox)
+                else control.currentData() if isinstance(control, QComboBox)
+                else control.value()
+            )
             for name, control in self._project_controls().items()
         }
         controls["mapping"] = "repeat" if self.mapping_box.currentIndex() == 0 else "fit"
@@ -585,6 +603,8 @@ class ContinuousMaterialDialog(QDialog):
                 value = data["controls"][name]
                 if isinstance(control, QCheckBox):
                     control.setChecked(value)
+                elif isinstance(control, QComboBox):
+                    control.setCurrentIndex(control.findData(value))
                 else:
                     control.setValue(value)
             candidate.mapping_box.setCurrentIndex(

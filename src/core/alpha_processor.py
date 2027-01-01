@@ -1082,6 +1082,36 @@ def _atlas_mask_evidence(mask):
     return result
 
 
+def _atlas_axis_edge_scores(
+    colors: "np.ndarray", axis: int,
+) -> tuple["np.ndarray", "np.ndarray"]:
+    """Score adjacent lines in bounded batches to avoid full-image diff buffers."""
+    edge_count = colors.shape[axis] - 1
+    scores = np.empty(edge_count, dtype=np.float64)
+    coverage = np.empty(edge_count, dtype=np.float64)
+    batch_size = 128
+    for start in range(0, edge_count, batch_size):
+        end = min(edge_count, start + batch_size)
+        if axis == 0:
+            first, second = colors[start:end], colors[start + 1:end + 1]
+            reduction_axes = (1, 2)
+        else:
+            first, second = colors[:, start:end], colors[:, start + 1:end + 1]
+            reduction_axes = (0, 2)
+        if colors.dtype == np.uint8:
+            differences = np.subtract(second, first, dtype=np.int16)
+        else:
+            differences = np.subtract(second, first, dtype=np.float32)
+        np.abs(differences, out=differences)
+        scores[start:end] = np.mean(
+            differences, axis=reduction_axes, dtype=np.float64,
+        )
+        pixel_scores = np.mean(differences, axis=2)
+        coverage_axis = 1 if axis == 0 else 0
+        coverage[start:end] = np.mean(pixel_scores >= 4.0, axis=coverage_axis)
+    return scores, coverage
+
+
 def detect_atlas_cells(
     alpha: "np.ndarray",
     min_size: int = 4,
@@ -1217,25 +1247,14 @@ def detect_atlas_cells(
     # For tightly packed, regular grids, require unusually strong color
     # changes along both complete axes. Group adjacent boundary candidates so
     # one multi-pixel edge does not create several thin false cells.
-    if colors.dtype == np.uint8:
-        row_diffs = np.empty((h - 1, w, 3), dtype=np.int16)
-        np.subtract(colors[1:], colors[:-1], out=row_diffs, dtype=np.int16)
-    else:
+    if colors.dtype != np.uint8:
         colors = colors.astype(np.float32, copy=False)
-        row_diffs = np.diff(colors, axis=0)
-    np.abs(row_diffs, out=row_diffs)
-    row_edges = np.mean(row_diffs, axis=(1, 2))
-    del row_diffs
-    if colors.dtype == np.uint8:
-        col_diffs = np.empty((h, w - 1, 3), dtype=np.int16)
-        np.subtract(colors[:, 1:], colors[:, :-1], out=col_diffs, dtype=np.int16)
-    else:
-        col_diffs = np.diff(colors, axis=1)
-    np.abs(col_diffs, out=col_diffs)
-    col_edges = np.mean(col_diffs, axis=(0, 2))
-    del col_diffs
+    row_edges, row_coverage = _atlas_axis_edge_scores(colors, axis=0)
+    col_edges, col_coverage = _atlas_axis_edge_scores(colors, axis=1)
 
-    def _strong_boundaries(scores: "np.ndarray", axis: str) -> list[int]:
+    def _strong_boundaries(
+        scores: "np.ndarray", coverage: "np.ndarray", axis: str,
+    ) -> list[int]:
         summary = {"count": 0, "samples": [], "accepted": 0}
         if evidence is not None:
             evidence.setdefault("opaque_boundaries", {})[axis] = summary
@@ -1243,8 +1262,10 @@ def detect_atlas_cells(
             return []
         median = float(np.median(scores))
         deviation = float(np.median(np.abs(scores - median)))
-        cutoff = median + max(12.0, deviation * 6.0)
-        candidates = np.flatnonzero(scores >= cutoff).tolist()
+        cutoff = median + max(8.0, deviation * 6.0)
+        candidates = np.flatnonzero(
+            (scores >= cutoff) & (coverage >= 0.65)
+        ).tolist()
         groups: list[list[int]] = []
         for candidate in candidates:
             if not groups or candidate > groups[-1][-1] + 1:
@@ -1272,8 +1293,12 @@ def detect_atlas_cells(
             if end - start >= min_size
         ]
 
-    tight_rows = _segments(h, _strong_boundaries(row_edges, "rows"))
-    tight_cols = _segments(w, _strong_boundaries(col_edges, "columns"))
+    tight_rows = _segments(
+        h, _strong_boundaries(row_edges, row_coverage, "rows"),
+    )
+    tight_cols = _segments(
+        w, _strong_boundaries(col_edges, col_coverage, "columns"),
+    )
     if len(tight_rows) <= 1 or len(tight_cols) <= 1:
         return []
 

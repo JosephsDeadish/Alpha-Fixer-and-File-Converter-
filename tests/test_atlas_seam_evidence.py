@@ -118,6 +118,39 @@ def test_strong_boundary_candidates_report_edge_minimum_filter():
                     "samples": [(2, 1, 2, False), (10, 1, 10, True)]}
 
 
+def test_subtle_consistent_color_boundaries_are_detected():
+    alpha = np.full((16, 16), 255, dtype=np.uint8)
+    rgb = np.empty((16, 16, 3), dtype=np.uint8)
+    rgb[:8, :8] = (40, 40, 40)
+    rgb[:8, 8:] = (50, 50, 50)
+    rgb[8:, :8] = (60, 60, 60)
+    rgb[8:, 8:] = (70, 70, 70)
+
+    cells, evidence = scan(alpha, rgb=rgb)
+
+    assert cells == [(0, 0, 8, 8), (8, 0, 8, 8),
+                     (0, 8, 8, 8), (8, 8, 8, 8)]
+    assert evidence["method"] == "opaque_boundaries"
+
+
+def test_partial_line_texture_contrast_does_not_create_grid_splits():
+    alpha = np.full((32, 32), 255, dtype=np.uint8)
+    rgb = np.full((32, 32, 3), (20, 30, 40), dtype=np.uint8)
+    y, x = np.indices(alpha.shape)
+    foreground = (
+        ((x >= 8) & (x < 22) & (y >= 8) & (y < 13))
+        | ((x >= 8) & (x < 13) & (y >= 13) & (y < 24))
+    )
+    rgb[foreground] = (180, 90, 45)
+
+    cells, evidence = scan(alpha, rgb=rgb)
+
+    assert cells == []
+    assert evidence["method"] == "inconclusive"
+    assert evidence["opaque_boundaries"]["rows"]["count"] == 0
+    assert evidence["opaque_boundaries"]["columns"]["count"] == 0
+
+
 def test_capture_resets_on_exception_and_nesting():
     with capture_atlas_evidence() as outer:
         with pytest.raises(RuntimeError):

@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QGroupBox, QScrollArea
+from PyQt6.QtWidgets import QApplication, QComboBox, QGroupBox, QScrollArea
 
 from src.core.continuous_material import apply_continuous_material
 from src.ui.continuous_material_dialog import ContinuousMaterialDialog
@@ -114,6 +114,31 @@ def test_narrow_dialog_sections_and_accessible_region_controls(dialog, app):
     assert dialog.findChild(QGroupBox, "mapping_group") is not None
     assert dialog.findChild(QGroupBox, "surface_options_group") is not None
     assert dialog.minimumWidth() <= 520
+
+
+def test_fit_mode_control_routes_choice_to_mapping(dialog):
+    load_inputs(dialog)
+    assert dialog.fit_mode_box.accessibleName() == "Non-repeating material fit mode"
+    assert not dialog.fit_mode_box.isEnabled()
+    dialog.mapping_box.setCurrentIndex(1)
+    dialog.fit_mode_box.setCurrentIndex(dialog.fit_mode_box.findData("stretch"))
+    assert dialog.fit_mode_box.isEnabled()
+    with patch(
+        "src.ui.continuous_material_dialog.apply_continuous_material",
+        wraps=apply_continuous_material,
+    ) as apply_mapping:
+        dialog.refresh_preview()
+    assert apply_mapping.call_args.kwargs["fit_mode"] == "stretch"
+    assert all(image.size == (3, 2) for image in dialog._results.values())
+    assert all(
+        np.array_equal(
+            np.asarray(dialog._results[slot])[:, :, 3],
+            np.asarray(dialog._images[slot])[:, :, 3],
+        )
+        for slot in dialog._SLOTS
+    )
+    dialog.mapping_box.setCurrentIndex(0)
+    assert not dialog.fit_mode_box.isEnabled()
 
 
 def test_save_copy_is_png_only_atomic_and_does_not_replace(dialog):
@@ -543,22 +568,35 @@ def real_project(dialog, directory):
         "scale": 1.25, "rotation": -23.5, "offset_x": -2, "offset_y": 3,
         "opacity": 0.75, "variation": 0.65, "direction": 12.5,
         "bend_x": 0.2, "bend_y": -0.3, "repeat_x": 3, "repeat_y": 2,
+        "fit_mode": "cover",
         "preserve_shading": False,
         "mirror_x": True, "mirror_y": True,
     }
     for name, control in dialog._project_controls().items():
         if name in ("preserve_shading", "mirror_x", "mirror_y"):
             control.setChecked(values[name])
+        elif isinstance(control, QComboBox):
+            control.setCurrentIndex(control.findData(values[name]))
         else:
             control.setValue(values[name])
     return directory / "project.json"
 
 
-@pytest.mark.parametrize("mapping", [0, 1])
-def test_project_roundtrip_portable_masks_controls_and_alpha(dialog, tmp_path, mapping):
+@pytest.mark.parametrize(
+    ("mapping", "fit_mode"),
+    [(0, "cover"), (1, "cover"), (1, "contain"), (1, "stretch")],
+)
+def test_project_roundtrip_portable_masks_controls_and_alpha(
+    dialog, tmp_path, mapping, fit_mode
+):
     original_dir = tmp_path / "original"
     project = real_project(dialog, original_dir)
     dialog.mapping_box.setCurrentIndex(mapping)
+    dialog.fit_mode_box.setCurrentIndex(dialog.fit_mode_box.findData(fit_mode))
+    if fit_mode == "contain":
+        for control in (dialog.rotation_box, dialog.offset_x, dialog.offset_y,
+                        dialog.direction_box, dialog.bend_x, dialog.bend_y):
+            control.setValue(0)
     dialog.refresh_preview()
     expected = {slot: image.tobytes() for slot, image in dialog._results.items()}
     originals = {slot: image.tobytes() for slot, image in dialog._images.items()}
@@ -574,6 +612,7 @@ def test_project_roundtrip_portable_masks_controls_and_alpha(dialog, tmp_path, m
     assert data["material"] == "material.png"
     assert data["controls"]["repeat_x"] == 3
     assert data["controls"]["repeat_y"] == 2
+    assert data["controls"]["fit_mode"] == fit_mode
     assert not data["live_preview"]
     for name, content in before_assets.items():
         assert (original_dir / name).read_bytes() == content
@@ -590,6 +629,7 @@ def test_project_roundtrip_portable_masks_controls_and_alpha(dialog, tmp_path, m
     assert not dialog._preview_timer.isActive()
     assert not dialog.live_preview_box.isChecked()
     assert dialog.variation_box.isEnabled() == (mapping == 0)
+    assert dialog.fit_mode_box.currentData() == fit_mode
     resaved = moved / "resaved.json"
     dialog.save_project(str(resaved))
     assert json.loads(resaved.read_text()) == data

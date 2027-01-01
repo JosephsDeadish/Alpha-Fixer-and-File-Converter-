@@ -78,9 +78,16 @@ and interactive height-map painting are not yet available in the inspector.
   Shift-paint corrections, and accept a reviewed mask as a Material region.
   Confidence is heuristic, not semantic recognition. Locked regions and
   transparent pixels are excluded, and source pixels are unchanged.
+  Stability compares candidate-mask overlap across neighboring sensitivity
+  settings; it does not evaluate manual corrections.
+  Expand or contract the reviewed mask one pixel at a time using the selected
+  connectivity; expansion does not follow material boundaries. These
+  synchronous refinement controls are limited to one-million-pixel images.
 - Tune minimum region size, alpha threshold, gutter tolerance and opaque-gutter
   detection. For small, fully opaque images with a uniform border, textured
-  islands may also be detected when grid detection is inconclusive.
+  islands may also be detected when grid detection is inconclusive. Opaque
+  grid boundaries require broad line coverage, so partial boundaries can be
+  missed even when they are visually apparent.
 - Save and recover projects, undo edits, create tiled previews, and queue
   multiple linked region edges for one simultaneous correction. Blend distance
   and strength are adjustable; shared corners are averaged from the same source
@@ -151,6 +158,10 @@ and interactive height-map painting are not yet available in the inspector.
   Without repetition, the material is fitted to the atlas once per preview or
   application. Each unlocked region is limited to 4 million pixels and the sum
   of all region bounding-box areas to 16 million pixels.
+- The separate two-image continuous-material preview offers cover, contain and
+  stretch fits when repetition is off. Contain leaves margins unchanged and
+  currently requires zero rotation, offset and bend. This tool exports copies
+  and retains its existing source, region and sampling limits.
 - General semantic recognition of opaque materials, arbitrary silhouette
   deformation, cross-file continuity and self-wrap relationships are not
   provided. The seed-based material workflow is connected and feature-guided;

@@ -33,6 +33,7 @@ def apply_continuous_material(
     repeat_x: int = 1,
     repeat_y: int = 1,
     mirror: bool | tuple[bool, bool] = False,
+    fit_mode: str = "cover",
     preserve_shading: bool = True,
     variation: float = 0.0,
     bend: tuple[float, float] = (0.0, 0.0),
@@ -55,6 +56,11 @@ def apply_continuous_material(
     image succeeds; a failure closes all partial results.
     ``repeat_x`` and ``repeat_y`` independently scale horizontal and vertical
     pattern frequency when repeating is enabled; both default to 1.
+    For non-repeating mappings, ``fit_mode`` selects how the material fits the
+    shared coordinate plane: ``"cover"`` crops to fill (the default),
+    ``"contain"`` preserves the full material and leaves uncovered pixels
+    unchanged, and ``"stretch"`` fills the plane without preserving aspect
+    ratio.
 
     Work is capped at 16 million aggregate source/plane pixels, 16 million
     aggregate region bounds, and 4 million aggregate sampled pixels. This
@@ -101,6 +107,7 @@ def apply_continuous_material(
             or type(repeat) is not bool
             or type(repeat_x) is not int or not 1 <= repeat_x <= 32
             or type(repeat_y) is not int or not 1 <= repeat_y <= 32
+            or fit_mode not in ("cover", "contain", "stretch")
             or type(preserve_shading) is not bool
             or not finite_number(variation, 0, 1)
             or (variation and not repeat)
@@ -115,6 +122,15 @@ def apply_continuous_material(
         mirror_axes = tuple(mirror)
     else:
         raise ValueError("mirror must be a bool or a horizontal/vertical bool pair")
+    if not repeat and fit_mode == "contain" and (
+        tuple(offset) != (0, 0)
+        or tuple(bend) != (0.0, 0.0)
+        or not math.isclose(math.sin(math.radians(rotation + direction)), 0.0, abs_tol=1e-12)
+        or not math.isclose(math.cos(math.radians(rotation + direction)), 1.0, abs_tol=1e-12)
+    ):
+        raise ValueError(
+            "contain fit does not support rotation, offset, or bend when repeating is disabled"
+        )
 
     image_ids = list(images)
     normalized_origins = {}
@@ -198,6 +214,7 @@ def apply_continuous_material(
         prepared[image_id] = (records, sample_box)
 
     tile = None
+    fit_bounds = None
     tile_pixels = None
     results = {}
     try:
@@ -210,6 +227,24 @@ def apply_continuous_material(
                 if tile_size[0] * tile_size[1] > texture_atlas.MAX_ATLAS_PIXELS:
                     raise ValueError("Scaled material tile exceeds the pixel working limit")
                 tile = material_rgba.resize(tile_size, Image.Resampling.LANCZOS)
+            elif fit_mode == "contain":
+                with closing(ImageOps.contain(
+                    material_rgba, plane_size, method=Image.Resampling.LANCZOS
+                )) as fitted:
+                    contained_size = fitted.size
+                tile = Image.new("RGBA", plane_size, (0, 0, 0, 0))
+                with closing(material_rgba.resize(
+                    contained_size, Image.Resampling.LANCZOS
+                )) as contained:
+                    fit_bounds = (
+                        (plane_size[0] - contained_size[0]) // 2,
+                        (plane_size[1] - contained_size[1]) // 2,
+                        (plane_size[0] + contained_size[0]) // 2,
+                        (plane_size[1] + contained_size[1]) // 2,
+                    )
+                    tile.paste(contained, fit_bounds[:2])
+            elif fit_mode == "stretch":
+                tile = material_rgba.resize(plane_size, Image.Resampling.LANCZOS)
             else:
                 tile = ImageOps.fit(
                     material_rgba, plane_size, method=Image.Resampling.LANCZOS,
@@ -273,6 +308,33 @@ def apply_continuous_material(
                             image_origin[0] - min_x + bx0,
                             image_origin[1] - min_y + by0,
                         )
+                        if fit_bounds is not None:
+                            fit_mask = Image.new("L", active.size, 0)
+                            try:
+                                fit_x0 = max(coordinate_origin[0], fit_bounds[0])
+                                fit_y0 = max(coordinate_origin[1], fit_bounds[1])
+                                fit_x1 = min(
+                                    coordinate_origin[0] + active.width, fit_bounds[2]
+                                )
+                                fit_y1 = min(
+                                    coordinate_origin[1] + active.height, fit_bounds[3]
+                                )
+                                if fit_x0 < fit_x1 and fit_y0 < fit_y1:
+                                    ImageDraw.Draw(fit_mask).rectangle(
+                                        (
+                                            fit_x0 - coordinate_origin[0],
+                                            fit_y0 - coordinate_origin[1],
+                                            fit_x1 - coordinate_origin[0] - 1,
+                                            fit_y1 - coordinate_origin[1] - 1,
+                                        ),
+                                        fill=255,
+                                    )
+                                with closing(ImageChops.multiply(active, fit_mask)) as fitted:
+                                    active.paste(fitted)
+                            finally:
+                                fit_mask.close()
+                            if active.getbbox() is None:
+                                continue
                         mapped = texture_atlas._material_map(
                             (bx1 - bx0, by1 - by0), tile, mapping="planar",
                             angle=rotation + direction, offset=tuple(offset),

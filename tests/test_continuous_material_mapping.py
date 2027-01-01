@@ -124,6 +124,113 @@ def test_continuous_sampler_supports_independent_repeat_frequencies():
         material.close()
 
 
+def test_nonrepeating_contain_fit_preserves_uncovered_pixels_and_shared_seam():
+    whole_source = Image.new("RGBA", (6, 4), (30, 50, 70, 137))
+    left = whole_source.crop((0, 0, 3, 4))
+    right = whole_source.crop((3, 0, 6, 4))
+    material = Image.new("RGB", (3, 1))
+    material.putpixel((0, 0), (240, 20, 10))
+    material.putpixel((1, 0), (120, 25, 100))
+    material.putpixel((2, 0), (10, 30, 240))
+    before = left.tobytes(), right.tobytes()
+    try:
+        result = continuous_material.apply_continuous_material(
+            {"left": left, "right": right},
+            {
+                "left": [_region(0, 3, 4)],
+                "right": [_region(0, 3, 4)],
+            },
+            material,
+            origins={"left": (0, 0), "right": (3, 0)},
+            repeat=False,
+            fit_mode="contain",
+            preserve_shading=False,
+        )
+        expected = continuous_material.apply_continuous_material(
+            {"whole": whole_source},
+            {"whole": [_region(0, 6, 4)]},
+            material,
+            repeat=False,
+            fit_mode="contain",
+            preserve_shading=False,
+        )["whole"]
+        try:
+            combined = np.concatenate(
+                (np.asarray(result["left"]), np.asarray(result["right"])), axis=1
+            )
+            original = np.asarray(whole_source)
+            assert np.array_equal(combined, np.asarray(expected))
+            assert np.array_equal(combined[[0, 3]], original[[0, 3]])
+            assert np.any(combined[1:3, :, :3] != original[1:3, :, :3])
+            assert np.array_equal(combined[:, :, 3], original[:, :, 3])
+            assert (left.tobytes(), right.tobytes()) == before
+        finally:
+            expected.close()
+            for image in result.values():
+                image.close()
+    finally:
+        left.close()
+        right.close()
+        whole_source.close()
+        material.close()
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("rotation", 30),
+        ("offset", (1, 0)),
+        ("bend", (0.25, 0)),
+    ],
+)
+def test_nonrepeating_contain_rejects_transforms_that_break_fit_coverage(option, value):
+    source = Image.new("RGBA", (4, 4), (25, 45, 65, 123))
+    material = Image.new("RGB", (2, 1), (230, 15, 5))
+    try:
+        with pytest.raises(ValueError, match="contain fit does not support"):
+            continuous_material.apply_continuous_material(
+                {"only": source},
+                {"only": [_region(0, 4, 4)]},
+                material,
+                repeat=False,
+                fit_mode="contain",
+                **{option: value},
+            )
+    finally:
+        source.close()
+        material.close()
+
+
+def test_nonrepeating_stretch_fit_covers_plane_and_invalid_fit_mode_is_rejected():
+    source = Image.new("RGBA", (4, 2), (25, 45, 65, 123))
+    material = Image.new("RGB", (1, 2), (230, 15, 5))
+    try:
+        stretched = continuous_material.apply_continuous_material(
+            {"only": source},
+            {"only": [_region(0, 4, 2)]},
+            material,
+            repeat=False,
+            fit_mode="stretch",
+            preserve_shading=False,
+        )["only"]
+        try:
+            assert np.all(np.asarray(stretched)[:, :, :3] == (230, 15, 5))
+            assert np.all(np.asarray(stretched)[:, :, 3] == 123)
+        finally:
+            stretched.close()
+
+        with pytest.raises(ValueError, match="Invalid planar material transform"):
+            continuous_material.apply_continuous_material(
+                {"only": source},
+                {"only": [_region(0, 4, 2)]},
+                material,
+                fit_mode="unknown",
+            )
+    finally:
+        source.close()
+        material.close()
+
+
 @pytest.mark.parametrize(("key", "value"), [
     ("repeat_x", 0), ("repeat_x", 33), ("repeat_x", True),
     ("repeat_y", -1), ("repeat_y", 1.5),

@@ -260,6 +260,38 @@ def detect_seed_color_region(
     }
 
 
+def _region_iou(first: dict, first_pixels: int, second: dict, second_pixels: int) -> float:
+    """Compare run masks without allocating a full-image boolean mask."""
+    first_runs = first["mask_runs"]
+    second_runs = second["mask_runs"]
+    first_index = second_index = 0
+    intersection = 0
+    while first_index < len(first_runs) and second_index < len(second_runs):
+        first_row, first_left, first_right = first_runs[first_index]
+        second_row, second_left, second_right = second_runs[second_index]
+        first_row += first["y"]
+        second_row += second["y"]
+        if first_row < second_row:
+            first_index += 1
+            continue
+        if first_row > second_row:
+            second_index += 1
+            continue
+        first_left += first["x"]
+        first_right += first["x"]
+        second_left += second["x"]
+        second_right += second["x"]
+        intersection += max(
+            0, min(first_right, second_right) - max(first_left, second_left),
+        )
+        if first_right <= second_right:
+            first_index += 1
+        else:
+            second_index += 1
+    union = first_pixels + second_pixels - intersection
+    return intersection / union if union else 1.0
+
+
 def rank_seed_color_candidates(
     image: Image.Image,
     seed: tuple[int, int],
@@ -323,10 +355,12 @@ def rank_seed_color_candidates(
     x, y = seed
     candidates = []
     detect = detector or detect_seed_color_region
-    seen = set()
+    seen = {}
+    profile_candidates = []
     work_per_candidate = height + 7
     for candidate_index, (label, profile) in enumerate(profiles):
         _check_cancelled(cancel_check)
+        profile_candidates.append(None)
         if progress_callback is not None:
             progress_callback(
                 candidate_index * work_per_candidate,
@@ -365,9 +399,10 @@ def rank_seed_color_candidates(
             region["x"], region["y"],
             tuple(tuple(run) for run in region["mask_runs"]),
         )
-        if signature in seen:
+        existing_index = seen.get(signature)
+        if existing_index is not None:
+            profile_candidates[candidate_index] = existing_index
             continue
-        seen.add(signature)
         _check_cancelled(cancel_check)
         mask = np.zeros(pixels.shape[:2], dtype=bool)
         count = 0
@@ -465,6 +500,8 @@ def rank_seed_color_candidates(
             "factor": factor, "color_score": color_score,
             "texture_score": texture_score, "edge_score": edge_score,
         })
+        seen[signature] = len(candidates) - 1
+        profile_candidates[candidate_index] = len(candidates) - 1
         _check_cancelled(cancel_check)
         del mask
         if progress_callback is not None:
@@ -474,17 +511,35 @@ def rank_seed_color_candidates(
             )
     if not candidates:
         return []
-    widest = max(candidate["pixels"] for candidate in candidates)
-    for candidate in candidates:
-        stability = candidate["pixels"] / max(1, widest)
+    for candidate_index, candidate in enumerate(candidates):
+        profile_positions = [
+            profile_index for profile_index, candidate_position
+            in enumerate(profile_candidates)
+            if candidate_position == candidate_index
+        ]
+        comparisons = []
+        for profile_index in profile_positions:
+            for neighbor_index in (profile_index - 1, profile_index + 1):
+                if not 0 <= neighbor_index < len(profile_candidates):
+                    continue
+                neighbor_position = profile_candidates[neighbor_index]
+                if neighbor_position is None:
+                    continue
+                neighbor = candidates[neighbor_position]
+                comparisons.append(_region_iou(
+                    candidate["region"], candidate["pixels"],
+                    neighbor["region"], neighbor["pixels"],
+                ))
+        stability = sum(comparisons) / len(comparisons) if comparisons else 0.0
         color_weight, texture_weight = (
-            (0.40, 0.20) if texture_tolerance is not None else (0.55, 0.0)
+            (0.40, 0.15) if texture_tolerance is not None else (0.55, 0.0)
         )
+        candidate["stability_score"] = round(stability * 100)
         candidate["confidence"] = round(
             color_weight * candidate["color_score"]
             + texture_weight * candidate["texture_score"]
-            + 0.25 * candidate["edge_score"]
-            + 0.15 * stability * 100
+            + 0.20 * candidate["edge_score"]
+            + 0.25 * candidate["stability_score"]
         )
     candidates.sort(key=lambda candidate: (
         -candidate["confidence"], candidate["pixels"], candidate["label"],

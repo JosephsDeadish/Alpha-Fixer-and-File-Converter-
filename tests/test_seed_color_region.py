@@ -104,6 +104,43 @@ def test_material_candidates_rank_distinct_sensitivity_previews():
         image.close()
 
 
+def test_candidate_confidence_rewards_mask_stability_across_sensitivity():
+    pixels = np.full((8, 8, 4), (70, 80, 90, 255), dtype=np.uint8)
+    image = Image.fromarray(pixels)
+
+    def candidate_region(size):
+        return {
+            "x": 0, "y": 0, "width": size, "height": size,
+            "mask_runs": [[row, 0, size] for row in range(size)],
+        }
+
+    def rank_with_sizes(sizes):
+        profile_index = 0
+
+        def detector(_image, _seed, **_options):
+            nonlocal profile_index
+            size = sizes[profile_index]
+            profile_index += 1
+            return candidate_region(size)
+
+        return rank_seed_color_candidates(
+            image, (0, 0), color_tolerance=10, alpha_tolerance=0,
+            detector=detector,
+        )
+
+    try:
+        stable = rank_with_sizes((3, 3, 3))
+        drifting = rank_with_sizes((2, 3, 4))
+
+        assert len(stable) == 1
+        assert stable[0]["stability_score"] == 100
+        balanced = next(item for item in drifting if item["label"] == "Balanced")
+        assert balanced["stability_score"] == 50
+        assert stable[0]["confidence"] > balanced["confidence"]
+    finally:
+        image.close()
+
+
 def test_candidate_color_score_handles_rgb_decreases_without_uint8_wrap():
     pixels = np.asarray([[
         (240, 240, 240, 255), (250, 250, 250, 255),

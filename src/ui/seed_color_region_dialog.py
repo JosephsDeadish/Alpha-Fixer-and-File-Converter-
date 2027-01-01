@@ -20,6 +20,10 @@ from src.core.seed_color_region import (
 from .linked_edge_dialog import _ResponsiveAtlasDialog
 
 
+# Keep the synchronous, full-image refinement responsive and memory-bounded.
+_MAX_REFINEMENT_PIXELS = 1_000_000
+
+
 def _qimage(image: Image.Image) -> QImage:
     data = image.tobytes("raw", "RGBA")
     return QImage(data, image.width, image.height, image.width * 4,
@@ -281,6 +285,21 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self.reject_candidate_button = QPushButton("Reject selected candidate")
         self.reject_candidate_button.setEnabled(False)
         layout.addWidget(self.reject_candidate_button)
+        refinement_row = QHBoxLayout()
+        self.expand_button = QPushButton("Expand mask 1 px")
+        self.contract_button = QPushButton("Contract mask 1 px")
+        refinement_help = (
+            "Change the current mask by one pixel using the selected connectivity. "
+            "Transparent and protected pixels cannot be added. Refinement is limited "
+            f"to images of {_MAX_REFINEMENT_PIXELS:,} pixels; it does not follow "
+            "material boundaries. Existing corrections are retained."
+        )
+        for button in (self.expand_button, self.contract_button):
+            button.setToolTip(refinement_help)
+            button.setEnabled(False)
+            button.setVisible(self._allow_manual_correction)
+            refinement_row.addWidget(button)
+        layout.addLayout(refinement_row)
         self.status = QLabel("Load an image to begin.")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -295,6 +314,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self.canvas.seed_clicked.connect(self._select_seed)
         self.candidates.currentRowChanged.connect(self._select_candidate)
         self.reject_candidate_button.clicked.connect(self._reject_candidate)
+        self.expand_button.clicked.connect(lambda: self._refine_mask(expand=True))
+        self.contract_button.clicked.connect(lambda: self._refine_mask(expand=False))
         self.canvas.stroke_point.connect(self._paint_correction)
         self.canvas.stroke_started.connect(self._start_correction)
         self.canvas.stroke_finished.connect(self._finish_correction)
@@ -317,6 +338,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self._seed = None
         self._region = None
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.expand_button.setEnabled(False)
+        self.contract_button.setEnabled(False)
         self.canvas.set_images(self._display)
 
     def set_image(self, image: Image.Image) -> None:
@@ -433,10 +456,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         top, bottom = int(ys.min()), int(ys.max()) + 1
         left, right = int(xs.min()), int(xs.max()) + 1
         runs = []
-        for row in range(top, bottom):
+        for row in np.flatnonzero(membership.any(axis=1)):
             columns = np.flatnonzero(membership[row, left:right])
-            if not len(columns):
-                continue
             breaks = np.flatnonzero(np.diff(columns) > 1)
             starts = np.concatenate(([columns[0]], columns[breaks + 1]))
             ends = np.concatenate((columns[breaks], [columns[-1]]))
@@ -445,11 +466,58 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
                     raise ValueError(
                         f"region exceeds the {MAX_SEED_REGION_RUNS:,}-run limit"
                     )
-                runs.append([row - top, int(start), int(end) + 1])
+                runs.append([int(row) - top, int(start), int(end) + 1])
         return {
             "x": left, "y": top, "width": right - left, "height": bottom - top,
             "mask_runs": runs,
         }
+
+    def _refine_mask(self, *, expand: bool) -> None:
+        if (not self._allow_manual_correction or self._image is None
+                or self._region is None or self._selection_progress is not None
+                or self._image.width * self._image.height > _MAX_REFINEMENT_PIXELS):
+            return
+        region = self._region
+        mask = np.zeros((self._image.height, self._image.width), dtype=bool)
+        for row, left, right in region["mask_runs"]:
+            mask[region["y"] + row, region["x"] + left:region["x"] + right] = True
+
+        # Outside the image is unselected, including for erosion.
+        padded = np.pad(mask, 1, constant_values=False)
+        height, width = mask.shape
+        refined = mask.copy()
+        offsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+        if self.connectivity.currentData() == 8:
+            offsets += [(-1, -1), (-1, 1), (1, -1), (1, 1)]
+        for dy, dx in offsets:
+            neighbor = padded[1 + dy:1 + dy + height, 1 + dx:1 + dx + width]
+            if expand:
+                refined |= neighbor
+            else:
+                refined &= neighbor
+        if expand:
+            refined &= np.asarray(self._image)[:, :, 3] != 0
+        changed = refined != mask
+        if not changed.any():
+            self.status.setText("The mask cannot be changed further in that direction.")
+            return
+        try:
+            if self._region_from_membership(refined) is None:
+                self.status.setText("Cannot contract the mask to an empty selection.")
+                return
+        except ValueError as error:
+            self.status.setText(f"Could not refine mask: {error}. Selection unchanged.")
+            return
+
+        add = np.array(self._manual_add, copy=True)
+        erase = np.array(self._manual_erase, copy=True)
+        add[changed] = 255 if expand else 0
+        erase[changed] = 0 if expand else 255
+        with Image.fromarray(add, "L") as add_image:
+            self._manual_add.paste(add_image)
+        with Image.fromarray(erase, "L") as erase_image:
+            self._manual_erase.paste(erase_image)
+        self._update_selection()
 
     def _update_selection(self) -> None:
         if self._image is None or self._seed is None:
@@ -467,6 +535,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             return
         if cache_key != self._selection_cache_key:
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            self.expand_button.setEnabled(False)
+            self.contract_button.setEnabled(False)
             progress = QProgressDialog(
                 "Preparing region candidates…", "Cancel", 0,
                 max(1, (self._image.height + 7) * 3), self,
@@ -577,6 +647,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         if region is None:
             self._region = None
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            self.expand_button.setEnabled(False)
+            self.contract_button.setEnabled(False)
             self.canvas.set_images(self._display)
             self.status.setText("The selected pixel is fully transparent. Choose another pixel.")
             return
@@ -596,6 +668,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             region = self._region_from_membership(membership)
         except ValueError as error:
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            self.expand_button.setEnabled(False)
+            self.contract_button.setEnabled(False)
             self.status.setText(
                 f"Correction exceeds the region complexity limit: {error}. "
                 "Remove some pixels and retry."
@@ -604,6 +678,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         if region is None:
             self._region = None
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            self.expand_button.setEnabled(False)
+            self.contract_button.setEnabled(False)
             self.status.setText("Manual correction removed every selected pixel.")
             self.canvas.set_images(self._display)
             return
@@ -620,6 +696,12 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             overlay_image.close()
         self._region = region
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
+        can_refine = (
+            self._allow_manual_correction
+            and self._image.width * self._image.height <= _MAX_REFINEMENT_PIXELS
+        )
+        self.expand_button.setEnabled(can_refine)
+        self.contract_button.setEnabled(can_refine)
         candidate = self._candidate_options[self._selected_candidate_index]
         rank = 1 + sorted(
             item["confidence"] for item in self._candidate_options
@@ -627,9 +709,9 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self.status.setText(
             f"Seed ({self._seed[0]}, {self._seed[1]}): "
             f"region ({x}, {y}), {region['width']} × {region['height']}. "
-            f"Heuristic confidence {candidate['confidence']}%, ranked {rank} of "
+            f"Candidate heuristic confidence {candidate['confidence']}%, ranked {rank} of "
             f"{len(self._candidate_options)}; review other candidates or correct "
-            "the mask. This score is not a semantic prediction."
+            "the mask. The score does not assess corrections or predict semantics."
         )
 
     def _select_candidate(self, index: int) -> None:
@@ -656,6 +738,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         if next_index < 0:
             self._region = None
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            self.expand_button.setEnabled(False)
+            self.contract_button.setEnabled(False)
             self.canvas.set_images(self._display)
             self.status.setText(
                 "All candidates were rejected. Adjust sensitivity or cancel."
@@ -678,7 +762,9 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         return None
 
     def accept(self) -> None:
-        if self._region is not None:
+        if (self._region is not None
+                and self.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+                and self._selection_progress is None):
             super().accept()
 
     def done(self, result: int) -> None:
@@ -703,5 +789,7 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self._display = QImage()
         self.canvas.set_images(self._display)
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.expand_button.setEnabled(False)
+        self.contract_button.setEnabled(False)
         self.status.setText("Load an image to begin.")
         super().done(result)

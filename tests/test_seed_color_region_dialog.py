@@ -37,6 +37,144 @@ def click_pixel(dialog, x, y):
     )
     QTest.mouseClick(dialog.canvas, Qt.MouseButton.LeftButton, pos=point)
 
+
+def selection_mask(dialog, size):
+    mask = np.zeros((size[1], size[0]), dtype=bool)
+    region = dialog.selected_region()
+    if region:
+        for row, left, right in region["mask_runs"]:
+            mask[region["y"] + row, region["x"] + left:region["x"] + right] = True
+    return mask
+
+
+@pytest.mark.parametrize("connectivity, expected_area", [(0, 5), (1, 9)])
+def test_expand_and_contract_use_connectivity_and_exclude_transparent_pixels(
+        dialog, connectivity, expected_area):
+    pixels = np.full((7, 7, 4), (0, 0, 0, 255), dtype=np.uint8)
+    pixels[3, 3] = (100, 100, 100, 255)
+    pixels[3, 4, 3] = 0  # Also represents a locked pixel supplied as transparent.
+    original = pixels.copy()
+    with Image.fromarray(pixels, "RGBA") as image:
+        dialog.set_image(image)
+        dialog.connectivity.setCurrentIndex(connectivity)
+        dialog._select_seed(3, 3)
+        QTest.mouseClick(dialog.expand_button, Qt.MouseButton.LeftButton)
+        expanded = selection_mask(dialog, image.size)
+        assert expanded.sum() == expected_area - 1
+        assert not expanded[3, 4]
+        assert dialog.canvas._overlay.pixelColor(4, 3).alpha() == 0
+        QTest.mouseClick(dialog.contract_button, Qt.MouseButton.LeftButton)
+        # The protected hole makes the center a boundary too.
+        assert np.array_equal(selection_mask(dialog, image.size), expanded)
+        assert "empty" in dialog.status.text()
+        assert np.array_equal(np.asarray(image), original)
+
+
+def test_refinement_preserves_corrections_and_contracts_at_image_edge(dialog):
+    pixels = np.full((7, 7, 4), (10, 10, 10, 255), dtype=np.uint8)
+    with Image.fromarray(pixels, "RGBA") as image:
+        dialog.set_image(image)
+        dialog._select_seed(3, 3)
+        dialog.manual_mode.setCurrentIndex(1)
+        dialog.manual_brush.setValue(1)
+        dialog._paint_correction(3, 3)
+        before = selection_mask(dialog, image.size)
+        QTest.mouseClick(dialog.contract_button, Qt.MouseButton.LeftButton)
+        contracted = selection_mask(dialog, image.size)
+        assert not contracted[0, :].any()
+        assert not contracted[:, 0].any()
+        assert not contracted[3, 3]
+        assert np.all(contracted <= before)
+        QTest.mouseClick(dialog.expand_button, Qt.MouseButton.LeftButton)
+        assert not selection_mask(dialog, image.size)[3, 3]
+        dialog.color_tolerance.setValue(1)
+        assert not selection_mask(dialog, image.size)[3, 3]
+        dialog.reject()
+        assert dialog.selected_region() is None
+
+
+def test_refinement_rejects_run_limit_without_changing_selection(dialog):
+    pixels = np.full((5, 5, 4), (0, 0, 0, 255), dtype=np.uint8)
+    pixels[2, 2] = (100, 100, 100, 255)
+    with Image.fromarray(pixels, "RGBA") as image:
+        dialog.set_image(image)
+        dialog._select_seed(2, 2)
+        before = dialog.selected_region()
+        with patch("src.ui.seed_color_region_dialog.MAX_SEED_REGION_RUNS", 1):
+            QTest.mouseClick(dialog.expand_button, Qt.MouseButton.LeftButton)
+        assert dialog.selected_region() == before
+        assert "run limit" in dialog.status.text()
+        assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+
+
+def test_repeated_expansion_cannot_cross_transparent_barrier(dialog):
+    pixels = np.full((5, 7, 4), (0, 0, 0, 255), dtype=np.uint8)
+    pixels[2, 1] = (100, 100, 100, 255)
+    pixels[:, 3, 3] = 0
+    with Image.fromarray(pixels, "RGBA") as image:
+        dialog.set_image(image)
+        dialog.connectivity.setCurrentIndex(1)
+        dialog._select_seed(1, 2)
+        for _ in range(8):
+            dialog._refine_mask(expand=True)
+        mask = selection_mask(dialog, image.size)
+        assert mask[:, :3].all()
+        assert not mask[:, 3:].any()
+
+
+def test_refinement_contract_and_expand_can_be_accepted(dialog):
+    with Image.new("RGBA", (7, 7), "red") as image:
+        dialog.set_image(image)
+        dialog.connectivity.setCurrentIndex(1)
+        dialog._select_seed(3, 3)
+        dialog._refine_mask(expand=False)
+        mask = selection_mask(dialog, image.size)
+        assert mask.sum() == 25
+        dialog._refine_mask(expand=True)
+        assert selection_mask(dialog, image.size).all()
+        dialog.accept()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert selection_mask(dialog, image.size).all()
+
+
+def test_refinement_is_disabled_while_detection_is_pending(dialog):
+    with Image.new("RGBA", (64, 64), "red") as image:
+        dialog.set_image(image)
+        dialog._select_seed(1, 1)
+        observed = []
+
+        def attempt_during_detection():
+            observed.append((dialog.expand_button.isEnabled(),
+                             dialog.contract_button.isEnabled()))
+            dialog._refine_mask(expand=False)
+            dialog._selection_progress.cancel()
+
+        QTimer.singleShot(0, attempt_during_detection)
+        dialog.color_tolerance.setValue(1)
+        assert observed == [(False, False)]
+        assert dialog.selected_region() is None
+        assert not dialog.expand_button.isEnabled()
+
+
+def test_refinement_limit_and_split_mode_disable_controls(app):
+    with Image.new("RGBA", (4, 4), "red") as image:
+        with patch("src.ui.seed_color_region_dialog._MAX_REFINEMENT_PIXELS", 15):
+            widget = SeedColorRegionDialog()
+            widget.set_image(image)
+            widget._select_seed(1, 1)
+            assert not widget.expand_button.isEnabled()
+            assert "15 pixels" in widget.expand_button.toolTip()
+        widget.reject()
+        widget = SeedColorRegionDialog(allow_manual_correction=False)
+        widget.set_image(image)
+        widget._select_seed(1, 1)
+        assert not widget.expand_button.isEnabled()
+        before = widget.selected_region()
+        widget._refine_mask(expand=False)
+        assert widget.selected_region() == before
+        widget.reject()
+
+
 def test_compact_large_font_dialog_and_keyboard_preview(app):
     widget = SeedColorRegionDialog()
     widget.setFont(QFont("Sans Serif", 16))
@@ -138,7 +276,9 @@ def test_ranked_candidates_support_rejection_manual_correction_and_acceptance(di
         assert dialog.candidates.count() >= 2
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
         first_preview = dialog.canvas._overlay.cacheKey()
-        dialog.candidates.setCurrentRow(dialog.candidates.count() - 1)
+        dialog.candidates.setCurrentRow(
+            (dialog.candidates.currentRow() + 1) % dialog.candidates.count()
+        )
         assert dialog.canvas._overlay.cacheKey() != first_preview
         dialog._reject_candidate()
         assert dialog.candidates.count() >= 1

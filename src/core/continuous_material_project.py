@@ -4,8 +4,9 @@ Schema v1: ``schema``, ``version``, ``sources`` (first/second, each with path,
 integer [x, y] origin and [x, y, width, height] region), ``material`` path,
 and ``controls``. Source ``masks`` (region/protected paths or null) and
 ``live_preview`` are optional in v1, defaulting to no masks and true.
-All v1 controls are required except optional repeat factors, which default to 1
-for older v1 projects; unknown fields and versions are rejected.
+All v1 controls are required except optional repeat factors and ``fit_mode``,
+which default to 1 and ``cover`` respectively for older v1 projects; unknown
+fields and versions are rejected.
 Relative asset paths are resolved from the project directory, never the cwd.
 Projects contain references, not embedded images or generated output.
 """
@@ -21,6 +22,7 @@ VERSION = 1
 MAX_PROJECT_BYTES = 64 * 1024
 
 REPEAT_CONTROLS = {"repeat_x", "repeat_y"}
+OPTIONAL_CONTROLS = REPEAT_CONTROLS | {"fit_mode"}
 INTEGER_CONTROLS = {"offset_x", "offset_y"} | REPEAT_CONTROLS
 BOOLEAN_CONTROLS = {"preserve_shading", "mirror_x", "mirror_y"}
 NUMBER_RANGES = {
@@ -83,11 +85,14 @@ def validate_project(data):
     required_controls = (
         set(NUMBER_RANGES) - REPEAT_CONTROLS | BOOLEAN_CONTROLS | {"mapping"}
     )
-    _fields(controls, required_controls, REPEAT_CONTROLS, "mapping controls")
+    _fields(controls, required_controls, OPTIONAL_CONTROLS, "mapping controls")
     controls.setdefault("repeat_x", 1)
     controls.setdefault("repeat_y", 1)
+    controls.setdefault("fit_mode", "cover")
     if controls["mapping"] not in ("repeat", "fit"):
         raise ValueError("Invalid mapping mode")
+    if controls["fit_mode"] not in ("cover", "contain", "stretch"):
+        raise ValueError("Invalid fit mode")
     for name in BOOLEAN_CONTROLS:
         if type(controls[name]) is not bool:
             raise ValueError(f"Invalid {name}: expected a boolean")

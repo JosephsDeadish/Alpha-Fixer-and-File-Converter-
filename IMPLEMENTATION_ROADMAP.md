@@ -22,6 +22,25 @@ repairing existing functionality over major new features, in this order:
 The historical section numbers below do not change this priority. A partially
 working feature or focused test result does not complete a stage.
 
+For the current milestone, prioritize Atlas detection, selection and material
+replacement over further layout polish, while still addressing critical
+usability defects. The remaining cross-tool, workspace, browser, shading,
+reconstruction, seam, LOD and optional 3D requirements remain open below.
+
+Atlas milestone — partial: opaque grid scoring now uses bounded batches and
+requires broad line coverage; candidate confidence compares mask overlap
+across sensitivity settings. Selection review offers one-pixel expansion and
+contraction on images up to one million pixels. A synthetic low-contrast grid
+was visually inspected before and after detection; 261 core, UI and end-to-end
+tests passed on Linux. These do not establish recognition of real materials
+or representative production assets. Full-resolution 4K/8K selection and
+mapping, real-asset acceptance, semantic detection and general automatic
+contour fitting remain open; existing working limits still apply.
+The separate two-image material tool now persists cover, contain and stretch
+fits; synthetic before/after linked-region renders were inspected, and 261
+mapping, dialog, Atlas UI and end-to-end tests passed on Linux. Contain does
+not yet support rotation, offset or bend. These tests overlap the run above.
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27
