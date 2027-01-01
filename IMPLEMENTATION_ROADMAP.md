@@ -82,6 +82,7 @@ tests, 144 material tests, 106 seam/core checks and 14 export/material-preview t
 these runs overlap.
 A separate concurrent undo/recovery selection had 52 passes and one
 preview-readiness failure after a fixed wait, so that run was not clean.
+The post-commit CodeQL review of this follow-up reported no alerts.
 The detection and history size tests used 3840×2160, not 4096². An isolated
 15,980,006-pixel material core render took 3.72 s with 181,492 KiB peak
 process RSS; it is not an end-to-end Builder measurement. Existing
