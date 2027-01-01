@@ -864,7 +864,7 @@ def _match_material_features(
         if current_std > 1e-3:
             ratio = float(np.clip(target_std / current_std, 0.25, 4.0))
             factor = 1.0 + (ratio - 1.0) * contrast_strength / 100
-            mean = float(np.mean(luminance[valid]))
+            mean = np.mean(rgb[valid], axis=0)
             rgb[:] = np.clip(mean + (rgb - mean) * factor, 0, 255)
             luminance = rgb @ np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float32)
     if lighting_strength:

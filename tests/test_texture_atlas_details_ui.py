@@ -1283,6 +1283,34 @@ def test_material_lighting_match_is_independent_of_atlas_placement(tmp_path):
     np.testing.assert_array_equal(first_pixels, second_pixels)
 
 
+def test_material_contrast_match_preserves_reference_undertone():
+    from src.ui.atlas_details import _match_material_features
+
+    pixels = np.empty((8, 8, 4), dtype=np.uint8)
+    for y in range(8):
+        for x in range(8):
+            variation = (x + y) * 3
+            pixels[y, x] = (170 + variation, 92 + variation, 54 + variation, 255)
+    source = Image.fromarray(pixels)
+    profile = {
+        "color": [170, 92, 54],
+        "luminance_std": 2,
+        "gradient_rgb": [[0, 0], [0, 0], [0, 0]],
+        "grain_std": 0,
+    }
+    with _match_material_features(source, profile, 0, 0, 0) as unchanged:
+        baseline_mean = np.asarray(unchanged.convert("RGB"), dtype=np.float32).mean(
+            axis=(0, 1)
+        )
+    with _match_material_features(source, profile, 100, 0, 0) as matched:
+        matched_mean = np.asarray(matched.convert("RGB"), dtype=np.float32).mean(
+            axis=(0, 1)
+        )
+
+    np.testing.assert_allclose(matched_mean, baseline_mean, atol=0.5)
+    assert not np.array_equal(np.asarray(matched), pixels)
+
+
 @pytest.mark.parametrize("surface", ["character", "fabric", "environment"])
 def test_surface_detail_edit_roundtrip_workflow(builder, tmp_path, surface):
     yy, xx = np.mgrid[0:12, 0:12]
