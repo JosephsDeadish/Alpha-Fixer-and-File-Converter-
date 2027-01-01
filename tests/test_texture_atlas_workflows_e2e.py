@@ -195,6 +195,24 @@ def test_context_sampling_bounds_extreme_aspect_ratio_references():
         protected.close()
 
 
+def test_context_sampling_scores_large_baseline_at_preview_resolution():
+    rng = np.random.default_rng(42)
+    pixels = rng.integers(0, 256, (256, 256, 4), dtype=np.uint8)
+    pixels[:, :, 3] = 255
+    context = np.zeros((258, 258, 4), dtype=np.uint8)
+    context[1:-1, 1:-1] = pixels
+    context[0, 1:-1], context[-1, 1:-1] = pixels[0], pixels[-1]
+    context[1:-1, 0], context[1:-1, -1] = pixels[:, 0], pixels[:, -1]
+    context[:, :, 3] = 255
+    with Image.fromarray(pixels, "RGBA") as reference, \
+            Image.fromarray(context, "RGBA") as base, \
+            Image.new("L", (256, 256), 255) as mask, \
+            fit_reference_to_context(reference, base, {
+                "x": 1, "y": 1, "width": 256, "height": 256,
+            }, mask) as result:
+        np.testing.assert_array_equal(np.asarray(result), pixels)
+
+
 def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
         atlas_builder, tmp_path):
     builder = atlas_builder
@@ -238,6 +256,43 @@ def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
     assert builder._brush_mode.currentData() == "stamp"
     assert builder._brush_size.value() == 17
     assert builder._brush_adaptation["grain"].value() == 42
+
+
+def test_reconstruction_shifted_preview_matches_locked_final_render(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    pixels = np.full((30, 40, 4), (30, 50, 70, 180), dtype=np.uint8)
+    load_pixels(builder, pixels, tmp_path / "atlas.png")
+    add_polygon(builder, "surface", 5, 5, 20, 20,
+                [[0, 0], [19, 0], [19, 19], [0, 19]])
+    add_polygon(builder, "locked", 12, 12, 3, 3,
+                [[0, 0], [2, 0], [2, 2], [0, 2]])
+    builder._regions[1]["locked"] = True
+    builder._selected = 0
+    path = tmp_path / "reference.png"
+    with Image.new("RGBA", (20, 20), (220, 100, 40, 255)) as reference:
+        reference.save(path)
+
+    def check_preview(_before, _after, _name, *, candidate_layer,
+                      anchor_bounds, render_candidate):
+        candidate_layer.update(x=7, feather=0, match_strength=0)
+        with render_candidate() as preview, \
+                _render_atlas(builder._working_image, builder._regions,
+                              [candidate_layer], []) as final, \
+                final.crop((5, 5, 25, 25)) as expected:
+            np.testing.assert_array_equal(np.asarray(preview), np.asarray(expected))
+            assert preview.getpixel((7, 7)) == tuple(pixels[12, 12])
+            assert preview.getpixel((4, 7)) != tuple(pixels[12, 9])
+        return False
+
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(path), "")), \
+            patch.object(builder, "_confirm_reconstruction_preview",
+                         side_effect=check_preview), \
+            patch.object(builder, "_show_error",
+                         side_effect=lambda title, error: pytest.fail(f"{title}: {error}")):
+        builder._reconstruct_surface_from_reference()
+    assert builder._detail_layers == []
 
 
 def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(

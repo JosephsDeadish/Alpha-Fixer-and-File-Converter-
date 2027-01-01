@@ -79,6 +79,14 @@ def _wait_for_export(builder):
     pytest.fail("Timed out waiting for atlas export")
 
 
+def _wait_for_seam(builder):
+    for _ in range(500):
+        if builder._seam_worker is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for seam correction")
+
+
 def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
         app, atlas_builder, tmp_path):
     builder = atlas_builder
@@ -223,6 +231,7 @@ def test_seam_tiling_reconstruction_and_locked_region_protection(atlas_builder, 
     builder._wrap_vertical.setChecked(True)
     before = np.asarray(builder._working_image).copy()
     builder._correct_seams()
+    _wait_for_seam(builder)
     assert np.array_equal(
         np.asarray(builder._working_image)[2:10, 2:10],
         before[2:10, 2:10],
@@ -2474,6 +2483,57 @@ def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder
             image.getpixel((0, 0))
     with pytest.raises(ValueError, match="closed"):
         old_working.getpixel((0, 0))
+
+
+def test_history_snapshots_stay_immutable_when_restored_and_edited(atlas_builder):
+    builder = atlas_builder
+    builder._reset_history()
+    original = builder._working_image.tobytes()
+    original_snapshot = builder._history[0][0]
+
+    builder._working_image.putpixel((0, 0), (220, 30, 40, 255))
+    builder._push_history()
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+
+    builder._working_image.putpixel((0, 0), (20, 210, 60, 255))
+    builder._push_history()
+    assert original_snapshot.tobytes() == original
+    builder.undo()
+    assert builder._working_image.tobytes() == original
+
+
+def test_uhd_history_uses_atlas_sized_memory_budget(atlas_builder):
+    builder = atlas_builder
+    builder._clear_history()
+    builder._working_image.close()
+    builder._working_image = Image.new("RGBA", (3840, 2160), (1, 2, 3, 255))
+    builder._push_history()
+
+    oldest = builder._history[0][0]
+    for color in ((10, 20, 30, 255), (40, 50, 60, 255), (70, 80, 90, 255)):
+        builder._working_image.putpixel((0, 0), color)
+        builder._push_history()
+
+    expected_snapshot_bytes = 3840 * 2160 * 4
+    assert len(builder._history) == 3
+    assert builder._history_memory_bytes() == expected_snapshot_bytes * 3
+    assert all(len(entries) == len(builder._history) for entries in (
+        builder._history_region_tokens,
+        builder._history_details,
+        builder._history_shading,
+        builder._history_contour_sampling,
+        builder._history_interior_sampling,
+        builder._history_material_settings,
+        builder._history_seam_links,
+    ))
+    with pytest.raises(ValueError, match="closed"):
+        oldest.getpixel((0, 0))
+
+    builder.undo()
+    assert builder._working_image.getpixel((0, 0)) == (40, 50, 60, 255)
+    builder.redo()
+    assert builder._working_image.getpixel((0, 0)) == (70, 80, 90, 255)
 
 
 def test_replace_selected_region_uses_dialog_and_preserves_uvs(atlas_builder, tmp_path):

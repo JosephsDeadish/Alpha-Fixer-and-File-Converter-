@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops, ImageFilter
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QColor
@@ -64,6 +64,90 @@ def import_image(builder, path):
 def pixels(builder):
     with render_details(builder._working_image, builder._regions, builder._detail_layers) as image:
         return np.array(image)
+
+
+@pytest.mark.parametrize("feather", [0, 1, 7, 24])
+def test_tiled_detail_blending_matches_full_image_feather(tmp_path, feather):
+    rng = np.random.default_rng(42)
+    size = (1037, 70)
+    source = rng.integers(0, 256, (size[1], size[0], 4), dtype=np.uint8)
+    mask_pixels = rng.integers(0, 256, (size[1], size[0]), dtype=np.uint8)
+    path = tmp_path / "source.png"
+    Image.fromarray(source, "RGBA").save(path)
+    layer = import_layer(path)
+    from src.ui.atlas_details import _encode_png
+    with Image.fromarray(mask_pixels, "L") as mask:
+        layer["mask_png"] = _encode_png(mask)
+    layer.update(opacity=73, feather=feather, blend_mode="screen")
+    with Image.new("RGBA", size, (50, 80, 110, 177)) as base, \
+            Image.fromarray(source, "RGBA") as detail, \
+            Image.fromarray(mask_pixels, "L") as mask:
+        with detail.getchannel("A") as alpha, \
+                alpha.point(lambda a: a * 73 // 100) as opacity, \
+                ImageChops.multiply(opacity, mask) as strength:
+            expected_strength = strength.copy()
+        try:
+            if feather:
+                pad = feather * 3
+                with Image.new("L", (size[0] + pad * 2, size[1] + pad * 2)) as padded:
+                    padded.paste(expected_strength, (pad, pad))
+                    with padded.filter(ImageFilter.GaussianBlur(feather)) as blurred:
+                        expected_strength.close()
+                        expected_strength = blurred.crop(
+                            (pad, pad, pad + size[0], pad + size[1]))
+                fade_width = min(feather * 3, max(1, min(size) // 3))
+                x = np.arange(size[0], dtype=np.float32)
+                y = np.arange(size[1], dtype=np.float32)
+                weights = np.minimum(
+                    np.clip(np.minimum(x, size[0] - 1 - x) / fade_width, 0, 1)[None, :],
+                    np.clip(np.minimum(y, size[1] - 1 - y) / fade_width, 0, 1)[:, None],
+                )
+                weights = weights * weights * (3 - 2 * weights)
+                with Image.fromarray(np.rint(weights * 255).astype(np.uint8), "L") as edge:
+                    faded = ImageChops.multiply(expected_strength, edge)
+                expected_strength.close()
+                expected_strength = faded
+            with base.convert("RGB") as old, detail.convert("RGB") as new, \
+                    ImageChops.screen(old, new) as blended, \
+                    Image.composite(blended, old, expected_strength) as expected, \
+                    render_details(base, [], [layer]) as actual:
+                with actual.convert("RGB") as actual_rgb:
+                    np.testing.assert_array_equal(np.asarray(actual_rgb), np.asarray(expected))
+                with actual.getchannel("A") as alpha:
+                    assert alpha.getextrema() == (177, 177)
+        finally:
+            expected_strength.close()
+
+
+def test_surrounding_profile_samples_large_ring_without_shape_mismatch(tmp_path):
+    from src.ui.atlas_details import sample_surrounding_profile
+    path = tmp_path / "large-detail.png"
+    with Image.new("RGBA", (800, 800), (200, 30, 40, 255)) as detail:
+        detail.save(path)
+    layer = import_layer(path)
+    layer.update(x=100, y=100)
+    with Image.new("RGBA", (1000, 1000), (80, 100, 120, 255)) as base:
+        profile = sample_surrounding_profile(base, [], layer)
+    assert profile["color"] == [80, 100, 120]
+    np.testing.assert_allclose(profile["gradient_rgb"], 0, atol=0.001)
+
+
+def test_details_tiled_on_near_limit_atlas_preserves_protection(tmp_path):
+    path = tmp_path / "detail.png"
+    with Image.new("RGBA", (700, 10), (200, 40, 20, 255)) as detail:
+        detail.save(path)
+    layer = import_layer(path)
+    layer.update(x=100, y=100, feather=4)
+    regions = [
+        {"x": 100, "y": 100, "width": 700, "height": 10, "locked": False},
+        {"x": 600, "y": 100, "width": 10, "height": 10, "locked": True},
+    ]
+    with Image.new("RGBA", (3990, 3990), (20, 30, 40, 123)) as base, \
+            render_details(base, regions, [layer]) as result:
+        assert result.getpixel((550, 105)) != base.getpixel((550, 105))
+        assert result.getpixel((605, 105)) == base.getpixel((605, 105))
+        assert result.getpixel((800, 105)) == base.getpixel((800, 105))
+        assert result.getpixel((550, 105))[3] == 123
 
 
 def test_detail_page_selection_actions_and_advanced_disclosure(builder, tmp_path):

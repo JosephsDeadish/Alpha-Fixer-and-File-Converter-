@@ -50,7 +50,7 @@ from ..core.texture_atlas import (
     _validate_mask_runs,
 )
 from ..core.app_paths import legacy_application_data_directory
-from ..core.atlas_processing import AtlasProcessingCancelled
+from ..core.atlas_processing import AtlasProcessingCancelled, iter_tiles
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_complexion import (
     MAX_COMPLEXION_PIXELS, apply_complexion_tone, sample_complexion_color,
@@ -124,12 +124,33 @@ logger = logging.getLogger(__name__)
 _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
+_MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
 _MATERIAL_WORKERS = set()
 _EXPORT_WORKERS = set()
+_SEAM_WORKERS = set()
 
 
-def _material_image_fingerprint(image):
-    return image.mode, image.size, hashlib.blake2b(image.tobytes(), digest_size=16).digest()
+def _material_image_fingerprint(image, cancel_event=None):
+    digest = hashlib.blake2b(digest_size=16)
+    for top in range(0, image.height, _MATERIAL_FINGERPRINT_BAND_HEIGHT):
+        if cancel_event is not None and cancel_event.is_set():
+            raise AtlasMaterialCancelled("Atlas material mapping was cancelled")
+        bottom = min(image.height, top + _MATERIAL_FINGERPRINT_BAND_HEIGHT)
+        with image.crop((0, top, image.width, bottom)) as band:
+            digest.update(band.tobytes())
+    return image.mode, image.size, digest.digest()
+
+
+def _seam_image_fingerprint(image, cancel_event):
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(image.mode.encode("ascii"))
+    digest.update(repr(image.size).encode("ascii"))
+    for (left, top, right, bottom), _expanded in iter_tiles(
+            (0, 0, image.width, image.height),
+            cancel_check=cancel_event.is_set):
+        with image.crop((left, top, right, bottom)) as tile:
+            digest.update(tile.tobytes())
+    return digest.digest()
 
 
 class _AtlasDetectionWorker(QThread):
@@ -163,6 +184,113 @@ class _AtlasDetectionWorker(QThread):
         finally:
             self._image.close()
         self.result_ready.emit(self._generation, regions, error, cancelled)
+
+
+class _SeamCorrectionWorker(QThread):
+    result_ready = pyqtSignal(object)
+
+    def __init__(
+            self, source_image, regions, *, horizontal, vertical, blend_width,
+            strength):
+        super().__init__()
+        self.source_image = source_image
+        self._regions_source = regions
+        self.image = None
+        self.regions = None
+        self.options = {
+            "horizontal": horizontal,
+            "vertical": vertical,
+            "blend_width": blend_width,
+            "strength": strength,
+        }
+        self.cancel_event = Event()
+        self.result = None
+        self.error = ""
+        self.cancelled = False
+        self.source_matches_snapshot = False
+        self.state_generation = None
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def close_unstarted(self):
+        if self.image is not None:
+            self.image.close()
+            self.image = None
+
+    def run(self):
+        protected = None
+        try:
+            self.image = self.source_image.copy()
+            self.regions = copy.deepcopy(self._regions_source)
+            snapshot_fingerprint = _seam_image_fingerprint(
+                self.image, self.cancel_event,
+            )
+            protected = build_locked_region_mask(self.image.size, self.regions)
+            correct_wrapping(
+                self.image, protected=protected,
+                cancel_event=self.cancel_event, _in_place=True,
+                **self.options,
+            )
+            protected.close()
+            protected = None
+            if self.cancel_event.is_set():
+                self.cancelled = True
+            else:
+                source_fingerprint = _seam_image_fingerprint(
+                    self.source_image, self.cancel_event,
+                )
+                if not self.cancel_event.is_set():
+                    self.source_matches_snapshot = (
+                        source_fingerprint == snapshot_fingerprint
+                    )
+                    if self.source_matches_snapshot:
+                        self.result = self.image
+                        self.image = None
+        except AtlasProcessingCancelled:
+            self.cancelled = True
+        except Exception as exception:
+            self.error = str(exception)
+        finally:
+            if protected is not None:
+                protected.close()
+            self.close_unstarted()
+        self.result_ready.emit(self)
+
+    def __del__(self):
+        for name in ("image", "result"):
+            image = getattr(self, name, None)
+            if image is not None:
+                try:
+                    image.close()
+                except Exception:
+                    pass
+
+
+class _SeamProgressDialog(QDialog):
+    cancel_requested = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._active = True
+
+    def request_cancel(self):
+        if self._active:
+            self.cancel_requested.emit()
+
+    def reject(self):
+        self.request_cancel()
+
+    def closeEvent(self, event):
+        if self._active:
+            self.request_cancel()
+            event.ignore()
+            return
+        event.accept()
+
+    def finish(self):
+        self._active = False
+        self.close()
 
 
 def _render_material_snapshot(snapshot, cancel_event, progress_callback=None):
@@ -227,8 +355,12 @@ class _MaterialWorker(QThread):
         try:
             if self.cancel_event.is_set():
                 raise AtlasMaterialCancelled()
-            self.image_fingerprint = _material_image_fingerprint(self.snapshot["image"])
-            self.material_fingerprint = _material_image_fingerprint(self.snapshot["material"])
+            self.image_fingerprint = _material_image_fingerprint(
+                self.snapshot["image"], self.cancel_event,
+            )
+            self.material_fingerprint = _material_image_fingerprint(
+                self.snapshot["material"], self.cancel_event,
+            )
             result = _render_material_snapshot(
                 self.snapshot, self.cancel_event, self.report_progress,
             )
@@ -236,9 +368,10 @@ class _MaterialWorker(QThread):
                 composite = _render_atlas(
                     result, self.snapshot["regions"], self.snapshot["details"],
                     self.snapshot["shading"],
+                    cancel_check=self.cancel_event.is_set,
                 )
             cancelled = self.cancel_event.is_set()
-        except AtlasMaterialCancelled:
+        except (AtlasMaterialCancelled, AtlasProcessingCancelled):
             cancelled = True
         except Exception as exception:
             error = str(exception)
@@ -257,6 +390,21 @@ class _MaterialWorker(QThread):
 
 class _AtlasExportCancelled(Exception):
     pass
+
+
+class _CancellablePngWriter:
+    def __init__(self, stream, check_cancelled):
+        self._stream = stream
+        self._check_cancelled = check_cancelled
+
+    def write(self, data):
+        self._check_cancelled()
+        written = self._stream.write(data)
+        self._check_cancelled()
+        return written
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
 
 
 class _AtlasExportWorker(QThread):
@@ -304,7 +452,11 @@ class _AtlasExportWorker(QThread):
 
                     try:
                         with staged_output_path(self.path, before_publish=before_publish) as staged:
-                            atlas.save(staged, format="PNG")
+                            with open(staged, "wb") as stream:
+                                atlas.save(
+                                    _CancellablePngWriter(stream, self._check_cancelled),
+                                    format="PNG",
+                                )
                         self._published = True
                     finally:
                         if locked:
@@ -1214,6 +1366,11 @@ class TextureAtlasBuilder(QWidget):
         self._detection_worker_options = None
         self._detection_cancel_message = ""
         self._close_after_detection = False
+        self._seam_worker = None
+        self._seam_progress_dialog = None
+        self._seam_cancel_button = None
+        self._seam_progress_label = None
+        self._close_after_seam_correction = False
         self._contour_sampling_records = []
         self._interior_sampling_records = []
         self._contour_sampling_vertices = []
@@ -1253,6 +1410,7 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.timeout.connect(self._show_material_preview)
         self._history: list[tuple[Image.Image, list[dict]]] = []
         self._history_index = -1
+        self._atlas_state_generation = 0
         self._history_material_settings = []
         self._history_seam_links = []
         self._updating_region_fields = False
@@ -5620,7 +5778,7 @@ class TextureAtlasBuilder(QWidget):
         )
         if not path:
             return
-        before = after = preview_base = None
+        before = after = preview_base = preview_protection = None
         try:
             if region["width"] * region["height"] > MAX_LAYER_PIXELS:
                 raise ValueError(
@@ -5652,6 +5810,7 @@ class TextureAtlasBuilder(QWidget):
                 with build_locked_region_mask(
                         self._working_image.size, self._regions) as protected, \
                         protected.crop(box) as local_protection:
+                    preview_protection = local_protection.copy()
                     allowed_shape = ImageChops.subtract(shape, local_protection)
                     try:
                         with _decode(layer) as reference, \
@@ -5724,13 +5883,13 @@ class TextureAtlasBuilder(QWidget):
             before.thumbnail((420, 300), Image.Resampling.LANCZOS)
             candidate_layer = layers[-1]
             after = self._render_reconstruction_candidate(
-                preview_base, region, candidate_layer,
+                preview_base, region, candidate_layer, preview_protection,
             )
             after.thumbnail((420, 300), Image.Resampling.LANCZOS)
 
             def render_candidate():
                 return self._render_reconstruction_candidate(
-                    preview_base, region, candidate_layer,
+                    preview_base, region, candidate_layer, preview_protection,
                 )
 
             if not self._confirm_reconstruction_preview(
@@ -5751,11 +5910,12 @@ class TextureAtlasBuilder(QWidget):
         except Exception as error:
             self._show_error("Cannot reconstruct surface from reference", error)
         finally:
-            for image in (before, after, preview_base):
+            for image in (before, after, preview_base, preview_protection):
                 if image is not None:
                     image.close()
 
-    def _render_reconstruction_candidate(self, base_preview, region, layer):
+    def _render_reconstruction_candidate(
+            self, base_preview, region, layer, protected_mask=None):
         local_region = copy.deepcopy(region)
         local_region.update(x=0, y=0)
         local_layer = copy.deepcopy(layer)
@@ -5768,7 +5928,9 @@ class TextureAtlasBuilder(QWidget):
             local_layer["conform"]["region_signature"] = region_signature(
                 local_region
             )
-        with render_details(base_preview, [local_region], [local_layer]) as preview:
+        with render_details(
+                base_preview, [local_region], [local_layer],
+                protected_mask=protected_mask) as preview:
             return preview.copy()
 
     def _confirm_reconstruction_preview(
@@ -10967,32 +11129,146 @@ class TextureAtlasBuilder(QWidget):
                 self._show_error("Material application failed", error)
 
     def _correct_seams(self) -> None:
-        if not self._require_image():
+        if not self._require_image() or self._seam_worker is not None:
             return
-        protected = None
-        corrected = None
+        worker = None
+        dialog = None
         try:
-            protected = build_locked_region_mask(
-                self._working_image.size, self._regions
-            )
-            corrected = correct_wrapping(
-                self._working_image,
+            source_image = self._working_image
+            worker = _SeamCorrectionWorker(
+                source_image, self._regions,
                 horizontal=self._wrap_horizontal.isChecked(),
                 vertical=self._wrap_vertical.isChecked(),
                 blend_width=self._seam_width.value(),
                 strength=self._seam_strength.value() / 100,
-                protected=protected,
             )
-            self._working_image = corrected
-            corrected = None
-            self._after_image_change("Opposite edge bands blended together; locked pixels and alpha are preserved.")
+            worker.state_generation = self._atlas_state_generation
+            self._seam_worker = worker
+            self._close_after_seam_correction = False
+            dialog = _SeamProgressDialog(self)
+            dialog.setWindowTitle("Seam Correction")
+            dialog.setWindowModality(Qt.WindowModality.WindowModal)
+            dialog.setModal(True)
+            dialog.setAccessibleName("Wrapping seam correction progress")
+            dialog_layout = QVBoxLayout(dialog)
+            self._seam_progress_label = QLabel(
+                "Correcting wrapping edges in the background…", dialog,
+            )
+            dialog_layout.addWidget(self._seam_progress_label)
+            progress = QProgressBar(dialog)
+            progress.setRange(0, 0)
+            progress.setTextVisible(False)
+            dialog_layout.addWidget(progress)
+            self._seam_cancel_button = QPushButton("Cancel", dialog)
+            self._seam_cancel_button.clicked.connect(
+                dialog.request_cancel
+            )
+            dialog_layout.addWidget(self._seam_cancel_button)
+            self._seam_progress_dialog = dialog
+            dialog.cancel_requested.connect(self._cancel_seam_correction)
+            self.destroyed.connect(worker.cancel)
+            worker.result_ready.connect(
+                self._seam_correction_result,
+                Qt.ConnectionType.QueuedConnection,
+            )
+            worker.finished.connect(self._seam_correction_finished)
+            worker.finished.connect(
+                lambda w=worker: _SEAM_WORKERS.discard(w)
+            )
+            _SEAM_WORKERS.add(worker)
+            self._set_status(
+                "Correcting wrapping edges in the background; cancel leaves the atlas unchanged."
+            )
+            dialog.open()
+            worker.start()
         except Exception as error:
+            if worker is not None and worker.isRunning():
+                self._cancel_seam_correction()
+                self._set_status(
+                    f"Seam correction start failed; cancelling safely: {error}"
+                )
+                return
+            if self._seam_worker is worker:
+                self._seam_worker = None
+            if worker is not None:
+                _SEAM_WORKERS.discard(worker)
+                worker.close_unstarted()
+            if dialog is not None:
+                dialog.finish()
+                dialog.deleteLater()
+            self._seam_progress_dialog = None
+            self._seam_cancel_button = None
+            self._seam_progress_label = None
             self._show_error("Seam correction failed", error)
-        finally:
-            if protected is not None:
-                protected.close()
-            if corrected is not None:
-                corrected.close()
+
+    def _cancel_seam_correction(self):
+        worker = self._seam_worker
+        if worker is None:
+            return
+        worker.cancel()
+        if self._seam_progress_label is not None:
+            self._seam_progress_label.setText(
+                "Cancelling seam correction; keeping the atlas unchanged…"
+            )
+        if self._seam_cancel_button is not None:
+            self._seam_cancel_button.setEnabled(False)
+        self._set_status("Cancelling seam correction…")
+
+    def _seam_correction_result(self, worker):
+        if (not sip.isdeleted(self) and worker.cancel_event.is_set()
+                and self._seam_progress_label is not None):
+            self._seam_progress_label.setText(
+                "Cancellation received; discarding the uncommitted seam result…"
+            )
+
+    def _seam_correction_finished(self):
+        worker = self._seam_worker
+        if worker is None:
+            return
+        cancelled = worker.cancelled or worker.cancel_event.is_set()
+        valid_target = (
+            worker.source_image is self._working_image
+            and worker.state_generation == self._atlas_state_generation
+            and worker.regions == self._regions
+            and worker.source_matches_snapshot
+        )
+        result = worker.result
+        if not sip.isdeleted(self):
+            if cancelled:
+                self._set_status(
+                    "Seam correction cancelled; atlas pixels and undo history are unchanged."
+                )
+            elif worker.error:
+                self._show_error(
+                    "Seam correction failed", RuntimeError(worker.error)
+                )
+            elif not valid_target:
+                self._set_status(
+                    "Seam result discarded because the atlas or its regions changed during correction."
+                )
+            elif result is not None:
+                self._working_image = result
+                worker.result = None
+                self._after_image_change(
+                    "Opposite edge bands blended together; locked pixels and alpha are preserved."
+                )
+        if worker.result is not None:
+            worker.result.close()
+            worker.result = None
+        if self._seam_progress_dialog is not None:
+            self._seam_progress_dialog.finish()
+            self._seam_progress_dialog.deleteLater()
+            self._seam_progress_dialog = None
+        self._seam_cancel_button = None
+        self._seam_progress_label = None
+        if self._seam_worker is worker:
+            self._seam_worker = None
+        worker.deleteLater()
+        if sip.isdeleted(self):
+            return
+        if self._close_after_seam_correction:
+            self._close_after_seam_correction = False
+            self.close()
 
     def _correct_linked_region_edges(self) -> None:
         if not self._require_image():
@@ -14461,6 +14737,21 @@ class TextureAtlasBuilder(QWidget):
         self._history_index = -1
         self._update_primary_action_state()
 
+    def _history_memory_bytes(self) -> int:
+        atlas_bytes = sum(
+            image.width * image.height * 4
+            for image, _regions in self._history
+        )
+        details_bytes = sum(
+            len(layer.get("png") or "") + len(layer.get("mask_png") or "")
+            for layers in self._history_details for layer in layers
+        )
+        shading_bytes = sum(
+            len(layer.get("mask") or "") + len(layer.get("depth_map") or "")
+            for layers in self._history_shading for layer in layers
+        )
+        return atlas_bytes + details_bytes + shading_bytes
+
     def _push_history(self, *, material_settings: dict | None = None) -> None:
         if (self._material_drop_transaction is not None
                 and not self._material_drop_committing):
@@ -14469,6 +14760,7 @@ class TextureAtlasBuilder(QWidget):
             )
         if self._working_image is None:
             return
+        self._atlas_state_generation += 1
         for image, _regions in self._history[self._history_index + 1:]:
             if image is not self._working_image:
                 image.close()
@@ -14505,22 +14797,12 @@ class TextureAtlasBuilder(QWidget):
         )
         self._history_seam_links.append(copy.deepcopy(self._seam_links))
         self._history_index = len(self._history) - 1
-        max_bytes = MAX_ATLAS_PIXELS * 4 * 3
-        def history_bytes():
-            atlas_bytes = sum(
-                image.width * image.height * 4 for image, _ in self._history
-            )
-            details_bytes = sum(
-                len(layer["png"]) + len(layer["mask_png"])
-                for layers in self._history_details for layer in layers
-            )
-            shading_bytes = sum(
-                len(layer.get("mask") or "") + len(layer.get("depth_map") or "")
-                for layers in self._history_shading for layer in layers
-            )
-            return atlas_bytes + details_bytes + shading_bytes
-
-        while len(self._history) > 2 and history_bytes() > max_bytes:
+        bytes_per_atlas = self._working_image.width * self._working_image.height * 4
+        max_bytes = min(
+            MAX_ATLAS_PIXELS * 4 * 3,
+            max(bytes_per_atlas * 3, MAX_ATLAS_PIXELS * 4),
+        )
+        while len(self._history) > 2 and self._history_memory_bytes() > max_bytes:
             image, _regions = self._history.pop(0)
             self._history_region_tokens.pop(0)
             self._history_details.pop(0)
@@ -14718,10 +15000,13 @@ class TextureAtlasBuilder(QWidget):
         self._restore_history()
 
     def _restore_history(self) -> None:
+        self._atlas_state_generation += 1
         self._pending_detection_candidates = None
         self._refresh_detection_review()
         self._clear_queued_seam_links(record_history=False)
-        self._working_image, saved_regions = self._history[self._history_index]
+        saved_image, saved_regions = self._history[self._history_index]
+        previous_image = self._working_image
+        self._working_image = saved_image.copy()
         self._regions = copy.deepcopy(saved_regions)
         material_settings = self._history_material_settings[self._history_index]
         if material_settings is not None:
@@ -14756,6 +15041,9 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_member_dirty = False
             self._autosave_timer.stop()
             self._remove_workspace_recovery()
+        if (previous_image is not None and previous_image is not saved_image
+                and all(previous_image is not image for image, _ in self._history)):
+            previous_image.close()
 
     def _after_region_change(self, message: str, *, clear_links: bool = True) -> None:
         self._pending_detection_candidates = None
@@ -14889,6 +15177,12 @@ class TextureAtlasBuilder(QWidget):
             self._invalidate_detection_request()
             self._set_status("Cancelling detection before closing…")
             self._btn_cancel_detection.setEnabled(False)
+            event.ignore()
+            return
+        worker = self._seam_worker
+        if worker is not None and worker.isRunning():
+            self._close_after_seam_correction = True
+            self._cancel_seam_correction()
             event.ignore()
             return
         for dialog in (self._linked_edge_dialog, self._continuous_material_dialog):

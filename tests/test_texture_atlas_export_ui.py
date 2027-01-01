@@ -130,13 +130,39 @@ def test_cancel_during_encoding_never_publishes(builder, tmp_path, monkeypatch, 
     assert "cancelled" in builder._status.text().lower()
 
 
+def test_cancel_after_png_write_stops_encoding_and_preserves_destination(builder, tmp_path, monkeypatch):
+    entered, release = Event(), Event()
+    write = module._CancellablePngWriter.write
+    writes = []
+
+    def blocked(stream, data):
+        writes.append(len(data))
+        result = write(stream, data)
+        if len(writes) == 1:
+            entered.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(module._CancellablePngWriter, "write", blocked)
+    target = tmp_path / "atlas.png"
+    target.write_bytes(b"old content")
+    start_export(builder, target)
+    wait_until(entered.is_set)
+    builder._btn_cancel_export.click()
+    release.set()
+    wait_until(lambda: builder._export_worker is None)
+    assert len(writes) == 2
+    assert target.read_bytes() == b"old content"
+    assert not list(tmp_path.glob(".alpha_fixer_save_*"))
+    assert "cancelled" in builder._status.text().lower()
+
+
 def test_failed_encoding_does_not_replace_destination(builder, tmp_path, monkeypatch):
     errors = []
     monkeypatch.setattr(builder, "_show_error", lambda title, error: errors.append(str(error)))
 
     def fail(image, fp, *args, **kwargs):
-        with open(fp, "wb") as stream:
-            stream.write(b"partial")
+        fp.write(b"partial")
         raise OSError("encoding failed")
 
     monkeypatch.setattr(Image.Image, "save", fail)

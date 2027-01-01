@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 from threading import Event
 
@@ -11,6 +12,27 @@ from PyQt6.QtWidgets import QApplication
 
 from src.core.texture_atlas_asset_library import create_asset
 from src.ui import texture_atlas_builder as module
+
+
+def test_material_fingerprint_hashes_bounded_bands_and_honors_cancellation(monkeypatch):
+    image = Image.new("RGBA", (5, 7), (40, 90, 120, 173))
+    monkeypatch.setattr(module, "_MATERIAL_FINGERPRINT_BAND_HEIGHT", 2)
+    expected = (
+        image.mode, image.size,
+        hashlib.blake2b(image.tobytes(), digest_size=16).digest(),
+    )
+    assert module._material_image_fingerprint(image) == expected
+
+    class CancelAfterFirstBand:
+        calls = 0
+
+        def is_set(self):
+            self.calls += 1
+            return self.calls >= 2
+
+    with pytest.raises(module.AtlasMaterialCancelled, match="cancelled"):
+        module._material_image_fingerprint(image, CancelAfterFirstBand())
+    image.close()
 
 
 def wait_until(predicate):
@@ -113,6 +135,28 @@ def test_late_preview_result_cannot_replace_newer_preview(builder, monkeypatch):
         stale_result.getpixel((0, 0))
     with pytest.raises(ValueError):
         stale_composite.getpixel((0, 0))
+
+
+def test_cancel_material_preview_during_detail_compositing(builder, monkeypatch):
+    started, release = Event(), Event()
+    original = builder._working_image.tobytes()
+    history = builder._history_index
+
+    def blocked_composite(base, regions, details, shading, *, cancel_check):
+        started.set()
+        assert release.wait(5)
+        assert cancel_check()
+        raise module.AtlasProcessingCancelled()
+
+    monkeypatch.setattr(module, "_render_atlas", blocked_composite)
+    builder._show_material_preview()
+    wait_until(started.is_set)
+    builder._cancel_material_preview()
+    release.set()
+    wait_until(lambda: not builder._material_workers)
+    assert builder._preview_image is None
+    assert builder._working_image.tobytes() == original
+    assert builder._history_index == history
 
 
 def test_in_place_atlas_change_discards_apply_result(builder, monkeypatch):

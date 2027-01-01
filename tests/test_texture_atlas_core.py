@@ -1,10 +1,12 @@
+import base64
+import io
 import json
 from threading import Event
 from unittest.mock import patch
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from src.core.texture_atlas import (
     AtlasDetectionCancelled,
@@ -33,6 +35,69 @@ from src.core.texture_atlas import (
     split_region_by_seed,
     tiled_preview,
 )
+
+
+def test_project_base64_writer_returns_input_lengths_and_flushes_chunk_remainders():
+    from src.core import texture_atlas
+
+    output = io.BytesIO()
+    writer = texture_atlas._Base64ProjectWriter(
+        texture_atlas._ProjectPayloadWriter(output)
+    )
+    chunks = [b"a", b"bc", b"defg", b"hij"]
+    assert [writer.write(chunk) for chunk in chunks] == [
+        len(chunk) for chunk in chunks
+    ]
+    writer.finish()
+    assert output.getvalue() == base64.b64encode(b"abcdefghij")
+
+
+def test_project_image_save_streams_and_round_trips_transactionally(
+        tmp_path, monkeypatch):
+    from src.core import texture_atlas
+
+    original_bytesio = io.BytesIO
+    buffered_copies = []
+
+    class TrackingBytesIO(original_bytesio):
+        def __init__(self, *args, **kwargs):
+            buffered_copies.append(True)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(texture_atlas.io, "BytesIO", TrackingBytesIO)
+    project = tmp_path / "streamed.atlas.json"
+    original_payload = b"previous valid project"
+    project.write_bytes(original_payload)
+    with Image.new("RGBA", (32, 24), (10, 20, 30, 40)) as image:
+        save_project(project, "source.png", image.size, [], {}, image)
+        document = load_project(project)
+        restored = texture_atlas.decode_project_image(document)
+        try:
+            assert buffered_copies == []
+            assert restored is not None
+            assert restored.size == image.size
+            assert restored.tobytes() == image.tobytes()
+        finally:
+            if restored is not None:
+                restored.close()
+
+        def fail_save(*args, **kwargs):
+            raise OSError("simulated PNG write failure")
+
+        before_failure = project.read_bytes()
+
+        def write_truncated_png(image, file, format=None, **kwargs):
+            file.write(b"\x89PNG\r\n\x1a\ntruncated")
+
+        with patch.object(Image.Image, "save", write_truncated_png):
+            with pytest.raises(ValueError, match="Invalid embedded atlas image"):
+                save_project(project, "source.png", image.size, [], {}, image)
+        assert project.read_bytes() == before_failure
+
+        with patch.object(Image.Image, "save", fail_save):
+            with pytest.raises(OSError, match="simulated"):
+                save_project(project, "source.png", image.size, [], {}, image)
+        assert project.read_bytes() == before_failure
 
 
 def test_merge_candidate_shapes_preserves_holes_gaps_and_alpha():
@@ -137,6 +202,68 @@ def test_region_detection_cancels_during_grid_scan_without_mutating_source():
             detect_regions(image, cancel_event=cancellation)
         assert image.tobytes() == before
     assert cancellation.checks >= 5
+
+
+def test_uhd_region_detection_reads_bounded_tiles_and_keeps_exact_global_coordinates(
+        monkeypatch):
+    from src.core import texture_atlas
+
+    original_crop = Image.Image.crop
+    crop_sizes = []
+
+    def track_crop(image, box=None):
+        if box is not None:
+            crop_sizes.append((box[2] - box[0], box[3] - box[1]))
+        return original_crop(image, box)
+
+    monkeypatch.setattr(texture_atlas, "_DETECTION_TILE_SIZE", 512)
+    monkeypatch.setattr(Image.Image, "crop", track_crop)
+    with Image.new("RGBA", (3840, 2160), (0, 0, 0, 0)) as image:
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((500, 500, 599, 599), fill=(20, 40, 60, 255))
+        draw.rectangle((800, 900, 899, 999), fill=(70, 90, 110, 255))
+
+        regions = detect_regions(
+            image, alpha_threshold=0,
+        )
+
+    assert [(r["x"], r["y"], r["width"], r["height"]) for r in regions] == [
+        (500, 500, 100, 100), (800, 900, 100, 100),
+    ]
+    assert len(crop_sizes) == 40
+    assert all(width <= 512 and height <= 512 for width, height in crop_sizes)
+
+
+def test_region_detection_cancels_between_tiles_without_mutating_source(monkeypatch):
+    from src.core import texture_atlas
+
+    class CancelDuringTiles:
+        def __init__(self):
+            self.checks = 0
+
+        def is_set(self):
+            self.checks += 1
+            return self.checks >= 4
+
+    original_crop = Image.Image.crop
+    crops = []
+
+    def track_crop(image, box=None):
+        crops.append(box)
+        return original_crop(image, box)
+
+    monkeypatch.setattr(texture_atlas, "_DETECTION_TILE_SIZE", 512)
+    monkeypatch.setattr(Image.Image, "crop", track_crop)
+    cancellation = CancelDuringTiles()
+    with Image.new("RGBA", (1024, 1024), (20, 30, 40, 255)) as image:
+        before = image.tobytes()
+        with pytest.raises(AtlasDetectionCancelled, match="cancelled"):
+            detect_regions(
+                image, opaque_gutters=False, cancel_event=cancellation,
+            )
+        assert image.tobytes() == before
+    assert cancellation.checks >= 4
+    assert len(crops) == 1
 
 
 def test_alpha_island_detection_handles_irregular_separate_islands_and_noise():

@@ -1,14 +1,20 @@
 from types import SimpleNamespace
+from threading import Event
 from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
 import pytest
 from PyQt6 import sip
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QListWidget, QPushButton
 
+from src.core.atlas_processing import AtlasProcessingCancelled
 from src.core.settings_manager import SettingsManager
-from src.ui.texture_atlas_builder import TextureAtlasBuilder
+from src.ui.texture_atlas_builder import (
+    TextureAtlasBuilder, _SEAM_WORKERS, _SeamCorrectionWorker,
+)
 
 
 @pytest.fixture(scope="module")
@@ -35,8 +41,9 @@ def atlas_builder(app, tmp_path):
     try:
         yield builder
     finally:
-        builder.close()
-        sip.delete(builder)
+        if not sip.isdeleted(builder):
+            builder.close()
+            sip.delete(builder)
         settings.sync()
         sip.delete(settings._qs)
         app.processEvents()
@@ -52,6 +59,14 @@ def _set_regions(builder, regions, selected=0):
 
 def _pixels(image):
     return np.asarray(image).copy()
+
+
+def _wait_for_seam(builder):
+    for _ in range(500):
+        if builder._seam_worker is None:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for seam correction")
 
 
 def test_seam_self_links_require_opposite_edges(app):
@@ -162,6 +177,7 @@ def test_wrap_correction_protects_every_locked_shape_and_undoes(atlas_builder):
     before = _pixels(builder._working_image)
 
     builder._correct_seams()
+    _wait_for_seam(builder)
 
     corrected = _pixels(builder._working_image)
     protected = np.zeros(before.shape[:2], dtype=bool)
@@ -196,6 +212,7 @@ def test_wrap_protects_contours_without_selection_and_restores_preview(atlas_bui
     assert builder._preview_kind == "tiling"
 
     builder._correct_seams()
+    _wait_for_seam(builder)
 
     corrected = _pixels(builder._working_image)
     np.testing.assert_array_equal(corrected[0, 0], before[0, 0])
@@ -207,6 +224,152 @@ def test_wrap_protects_contours_without_selection_and_restores_preview(atlas_bui
     np.testing.assert_array_equal(_pixels(builder._working_image), before)
     builder.redo()
     np.testing.assert_array_equal(_pixels(builder._working_image), corrected)
+
+
+@pytest.mark.parametrize("dismiss_dialog", ["escape", "close"])
+def test_wrap_correction_runs_in_worker_and_dialog_cancel_is_atomic(
+        atlas_builder, monkeypatch, dismiss_dialog):
+    builder = atlas_builder
+    entered = Event()
+    original = _pixels(builder._working_image)
+    history_index = builder._history_index
+
+    def wait_for_cancel(image, **options):
+        entered.set()
+        options["cancel_event"].wait(3)
+        raise AtlasProcessingCancelled("cancelled in test worker")
+
+    monkeypatch.setattr(
+        "src.ui.texture_atlas_builder.correct_wrapping", wait_for_cancel,
+    )
+    builder._correct_seams()
+    worker = builder._seam_worker
+    assert worker is not None
+    assert worker.parent() is None
+    assert entered.wait(2)
+
+    dialog = builder._seam_progress_dialog
+    if dismiss_dialog == "escape":
+        dialog.reject()
+    else:
+        dialog.close()
+    assert dialog.isVisible()
+    assert worker.cancel_event.is_set()
+    _wait_for_seam(builder)
+
+    np.testing.assert_array_equal(_pixels(builder._working_image), original)
+    assert builder._history_index == history_index
+    assert builder._seam_progress_dialog is None
+
+
+def test_cancel_after_worker_signal_prevents_late_commit(
+        atlas_builder, monkeypatch):
+    builder = atlas_builder
+    original = _pixels(builder._working_image)
+    history_index = builder._history_index
+    start = _SeamCorrectionWorker.start
+
+    def start_with_late_cancel(worker, *args, **kwargs):
+        worker.result_ready.connect(
+            lambda completed: completed.cancel(),
+            Qt.ConnectionType.DirectConnection,
+        )
+        return start(worker, *args, **kwargs)
+
+    monkeypatch.setattr(_SeamCorrectionWorker, "start", start_with_late_cancel)
+    builder._correct_seams()
+    worker = builder._seam_worker
+    assert worker is not None
+    _wait_for_seam(builder)
+
+    assert worker.cancel_event.is_set()
+    np.testing.assert_array_equal(_pixels(builder._working_image), original)
+    assert builder._history_index == history_index
+
+
+@pytest.mark.parametrize("stale_state", ["pixels", "regions"])
+def test_stale_seam_result_is_discarded_for_in_place_or_region_changes(
+        atlas_builder, monkeypatch, stale_state):
+    builder = atlas_builder
+    entered = Event()
+    release = Event()
+    original = _pixels(builder._working_image)
+    history_index = builder._history_index
+
+    def hold_worker_output(image, **_options):
+        entered.set()
+        assert release.wait(3)
+        image.putpixel((0, 0), (240, 20, 60, 255))
+
+    monkeypatch.setattr(
+        "src.ui.texture_atlas_builder.correct_wrapping", hold_worker_output,
+    )
+    builder._correct_seams()
+    assert entered.wait(2)
+
+    if stale_state == "pixels":
+        builder._working_image.putpixel((1, 1), (5, 230, 70, 255))
+    else:
+        builder._regions.append({
+            "name": "late region", "x": 0, "y": 0,
+            "width": 1, "height": 1, "locked": True,
+        })
+    release.set()
+    _wait_for_seam(builder)
+
+    if stale_state == "pixels":
+        assert builder._working_image.getpixel((1, 1)) == (5, 230, 70, 255)
+    else:
+        assert builder._working_image.getpixel((0, 0)) == tuple(original[0, 0])
+    assert builder._history_index == history_index
+
+
+def test_seam_worker_start_failure_cleans_up_without_mutation(
+        atlas_builder, monkeypatch):
+    builder = atlas_builder
+    original = _pixels(builder._working_image)
+    history_index = builder._history_index
+    with patch.object(
+        _SeamCorrectionWorker, "start",
+        side_effect=RuntimeError("thread start rejected"),
+    ), patch("src.ui.texture_atlas_builder.QMessageBox.critical") as show_error:
+        builder._correct_seams()
+
+    show_error.assert_called_once()
+    assert builder._seam_worker is None
+    assert builder._seam_progress_dialog is None
+    assert builder._history_index == history_index
+    np.testing.assert_array_equal(_pixels(builder._working_image), original)
+
+
+def test_forced_builder_delete_cancels_unparented_seam_worker(
+        atlas_builder, monkeypatch):
+    builder = atlas_builder
+    entered = Event()
+
+    def wait_for_cancel(_image, **options):
+        entered.set()
+        options["cancel_event"].wait(3)
+        raise AtlasProcessingCancelled("cancelled during teardown")
+
+    monkeypatch.setattr(
+        "src.ui.texture_atlas_builder.correct_wrapping", wait_for_cancel,
+    )
+    builder._correct_seams()
+    worker = builder._seam_worker
+    assert worker is not None
+    assert entered.wait(2)
+    assert worker.parent() is None
+
+    sip.delete(builder)
+
+    assert worker.cancel_event.is_set()
+    assert worker.wait(3000)
+    for _ in range(100):
+        if worker not in _SEAM_WORKERS:
+            break
+        QTest.qWait(10)
+    assert worker not in _SEAM_WORKERS
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["single-pair", "queued-pair"])

@@ -1456,7 +1456,7 @@ def test_multi_region_cancellation_discards_output_and_cached_tile(monkeypatch):
 
     def cancel_after_first(*args, **kwargs):
         result = apply(*args, **kwargs)
-        sampled.append(kwargs["_tile_cache"]["tile"])
+        sampled.append(kwargs["_tile_cache"])
         if len(sampled) == 2:
             event.set()
         return result
@@ -1473,12 +1473,40 @@ def test_multi_region_cancellation_discards_output_and_cached_tile(monkeypatch):
             original, regions, material, preserve_shading=False, cancel_event=event,
         )
     assert len(outputs) == 1 and sampled[0] is sampled[1]
-    for image in (outputs[0], sampled[0]):
-        with pytest.raises(ValueError, match="closed"):
-            image.getpixel((0, 0))
+    assert sampled[0] == {}
+    with pytest.raises(ValueError, match="closed"):
+        outputs[0].getpixel((0, 0))
     assert original.getpixel((0, 0)) == (20, 30, 40, 127)
     original.close()
     material.close()
+
+
+def test_material_pixel_cache_preserves_rgba_resampling_edges():
+    original = Image.new("RGBA", (4, 2), (30, 40, 50, 128))
+    material = Image.new("RGBA", (2, 1))
+    material.putpixel((0, 0), (255, 0, 0, 0))
+    material.putpixel((1, 0), (0, 0, 255, 255))
+    region = {"x": 0, "y": 0, "width": 4, "height": 2}
+    cache = {}
+    try:
+        with material.resize((4, 2), Image.Resampling.LANCZOS) as resized:
+            expected = np.asarray(resized.convert("RGB"))
+        result = texture_atlas.apply_material(
+            original, region, material, repeat=False, preserve_shading=False,
+            _tile_cache=cache,
+        )
+        try:
+            assert np.array_equal(np.asarray(result)[..., :3], expected)
+            assert np.all(np.asarray(result)[..., 3] == 128)
+            assert set(cache) == {"pixels", "size"}
+            assert cache["size"] == (4, 2)
+            assert cache["pixels"].shape == (2, 4, 3)
+        finally:
+            result.close()
+    finally:
+        original.close()
+        material.close()
+        cache.clear()
 
 
 def test_material_preflight_rejects_oversized_tile_before_allocations(monkeypatch):
@@ -1824,7 +1852,6 @@ def test_final_progress_cancellation_discards_result_and_tile(monkeypatch, multi
     region = {"x": 0, "y": 0, "width": 7, "height": 5}
     event = Event()
     outputs = []
-    tiles = []
     updates = []
     new, convert, sample = Image.new, Image.Image.convert, texture_atlas._material_map
 
@@ -1840,10 +1867,6 @@ def test_final_progress_cancellation_discards_result_and_tile(monkeypatch, multi
             outputs.append(result)
         return result
 
-    def capture_tile(*args, **kwargs):
-        tiles.append(args[1])
-        return sample(*args, **kwargs)
-
     def cancel_on_completion(done, total):
         updates.append((done, total))
         if done == total:
@@ -1851,16 +1874,15 @@ def test_final_progress_cancellation_discards_result_and_tile(monkeypatch, multi
 
     monkeypatch.setattr(Image, "new", capture_new)
     monkeypatch.setattr(Image.Image, "convert", capture_convert)
-    monkeypatch.setattr(texture_atlas, "_material_map", capture_tile)
+    monkeypatch.setattr(texture_atlas, "_material_map", sample)
     operation = texture_atlas.apply_material_regions if multi else texture_atlas.apply_material
     with pytest.raises(texture_atlas.AtlasMaterialCancelled):
         operation(original, [region] if multi else region, material,
                   cancel_event=event, progress_callback=cancel_on_completion)
     assert updates[-1] == (35, 35)
-    assert len(outputs) == 1 and tiles
-    for image in (outputs[0], tiles[0]):
-        with pytest.raises(ValueError, match="closed"):
-            image.getpixel((0, 0))
+    assert len(outputs) == 1
+    with pytest.raises(ValueError, match="closed"):
+        outputs[0].getpixel((0, 0))
     assert original.getpixel((0, 0)) == (10, 20, 30, 100)
     original.close()
     material.close()

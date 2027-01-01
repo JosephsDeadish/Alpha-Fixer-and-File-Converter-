@@ -753,7 +753,10 @@ def fit_reference_to_context(
                     side_scores.append(texture_error + 0.2 * color_error)
                 return float(np.mean(side_scores)) if side_scores else math.inf
 
-            best_score = score_candidate(baseline)
+            with baseline.resize(
+                    (score_width, score_height), Image.Resampling.LANCZOS
+            ) as baseline_score_image:
+                best_score = score_candidate(baseline_score_image)
             best_choice = None
             for pattern_scale in (1.15, 1.35, 1.65, 2.0):
                 candidate_width = max(
@@ -867,7 +870,7 @@ def sample_surrounding_profile(
         (sample_y - center_y) / 100,
     ))
     if sample_x.size >= 3:
-        coefficients = np.linalg.lstsq(design, rgb, rcond=None)[0]
+        coefficients = np.linalg.lstsq(design, rgb[::stride], rcond=None)[0]
         gradient = coefficients[1:, :].T
     else:
         gradient = np.zeros((3, 2), dtype=np.float32)
@@ -1088,7 +1091,6 @@ def _composite_detail(
             layer["match_lighting"], layer["match_grain"],
         ))
         part = stack.enter_context(transformed.crop(crop_box))
-        alpha = stack.enter_context(part.getchannel("A"))
         mask_image = stack.enter_context(_decode_mask(layer, image.size))
         mask_size = _transformed_size(mask_image.size, layer)
         mask_scaled = stack.enter_context(mask_image.resize(mask_size, Image.Resampling.LANCZOS))
@@ -1096,48 +1098,69 @@ def _composite_detail(
             -layer["rotation"], resample=Image.Resampling.BICUBIC, expand=True
         ))
         detail_mask = stack.enter_context(mask_rotated.crop(crop_box))
-        strength = stack.enter_context(alpha.point(lambda a: a * layer["opacity"] // 100))
-        strength = stack.enter_context(ImageChops.multiply(strength, detail_mask))
-        if layer["feather"]:
-            padding = math.ceil(layer["feather"] * 3)
-            padded = stack.enter_context(Image.new(
-                "L", (strength.width + 2 * padding, strength.height + 2 * padding), 0,
-            ))
-            padded.paste(strength, (padding, padding))
-            blurred = stack.enter_context(
-                padded.filter(ImageFilter.GaussianBlur(layer["feather"]))
-            )
-            strength = stack.enter_context(blurred.crop((
-                padding, padding,
-                padding + strength.width, padding + strength.height,
-            )))
-            fade_width = min(
-                layer["feather"] * 3,
-                max(1, min(strength.size) // 3),
-            )
-            x = np.arange(strength.width, dtype=np.float32)
-            y = np.arange(strength.height, dtype=np.float32)
-            x_weight = np.clip(
-                np.minimum(x, strength.width - 1 - x) / fade_width, 0, 1,
-            )
-            y_weight = np.clip(
-                np.minimum(y, strength.height - 1 - y) / fade_width, 0, 1,
-            )
-            edge_weight = np.minimum(y_weight[:, None], x_weight[None, :])
-            edge_weight = edge_weight * edge_weight * (3 - 2 * edge_weight)
-            with Image.fromarray(
-                    np.rint(edge_weight * 255).astype(np.uint8), mode="L") as edge:
-                strength = stack.enter_context(ImageChops.multiply(strength, edge))
-        for tile_box, _halo in iter_tiles(box, cancel_check=cancel_check):
+        feather = layer["feather"]
+        padding = math.ceil(feather * 3)
+        # Pillow's blur needs neighboring pixels; include extra support for its
+        # rounded box-filter passes and retain the original zero-padded edges.
+        halo_size = padding + 3 if feather else 0
+        for tile_box, halo_box in iter_tiles(
+                box, halo=halo_size, cancel_check=cancel_check):
             local = (
                 tile_box[0] - left, tile_box[1] - top,
                 tile_box[2] - left, tile_box[3] - top,
             )
+            halo_local = (
+                halo_box[0] - left, halo_box[1] - top,
+                halo_box[2] - left, halo_box[3] - top,
+            )
             with ExitStack() as tile_stack:
+                halo_part = tile_stack.enter_context(part.crop(halo_local))
+                alpha = tile_stack.enter_context(halo_part.getchannel("A"))
+                halo_mask = tile_stack.enter_context(detail_mask.crop(halo_local))
+                strength = tile_stack.enter_context(
+                    alpha.point(lambda a: a * layer["opacity"] // 100)
+                )
+                strength = tile_stack.enter_context(
+                    ImageChops.multiply(strength, halo_mask)
+                )
+                if feather:
+                    padded = tile_stack.enter_context(Image.new(
+                        "L", (strength.width + 2 * padding,
+                              strength.height + 2 * padding), 0,
+                    ))
+                    padded.paste(strength, (padding, padding))
+                    blurred = tile_stack.enter_context(
+                        padded.filter(ImageFilter.GaussianBlur(feather))
+                    )
+                    offset_x = local[0] - halo_local[0] + padding
+                    offset_y = local[1] - halo_local[1] + padding
+                    strength = tile_stack.enter_context(blurred.crop((
+                        offset_x, offset_y,
+                        offset_x + local[2] - local[0],
+                        offset_y + local[3] - local[1],
+                    )))
+                    fade_width = min(
+                        feather * 3, max(1, min(part.size) // 3),
+                    )
+                    xx = np.arange(local[0], local[2], dtype=np.float32)
+                    yy = np.arange(local[1], local[3], dtype=np.float32)
+                    x_weight = np.clip(
+                        np.minimum(xx, part.width - 1 - xx) / fade_width, 0, 1,
+                    )
+                    y_weight = np.clip(
+                        np.minimum(yy, part.height - 1 - yy) / fade_width, 0, 1,
+                    )
+                    edge_weight = np.minimum(y_weight[:, None], x_weight[None, :])
+                    edge_weight = edge_weight * edge_weight * (3 - 2 * edge_weight)
+                    edge = tile_stack.enter_context(Image.fromarray(
+                        np.rint(edge_weight * 255).astype(np.uint8), mode="L",
+                    ))
+                    strength = tile_stack.enter_context(
+                        ImageChops.multiply(strength, edge)
+                    )
                 permit = tile_stack.enter_context(allowed.crop(tile_box))
-                local_strength = tile_stack.enter_context(strength.crop(local))
                 effective = tile_stack.enter_context(
-                    ImageChops.multiply(local_strength, permit)
+                    ImageChops.multiply(strength, permit)
                 )
                 old_rgba = tile_stack.enter_context(result.crop(tile_box))
                 old = tile_stack.enter_context(old_rgba.convert("RGB"))
@@ -1159,9 +1182,13 @@ def _composite_detail(
 
 def render_details(
         base, regions, layers, *, include_details=True, shading_layers=None,
-        cancel_check=None):
+        cancel_check=None, protected_mask=None):
     """Composite shading and detail layers within unlocked shapes without changing alpha."""
     check_cancelled(cancel_check)
+    if protected_mask is not None and (
+            not isinstance(protected_mask, Image.Image)
+            or protected_mask.mode != "L" or protected_mask.size != base.size):
+        raise ValueError("Invalid additional detail protection mask")
     result = base.copy()
     if shading_layers is None and (
             not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers)):
@@ -1175,6 +1202,8 @@ def render_details(
                 allowed = Image.new("L", base.size, 255)
             with allowed:
                 allowed.paste(0, (0, 0), protected)
+                if protected_mask is not None:
+                    allowed.paste(0, (0, 0), protected_mask)
                 with base.getchannel("A") as original_alpha:
                     with original_alpha.point(lambda a: 255 if a else 0) as opaque_shape:
                         with ImageChops.invert(opaque_shape) as transparent:

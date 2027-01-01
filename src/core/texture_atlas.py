@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import tempfile
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageOps
@@ -35,6 +36,7 @@ MAX_REGIONS = 4096
 MAX_PROJECT_BYTES = 96 * 1024 * 1024
 MAX_ISLAND_PIXELS = 262_144
 MAX_ISLAND_RUNS = 8192
+_DETECTION_TILE_SIZE = 512
 MAX_MATERIAL_PIXELS = 4_000_000
 MAX_RADIAL_PREVIEW_WORK = 64_000_000
 MATERIAL_MAP_CHUNK_PIXELS = 65_536
@@ -54,9 +56,119 @@ def _check_detection_cancel(cancel_event) -> None:
         raise AtlasDetectionCancelled("Atlas detection was cancelled")
 
 
+def _read_detection_arrays(
+    image: Image.Image, *, include_rgb: bool, cancel_event=None,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Read alpha and optional RGB planes in bounded, cancellable tiles."""
+    alpha = np.empty((image.height, image.width), dtype=np.uint8)
+    rgb = (
+        np.empty((image.height, image.width, 3), dtype=np.uint8)
+        if include_rgb else None
+    )
+    cancel_check = cancel_event.is_set if cancel_event is not None else None
+    try:
+        for (left, top, right, bottom), _expanded in iter_tiles(
+                (0, 0, image.width, image.height),
+                tile_size=_DETECTION_TILE_SIZE,
+                cancel_check=cancel_check):
+            _check_detection_cancel(cancel_event)
+            with image.crop((left, top, right, bottom)) as tile:
+                with tile.convert("RGBA") as rgba:
+                    pixels = np.asarray(rgba)
+                    alpha[top:bottom, left:right] = pixels[:, :, 3]
+                    if rgb is not None:
+                        rgb[top:bottom, left:right] = pixels[:, :, :3]
+    except AtlasProcessingCancelled as error:
+        raise AtlasDetectionCancelled("Atlas detection was cancelled") from error
+    return alpha, rgb
+
+
 def _validate_atlas(image: Image.Image) -> None:
     if image.width < 1 or image.height < 1 or image.width * image.height > MAX_ATLAS_PIXELS:
         raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+
+
+class _ProjectPayloadWriter:
+    def __init__(self, handle):
+        self.handle = handle
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        size = len(data)
+        if self.size + size > MAX_PROJECT_BYTES:
+            raise ValueError("Atlas project exceeds the 96 MiB limit")
+        self.handle.write(data)
+        self.size += size
+        return size
+
+
+class _Base64ProjectWriter:
+    def __init__(self, payload_writer: _ProjectPayloadWriter, raw_sink=None):
+        self.payload_writer = payload_writer
+        self.raw_sink = raw_sink
+        self.pending = b""
+        self.raw_size = 0
+
+    def write(self, data: bytes) -> int:
+        input_size = len(data)
+        self.raw_size += len(data)
+        if self.raw_size > MAX_ATLAS_PIXELS * 4 + 1024 * 1024:
+            raise ValueError("Embedded atlas image exceeds the size limit")
+        if self.raw_sink is not None and self.raw_sink.write(data) != input_size:
+            raise OSError("Could not stage embedded atlas image for validation")
+        data = self.pending + data
+        complete_size = len(data) - len(data) % 3
+        if complete_size:
+            self.payload_writer.write(base64.b64encode(data[:complete_size]))
+        self.pending = data[complete_size:]
+        return input_size
+
+    def finish(self) -> None:
+        if self.pending:
+            self.payload_writer.write(base64.b64encode(self.pending))
+            self.pending = b""
+
+
+class _BytesViewReader(io.RawIOBase):
+    """Seekable, read-only view over bytes without copying the whole buffer."""
+
+    def __init__(self, data: bytes):
+        super().__init__()
+        self._data = memoryview(data)
+        self._position = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        self._checkClosed()
+        return self._position
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        self._checkClosed()
+        if whence == os.SEEK_SET:
+            position = offset
+        elif whence == os.SEEK_CUR:
+            position = self._position + offset
+        elif whence == os.SEEK_END:
+            position = len(self._data) + offset
+        else:
+            raise ValueError("Invalid seek mode")
+        if position < 0:
+            raise ValueError("Negative seek position")
+        self._position = position
+        return position
+
+    def readinto(self, buffer) -> int:
+        self._checkClosed()
+        size = min(len(buffer), max(0, len(self._data) - self._position))
+        if size:
+            buffer[:size] = self._data[self._position:self._position + size]
+            self._position += size
+        return size
 
 
 def _region_box(region: dict, size: tuple[int, int]) -> tuple[int, int, int, int]:
@@ -157,16 +269,17 @@ def detect_regions(
             or not 0 <= opaque_gradient_tolerance <= 255):
         raise ValueError("Invalid atlas detection settings")
     _check_detection_cancel(cancel_event)
-    rgba = image.convert("RGBA")
+    alpha, rgb = _read_detection_arrays(
+        image, include_rgb=opaque_gutters, cancel_event=cancel_event,
+    )
     try:
-        pixels = np.asarray(rgba)
         try:
             boxes = detect_atlas_cells(
-                pixels[:, :, 3].copy(),
+                alpha,
                 min_size=min_size,
                 alpha_threshold=alpha_threshold,
                 seam_tolerance=seam_tolerance,
-                rgb=pixels[:, :, :3] if opaque_gutters else None,
+                rgb=rgb,
                 **({"cancel_check": cancel_event.is_set} if cancel_event is not None else {}),
             )
         except GridDetectionCancelled as error:
@@ -174,24 +287,27 @@ def detect_regions(
         _check_detection_cancel(cancel_event)
         opaque_regions = []
         if (not boxes and opaque_gutters and alpha_threshold < 255
-                and np.all(pixels[0, :, 3] == 255)
-                and np.all(pixels[-1, :, 3] == 255)
-                and np.all(pixels[:, 0, 3] == 255)
-                and np.all(pixels[:, -1, 3] == 255)
+                and np.all(alpha[0, :] == 255)
+                and np.all(alpha[-1, :] == 255)
+                and np.all(alpha[:, 0] == 255)
+                and np.all(alpha[:, -1] == 255)
                 and image.width * image.height <= MAX_ISLAND_PIXELS):
-            if opaque_background_seeded:
-                opaque_regions = _detect_border_seeded_opaque_regions(
-                    pixels, min_size, alpha_threshold,
-                    opaque_background_tolerance, opaque_gradient_tolerance,
-                    cancel_event=cancel_event,
-                )
-            if not opaque_regions:
-                opaque_regions = _detect_opaque_background_islands(
-                    pixels, min_size, alpha_threshold, opaque_color_tolerance,
-                    cancel_event=cancel_event,
-                )
+            with image.convert("RGBA") as rgba:
+                pixels = np.asarray(rgba)
+                if opaque_background_seeded:
+                    opaque_regions = _detect_border_seeded_opaque_regions(
+                        pixels, min_size, alpha_threshold,
+                        opaque_background_tolerance, opaque_gradient_tolerance,
+                        cancel_event=cancel_event,
+                    )
+                if not opaque_regions:
+                    opaque_regions = _detect_opaque_background_islands(
+                        pixels, min_size, alpha_threshold, opaque_color_tolerance,
+                        cancel_event=cancel_event,
+                    )
     finally:
-        rgba.close()
+        del alpha
+        del rgb
     if boxes:
         return [
             {"name": f"Region {index + 1}", "x": x, "y": y, "width": width, "height": height}
@@ -2062,7 +2178,7 @@ def _material_blocks(width: int, height: int, cancel_event=None):
 
 def _material_map(
     size: tuple[int, int],
-    tile: Image.Image,
+    tile: Image.Image | None,
     *,
     mapping: str,
     angle: float,
@@ -2076,6 +2192,7 @@ def _material_map(
     coordinate_origin: tuple[int, int] = (0, 0),
     coordinate_size: tuple[int, int] | None = None,
     tile_pixels: np.ndarray | None = None,
+    tile_size: tuple[int, int] | None = None,
     repeat_x: int = 1,
     repeat_y: int = 1,
     radial_center: tuple[float, float] = (0.5, 0.5),
@@ -2089,6 +2206,7 @@ def _material_map(
     _check_material_cancel(cancel_event)
     if tile_pixels is None:
         tile_pixels = np.asarray(tile, dtype=np.uint8)
+    tile_width, tile_height = tile_size or tile.size
     left, output_top, right, bottom = output_box or (0, 0, width, height)
     block_width, block_height = right - left, bottom - output_top
     mapped = np.empty((block_height, block_width, 3), dtype=np.uint8)
@@ -2130,13 +2248,13 @@ def _material_map(
             angle_at_pixel = np.arctan2(radial_y, radial_x) - radians
             if repeat:
                 sample_x = (
-                    np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi) * tile.width
+                    np.mod(angle_at_pixel, 2 * math.pi) / (2 * math.pi) * tile_width
                     - 0.5
                 )
-                sample_y = radius / radial_scale * tile.height
+                sample_y = radius / radial_scale * tile_height
             else:
-                sample_x = (angle_at_pixel % (2 * math.pi)) * tile.width / (2 * math.pi)
-                sample_y = radius / radial_scale * (tile.height - 1)
+                sample_x = (angle_at_pixel % (2 * math.pi)) * tile_width / (2 * math.pi)
+                sample_y = radius / radial_scale * (tile_height - 1)
         elif mapping == "perspective":
             assert homography is not None and perspective_points is not None
             denominator = homography[6] * x + homography[7] * y + 1
@@ -2148,7 +2266,7 @@ def _material_map(
             if repeat:
                 sample_x, sample_y = u * quad_width, v * quad_height
             else:
-                sample_x, sample_y = u * (tile.width - 1), v * (tile.height - 1)
+                sample_x, sample_y = u * (tile_width - 1), v * (tile_height - 1)
         else:
             mapped_x, mapped_y = x, y
             if mesh_triangles is not None:
@@ -2197,11 +2315,11 @@ def _material_map(
             sample_x = sample_x * repeat_x
             sample_y = sample_y * repeat_y
         sample_x = np.clip(
-            sample_x - (offset[0] % tile.width),
+            sample_x - (offset[0] % tile_width),
             -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
         )
         sample_y = np.clip(
-            sample_y - (offset[1] % tile.height),
+            sample_y - (offset[1] % tile_height),
             -MAX_ATLAS_PIXELS * 1024, MAX_ATLAS_PIXELS * 1024,
         )
         cell_variation = None
@@ -2212,9 +2330,9 @@ def _material_map(
             y_fraction = sample_y - y0_unwrapped
             if variation:
                 cell_hash = np.mod(
-                    np.mod(np.floor_divide(x0_unwrapped, tile.width), 2_147_483_647)
+                    np.mod(np.floor_divide(x0_unwrapped, tile_width), 2_147_483_647)
                     * 73_856_093
-                    + np.mod(np.floor_divide(y0_unwrapped, tile.height), 2_147_483_647)
+                    + np.mod(np.floor_divide(y0_unwrapped, tile_height), 2_147_483_647)
                     * 19_349_663,
                     2_147_483_647,
                 )
@@ -2229,17 +2347,17 @@ def _material_map(
                     within = np.where(np.mod(cells, 2) == 0, within, extent - 1 - within)
                 return within
 
-            x0 = wrap_indices(x0_unwrapped, tile.width, mirror[0])
-            x1 = wrap_indices(x0_unwrapped + 1, tile.width, mirror[0])
-            y0 = wrap_indices(y0_unwrapped, tile.height, mirror[1])
-            y1 = wrap_indices(y0_unwrapped + 1, tile.height, mirror[1])
+            x0 = wrap_indices(x0_unwrapped, tile_width, mirror[0])
+            x1 = wrap_indices(x0_unwrapped + 1, tile_width, mirror[0])
+            y0 = wrap_indices(y0_unwrapped, tile_height, mirror[1])
+            y1 = wrap_indices(y0_unwrapped + 1, tile_height, mirror[1])
         else:
-            sample_x = np.clip(sample_x, 0, tile.width - 1)
-            sample_y = np.clip(sample_y, 0, tile.height - 1)
+            sample_x = np.clip(sample_x, 0, tile_width - 1)
+            sample_y = np.clip(sample_y, 0, tile_height - 1)
             x0 = np.floor(sample_x).astype(np.int64)
             y0 = np.floor(sample_y).astype(np.int64)
-            x1 = np.minimum(x0 + 1, tile.width - 1)
-            y1 = np.minimum(y0 + 1, tile.height - 1)
+            x1 = np.minimum(x0 + 1, tile_width - 1)
+            y1 = np.minimum(y0 + 1, tile_height - 1)
             x_fraction = sample_x - x0
             y_fraction = sample_y - y0
 
@@ -2459,7 +2577,7 @@ def apply_material(
     # Account for the result, full-region masks, caller-owned multi-region
     # intermediates, tile preparation/cache, and bounded block/sampling work.
     block_pixels = min(width, _MATERIAL_RENDER_BLOCK_WIDTH) * min(
-        height, _MATERIAL_RENDER_BLOCK_HEIGHT
+    height, _MATERIAL_RENDER_BLOCK_HEIGHT
     )
     estimated_bytes = (
         width * height * 9 + tile_width * tile_height * 24
@@ -2474,8 +2592,9 @@ def apply_material(
     generated_mask = None
     perspective_mask = None
     tile = None
-    cached = False
     result = None
+    tile_pixels = None
+    tile_size = None
     try:
         if progress_callback is not None:
             progress_callback(0, width * height)
@@ -2488,27 +2607,31 @@ def apply_material(
             )
 
         _check_material_cancel(cancel_event)
-        if _tile_cache is not None and "tile" in _tile_cache:
-            tile = _tile_cache["tile"]
-            cached = True
+        if (_tile_cache is not None and "pixels" in _tile_cache
+                and "size" in _tile_cache):
+            tile_pixels = _tile_cache["pixels"]
+            tile_size = _tile_cache["size"]
         else:
-            material_rgba = material.convert("RGBA")
+            material_for_tile = material.convert("RGBA")
             try:
                 if neutralize_material_shading:
-                    normalized = neutralize_texture_shading(material_rgba)
-                    material_rgba.close()
-                    material_rgba = normalized
+                    normalized = neutralize_texture_shading(material_for_tile)
+                    material_for_tile.close()
+                    material_for_tile = normalized
                 if repeat:
-                    tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
+                    tile = material_for_tile.resize(
+                        (tile_width, tile_height), Image.Resampling.LANCZOS
+                    )
                 elif mapping in ("planar", "mesh"):
                     tile = ImageOps.fit(
-                        material_rgba, original.size if coordinate_space == "atlas" else (width, height),
+                        material_for_tile,
+                        original.size if coordinate_space == "atlas" else (width, height),
                         method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
                     )
                 else:
-                    tile = material_rgba.copy()
+                    tile = material_for_tile.copy()
             finally:
-                material_rgba.close()
+                material_for_tile.close()
             if tile.width * tile.height > MAX_ATLAS_PIXELS:
                 raise ValueError("Scaled material tile exceeds the pixel working limit")
             if mapping == "radial" and radial_seam_width:
@@ -2517,13 +2640,15 @@ def apply_material(
                 )
                 tile.close()
                 tile = seamless
+            tile_size = tile.size
+            with closing(tile.convert("RGB")) as tile_rgb:
+                tile_pixels = np.asarray(tile_rgb, dtype=np.uint8)
+            tile.close()
+            tile = None
             if _tile_cache is not None:
-                _tile_cache["tile"] = tile
-                cached = True
-                _tile_cache["pixels"] = np.asarray(tile, dtype=np.uint8)
+                _tile_cache["size"] = tile_size
+                _tile_cache["pixels"] = tile_pixels
         _check_material_cancel(cancel_event)
-        tile_pixels = (_tile_cache["pixels"] if _tile_cache is not None
-                       else np.asarray(tile, dtype=np.uint8))
         result = Image.new("RGBA", (width, height))
         try:
             completed = 0
@@ -2539,7 +2664,8 @@ def apply_material(
                     bend=tuple(bend),
                     coordinate_origin=box[:2] if coordinate_space == "atlas" else (0, 0),
                     coordinate_size=original.size if coordinate_space == "atlas" else None,
-                    tile_pixels=tile_pixels, radial_center=tuple(radial_center),
+                    tile_pixels=tile_pixels, tile_size=tile_size,
+                    radial_center=tuple(radial_center),
                     radial_radius=radial_radius, radial_aspect=radial_aspect,
                     cancel_event=cancel_event, output_box=block,
                 )
@@ -2594,7 +2720,7 @@ def apply_material(
             result.close()
             raise
     finally:
-        if tile is not None and not cached:
+        if tile is not None:
             tile.close()
         if generated_mask is not None:
             generated_mask.close()
@@ -2797,8 +2923,6 @@ def apply_material_regions(
     finally:
         protected.close()
         for cache in (tile_cache, mirrored_tile_cache):
-            if "tile" in cache:
-                cache["tile"].close()
             cache.clear()
         if mirrored_material is not None:
             mirrored_material.close()
@@ -2812,135 +2936,186 @@ def correct_wrapping(
     blend_width: int = 8,
     strength: float = 1.0,
     protected: Image.Image | None = None,
+    cancel_event=None,
+    _in_place: bool = False,
 ) -> Image.Image:
-    """Blend opposite edge bands in place-independent, alpha-preserving form."""
+    """Blend opposite edge bands with bounded memory and alpha preservation.
+
+    ``_in_place`` is reserved for callers that own a private image snapshot;
+    cancellation may leave that private image partially corrected.
+    """
     _validate_atlas(image)
     if (type(horizontal) is not bool or type(vertical) is not bool
             or type(blend_width) is not int or blend_width < 1
             or not math.isfinite(strength) or not 0 <= strength <= 1
-            or (protected is not None and protected.size != image.size)):
+            or (protected is not None and protected.size != image.size)
+            or type(_in_place) is not bool
+            or (_in_place and image.mode != "RGBA")):
         raise ValueError("Invalid wrapping correction settings")
-    rgba = image.convert("RGBA")
-    pixels = np.array(rgba, dtype=np.uint8, copy=True)
-    rgba.close()
-    if protected is not None:
-        protected_l = protected.convert("L")
-        protection = np.asarray(protected_l) > 0
-        protected_l.close()
-    else:
-        protection = None
-    height, width = pixels.shape[:2]
-    original = pixels
-    output = original.copy()
+    source = (
+        image if _in_place or image.mode == "RGBA"
+        else image.convert("RGBA")
+    )
+    owns_source = source is not image
+    output = source if _in_place else source.copy()
+    height, width = image.height, image.width
     horizontal_band = min(blend_width, width // 2) if horizontal else 0
     vertical_band = min(blend_width, height // 2) if vertical else 0
 
-    def blend_pair(first: np.ndarray, second: np.ndarray, weight: float) -> tuple:
-        average = (first.astype(np.float32) + second.astype(np.float32)) * 0.5
-        return (
-            np.rint(first * (1 - weight) + average * weight).astype(np.uint8),
-            np.rint(second * (1 - weight) + average * weight).astype(np.uint8),
-        )
+    def read_pixels(source_image, box, *, flip_x=False, flip_y=False):
+        with source_image.crop(box) as crop:
+            with crop.convert("RGBA") as rgba:
+                pixels = np.asarray(rgba).copy()
+        if flip_y:
+            pixels = pixels[::-1]
+        if flip_x:
+            pixels = pixels[:, ::-1]
+        return pixels
 
-    if horizontal_band:
-        first_row = vertical_band if vertical_band else 0
-        last_row = height - vertical_band if vertical_band else height
-        for depth in range(horizontal_band):
-            left, right = depth, width - 1 - depth
-            weight = strength * (1.0 - depth / horizontal_band)
-            first = original[first_row:last_row, left, :3]
-            second = original[first_row:last_row, right, :3]
-            first_blended, second_blended = blend_pair(first, second, weight)
-            if protection is not None:
-                first_blended = np.where(
-                    protection[first_row:last_row, left, None],
-                    first, first_blended,
-                )
-                second_blended = np.where(
-                    protection[first_row:last_row, right, None],
-                    second, second_blended,
-                )
-            output[first_row:last_row, left, :3] = first_blended
-            output[first_row:last_row, right, :3] = second_blended
+    def read_protection(box, *, flip_x=False, flip_y=False):
+        if protected is None:
+            return None
+        with protected.crop(box) as crop:
+            with crop.convert("L") as mask:
+                pixels = np.asarray(mask) > 0
+        if flip_y:
+            pixels = pixels[::-1]
+        if flip_x:
+            pixels = pixels[:, ::-1]
+        return pixels
 
-    if vertical_band:
-        first_column = horizontal_band if horizontal_band else 0
-        last_column = width - horizontal_band if horizontal_band else width
-        for depth in range(vertical_band):
-            top, bottom = depth, height - 1 - depth
-            weight = strength * (1.0 - depth / vertical_band)
-            first = original[top, first_column:last_column, :3]
-            second = original[bottom, first_column:last_column, :3]
-            first_blended, second_blended = blend_pair(first, second, weight)
-            if protection is not None:
-                first_blended = np.where(
-                    protection[top, first_column:last_column, None],
-                    first, first_blended,
-                )
-                second_blended = np.where(
-                    protection[bottom, first_column:last_column, None],
-                    second, second_blended,
-                )
-            output[top, first_column:last_column, :3] = first_blended
-            output[bottom, first_column:last_column, :3] = second_blended
+    def write_pixels(box, pixels, *, flip_x=False, flip_y=False):
+        if flip_y:
+            pixels = pixels[::-1]
+        if flip_x:
+            pixels = pixels[:, ::-1]
+        with Image.fromarray(pixels, "RGBA") as tile:
+            output.paste(tile, box[:2])
 
-    if horizontal_band and vertical_band:
-        corners = (
-            original[:vertical_band, :horizontal_band, :3],
-            original[:vertical_band, width - horizontal_band:, :3][:, ::-1],
-            original[height - vertical_band:, :horizontal_band, :3][::-1],
-            original[height - vertical_band:, width - horizontal_band:, :3][::-1, ::-1],
-        )
-        horizontal_weights = strength * (
-            1 - np.arange(horizontal_band, dtype=np.float32) / horizontal_band
-        )
-        vertical_weights = strength * (
-            1 - np.arange(vertical_band, dtype=np.float32) / vertical_band
-        )
-        output_blocks = (
-            output[:vertical_band, :horizontal_band, :3],
-            output[:vertical_band, width - horizontal_band:, :3][:, ::-1],
-            output[height - vertical_band:, :horizontal_band, :3][::-1],
-            output[height - vertical_band:, width - horizontal_band:, :3][::-1, ::-1],
-        )
-        protection_blocks = None
-        if protection is not None:
-            protection_blocks = (
-                protection[:vertical_band, :horizontal_band],
-                protection[:vertical_band, width - horizontal_band:][:, ::-1],
-                protection[height - vertical_band:, :horizontal_band][::-1],
-                protection[height - vertical_band:, width - horizontal_band:][::-1, ::-1],
-            )
-        rows_per_chunk = max(
-            1, MATERIAL_MAP_CHUNK_PIXELS // max(4 * horizontal_band, 1)
-        )
-        for row_start in range(0, vertical_band, rows_per_chunk):
-            row_end = min(row_start + rows_per_chunk, vertical_band)
-            row_slice = slice(row_start, row_end)
-            average = np.zeros(
-                (row_end - row_start, horizontal_band, 3), dtype=np.float32
-            )
-            for corner in corners:
-                average += corner[row_slice].astype(np.float32)
-            average *= 0.25
-            weights = np.maximum(
-                vertical_weights[row_slice, None], horizontal_weights[None, :]
-            )[:, :, None]
-            for index, (source_block, output_block) in enumerate(
-                zip(corners, output_blocks)
-            ):
-                source = source_block[row_slice]
-                target = output_block[row_slice]
-                blended = np.rint(
-                    source * (1 - weights) + average * weights
-                ).astype(np.uint8)
-                if protection_blocks is not None:
-                    blended = np.where(
-                        protection_blocks[index][row_slice, :, None],
-                        source, blended,
+    def blend_pair(first, second, weights):
+        weights = np.asarray(weights, dtype=np.float32)
+        if weights.ndim == 1:
+            weights = weights[None, :, None]
+        elif weights.ndim == 2:
+            weights = weights[:, :, None]
+        first_rgb = first[:, :, :3].copy()
+        second_rgb = second[:, :, :3].copy()
+        average = (first_rgb.astype(np.float32)
+                   + second_rgb.astype(np.float32)) * 0.5
+        first[:, :, :3] = np.rint(
+            first_rgb * (1 - weights) + average * weights
+        ).astype(np.uint8)
+        second[:, :, :3] = np.rint(
+            second_rgb * (1 - weights) + average * weights
+        ).astype(np.uint8)
+        return first_rgb, second_rgb
+
+    try:
+        if horizontal_band:
+            first_row = vertical_band if vertical_band else 0
+            last_row = height - vertical_band if vertical_band else height
+            for (left, top, right, bottom), _expanded in iter_tiles(
+                    (0, first_row, horizontal_band, last_row),
+                    cancel_check=(cancel_event.is_set if cancel_event is not None else None)):
+                first_box = (left, top, right, bottom)
+                second_box = (width - right, top, width - left, bottom)
+                first = read_pixels(source, first_box)
+                second = read_pixels(source, second_box, flip_x=True)
+                depths = np.arange(left, right, dtype=np.float32)
+                weights = strength * (1.0 - depths / horizontal_band)
+                first_original, second_original = blend_pair(first, second, weights)
+                first_protection = read_protection(first_box)
+                second_protection = read_protection(second_box, flip_x=True)
+                if first_protection is not None:
+                    first[:, :, :3] = np.where(
+                        first_protection[:, :, None],
+                        first_original, first[:, :, :3],
                     )
-                target[:] = blended
-    return Image.fromarray(output, "RGBA")
+                    second[:, :, :3] = np.where(
+                        second_protection[:, :, None],
+                        second_original,
+                        second[:, :, :3],
+                    )
+                write_pixels(first_box, first)
+                write_pixels(second_box, second, flip_x=True)
+
+        if vertical_band:
+            first_column = horizontal_band if horizontal_band else 0
+            last_column = width - horizontal_band if horizontal_band else width
+            for (left, top, right, bottom), _expanded in iter_tiles(
+                    (first_column, 0, last_column, vertical_band),
+                    cancel_check=(cancel_event.is_set if cancel_event is not None else None)):
+                first_box = (left, top, right, bottom)
+                second_box = (left, height - bottom, right, height - top)
+                first = read_pixels(source, first_box)
+                second = read_pixels(source, second_box, flip_y=True)
+                depths = np.arange(top, bottom, dtype=np.float32)
+                weights = strength * (1.0 - depths / vertical_band)
+                first_original, second_original = blend_pair(first, second, weights[:, None])
+                first_protection = read_protection(first_box)
+                second_protection = read_protection(second_box, flip_y=True)
+                if first_protection is not None:
+                    first[:, :, :3] = np.where(
+                        first_protection[:, :, None],
+                        first_original, first[:, :, :3],
+                    )
+                    second[:, :, :3] = np.where(
+                        second_protection[:, :, None],
+                        second_original,
+                        second[:, :, :3],
+                    )
+                write_pixels(first_box, first)
+                write_pixels(second_box, second, flip_y=True)
+
+        if horizontal_band and vertical_band:
+            for (left, top, right, bottom), _expanded in iter_tiles(
+                    (0, 0, horizontal_band, vertical_band),
+                    cancel_check=(cancel_event.is_set if cancel_event is not None else None)):
+                boxes = (
+                    (left, top, right, bottom),
+                    (width - right, top, width - left, bottom),
+                    (left, height - bottom, right, height - top),
+                    (width - right, height - bottom, width - left, height - top),
+                )
+                flips = ((False, False), (False, True), (True, False), (True, True))
+                corners = [
+                    read_pixels(source, box, flip_x=flip_x, flip_y=flip_y)
+                    for box, (flip_y, flip_x) in zip(boxes, flips)
+                ]
+                h_weights = strength * (
+                    1 - np.arange(left, right, dtype=np.float32) / horizontal_band
+                )
+                v_weights = strength * (
+                    1 - np.arange(top, bottom, dtype=np.float32) / vertical_band
+                )
+                weights = np.maximum(v_weights[:, None], h_weights[None, :])[:, :, None]
+                average = np.zeros((bottom - top, right - left, 3), dtype=np.float32)
+                for corner in corners:
+                    average += corner[:, :, :3].astype(np.float32)
+                average *= 0.25
+                for box, corner, (flip_y, flip_x) in zip(boxes, corners, flips):
+                    original_rgb = corner[:, :, :3].copy()
+                    blended = np.rint(
+                        original_rgb * (1 - weights) + average * weights
+                    ).astype(np.uint8)
+                    corner[:, :, :3] = blended
+                    corner_protection = read_protection(
+                        box, flip_x=flip_x, flip_y=flip_y
+                    )
+                    if corner_protection is not None:
+                        corner[:, :, :3] = np.where(
+                            corner_protection[:, :, None],
+                            original_rgb, corner[:, :, :3],
+                        )
+                    write_pixels(box, corner, flip_x=flip_x, flip_y=flip_y)
+        return output
+    except Exception:
+        if not _in_place:
+            output.close()
+        raise
+    finally:
+        if owns_source:
+            source.close()
 
 
 def correct_linked_edges(
@@ -3399,7 +3574,7 @@ def _validate_project(document: dict) -> dict:
             raw = base64.b64decode(working_png, validate=True)
             if len(raw) > MAX_ATLAS_PIXELS * 4 + 1024 * 1024:
                 raise ValueError("Embedded atlas image exceeds the size limit")
-            with io.BytesIO(raw) as stream:
+            with _BytesViewReader(raw) as stream:
                 with closing(Image.open(stream)) as image:
                     if image.format != "PNG" or list(image.size) != size or getattr(image, "n_frames", 1) != 1:
                         raise ValueError("Embedded atlas image does not match project dimensions")
@@ -3412,31 +3587,61 @@ def _validate_project(document: dict) -> dict:
 def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[int, int],
                  regions: list[dict], settings: dict | None = None,
                  working_image: Image.Image | None = None) -> None:
-    working_png = None
-    if working_image is not None:
-        _validate_atlas(working_image)
-        if working_image.size != tuple(image_size):
-            raise ValueError("Embedded atlas image dimensions do not match project")
-        buffer = io.BytesIO()
-        working_image.save(buffer, format="PNG")
-        working_png = base64.b64encode(buffer.getvalue()).decode("ascii")
-    document = _validate_project({
+    document = {
         "format": "formatomancer-texture-atlas",
         "version": 1,
         "source": str(Path(source_path).resolve()),
         "size": list(image_size),
         "regions": regions,
         "settings": settings or {},
-        "working_png": working_png,
-    })
-    payload = json.dumps(document, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
-    if len(payload) > MAX_PROJECT_BYTES:
-        raise ValueError("Atlas project exceeds the 96 MiB limit")
+        "working_png": None,
+    }
+    if working_image is not None:
+        _validate_atlas(working_image)
+        if working_image.size != tuple(image_size):
+            raise ValueError("Embedded atlas image dimensions do not match project")
+    _validate_project(document)
+    encoder = json.JSONEncoder(
+        ensure_ascii=True, separators=(",", ":"), allow_nan=False,
+    )
     with staged_output_path(path, preserve_existing_mode=True) as staged:
-        with open(staged, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
+        with (nullcontext(None) if working_image is None else
+              tempfile.TemporaryFile(mode="w+b", dir=Path(staged).parent)) as png_copy:
+            with open(staged, "wb") as handle:
+                writer = _ProjectPayloadWriter(handle)
+                if working_image is None:
+                    for chunk in encoder.iterencode(document):
+                        writer.write(chunk.encode("ascii"))
+                else:
+                    metadata = {key: value for key, value in document.items()
+                                if key != "working_png"}
+                    final_chunk = ""
+                    for chunk in encoder.iterencode(metadata):
+                        if final_chunk:
+                            writer.write(final_chunk.encode("ascii"))
+                        final_chunk = chunk
+                    if not final_chunk.endswith("}"):
+                        raise ValueError("Invalid atlas project serialization")
+                    writer.write((final_chunk[:-1] + ',"working_png":"').encode("ascii"))
+                    png_writer = _Base64ProjectWriter(writer, png_copy)
+                    working_image.save(png_writer, format="PNG")
+                    png_writer.finish()
+                    writer.write(b'"}')
+                handle.flush()
+                os.fsync(handle.fileno())
+            if png_copy is not None:
+                png_copy.flush()
+                png_copy.seek(0)
+                try:
+                    with closing(Image.open(png_copy)) as image:
+                        if (image.format != "PNG" or list(image.size) != list(image_size)
+                                or getattr(image, "n_frames", 1) != 1):
+                            raise ValueError(
+                                "Embedded atlas image does not match project dimensions"
+                            )
+                        image.verify()
+                except Exception as error:
+                    raise ValueError(f"Invalid embedded atlas image: {error}") from error
 
 
 def load_project(path: str | os.PathLike) -> dict:
@@ -3448,6 +3653,7 @@ def load_project(path: str | os.PathLike) -> dict:
         document = json.loads(payload)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid atlas project JSON") from error
+    del payload
     return _validate_project(document)
 
 
@@ -3456,7 +3662,7 @@ def decode_project_image(document: dict) -> Image.Image | None:
     if document["working_png"] is None:
         return None
     raw = base64.b64decode(document["working_png"], validate=True)
-    with io.BytesIO(raw) as stream, closing(Image.open(stream)) as image:
+    with _BytesViewReader(raw) as stream, closing(Image.open(stream)) as image:
         image.load()
         return image.convert("RGBA")
 

@@ -56,6 +56,46 @@ preview, apply, undo, save, reopen and full-resolution export at both sizes,
 including peak memory, responsiveness and visual/tile-boundary inspection,
 remain unverified. Do not treat this foundation as full-resolution acceptance.
 
+Builder integration follow-up — **incomplete**: grid detection now reads its
+image planes in cancellable tiles, and Details feather compositing uses
+haloed tiles. Reconstruction previews additionally honor locked areas when
+the candidate moves. Material preview cancellation now reaches Details and
+shading compositing, and PNG export checks cancellation between encoded writes
+before atomic publication. A moved, feathered candidate can still differ
+from the final render at preview crop edges. Undo checkpoints are isolated
+from later edits and use a size-dependent retention budget; at least two
+full-image snapshots are still retained, and the budget excludes the
+working/source images and object overhead. Project saves stream the embedded
+PNG into the existing atomic JSON format, and reopening avoids an additional
+full PNG buffer copy. Save-time PNG validation uses a temporary disk file;
+project size limits and synchronous save behavior remain.
+Material mapping retains RGB sample arrays instead of additional RGBA tiles,
+while keeping RGBA resampling and the existing conservative memory estimate.
+Its Builder worker fingerprints images in cancellable row bands. Wrapping-seam
+correction now runs in a cancellable Builder worker with tiled edge blending
+and stale-result checks. Its protection-mask build is not interruptible and
+the worker still retains full-image snapshots and a full-size protection mask.
+
+Focused checks included 93 detection tests, 115 Details/reconstruction tests,
+59 workflow tests, 158 canvas/UI tests, 77 core tests, five project workflow
+tests, 144 material tests, 106 seam/core checks and 14 export/material-preview tests;
+these runs overlap.
+A separate concurrent undo/recovery selection had 52 passes and one
+preview-readiness failure after a fixed wait, so that run was not clean.
+The detection and history size tests used 3840×2160, not 4096². An isolated
+15,980,006-pixel material core render took 3.72 s with 181,492 KiB peak
+process RSS; it is not an end-to-end Builder measurement. Existing
+1M/4M/16M limits remain, and detection still retains full-sized channel planes.
+An experimental downsampled 4096² canvas took 529 ms to set up, delayed a
+queued event by 529 ms, and reached 248 MiB peak process RSS. That experiment
+was discarded because zoom detail was degraded without meeting responsiveness
+acceptance; the original canvas remains. No rendered visual acceptance was
+performed in this follow-up. Pillow
+operations are only cooperatively cancellable. The complete 4096² import through
+export workflow, full-resolution editing, responsiveness and peak-memory
+acceptance, tile-boundary inspection on representative assets, and the 8192²
+extension remain open. No pixel limit was raised.
+
 Atlas milestone — partial: opaque grid scoring now uses bounded batches and
 requires broad line coverage; candidate confidence compares mask overlap
 across sensitivity settings. Selection review offers one-pixel expansion and
