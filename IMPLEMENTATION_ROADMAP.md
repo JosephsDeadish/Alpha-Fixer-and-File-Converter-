@@ -3005,6 +3005,8 @@ relevant code and validation scope are unchanged.
   files pass opening, import, editing, preview/cancel/apply, undo/redo,
   save/reopen and export, with native-dialog alternatives and populated
   layouts checked across available themes, font sizes and DPI scales.
+  Include replacing a region, Details, shading/depth, and linked-atlas
+  management, checking rendered results as well as persisted state.
   Native Windows and physical mixed-DPI validation remain separate release
   evidence; packaged validation remains deferred to milestone gates.
 - [x] Establish a compact primary action row for Open, Import, Save, Undo,
@@ -3049,15 +3051,26 @@ relevant code and validation scope are unchanged.
 - [ ] Complete contextual inspector redesign. The separate fixed card has
   been removed: region, material, detail, shading and asset actions now live in
   their respective editing sections, with expandable detail, depth and
-  material settings.
-  The existing workspace selector and other detailed pages remain;
+  material settings. The implementing agent reported 235 passing Atlas UI,
+  Details, Shading, material-mapping and end-to-end tests on Linux/offscreen
+  (three Pillow deprecation warnings). The existing workspace selector and
+  other detailed pages remain;
   operation-specific properties/actions for every supported selection,
   excessive navigation and scrolling across populated workflows, and
   retention of every capability still need complete acceptance.
 - [ ] Complete the unified browser as a project-management surface rather than
   a navigational projection; verify real imported asset/library navigation,
   selection synchronization, native-dialog fallback, error/empty states, and
-  practical large-project browsing.
+  practical large-project browsing. Workspace members still lack browser
+  management and linked-operation actions, and failed workspace reads can
+  silently disappear from the tree. Member management, conflict/status
+  feedback and browser-level synchronization require explicit acceptance.
+- [ ] Implement direct material-to-region drag-and-drop without modifying
+  pixels or destroying redo history before Apply. A prototype was removed
+  because cancelling or failing a drop could change sampling handles, material
+  settings or preview overlays; redo also failed to restore the applied
+  material settings. These behaviors must be resolved and regression-tested
+  before accepting the feature.
 - [ ] Verify opening an atlas through the primary toolbar and complete
   import/select/edit/preview/cancel/apply/undo/save/export flows using
   representative real assets and native file dialogs. Current automated pixel
@@ -3068,7 +3081,9 @@ relevant code and validation scope are unchanged.
   not establish the full visual acceptance matrix or correct material/art
   quality. Latest synthetic Linux/offscreen captures at 640×480 and 1280×720
   show the region and material contextual actions without overlap; this is
-  limited evidence, not the full visual acceptance matrix.
+  limited evidence for the earlier card layout, not the full visual acceptance
+  matrix for the reorganized pages. The implementing agent inspected one
+  populated region screenshot after that reorganization; it was not retained.
 - [ ] Continue the dedicated milestone without closing existing acceptance:
   dialog geometry and contextual actions; opaque/material detection and
   full-resolution memory bounds; editable contours and candidate review;
