@@ -1153,6 +1153,189 @@ def test_asset_material_quick_action_previews_before_undoable_apply(atlas_builde
     assert builder._working_image.getpixel((3, 3)) == source_pixel
 
 
+def _material_asset(name="Dropped cloth", color=(230, 25, 45, 255), settings=None):
+    image = Image.new("RGBA", (2, 2), color)
+    encoded = io.BytesIO()
+    image.save(encoded, format="PNG")
+    image.close()
+    return create_asset(
+        "material", name,
+        {
+            "image_png": base64.b64encode(encoded.getvalue()).decode("ascii"),
+            "settings": settings or {},
+        },
+    )
+
+
+def test_material_asset_drop_cancel_preserves_settings_handles_and_redo(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 10, 10)
+    builder._material = Image.new("RGBA", (1, 1), (12, 34, 56, 255))
+    builder._material_name.setText("Prior material")
+    builder._material_opacity.setValue(63)
+    builder._push_history()
+    builder._region_name.setText("After checkpoint")
+    builder._push_history()
+    builder.undo()
+    history_index = builder._history_index
+    history_length = len(builder._history)
+    original_pixels = builder._working_image.tobytes()
+    original_material = builder._material
+    original_handles = copy.deepcopy(builder._interior_sampling_records)
+    asset = _material_asset(settings={"material_opacity": 27})
+    builder._asset_library["assets"] = [asset]
+
+    builder._handle_library_asset_drop(asset["id"], QPointF(3, 3))
+
+    assert builder._preview_kind == "material"
+    assert builder._material_opacity.value() == 27
+    assert builder._working_image.tobytes() == original_pixels
+    assert builder._history_index == history_index
+    assert len(builder._history) == history_length
+    assert builder._history_index + 1 < len(builder._history)
+    builder._cancel_material_preview()
+    assert builder._material is original_material
+    assert builder._material_name.text() == "Prior material"
+    assert builder._material_opacity.value() == 63
+    assert builder._interior_sampling_records == original_handles
+    assert builder._working_image.tobytes() == original_pixels
+    assert builder._history_index == history_index
+    assert len(builder._history) == history_length
+    assert builder._history_index + 1 < len(builder._history)
+
+
+def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 10, 10)
+    builder._material_shading.setChecked(False)
+    builder._material_opacity.setValue(41)
+    original_pixels = builder._working_image.tobytes()
+    asset = _material_asset(settings={"material_opacity": 100})
+    builder._asset_library["assets"] = [asset]
+    builder._handle_library_asset_drop(asset["id"], QPointF(3, 3))
+
+    applied_pixels = builder._preview_image.tobytes()
+    builder._apply_material()
+    assert builder._material_drop_transaction is None
+    assert builder._working_image.tobytes() == applied_pixels
+    assert builder._material_opacity.value() == 100
+    builder.undo()
+    assert builder._working_image.tobytes() == original_pixels
+    assert builder._material_opacity.value() == 41
+    builder.redo()
+    assert builder._working_image.tobytes() == applied_pixels
+    assert builder._material_opacity.value() == 100
+
+
+def test_asset_library_drag_drop_reaches_canvas_material_transaction(
+        app, atlas_builder):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 10, 10)
+    asset = _material_asset()
+    builder._asset_library["assets"] = [asset]
+    builder._refresh_asset_library()
+    item = builder._asset_list.item(0)
+    mime = builder._asset_list.mimeData([item])
+    assert mime.hasFormat("application/x-formatomancer-atlas-asset")
+    builder.resize(1000, 700)
+    builder.show()
+    app.processEvents()
+    position = builder._canvas.mapFromScene(QPointF(3, 3))
+    enter = QDragEnterEvent(
+        position, Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    drop = QDropEvent(
+        QPointF(position), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(builder._canvas.viewport(), enter)
+    QApplication.sendEvent(builder._canvas.viewport(), drop)
+    assert enter.isAccepted() and drop.isAccepted()
+    assert builder._preview_kind == "material"
+    assert builder._material_drop_transaction is not None
+    builder._cancel_material_preview()
+
+
+def test_material_asset_drop_respects_shape_holes_and_locked_overlaps(atlas_builder):
+    builder = atlas_builder
+    builder._regions = [
+        {
+            "name": "island with a hole", "x": 2, "y": 2,
+            "width": 10, "height": 10, "locked": False,
+            "contours": [
+                [[0, 0], [10, 0], [10, 10], [0, 10]],
+                [[3, 3], [7, 3], [7, 7], [3, 7]],
+            ],
+        },
+    ]
+    builder._region_tokens = list(zip(
+        builder._regions, [builder._next_region_token]
+    ))
+    builder._next_region_token += 1
+    builder._refresh_region_list()
+    builder._selected = 0
+    asset = _material_asset()
+    builder._asset_library["assets"] = [asset]
+
+    builder._handle_library_asset_drop(asset["id"], QPointF(5, 5))
+    assert builder._material_drop_transaction is None
+    assert "inside an atlas region" in builder._status.text()
+
+    builder._regions.append({
+        "name": "protected overlap", "x": 4, "y": 4,
+        "width": 3, "height": 3, "locked": True,
+    })
+    builder._region_tokens.append(
+        (builder._regions[-1], builder._next_region_token)
+    )
+    builder._next_region_token += 1
+    builder._handle_library_asset_drop(asset["id"], QPointF(5, 5))
+    assert builder._material_drop_transaction is None
+    assert "locked region" in builder._status.text()
+
+
+def test_project_asset_management_renames_categorizes_and_duplicates(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._asset_library_path = tmp_path / "atlas-assets.json"
+    asset = _material_asset()
+    builder._persist_asset_library({
+        "format": "formatomancer-atlas-asset-library",
+        "version": 1,
+        "assets": [asset],
+    })
+    builder._refresh_asset_library()
+    builder._refresh_project_browser()
+    asset_item = _browser_section(builder, "Imported assets").child(0)
+    menu = builder._project_browser_menu(asset_item)
+    labels = [action.text() for action in menu.actions()]
+    assert "Rename asset…" in labels
+    assert "Change category…" in labels
+    assert "Duplicate asset" in labels
+    menu.deleteLater()
+
+    builder._select_library_asset(asset["id"])
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getText",
+        return_value=("Linen", True),
+    ):
+        builder._rename_library_asset()
+    builder._select_library_asset(asset["id"])
+    with patch(
+        "src.ui.texture_atlas_builder.QInputDialog.getText",
+        return_value=("Garments", True),
+    ):
+        builder._categorize_library_asset()
+    builder._select_library_asset(asset["id"])
+    builder._duplicate_library_asset()
+    stored = load_asset_library(builder._asset_library_path)["assets"]
+    assert [(item["name"], item["category"]) for item in stored] == [
+        ("Linen", "Garments"), ("Linen copy", "Garments"),
+    ]
+    assert stored[0]["id"] != stored[1]["id"]
+
+
 def test_project_browser_filters_and_keeps_section_expansion(atlas_builder):
     builder = atlas_builder
     builder._add_region_from_selection(2, 2, 8, 8)

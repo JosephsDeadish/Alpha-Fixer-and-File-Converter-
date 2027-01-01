@@ -18,6 +18,7 @@ import uuid
 
 from PIL import Image, ImageChops, ImageOps
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QMimeData
 from PyQt6.QtGui import (
     QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
@@ -57,7 +58,7 @@ from ..core.texture_atlas_anatomy import (
     save_body_layout_template, validate_body_layout,
 )
 from ..core.texture_atlas_asset_library import (
-    ASSET_TYPES, MAX_ASSETS, create_asset, empty_asset_library,
+    ASSET_TYPES, MAX_ASSETS, MAX_ASSET_NAME, create_asset, empty_asset_library,
     filter_assets, load_asset_export, load_asset_library, save_asset_export,
     save_asset_library, validate_asset_library,
 )
@@ -209,6 +210,7 @@ def _pil_to_pixmap(image: Image.Image) -> QPixmap:
 
 class AtlasCanvas(QGraphicsView):
     image_dropped = pyqtSignal(str)
+    asset_dropped = pyqtSignal(str, QPointF)
     selection_finished = pyqtSignal(int, int, int, int)
     polygon_finished = pyqtSignal(object)
     material_point_moved = pyqtSignal(int, float, float)
@@ -274,24 +276,40 @@ class AtlasCanvas(QGraphicsView):
         self._detail_snap_regions = []
 
     def dragEnterEvent(self, event):
-        if _dropped_image_path(event.mimeData()):
+        if (_dropped_image_path(event.mimeData())
+                or event.mimeData().hasFormat("application/x-formatomancer-atlas-asset")):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event):
-        if _dropped_image_path(event.mimeData()):
+        if (_dropped_image_path(event.mimeData())
+                or event.mimeData().hasFormat("application/x-formatomancer-atlas-asset")):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dropEvent(self, event):
+        mime = event.mimeData()
+        if mime.hasFormat("application/x-formatomancer-atlas-asset"):
+            identity = bytes(
+                mime.data("application/x-formatomancer-atlas-asset")
+            ).decode("ascii", errors="ignore")
+            if identity:
+                self.asset_dropped.emit(
+                    identity, self.mapToScene(event.position().toPoint())
+                )
+                event.acceptProposedAction()
+            else:
+                event.ignore()
+            return
         path = _dropped_image_path(event.mimeData())
         if path:
             self.image_dropped.emit(path)
             event.acceptProposedAction()
         else:
             event.ignore()
+
 
     def set_selection_mode(self, mode: str) -> None:
         if mode not in ("rectangle", "polygon", "freehand"):
@@ -967,6 +985,23 @@ class AtlasCanvas(QGraphicsView):
         })
 
 
+class _AtlasAssetList(QListWidget):
+    MIME_TYPE = "application/x-formatomancer-atlas-asset"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QListWidget.DragDropMode.DragOnly)
+
+    def mimeData(self, items):
+        mime = QMimeData()
+        if items:
+            identity = items[0].data(Qt.ItemDataRole.UserRole)
+            if isinstance(identity, str):
+                mime.setData(self.MIME_TYPE, identity.encode("ascii"))
+        return mime
+
+
 class _SceneRubberBand(QGraphicsRectItem):
     def __init__(self, scene):
         super().__init__()
@@ -1034,6 +1069,9 @@ class TextureAtlasBuilder(QWidget):
         self._history_interior_sampling = []
         self._updating_details = False
         self._material: Image.Image | None = None
+        self._material_drop_transaction = None
+        self._material_drop_committing = False
+        self._material_drop_restoring = False
         self._preview_image: Image.Image | None = None
         self._preview_kind: str | None = None
         self._linked_edge_dialog = None
@@ -1524,6 +1562,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace.setChildrenCollapsible(False)
         self._canvas = AtlasCanvas()
         self._canvas.image_dropped.connect(self._handle_dropped_image)
+        self._canvas.asset_dropped.connect(self._handle_library_asset_drop)
         self._canvas.brush_stroke_finished.connect(self._apply_brush_stroke)
         self._canvas.brush_source_selected.connect(self._set_brush_source)
         self._canvas.selection_finished.connect(self._add_region_from_selection)
@@ -1796,8 +1835,17 @@ class TextureAtlasBuilder(QWidget):
                             0, Qt.ItemDataRole.UserRole,
                             ("workspace_member", workspace_path, entry["id"]),
                         )
-                except (OSError, ValueError, TypeError):
-                    pass
+                except (OSError, ValueError, TypeError) as error:
+                    workspace_error = QTreeWidgetItem(
+                        atlases, ["Workspace unavailable · review status"]
+                    )
+                    workspace_error.setToolTip(0, str(error))
+                    workspace_error.setData(
+                        0, Qt.ItemDataRole.UserRole, ("workspace_error",)
+                    )
+                    self._set_status(
+                        f"Linked-atlas workspace could not be read: {error}"
+                    )
 
         regions = section(f"Regions ({len(self._regions)})", 0)
         if self._regions:
@@ -1934,17 +1982,23 @@ class TextureAtlasBuilder(QWidget):
         if not isinstance(navigation, tuple) or not navigation:
             return None
         kind = navigation[0]
-        if kind not in ("region", "detail", "shading"):
+        if kind not in (
+                "region", "detail", "shading", "asset", "reference",
+                "import_material", "workspace_member"):
             return None
-        index = navigation[1]
-        records = {
-            "region": self._regions,
-            "detail": self._detail_layers,
-            "shading": self._shading_layers,
-        }[kind]
-        if not 0 <= index < len(records):
-            return None
-        self._project_browser_item_clicked(item)
+        if kind in ("region", "detail", "shading"):
+            index = navigation[1]
+            records = {
+                "region": self._regions,
+                "detail": self._detail_layers,
+                "shading": self._shading_layers,
+            }[kind]
+            if not 0 <= index < len(records):
+                return None
+            self._project_browser_item_clicked(item)
+        elif kind == "asset":
+            self._inspector.setCurrentIndex(self._asset_library_tab_index)
+            self._select_library_asset(navigation[1])
         menu = QMenu(self._project_browser)
 
         def action(label, callback, enabled=True):
@@ -1973,6 +2027,42 @@ class TextureAtlasBuilder(QWidget):
             action("Move down", lambda: self._shading_move(-1), index > 0)
             action("Move up", lambda: self._shading_move(1), index + 1 < len(records))
             action("Remove layer", self._shading_remove_layer)
+        elif kind == "asset":
+            asset = self._selected_library_asset()
+            if asset is None:
+                return None
+            action("Rename asset…", self._rename_library_asset)
+            action("Change category…", self._categorize_library_asset)
+            action("Duplicate asset", self._duplicate_library_asset)
+            action(
+                "Unfavorite asset" if asset["favorite"] else "Favorite asset",
+                self._toggle_library_asset_favorite,
+            )
+            action("Export asset…", self._export_library_asset)
+            action("Remove asset", self._delete_library_asset)
+        elif kind == "reference":
+            action(
+                "Load or replace reference alpha…",
+                lambda: self._start_import("_choose_reference_alpha"),
+            )
+            action(
+                "Clear reference alpha",
+                lambda: self._replacement_reference_path.clear(),
+                bool(self._replacement_reference_path.text().strip()),
+            )
+        elif kind == "import_material":
+            action("Import or replace material…", lambda: self._start_import("_load_material"))
+        elif kind == "workspace_member":
+            action(
+                "Open linked atlas",
+                lambda: self._open_workspace_member(
+                    navigation[1], navigation[2]
+                ),
+            )
+            action(
+                "Manage linked atlases…",
+                lambda: self._inspector.setCurrentIndex(4),
+            )
         return menu
 
     def _show_project_browser_menu(self, position) -> None:
@@ -3119,7 +3209,7 @@ class TextureAtlasBuilder(QWidget):
         self._asset_favorites_only.setAccessibleName("Show favorite Atlas assets only")
         layout.addWidget(self._asset_favorites_only)
 
-        self._asset_list = QListWidget()
+        self._asset_list = _AtlasAssetList()
         self._asset_list.setIconSize(QPixmap(48, 48).size())
         self._asset_list.setAccessibleName("Searchable Atlas asset results")
         self._asset_thumbnail_preview = QLabel()
@@ -3253,6 +3343,179 @@ class TextureAtlasBuilder(QWidget):
              if asset["id"] == identity),
             None,
         )
+
+    @staticmethod
+    def _region_contains_canvas_pixel(region, x, y) -> bool:
+        local_x = x + 0.5 - region["x"]
+        local_y = y + 0.5 - region["y"]
+        if not (0 <= local_x < region["width"]
+                and 0 <= local_y < region["height"]):
+            return False
+
+        def polygon_contains(points):
+            inside = False
+            previous = points[-1]
+            for current in points:
+                x1, y1 = previous
+                x2, y2 = current
+                if ((y1 > local_y) != (y2 > local_y)
+                        and local_x < (x2 - x1) * (local_y - y1)
+                        / (y2 - y1) + x1):
+                    inside = not inside
+                previous = current
+            return inside
+
+        if region.get("points") is not None:
+            return polygon_contains(region["points"])
+        if region.get("contours") is not None:
+            return sum(
+                polygon_contains(contour) for contour in region["contours"]
+            ) % 2 == 1
+        if region.get("mask_runs") is not None:
+            local_pixel_x, local_pixel_y = int(local_x), int(local_y)
+            return any(
+                run_y == local_pixel_y and left <= local_pixel_x < right
+                for run_y, left, right in region["mask_runs"]
+            )
+        return True
+
+    def _handle_library_asset_drop(self, asset_id: str, position: QPointF) -> None:
+        asset = next(
+            (item for item in self._asset_library["assets"]
+             if item["id"] == asset_id),
+            None,
+        )
+        if asset is None or asset.get("type") not in ("material", "fabric"):
+            self._set_status("Drop a material or fabric asset onto an editable region.")
+            return
+        if (self._working_image is None or self._preview_kind is not None
+                or self._material_drop_transaction is not None):
+            self._set_status(
+                "Return to the atlas view before previewing a dropped material."
+            )
+            return
+        x, y = math.floor(position.x()), math.floor(position.y())
+        hits = [
+            index for index, region in enumerate(self._regions)
+            if self._region_contains_canvas_pixel(region, x, y)
+        ]
+        if not hits:
+            self._set_status("Drop the material inside an atlas region.")
+            return
+        if any(self._regions[index].get("locked", False) for index in hits):
+            self._set_status("A locked region covers that point; material drop refused.")
+            return
+        target = self._selected if self._selected in hits else hits[-1]
+        try:
+            encoded = asset["data"].get("image_png")
+            raw = base64.b64decode(encoded, validate=True)
+            with Image.open(io.BytesIO(raw)) as source:
+                if (source.width < 1 or source.height < 1
+                        or source.width * source.height > MAX_ATLAS_PIXELS
+                        or getattr(source, "n_frames", 1) != 1):
+                    raise ValueError("Asset material image exceeds its size limit")
+                source.load()
+                material = source.convert("RGBA")
+            settings = validate_material_settings(
+                asset["data"].get("settings", {})
+            )
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            self._set_status(f"Material drop unavailable: {error}")
+            return
+
+        transaction = {
+            "material": self._material,
+            "material_name": self._material_name.text(),
+            "settings": self._material_history_snapshot(),
+            "interior_sampling": copy.deepcopy(self._interior_sampling_records),
+            "live_preview": self._material_live_preview.isChecked(),
+            "selection": self._selected,
+            "scope": self._material_scope.currentData(),
+            "inspector_index": self._inspector.currentIndex(),
+            "target_index": target,
+            "target_token": self._region_token(self._regions[target]),
+            "target_region": copy.deepcopy(self._regions[target]),
+            "history_index": self._history_index,
+        }
+        self._material_drop_transaction = transaction
+        self._material_preview_timer.stop()
+        self._selected = target
+        self._region_list.setCurrentRow(target)
+        self._select_region(target)
+        self._material_scope.setCurrentIndex(
+            self._material_scope.findData("selected")
+        )
+        self._material = material
+        self._material_name.setText(
+            f"{asset['name']} · {material.width} × {material.height}"
+        )
+        self._inspector.setCurrentIndex(1)
+        self._refresh_clothing_guides()
+        preset = {"name": asset["name"], "settings": settings}
+        self._material_presets.append(preset)
+        try:
+            self._refresh_material_preset_list()
+            self._material_preset_combo.setCurrentIndex(
+                self._material_preset_combo.count() - 1
+            )
+            applied = self._apply_material_preset(record_history=False)
+        finally:
+            self._material_presets.remove(preset)
+            self._refresh_material_preset_list()
+        if not applied:
+            self._restore_material_drop_transaction(
+                "Material preset could not be staged; prior settings were restored."
+            )
+            return
+        if self._material_drop_transaction is not None:
+            self._material_live_preview.setChecked(True)
+            self._show_material_preview()
+            if self._preview_kind != "material":
+                self._restore_material_drop_transaction(
+                    "Material preview failed; the prior material and settings were restored."
+                )
+            else:
+                self._set_status(
+                    f"Previewing {asset['name']} on {self._regions[target]['name']}. "
+                    "Apply commits one undoable edit; Cancel restores prior settings."
+                )
+
+    def _restore_material_drop_transaction(self, message: str) -> None:
+        transaction = self._material_drop_transaction
+        if transaction is None:
+            return
+        self._material_drop_transaction = None
+        self._material_drop_restoring = True
+        try:
+            self._material_preview_timer.stop()
+            self._restore_atlas_view()
+            staged_material = self._material
+            self._material = transaction["material"]
+            if staged_material is not None and staged_material is not self._material:
+                staged_material.close()
+            self._material_name.setText(transaction["material_name"])
+            self._restore_material_history_snapshot(transaction["settings"])
+            self._interior_sampling_records = copy.deepcopy(
+                transaction["interior_sampling"]
+            )
+            self._refresh_interior_sampling_controls()
+            self._material_live_preview.setChecked(transaction["live_preview"])
+            self._material_preview_timer.stop()
+            self._inspector.setCurrentIndex(transaction["inspector_index"])
+            scope_index = self._material_scope.findData(transaction["scope"])
+            if scope_index >= 0:
+                self._material_scope.setCurrentIndex(scope_index)
+            selection = transaction["selection"]
+            if 0 <= selection < len(self._regions):
+                self._selected = selection
+                self._region_list.setCurrentRow(selection)
+                self._select_region(selection)
+            self._refresh_clothing_guides()
+            self._update_material_action_state()
+            self._refresh_canvas()
+            self._set_status(message)
+        finally:
+            self._material_drop_restoring = False
 
     def _asset_selection_changed(self, *_args) -> None:
         asset = self._selected_library_asset()
@@ -3602,6 +3865,78 @@ class TextureAtlasBuilder(QWidget):
             if item.data(Qt.ItemDataRole.UserRole) == identity:
                 self._asset_list.setCurrentItem(item)
                 break
+
+    def _rename_library_asset(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self, "Rename Atlas Asset", "Asset name:", text=asset["name"],
+        )
+        if not accepted:
+            return
+        document = copy.deepcopy(self._asset_library)
+        updated = next(
+            item for item in document["assets"] if item["id"] == asset["id"]
+        )
+        updated["name"] = name.strip()
+        try:
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._set_status(f"Asset rename unavailable: {error}")
+            return
+        self._refresh_asset_library()
+        self._refresh_project_browser()
+        self._select_library_asset(asset["id"])
+        self._set_status(f"Renamed Atlas asset to “{name.strip()}”.")
+
+    def _categorize_library_asset(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        category, accepted = QInputDialog.getText(
+            self, "Organize Atlas Asset", "Category:", text=asset["category"],
+        )
+        if not accepted:
+            return
+        document = copy.deepcopy(self._asset_library)
+        updated = next(
+            item for item in document["assets"] if item["id"] == asset["id"]
+        )
+        updated["category"] = category.strip()
+        try:
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._set_status(f"Asset organization unavailable: {error}")
+            return
+        self._refresh_asset_library()
+        self._refresh_project_browser()
+        self._select_library_asset(asset["id"])
+        self._set_status(f"Organized “{asset['name']}” under “{category.strip()}”.")
+
+    def _duplicate_library_asset(self) -> None:
+        asset = self._selected_library_asset()
+        if asset is None:
+            return
+        suffix = " copy"
+        name = (
+            f"{asset['name'][:max(1, MAX_ASSET_NAME - len(suffix))]}{suffix}"
+        )
+        duplicate = create_asset(
+            asset["type"], name, copy.deepcopy(asset["data"]),
+            category=asset["category"], thumbnail=asset["thumbnail"],
+        )
+        document = copy.deepcopy(self._asset_library)
+        document["assets"].append(duplicate)
+        try:
+            self._persist_asset_library(document)
+        except (OSError, TypeError, ValueError) as error:
+            self._set_status(f"Asset duplication unavailable: {error}")
+            return
+        self._refresh_asset_library()
+        self._refresh_project_browser()
+        self._select_library_asset(duplicate["id"])
+        self._set_status(f"Duplicated Atlas asset as “{duplicate['name']}”.")
 
     def _delete_library_asset(self) -> None:
         asset = self._selected_library_asset()
@@ -6072,10 +6407,10 @@ class TextureAtlasBuilder(QWidget):
         self._material_preset_combo.setCurrentIndex(index)
         self._set_status(f"Saved material preset “{name}”.")
 
-    def _apply_material_preset(self) -> None:
+    def _apply_material_preset(self, *, record_history: bool = True) -> bool:
         preset = self._material_preset_combo.currentData()
         if type(preset) is not dict:
-            return
+            return False
         try:
             values = validate_material_settings(preset.get("settings"))
             preset_interior_handles = (
@@ -6129,8 +6464,9 @@ class TextureAtlasBuilder(QWidget):
                     )
         except (TypeError, ValueError, OverflowError) as error:
             self._show_error("Cannot apply material preset", error)
-            return
-        if 0 <= self._history_index < len(self._history_material_settings):
+            return False
+        if (record_history
+                and 0 <= self._history_index < len(self._history_material_settings)):
             self._history_material_settings[self._history_index] = (
                 self._material_history_snapshot()
             )
@@ -6167,11 +6503,17 @@ class TextureAtlasBuilder(QWidget):
             for control, value in zip(controls, point):
                 control.setValue(value)
         self._restore_mesh_settings(values)
-        self._restore_preset_interior_handles(values["material_interior_handles"])
-        self._push_history(material_settings=self._material_history_snapshot())
-        self._schedule_autosave()
+        self._restore_preset_interior_handles(
+            values["material_interior_handles"],
+            refresh_preview=record_history,
+            schedule_autosave=record_history,
+        )
+        if record_history:
+            self._push_history(material_settings=self._material_history_snapshot())
+            self._schedule_autosave()
         name = preset.get("name", self._material_preset_combo.currentText())
         self._set_status(f"Applied material preset “{name}”; atlas regions were unchanged.")
+        return True
 
     def _delete_material_preset(self) -> None:
         preset = self._material_preset_combo.currentData()
@@ -7041,6 +7383,10 @@ class TextureAtlasBuilder(QWidget):
                 atlas.close()
 
     def _load_atlas(self, path: str, image: Image.Image) -> None:
+        if self._material_drop_transaction is not None:
+            self._restore_material_drop_transaction(
+                "Material preview cancelled before loading another atlas."
+            )
         if image.width * image.height > MAX_ATLAS_PIXELS:
             image.close()
             raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
@@ -7698,6 +8044,12 @@ class TextureAtlasBuilder(QWidget):
             self._tooltip_manager.register(widget, key)
 
     def _select_region(self, index: int) -> None:
+        transaction = self._material_drop_transaction
+        if (transaction is not None
+                and index != transaction["target_index"]):
+            self._restore_material_drop_transaction(
+                "Material preview cancelled because the selected region changed."
+            )
         self._selected = index if 0 <= index < len(self._regions) else -1
         self._update_region_filter()
         self._update_region_controls()
@@ -8511,7 +8863,8 @@ class TextureAtlasBuilder(QWidget):
                 for handle in record["handles"]
             ]
 
-    def _restore_preset_interior_handles(self, values):
+    def _restore_preset_interior_handles(
+            self, values, *, refresh_preview=True, schedule_autosave=True):
             if not 0 <= self._selected < len(self._regions):
                 if values:
                     raise ValueError("Select a silhouette region before applying interior handles")
@@ -8538,8 +8891,10 @@ class TextureAtlasBuilder(QWidget):
                 record = self._interior_sampling_record(create=True)
                 record["handles"] = candidate
             self._refresh_interior_sampling_controls()
-            self._schedule_material_preview()
-            self._schedule_autosave()
+            if refresh_preview:
+                self._schedule_material_preview()
+            if schedule_autosave:
+                self._schedule_autosave()
 
     def _current_sampling_base(self):
             return (
@@ -9421,6 +9776,11 @@ class TextureAtlasBuilder(QWidget):
     def _cancel_material_preview(self) -> None:
         self._material_live_preview.setChecked(False)
         self._material_preview_timer.stop()
+        if self._material_drop_transaction is not None:
+            self._restore_material_drop_transaction(
+                "Material preview cancelled; atlas pixels and prior settings are unchanged."
+            )
+            return
         if self._preview_kind == "material":
             self._restore_atlas_view()
         self._set_status("Material preview cancelled; atlas pixels are unchanged.")
@@ -9678,18 +10038,75 @@ class TextureAtlasBuilder(QWidget):
                 self._set_status("Select an unlocked region before applying a material.")
             return
         self._material_preview_timer.stop()
+        transaction = self._material_drop_transaction
+        if transaction is not None:
+            target_index = transaction["target_index"]
+            if (self._selected != target_index
+                    or not 0 <= target_index < len(self._regions)
+                    or self._region_token(self._regions[target_index])
+                    != transaction["target_token"]
+                    or self._regions[target_index].get("locked", False)
+                    or self._regions[target_index] != transaction["target_region"]):
+                self._restore_material_drop_transaction(
+                    "Material apply refused because its target region changed or became protected."
+                )
+                return
+        rendered = None
+        previous = self._working_image
         try:
-            previous = self._working_image
-            self._working_image = self._render_material()
+            rendered = self._render_material()
+            history_index = (
+                transaction["history_index"] if transaction is not None
+                else self._history_index
+            )
+            if history_index == self._history_index and 0 <= history_index < len(self._history):
+                old_settings = (
+                    transaction["settings"] if transaction is not None
+                    else self._material_history_snapshot()
+                )
+                old_sampling = (
+                    transaction["interior_sampling"] if transaction is not None
+                    else self._interior_sampling_records
+                )
+                self._history_material_settings[history_index] = copy.deepcopy(
+                    old_settings
+                )
+                self._history_interior_sampling[history_index] = copy.deepcopy(
+                    old_sampling
+                )
+            self._working_image = rendered
+            self._material_drop_committing = transaction is not None
             try:
-                self._after_image_change("Material applied to scope; original alpha and UV placement retained.")
+                self._after_image_change(
+                    "Material applied to scope; original alpha and UV placement retained.",
+                    material_settings=self._material_history_snapshot(),
+                )
             finally:
-                if (previous is not self._working_image
-                        and previous is not self._source_image
-                        and not any(image is previous for image, _regions in self._history)):
-                    previous.close()
+                self._material_drop_committing = False
+            rendered = None
+            if (previous is not self._working_image
+                    and previous is not self._source_image
+                    and not any(image is previous for image, _regions in self._history)):
+                previous.close()
+            if transaction is not None:
+                self._material_drop_transaction = None
+                original_material = transaction["material"]
+                if original_material is not None and original_material is not self._material:
+                    original_material.close()
+                self._schedule_autosave()
         except Exception as error:
-            self._show_error("Material application failed", error)
+            if rendered is not None:
+                self._working_image = previous
+                rendered.close()
+            if transaction is not None:
+                self._restore_material_drop_transaction(
+                    f"Material application failed; prior material and settings restored: {error}"
+                )
+                self._set_status(
+                    f"Material application failed; prior state restored: {error}"
+                )
+            else:
+                self._show_error("Material application failed", error)
 
     def _correct_seams(self) -> None:
         if not self._require_image():
@@ -12869,12 +13286,17 @@ class TextureAtlasBuilder(QWidget):
         self._update_radial_tiling_controls()
 
     def _schedule_autosave(self) -> None:
+        if (self._material_drop_transaction is not None
+                or self._material_drop_restoring):
+            return
         if self._source_image is not None and self._working_image is not None:
             if self._workspace_atlas_id is not None:
                 self._workspace_member_dirty = True
             self._autosave_timer.start()
 
     def _autosave(self) -> None:
+        if self._material_drop_transaction is not None:
+            return
         if self._source_image is None or self._working_image is None or not self._source_path:
             return
         try:
@@ -13121,6 +13543,11 @@ class TextureAtlasBuilder(QWidget):
         self._update_primary_action_state()
 
     def _push_history(self, *, material_settings: dict | None = None) -> None:
+        if (self._material_drop_transaction is not None
+                and not self._material_drop_committing):
+            self._restore_material_drop_transaction(
+                "Material preview cancelled because another edit was committed."
+            )
         if self._working_image is None:
             return
         for image, _regions in self._history[self._history_index + 1:]:
@@ -13282,6 +13709,8 @@ class TextureAtlasBuilder(QWidget):
         return True
 
     def undo(self) -> None:
+        if self._material_drop_transaction is not None:
+            self._cancel_material_preview()
         transaction = self._active_workspace_transaction(
             self._workspace_history_index - 1
         )
@@ -13325,6 +13754,8 @@ class TextureAtlasBuilder(QWidget):
         self._restore_history()
 
     def redo(self) -> None:
+        if self._material_drop_transaction is not None:
+            self._cancel_material_preview()
         transaction = self._active_workspace_transaction(
             self._workspace_history_index
         )
@@ -13418,10 +13849,11 @@ class TextureAtlasBuilder(QWidget):
         self._set_status(message)
         self._schedule_autosave()
 
-    def _after_image_change(self, message: str) -> None:
+    def _after_image_change(
+            self, message: str, *, material_settings: dict | None = None) -> None:
         self._pending_detection_candidates = None
         self._refresh_detection_review()
-        self._push_history()
+        self._push_history(material_settings=material_settings)
         self._restore_atlas_view()
         self._set_status(message)
         self._schedule_autosave()
@@ -13516,6 +13948,10 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        if self._material_drop_transaction is not None:
+            self._restore_material_drop_transaction(
+                "Uncommitted material preview cancelled before closing."
+            )
         worker = self._detection_worker
         if worker is not None and worker.isRunning():
             self._close_after_detection = True
