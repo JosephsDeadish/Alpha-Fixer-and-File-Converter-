@@ -3061,16 +3061,24 @@ relevant code and validation scope are unchanged.
 - [ ] Complete the unified browser as a project-management surface rather than
   a navigational projection; verify real imported asset/library navigation,
   selection synchronization, native-dialog fallback, error/empty states, and
-  practical large-project browsing. Workspace members still lack browser
-  management and linked-operation actions, and failed workspace reads can
-  silently disappear from the tree. Member management, conflict/status
-  feedback and browser-level synchronization require explicit acceptance.
-- [ ] Implement direct material-to-region drag-and-drop without modifying
-  pixels or destroying redo history before Apply. A prototype was removed
-  because cancelling or failing a drop could change sampling handles, material
-  settings or preview overlays; redo also failed to restore the applied
-  material settings. These behaviors must be resolved and regression-tested
-  before accepting the feature.
+  practical large-project browsing. Asset nodes now expose rename, category
+  organization, duplicate, favorite, export and removal actions; failed
+  linked-workspace reads now appear in the tree and status. Browser coverage
+  for all layer/reference/material/atlas types, practical large projects and
+  linked-member operations remains open.
+- [x] Add direct material/fabric asset-to-region dragging from the offline
+  library. Preview stages image/settings without pushing history or persisting
+  recovery state; hit testing honors region bounds, polygon/contour holes and
+  run masks, and any overlapping locked region refuses the drop. Apply creates
+  one image/settings history checkpoint so undo/redo restore the corresponding
+  material settings and scope; cancel/failure restores the prior material,
+  settings, sampling handles, selection and inspector without consuming redo.
+  External file drops remain available. Focused drag/cancel/locked-target/
+  apply/undo/redo and preset-failure rollback tests passed in the full
+  301-test Atlas UI, material, Details, shading, workflow, asset-library and
+  workspace run on Linux/offscreen (three existing Pillow deprecation
+  warnings). This is targeted functional evidence, not complete Atlas
+  workflow acceptance.
 - [ ] Verify opening an atlas through the primary toolbar and complete
   import/select/edit/preview/cancel/apply/undo/save/export flows using
   representative real assets and native file dialogs. Current automated pixel
@@ -3079,11 +3087,13 @@ relevant code and validation scope are unchanged.
   dimensions across available themes, font extremes, and DPI 1/1.5/2, including
   resizable panel behavior and each contextual workflow. Current captures do
   not establish the full visual acceptance matrix or correct material/art
-  quality. Latest synthetic Linux/offscreen captures at 640×480 and 1280×720
-  show the region and material contextual actions without overlap; this is
-  limited evidence for the earlier card layout, not the full visual acceptance
-  matrix for the reorganized pages. The implementing agent inspected one
-  populated region screenshot after that reorganization; it was not retained.
+  quality. Fresh synthetic Linux/offscreen desktop and compact captures were
+  inspected while previewing a material on a populated atlas; compact mode
+  with the browser open gives the canvas very little width, and the inspector
+  still requires vertical scrolling. These captures are limited evidence, not
+  representative game-texture results, the full theme/font/DPI matrix, native
+  Windows execution or physical mixed-DPI testing. The compact browser can be
+  collapsed to recover canvas space.
 - [ ] Continue the dedicated milestone without closing existing acceptance:
   dialog geometry and contextual actions; opaque/material detection and
   full-resolution memory bounds; editable contours and candidate review;

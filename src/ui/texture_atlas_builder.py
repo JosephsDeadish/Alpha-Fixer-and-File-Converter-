@@ -1905,9 +1905,12 @@ class TextureAtlasBuilder(QWidget):
                 0, Qt.ItemDataRole.UserRole, ("import_material",)
             )
         else:
-            QTreeWidgetItem(
+            material_item = QTreeWidgetItem(
                 materials,
-                [f"Loaded material · {self._material.width} × {self._material.height}"],
+                [f"Loaded material · {self._material_name.text()}"],
+            )
+            material_item.setData(
+                0, Qt.ItemDataRole.UserRole, ("material",)
             )
 
         references = section("References", 0)
@@ -1983,7 +1986,7 @@ class TextureAtlasBuilder(QWidget):
             return None
         kind = navigation[0]
         if kind not in (
-                "region", "detail", "shading", "asset", "reference",
+                "region", "detail", "shading", "asset", "material", "reference",
                 "import_material", "workspace_member"):
             return None
         if kind in ("region", "detail", "shading"):
@@ -1999,6 +2002,8 @@ class TextureAtlasBuilder(QWidget):
         elif kind == "asset":
             self._inspector.setCurrentIndex(self._asset_library_tab_index)
             self._select_library_asset(navigation[1])
+        elif kind == "material":
+            self._inspector.setCurrentIndex(1)
         menu = QMenu(self._project_browser)
 
         def action(label, callback, enabled=True):
@@ -2020,7 +2025,7 @@ class TextureAtlasBuilder(QWidget):
             action("Move down", lambda: self._move_detail(-1), index > 0)
             action("Move up", lambda: self._move_detail(1), index + 1 < len(records))
             action("Remove layer", self._remove_detail)
-        else:
+        elif kind == "shading":
             visible = bool(records[index].get("visible", True))
             action("Hide layer" if visible else "Show layer",
                    lambda: self._shading_visible.setChecked(not visible))
@@ -2040,6 +2045,13 @@ class TextureAtlasBuilder(QWidget):
             )
             action("Export asset…", self._export_library_asset)
             action("Remove asset", self._delete_library_asset)
+        elif kind == "material":
+            action("Preview material", self._preview_material_from_toolbar,
+                   self._material_targets_available())
+            action("Apply material", self._apply_material,
+                   self._material_targets_available())
+            action("Import or replace material…",
+                   lambda: self._start_import("_load_material"))
         elif kind == "reference":
             action(
                 "Load or replace reference alpha…",
@@ -2114,6 +2126,9 @@ class TextureAtlasBuilder(QWidget):
             self._inspector.setCurrentIndex(self._asset_library_tab_index)
             if not self._select_library_asset(navigation[1]):
                 self._set_status("That asset is hidden by the current library filters.")
+            return
+        if kind == "material":
+            self._inspector.setCurrentIndex(1)
             return
         if kind == "workspace_member":
             self._open_workspace_member(navigation[1], navigation[2])
@@ -3373,10 +3388,13 @@ class TextureAtlasBuilder(QWidget):
             ) % 2 == 1
         if region.get("mask_runs") is not None:
             local_pixel_x, local_pixel_y = int(local_x), int(local_y)
-            return any(
-                run_y == local_pixel_y and left <= local_pixel_x < right
-                for run_y, left, right in region["mask_runs"]
-            )
+            for run_y, left, right in region["mask_runs"]:
+                if run_y > local_pixel_y:
+                    break
+                if (run_y == local_pixel_y
+                        and left <= local_pixel_x < right):
+                    return True
+            return False
         return True
 
     def _handle_library_asset_drop(self, asset_id: str, position: QPointF) -> None:
@@ -3432,6 +3450,14 @@ class TextureAtlasBuilder(QWidget):
             "selection": self._selected,
             "scope": self._material_scope.currentData(),
             "inspector_index": self._inspector.currentIndex(),
+            "asset_selection": self._selected_library_asset_id(),
+            "browser_selection": (
+                self._project_browser.currentItem().data(
+                    0, Qt.ItemDataRole.UserRole
+                )
+                if self._project_browser.currentItem() is not None else None
+            ),
+            "autosave_pending": self._autosave_timer.isActive(),
             "target_index": target,
             "target_token": self._region_token(self._regions[target]),
             "target_region": copy.deepcopy(self._regions[target]),
@@ -3449,7 +3475,10 @@ class TextureAtlasBuilder(QWidget):
         self._material_name.setText(
             f"{asset['name']} · {material.width} × {material.height}"
         )
+        self._select_library_asset(asset_id)
         self._inspector.setCurrentIndex(1)
+        self._refresh_project_browser()
+        self._set_project_browser_selection(("region", target))
         self._refresh_clothing_guides()
         preset = {"name": asset["name"], "settings": settings}
         self._material_presets.append(preset)
@@ -3469,6 +3498,7 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._material_drop_transaction is not None:
             self._material_live_preview.setChecked(True)
+            self._material_preview_timer.stop()
             self._show_material_preview()
             if self._preview_kind != "material":
                 self._restore_material_drop_transaction(
@@ -3510,12 +3540,36 @@ class TextureAtlasBuilder(QWidget):
                 self._selected = selection
                 self._region_list.setCurrentRow(selection)
                 self._select_region(selection)
+            if transaction["asset_selection"] is not None:
+                self._select_library_asset(transaction["asset_selection"])
+            else:
+                self._asset_list.setCurrentRow(-1)
+                self._asset_selection_changed()
             self._refresh_clothing_guides()
             self._update_material_action_state()
+            self._refresh_project_browser()
+            self._set_project_browser_selection(
+                transaction["browser_selection"]
+            )
             self._refresh_canvas()
             self._set_status(message)
         finally:
             self._material_drop_restoring = False
+        if transaction["autosave_pending"]:
+            self._schedule_autosave()
+
+    def _set_project_browser_selection(self, navigation) -> None:
+        browser = self._project_browser
+        if navigation is None:
+            browser.setCurrentItem(None)
+            return
+        for section_index in range(browser.topLevelItemCount()):
+            section = browser.topLevelItem(section_index)
+            for child_index in range(section.childCount()):
+                item = section.child(child_index)
+                if item.data(0, Qt.ItemDataRole.UserRole) == navigation:
+                    browser.setCurrentItem(item)
+                    return
 
     def _asset_selection_changed(self, *_args) -> None:
         asset = self._selected_library_asset()
@@ -3998,6 +4052,7 @@ class TextureAtlasBuilder(QWidget):
                     self._refresh_material_preset_list()
                 self._inspector.setCurrentIndex(1)
                 self._update_material_action_state()
+                self._refresh_project_browser()
                 if self._material_targets_available():
                     self._preview_material_from_toolbar()
                     self._set_status(
@@ -6465,50 +6520,69 @@ class TextureAtlasBuilder(QWidget):
         except (TypeError, ValueError, OverflowError) as error:
             self._show_error("Cannot apply material preset", error)
             return False
-        if (record_history
-                and 0 <= self._history_index < len(self._history_material_settings)):
-            self._history_material_settings[self._history_index] = (
-                self._material_history_snapshot()
-            )
-        for key, control in (
-            ("material_opacity", self._material_opacity),
-            ("material_scale", self._material_scale),
-            ("material_rotation", self._material_rotation),
-            ("material_offset_x", self._material_offset_x),
-            ("material_offset_y", self._material_offset_y),
-            ("material_repeat_x", self._material_repeat_x),
-            ("material_repeat_y", self._material_repeat_y),
-            ("material_direction", self._material_direction),
-            ("material_bend_x", self._material_bend_x),
-            ("material_bend_y", self._material_bend_y),
-            ("material_variation", self._material_variation),
-            ("material_radial_center_x", self._material_radial_center_x),
-            ("material_radial_center_y", self._material_radial_center_y),
-            ("material_radial_radius", self._material_radial_radius),
-            ("material_radial_aspect", self._material_radial_aspect),
-            ("material_radial_seam_width", self._material_radial_seam_width),
-        ):
-            control.setValue(values[key])
-        mapping_index = self._material_mapping.findData(values["material_mapping"])
-        self._material_mapping.setCurrentIndex(mapping_index)
-        for key, control in (
-            ("material_repeat", self._material_repeat),
-            ("material_shading", self._material_shading),
-            ("material_mirror_x", self._material_mirror_x),
-            ("material_mirror_y", self._material_mirror_y),
-            ("material_custom_points", self._material_custom_points),
-        ):
-            control.setChecked(values[key])
-        for controls, point in zip(self._material_points, values["material_points"]):
-            for control, value in zip(controls, point):
-                control.setValue(value)
-        self._restore_mesh_settings(values)
-        self._restore_preset_interior_handles(
-            values["material_interior_handles"],
-            refresh_preview=record_history,
-            schedule_autosave=record_history,
+        previous_settings = self._material_history_snapshot()
+        previous_interior_sampling = copy.deepcopy(
+            self._interior_sampling_records
         )
+        try:
+            for key, control in (
+                ("material_opacity", self._material_opacity),
+                ("material_scale", self._material_scale),
+                ("material_rotation", self._material_rotation),
+                ("material_offset_x", self._material_offset_x),
+                ("material_offset_y", self._material_offset_y),
+                ("material_repeat_x", self._material_repeat_x),
+                ("material_repeat_y", self._material_repeat_y),
+                ("material_direction", self._material_direction),
+                ("material_bend_x", self._material_bend_x),
+                ("material_bend_y", self._material_bend_y),
+                ("material_variation", self._material_variation),
+                ("material_radial_center_x", self._material_radial_center_x),
+                ("material_radial_center_y", self._material_radial_center_y),
+                ("material_radial_radius", self._material_radial_radius),
+                ("material_radial_aspect", self._material_radial_aspect),
+                ("material_radial_seam_width", self._material_radial_seam_width),
+            ):
+                control.setValue(values[key])
+            mapping_index = self._material_mapping.findData(values["material_mapping"])
+            self._material_mapping.setCurrentIndex(mapping_index)
+            for key, control in (
+                ("material_repeat", self._material_repeat),
+                ("material_shading", self._material_shading),
+                ("material_mirror_x", self._material_mirror_x),
+                ("material_mirror_y", self._material_mirror_y),
+                ("material_custom_points", self._material_custom_points),
+            ):
+                control.setChecked(values[key])
+            for controls, point in zip(self._material_points, values["material_points"]):
+                for control, value in zip(controls, point):
+                    control.setValue(value)
+            self._restore_mesh_settings(values)
+            if "material_interior_handles" in preset.get("settings", {}):
+                self._restore_preset_interior_handles(
+                    values["material_interior_handles"],
+                    refresh_preview=record_history,
+                    schedule_autosave=record_history,
+                )
+        except Exception as error:
+            self._material_drop_restoring = True
+            try:
+                self._restore_material_history_snapshot(previous_settings)
+                self._interior_sampling_records = previous_interior_sampling
+                self._refresh_interior_sampling_controls()
+            finally:
+                self._material_drop_restoring = False
+            self._material_preview_timer.stop()
+            self._set_status(f"Material preset was not applied: {error}")
+            return False
         if record_history:
+            if 0 <= self._history_index < len(self._history_material_settings):
+                self._history_material_settings[self._history_index] = (
+                    previous_settings
+                )
+                self._history_interior_sampling[self._history_index] = (
+                    previous_interior_sampling
+                )
             self._push_history(material_settings=self._material_history_snapshot())
             self._schedule_autosave()
         name = preset.get("name", self._material_preset_combo.currentText())
@@ -10042,6 +10116,7 @@ class TextureAtlasBuilder(QWidget):
         if transaction is not None:
             target_index = transaction["target_index"]
             if (self._selected != target_index
+                    or self._material_scope.currentData() != "selected"
                     or not 0 <= target_index < len(self._regions)
                     or self._region_token(self._regions[target_index])
                     != transaction["target_token"]
@@ -13476,11 +13551,17 @@ class TextureAtlasBuilder(QWidget):
             for key in MATERIAL_PRESET_DEFAULTS if key in settings
         }
         snapshot["blend_width"] = settings["blend_width"]
+        if hasattr(self, "_material_scope"):
+            snapshot["material_scope"] = self._material_scope.currentData()
         return snapshot
 
     def _restore_material_history_snapshot(self, settings: dict) -> None:
         if "blend_width" in settings:
             self._seam_width.setValue(settings["blend_width"])
+        if "material_scope" in settings:
+            scope_index = self._material_scope.findData(settings["material_scope"])
+            if scope_index >= 0:
+                self._material_scope.setCurrentIndex(scope_index)
         for key, control in (
             ("material_opacity", self._material_opacity),
             ("material_scale", self._material_scale),

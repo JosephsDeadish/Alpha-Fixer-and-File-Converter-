@@ -48,6 +48,12 @@ The project browser filters item names and region groups. Right-click a region
 to lock, unlock, duplicate or remove it, or a detail or shading layer to
 change visibility, order or remove it. These actions use the existing editor
 and undo history; locked regions cannot be removed.
+The offline asset library supports renaming, category organization,
+duplication, favorites, export and removal. Drag a material or fabric asset
+onto an unlocked atlas region to preview it; Apply commits one undoable edit,
+while Cancel restores the prior material and settings without changing atlas
+pixels or discarding redo history. Drops onto irregular boundaries, holes or
+locked overlaps are rejected.
 
 The **Shading & Depth** inspector provides editable, reorderable highlight and
 shadow layers with color, blend, strength, opacity, visibility, region

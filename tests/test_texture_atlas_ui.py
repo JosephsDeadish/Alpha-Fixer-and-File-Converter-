@@ -1182,6 +1182,12 @@ def test_material_asset_drop_cancel_preserves_settings_handles_and_redo(atlas_bu
     original_pixels = builder._working_image.tobytes()
     original_material = builder._material
     original_handles = copy.deepcopy(builder._interior_sampling_records)
+    original_browser_item = builder._project_browser.currentItem()
+    original_browser_selection = (
+        original_browser_item.data(0, Qt.ItemDataRole.UserRole)
+        if original_browser_item is not None else None
+    )
+    autosave_pending = builder._autosave_timer.isActive()
     asset = _material_asset(settings={"material_opacity": 27})
     builder._asset_library["assets"] = [asset]
 
@@ -1189,10 +1195,14 @@ def test_material_asset_drop_cancel_preserves_settings_handles_and_redo(atlas_bu
 
     assert builder._preview_kind == "material"
     assert builder._material_opacity.value() == 27
+    assert not builder._material_preview_timer.isActive()
     assert builder._working_image.tobytes() == original_pixels
     assert builder._history_index == history_index
     assert len(builder._history) == history_length
     assert builder._history_index + 1 < len(builder._history)
+    assert builder._project_browser.currentItem().data(
+        0, Qt.ItemDataRole.UserRole
+    ) == ("region", 0)
     builder._cancel_material_preview()
     assert builder._material is original_material
     assert builder._material_name.text() == "Prior material"
@@ -1202,6 +1212,12 @@ def test_material_asset_drop_cancel_preserves_settings_handles_and_redo(atlas_bu
     assert builder._history_index == history_index
     assert len(builder._history) == history_length
     assert builder._history_index + 1 < len(builder._history)
+    assert builder._autosave_timer.isActive() == autosave_pending
+    restored_item = builder._project_browser.currentItem()
+    assert (
+        restored_item.data(0, Qt.ItemDataRole.UserRole)
+        if restored_item is not None else None
+    ) == original_browser_selection
 
 
 def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_builder):
@@ -1209,12 +1225,21 @@ def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_bu
     builder._add_region_from_selection(2, 2, 10, 10)
     builder._material_shading.setChecked(False)
     builder._material_opacity.setValue(41)
+    builder._material_scope.setCurrentIndex(
+        builder._material_scope.findData("all")
+    )
     original_pixels = builder._working_image.tobytes()
     asset = _material_asset(settings={"material_opacity": 100})
     builder._asset_library["assets"] = [asset]
     builder._handle_library_asset_drop(asset["id"], QPointF(3, 3))
 
     applied_pixels = builder._preview_image.tobytes()
+    assert builder._project_browser.currentItem().data(
+        0, Qt.ItemDataRole.UserRole
+    ) == ("region", 0)
+    assert builder._selected_library_asset_id() == asset["id"]
+    material_node = _browser_section(builder, "Materials").child(0)
+    assert "Dropped cloth" in material_node.text(0)
     builder._apply_material()
     assert builder._material_drop_transaction is None
     assert builder._working_image.tobytes() == applied_pixels
@@ -1222,9 +1247,11 @@ def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_bu
     builder.undo()
     assert builder._working_image.tobytes() == original_pixels
     assert builder._material_opacity.value() == 41
+    assert builder._material_scope.currentData() == "all"
     builder.redo()
     assert builder._working_image.tobytes() == applied_pixels
     assert builder._material_opacity.value() == 100
+    assert builder._material_scope.currentData() == "selected"
 
 
 def test_asset_library_drag_drop_reaches_canvas_material_transaction(
@@ -1334,6 +1361,18 @@ def test_project_asset_management_renames_categorizes_and_duplicates(
         ("Linen", "Garments"), ("Linen copy", "Garments"),
     ]
     assert stored[0]["id"] != stored[1]["id"]
+
+
+def test_missing_linked_workspace_is_visible_in_project_browser(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._atlas_workspace_path = str(tmp_path / "missing-workspace.json")
+    builder._refresh_project_browser()
+    atlas_section = _browser_section(builder, "Atlases")
+    error_item = atlas_section.child(1)
+    assert "Workspace unavailable" in error_item.text(0)
+    assert error_item.toolTip(0)
+    assert "could not be read" in builder._status.text()
 
 
 def test_project_browser_filters_and_keeps_section_expansion(atlas_builder):

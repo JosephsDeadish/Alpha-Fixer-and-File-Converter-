@@ -271,6 +271,45 @@ def test_free_interior_handles_roundtrip_through_material_presets(builder):
     assert builder._interior_sampling_record() is None
     builder.undo()
     assert builder._interior_sampling_record()["handles"][0]["point"] == pytest.approx([4, 3])
+    settings_without_handles = dict(saved)
+    settings_without_handles.pop("material_interior_handles")
+    builder._material_presets.append({
+        "name": "Unspecified handles",
+        "settings": settings_without_handles,
+    })
+    builder._refresh_material_preset_list()
+    builder._material_preset_combo.setCurrentIndex(
+        builder._material_preset_combo.findText("Unspecified handles")
+    )
+    builder._apply_material_preset()
+    assert builder._interior_sampling_record()["handles"][0]["point"] == pytest.approx([4, 3])
+
+
+def test_failed_preset_handle_restore_rolls_back_settings_and_history(builder):
+    builder._material_opacity.setValue(64)
+    original_settings = builder._material_history_snapshot()
+    history_index = builder._history_index
+    history_length = len(builder._history)
+    settings = builder._project_settings()
+    settings["material_opacity"] = 19
+    builder._material_presets.append({
+        "name": "Invalid staged handle restore",
+        "settings": settings,
+    })
+    builder._refresh_material_preset_list()
+    builder._material_preset_combo.setCurrentIndex(
+        builder._material_preset_combo.findText("Invalid staged handle restore")
+    )
+    with patch.object(
+            builder, "_restore_preset_interior_handles",
+            side_effect=ValueError("injected handle restoration failure")):
+        assert not builder._apply_material_preset()
+
+    assert builder._material_opacity.value() == 64
+    assert builder._material_history_snapshot() == original_settings
+    assert builder._history_index == history_index
+    assert len(builder._history) == history_length
+    assert "was not applied" in builder._status.text()
 
 
 def test_radial_material_controls_preview_apply_and_restore(builder, tmp_path):
