@@ -11,7 +11,9 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QMessageBox, QPushButton, QSpinBox,
+)
 
 from src.core.settings_manager import SettingsManager
 from src.core.texture_atlas_anatomy import default_body_layout
@@ -1309,6 +1311,51 @@ def test_material_contrast_match_preserves_reference_undertone():
 
     np.testing.assert_allclose(matched_mean, baseline_mean, atol=0.5)
     assert not np.array_equal(np.asarray(matched), pixels)
+
+
+def test_reconstruction_preview_updates_tuning_before_apply(builder):
+    before = Image.new("RGBA", (8, 8), (40, 60, 80, 255))
+    after = Image.new("RGBA", (8, 8), (100, 120, 140, 255))
+    candidate_layer = {
+        "match_strength": 65,
+        "match_contrast": 60,
+        "match_lighting": 65,
+        "match_grain": 50,
+        "feather": 3,
+    }
+    refreshed_settings = []
+
+    def render_candidate():
+        refreshed_settings.append(candidate_layer["match_lighting"])
+        return Image.new("RGBA", (8, 8), (200, 180, 160, 255))
+
+    def adjust_dialog(dialog):
+        lighting = dialog.findChild(
+            QSpinBox, "reconstruction_match_lighting",
+        )
+        assert lighting is not None
+        lighting.setValue(27)
+        QTest.qWait(220)
+        assert refreshed_settings == [27]
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert buttons is not None
+        buttons.button(QDialogButtonBox.StandardButton.Apply).click()
+        return dialog.result()
+
+    try:
+        with patch.object(QDialog, "exec", new=adjust_dialog):
+            accepted = builder._confirm_reconstruction_preview(
+                before, after, "Fabric patch",
+                candidate_layer=candidate_layer,
+                render_candidate=render_candidate,
+            )
+    finally:
+        before.close()
+        after.close()
+
+    assert accepted
+    assert candidate_layer["match_lighting"] == 27
+    assert refreshed_settings == [27]
 
 
 @pytest.mark.parametrize("surface", ["character", "fabric", "environment"])

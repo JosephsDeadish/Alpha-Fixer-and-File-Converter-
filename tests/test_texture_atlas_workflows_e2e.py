@@ -167,8 +167,13 @@ def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
 
     previews = []
 
-    def cancel_preview(before, after, region_name):
+    def cancel_preview(
+            before, after, region_name, *, candidate_layer, render_candidate):
         previews.append((before.tobytes(), after.tobytes(), region_name))
+        candidate_layer["match_lighting"] = 0
+        refreshed = render_candidate()
+        previews.append((after.tobytes(), refreshed.tobytes(), region_name))
+        refreshed.close()
         return False
 
     with patch(
@@ -181,22 +186,31 @@ def test_guided_surface_reconstruction_previews_masks_matches_and_undoes(
         history_before = builder._history_index
         builder._reconstruct_surface_from_reference()
     assert previews and previews[0][0] != previews[0][1]
+    assert previews[1][0] != previews[1][1]
     assert previews[0][2] == "Damaged fabric"
     assert builder._detail_layers == []
     assert builder._history_index == history_before
     np.testing.assert_array_equal(np.asarray(builder._working_image), original)
 
+    def adjust_preview(
+            _before, _after, _region_name, *, candidate_layer, render_candidate):
+        candidate_layer["match_strength"] = 25
+        refreshed = render_candidate()
+        refreshed.close()
+        return True
+
     with patch(
             "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
             return_value=(str(reference_path), "PNG")), patch.object(
-                builder, "_confirm_reconstruction_preview", return_value=True), patch.object(
+                builder, "_confirm_reconstruction_preview",
+                side_effect=adjust_preview), patch.object(
                     builder, "_show_error",
                     side_effect=lambda title, error: pytest.fail(f"{title}: {error}")):
         builder._reconstruct_surface_from_reference()
     assert len(builder._detail_layers) == 1
     layer = builder._detail_layers[0]
     assert layer["name"].startswith("Damaged fabric reference")
-    assert layer["match_strength"] > 0
+    assert layer["match_strength"] == 25
     assert layer["match_profile"] is not None
     assert layer["feather"] == 3
     assert layer["conform"]["region_signature"] == region_signature(

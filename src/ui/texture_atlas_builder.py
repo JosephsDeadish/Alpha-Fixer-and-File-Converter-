@@ -5545,7 +5545,7 @@ class TextureAtlasBuilder(QWidget):
         )
         if not path:
             return
-        before = after = None
+        before = after = preview_base = None
         try:
             if region["width"] * region["height"] > MAX_LAYER_PIXELS:
                 raise ValueError(
@@ -5639,21 +5639,32 @@ class TextureAtlasBuilder(QWidget):
                         "interior_points": copy.deepcopy(interior_points),
                     }
             layers = validate_layers(self._detail_layers + [layer])
-            before = _render_atlas(
-                self._working_image, self._regions,
-                self._detail_layers, self._shading_layers,
-            )
+            with _render_atlas(
+                    self._working_image, self._regions,
+                    self._detail_layers, self._shading_layers) as current:
+                preview_base = current.crop(box)
+            before = preview_base.copy()
             before.thumbnail((420, 300), Image.Resampling.LANCZOS)
-            after = _render_atlas(
-                self._working_image, self._regions, layers, self._shading_layers,
+            candidate_layer = layers[-1]
+            after = self._render_reconstruction_candidate(
+                preview_base, region, candidate_layer,
             )
             after.thumbnail((420, 300), Image.Resampling.LANCZOS)
+
+            def render_candidate():
+                return self._render_reconstruction_candidate(
+                    preview_base, region, candidate_layer,
+                )
+
             if not self._confirm_reconstruction_preview(
-                    before, after, region.get("name", "Selected surface")):
+                    before, after, region.get("name", "Selected surface"),
+                    candidate_layer=candidate_layer,
+                    render_candidate=render_candidate):
                 self._set_status(
                     "Surface reconstruction cancelled; atlas, Details and history are unchanged."
                 )
                 return
+            layers = validate_layers(layers)
             self._detail_layers = layers
             self._detail_commit(
                 len(layers) - 1,
@@ -5662,42 +5673,136 @@ class TextureAtlasBuilder(QWidget):
         except Exception as error:
             self._show_error("Cannot reconstruct surface from reference", error)
         finally:
-            for image in (before, after):
+            for image in (before, after, preview_base):
                 if image is not None:
                     image.close()
 
-    def _confirm_reconstruction_preview(self, before, after, region_name) -> bool:
+    def _render_reconstruction_candidate(self, base_preview, region, layer):
+        local_region = copy.deepcopy(region)
+        local_region.update(x=0, y=0)
+        local_layer = copy.deepcopy(layer)
+        local_layer.update(
+            x=layer["x"] - region["x"],
+            y=layer["y"] - region["y"],
+        )
+        if local_layer["conform"] is not None:
+            local_layer["conform"]["region_index"] = 0
+            local_layer["conform"]["region_signature"] = region_signature(
+                local_region
+            )
+        with render_details(base_preview, [local_region], [local_layer]) as preview:
+            return preview.copy()
+
+    def _confirm_reconstruction_preview(
+            self, before, after, region_name, *, candidate_layer,
+            render_candidate) -> bool:
         dialog = QDialog(self)
         dialog.setWindowTitle("Surface Reconstruction Preview")
-        dialog.resize(780, 500)
+        dialog.resize(900, 700)
         layout = QVBoxLayout(dialog)
         note = QLabel(
-            f"Reference fitted to {region_name}. Review the contour-aware, "
-            "adaptively matched composite. Apply adds one editable Details layer; "
-            "the base atlas is unchanged. Texture edits do not change model geometry."
+            f"Reference fitted to {region_name}. Tune the material match and edge "
+            "blend; the selected-region preview refreshes as you adjust. Apply "
+            "adds one editable Details layer; the base atlas is unchanged. Texture "
+            "edits do not change model geometry."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
         images = QHBoxLayout()
+        after_view = None
         for caption, image in (("Before", before), ("Reference reconstruction", after)):
             panel = QVBoxLayout()
             preview = QLabel()
             preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
             preview.setPixmap(_pil_to_pixmap(image))
+            if caption == "Reference reconstruction":
+                after_view = preview
             label = QLabel(caption)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             panel.addWidget(preview, 1)
             panel.addWidget(label)
             images.addLayout(panel, 1)
-        layout.addLayout(images, 1)
+        layout.addLayout(images, 2)
+
+        controls_box = QGroupBox("Adaptive match and edge blend")
+        controls_layout = QFormLayout(controls_box)
+        controls = {}
+        for key, label, maximum, suffix in (
+                ("match_strength", "Color and undertone", 100, "%"),
+                ("match_contrast", "Contrast", 100, "%"),
+                ("match_lighting", "Directional lighting", 100, "%"),
+                ("match_grain", "Surface grain", 100, "%"),
+                ("feather", "Contour edge blend", 32, " px")):
+            control = QSpinBox(dialog)
+            control.setObjectName(f"reconstruction_{key}")
+            control.setRange(0, maximum)
+            control.setSuffix(suffix)
+            control.setValue(candidate_layer[key])
+            control.setAccessibleName(f"Reconstruction {label.lower()}")
+            controls_layout.addRow(label, control)
+            controls[key] = control
+        layout.addWidget(controls_box)
+        preview_status = QLabel("Preview updates after a short pause.")
+        preview_status.setWordWrap(True)
+        layout.addWidget(preview_status)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Apply
             | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.accepted.connect(dialog.accept)
+        apply_button = buttons.button(QDialogButtonBox.StandardButton.Apply)
+        refresh_timer = QTimer(dialog)
+        refresh_timer.setSingleShot(True)
+        refresh_timer.setInterval(180)
+        preview_state = {"dirty": False, "image": None}
+
+        def refresh_preview():
+            for key, control in controls.items():
+                candidate_layer[key] = control.value()
+            try:
+                updated = render_candidate()
+                updated.thumbnail((420, 300), Image.Resampling.LANCZOS)
+                after_view.setPixmap(_pil_to_pixmap(updated))
+            except Exception as error:
+                preview_status.setText(f"Preview could not be updated: {error}")
+                apply_button.setEnabled(False)
+                preview_state["dirty"] = False
+                return False
+            previous = preview_state["image"]
+            preview_state["image"] = updated
+            if previous is not None:
+                previous.close()
+            preview_status.setText(
+                "Preview updated. Apply keeps these settings in the editable layer."
+            )
+            apply_button.setEnabled(True)
+            preview_state["dirty"] = False
+            return True
+
+        def schedule_preview(_value):
+            preview_state["dirty"] = True
+            preview_status.setText("Updating selected-region preview…")
+            refresh_timer.start()
+
+        def apply_preview():
+            if preview_state["dirty"]:
+                refresh_timer.stop()
+                if not refresh_preview():
+                    return
+            dialog.accept()
+
+        for control in controls.values():
+            control.valueChanged.connect(schedule_preview)
+        refresh_timer.timeout.connect(refresh_preview)
+        apply_button.clicked.connect(apply_preview)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        return dialog.exec() == QDialog.DialogCode.Accepted
+        try:
+            return dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            refresh_timer.stop()
+            if preview_state["image"] is not None:
+                preview_state["image"].close()
 
     def _import_detail(self) -> None:
         if not self._require_image():
