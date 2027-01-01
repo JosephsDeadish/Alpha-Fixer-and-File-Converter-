@@ -17,6 +17,8 @@ import math
 import os
 from pathlib import Path
 
+from .continuous_material_options import validate_contain_transform
+
 SCHEMA = "formatomancer.continuous-material"
 VERSION = 1
 MAX_PROJECT_BYTES = 64 * 1024
@@ -104,6 +106,14 @@ def validate_project(data):
             raise ValueError(f"Invalid {name}: expected a number in [{minimum}, {maximum}]")
         if name not in INTEGER_CONTROLS and abs(value * 100 - round(value * 100)) > 1e-7:
             raise ValueError(f"Invalid {name}: at most two decimal places are supported")
+    validate_contain_transform(
+        repeat=controls["mapping"] == "repeat",
+        fit_mode=controls["fit_mode"],
+        rotation=controls["rotation"],
+        direction=controls["direction"],
+        offset=(controls["offset_x"], controls["offset_y"]),
+        bend=(controls["bend_x"], controls["bend_y"]),
+    )
     live = data.get("live_preview", True)
     if type(live) is not bool:
         raise ValueError("Invalid live_preview: expected a boolean")

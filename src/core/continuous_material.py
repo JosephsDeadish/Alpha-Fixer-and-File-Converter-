@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from . import texture_atlas
+from .continuous_material_options import validate_contain_transform
 
 
 MAX_IMAGES = 64
@@ -122,15 +123,10 @@ def apply_continuous_material(
         mirror_axes = tuple(mirror)
     else:
         raise ValueError("mirror must be a bool or a horizontal/vertical bool pair")
-    if not repeat and fit_mode == "contain" and (
-        tuple(offset) != (0, 0)
-        or tuple(bend) != (0.0, 0.0)
-        or not math.isclose(math.sin(math.radians(rotation + direction)), 0.0, abs_tol=1e-12)
-        or not math.isclose(math.cos(math.radians(rotation + direction)), 1.0, abs_tol=1e-12)
-    ):
-        raise ValueError(
-            "contain fit does not support rotation, offset, or bend when repeating is disabled"
-        )
+    validate_contain_transform(
+        repeat=repeat, fit_mode=fit_mode, rotation=rotation, direction=direction,
+        offset=offset, bend=bend,
+    )
 
     image_ids = list(images)
     normalized_origins = {}

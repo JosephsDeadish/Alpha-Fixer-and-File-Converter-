@@ -648,6 +648,59 @@ def test_project_roundtrip_portable_masks_controls_and_alpha(
             assert image.tobytes() == expected[slot]
 
 
+@pytest.mark.parametrize(("name", "value"), [
+    ("rotation", 10), ("direction", 10),
+    ("offset_x", 1), ("offset_y", -1),
+    ("bend_x", 0.1), ("bend_y", -0.1),
+])
+def test_contain_project_rejects_unsupported_transforms_on_save_and_load(
+    dialog, tmp_path, name, value
+):
+    project = real_project(dialog, tmp_path / "assets")
+    dialog.mapping_box.setCurrentIndex(1)
+    dialog.fit_mode_box.setCurrentIndex(dialog.fit_mode_box.findData("contain"))
+    for control in (dialog.rotation_box, dialog.direction_box, dialog.offset_x,
+                    dialog.offset_y, dialog.bend_x, dialog.bend_y):
+        control.setValue(0)
+    dialog.save_project(str(project))
+    dialog.refresh_preview()
+    before = project.read_bytes()
+    results = dict(dialog._results)
+
+    data = json.loads(before)
+    data["controls"][name] = value
+    invalid_project = project.with_name("invalid.json")
+    invalid_project.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="contain fit does not support"):
+        dialog.load_project(str(invalid_project))
+    assert dialog._results == results
+    assert dialog.fit_mode_box.currentData() == "contain"
+    assert all(button.isEnabled() for button in dialog.save_buttons.values())
+
+    dialog._project_controls()[name].setValue(value)
+    new_project = project.with_name("new.json")
+    with pytest.raises(ValueError, match="contain fit does not support"):
+        dialog.save_project(str(new_project))
+    assert not new_project.exists()
+    assert project.read_bytes() == before
+
+
+@pytest.mark.parametrize(("rotation", "direction"), [(15, -15), (360, 0)])
+def test_contain_project_accepts_identity_net_rotation(dialog, tmp_path, rotation, direction):
+    project = real_project(dialog, tmp_path / "assets")
+    dialog.mapping_box.setCurrentIndex(1)
+    dialog.fit_mode_box.setCurrentIndex(dialog.fit_mode_box.findData("contain"))
+    for control in (dialog.offset_x, dialog.offset_y, dialog.bend_x, dialog.bend_y):
+        control.setValue(0)
+    dialog.rotation_box.setValue(rotation)
+    dialog.direction_box.setValue(direction)
+    dialog.save_project(str(project))
+    dialog.load_project(str(project))
+    assert dialog.rotation_box.value() == rotation
+    assert dialog.direction_box.value() == direction
+    assert all(button.isEnabled() for button in dialog.save_buttons.values())
+
+
 @pytest.mark.parametrize("asset,damage,message", [
     ("first.png", "missing", "first source"),
     ("second.png", "corrupt", "second source"),
