@@ -215,6 +215,8 @@ before the final material-selection default adjustment, followed by direct
 execution of the two adjusted selection regressions. This is not a full-suite
 or 4K/8K export acceptance run. Export still retains full-image snapshots and
 intermediates and the existing pixel and memory limits remain.
+The post-commit CodeQL run for `89b2aa5` timed out and was cancelled; it was
+not retried. Security analysis of the final change therefore remains open.
 
 ## Verified starting point
 
