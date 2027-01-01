@@ -1,7 +1,9 @@
 """Standalone seed-based atlas region selection dialog."""
 from __future__ import annotations
 
+from bisect import bisect_left
 from copy import deepcopy
+from itertools import islice
 
 import numpy as np
 from PIL import Image, ImageDraw, UnidentifiedImageError
@@ -20,8 +22,95 @@ from src.core.seed_color_region import (
 from .linked_edge_dialog import _ResponsiveAtlasDialog
 
 
-# Keep the synchronous, full-image refinement responsive and memory-bounded.
-_MAX_REFINEMENT_PIXELS = 1_000_000
+_REFINEMENT_CHUNK_WIDTH = 4096
+
+
+def _refinement_changes(image, region, connectivity, expand, checkpoint):
+    """Return changed horizontal runs, using bounded row chunks and a one-pixel halo."""
+    width, height = image.size
+    rows = {}
+    for row, left, right in region["mask_runs"]:
+        rows.setdefault(region["y"] + row, []).append(
+            (region["x"] + left, region["x"] + right)
+        )
+    for runs in rows.values():
+        runs.sort()
+    output_rows = sorted({
+        y + dy for y in rows for dy in ((-1, 0, 1) if expand else (0,))
+        if 0 <= y + dy < height
+    })
+    changes = []
+    output_count = 0
+    output_end = None
+    work = 0
+
+    def append_changes(y, start, bits):
+        boundaries = np.flatnonzero(np.diff(np.r_[False, bits, False]))
+        for left, right in zip(boundaries[::2], boundaries[1::2]):
+            left, right = start + int(left), start + int(right)
+            if changes and changes[-1][0] == y and changes[-1][2] == left:
+                changes[-1] = (y, changes[-1][1], right)
+            else:
+                changes.append((y, left, right))
+
+    for y in output_rows:
+        spans = []
+        source_rows = (y - 1, y, y + 1) if expand else (y,)
+        for source_y in source_rows:
+            for left, right in rows.get(source_y, ()):
+                spans.append((max(0, left - int(expand)),
+                              min(width, right + int(expand))))
+        merged = []
+        for left, right in sorted(spans):
+            if merged and left <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
+            else:
+                merged.append((left, right))
+        for span_left, span_right in merged:
+            for start in range(span_left, span_right, _REFINEMENT_CHUNK_WIDTH):
+                end = min(span_right, start + _REFINEMENT_CHUNK_WIDTH)
+                tile = np.zeros((3, end - start + 2), dtype=bool)
+                for index, source_y in enumerate((y - 1, y, y + 1)):
+                    runs = rows.get(source_y, ())
+                    first = max(0, bisect_left(runs, (start - 1,)) - 1)
+                    for left, right in islice(runs, first, None):
+                        if left >= end + 1:
+                            break
+                        left, right = max(left, start - 1), min(right, end + 1)
+                        if left < right:
+                            tile[index, left - start + 1:right - start + 1] = True
+                center = tile[1, 1:-1]
+                neighbors = [tile[0, 1:-1], tile[2, 1:-1],
+                             tile[1, :-2], tile[1, 2:]]
+                if connectivity == 8:
+                    neighbors += [tile[0, :-2], tile[0, 2:],
+                                  tile[2, :-2], tile[2, 2:]]
+                refined = center.copy()
+                for neighbor in neighbors:
+                    if expand:
+                        refined |= neighbor
+                    else:
+                        refined &= neighbor
+                if expand:
+                    with image.crop((start, y, end, y + 1)) as crop:
+                        with crop.getchannel("A") as alpha:
+                            refined &= np.asarray(alpha).reshape(-1) != 0
+                boundaries = np.flatnonzero(np.diff(np.r_[False, refined, False]))
+                for left, right in zip(boundaries[::2], boundaries[1::2]):
+                    left, right = start + int(left), start + int(right)
+                    if output_end != (y, left):
+                        output_count += 1
+                        if output_count > MAX_SEED_REGION_RUNS:
+                            raise ValueError(
+                                f"region exceeds the {MAX_SEED_REGION_RUNS:,}-run limit"
+                            )
+                    output_end = (y, right)
+                append_changes(y, start, refined != center)
+                work += 1
+                if work % 32 == 0:
+                    checkpoint()
+    checkpoint()
+    return changes, output_count
 
 
 def _qimage(image: Image.Image) -> QImage:
@@ -178,6 +267,7 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self._user_selected_candidate = False
         self._last_correction_point = None
         self._selection_progress = None
+        self._refinement_progress = None
         self._selection_in_progress_key = None
         self._selection_refresh_pending = False
         self._pending_done_result = None
@@ -290,9 +380,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self.contract_button = QPushButton("Contract mask 1 px")
         refinement_help = (
             "Change the current mask by one pixel using the selected connectivity. "
-            "Transparent and protected pixels cannot be added. Refinement is limited "
-            f"to images of {_MAX_REFINEMENT_PIXELS:,} pixels; it does not follow "
-            "material boundaries. Existing corrections are retained."
+            "Transparent and protected pixels cannot be added. Refinement does not "
+            "follow material boundaries. Existing corrections are retained."
         )
         for button in (self.expand_button, self.contract_button):
             button.setToolTip(refinement_help)
@@ -335,6 +424,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self.sensitivity_value.setText(f"{value}%")
 
     def _clear_selection(self) -> None:
+        if self._refinement_progress is not None:
+            self._refinement_progress.cancel()
         self._seed = None
         self._region = None
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
@@ -475,51 +566,70 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
     def _refine_mask(self, *, expand: bool) -> None:
         if (not self._allow_manual_correction or self._image is None
                 or self._region is None or self._selection_progress is not None
-                or self._image.width * self._image.height > _MAX_REFINEMENT_PIXELS):
+                or self._refinement_progress is not None):
             return
-        region = self._region
-        mask = np.zeros((self._image.height, self._image.width), dtype=bool)
-        for row, left, right in region["mask_runs"]:
-            mask[region["y"] + row, region["x"] + left:region["x"] + right] = True
+        progress = QProgressDialog("Refining mask…", "Cancel", 0, 0, self)
+        progress.setWindowTitle("Refining Atlas Region")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setAutoClose(False)
+        self._refinement_progress = progress
+        image, region = self._image, self._region
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.expand_button.setEnabled(False)
+        self.contract_button.setEnabled(False)
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(progress.show)
+        timer.start(350)
 
-        # Outside the image is unselected, including for erosion.
-        padded = np.pad(mask, 1, constant_values=False)
-        height, width = mask.shape
-        refined = mask.copy()
-        offsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
-        if self.connectivity.currentData() == 8:
-            offsets += [(-1, -1), (-1, 1), (1, -1), (1, 1)]
-        for dy, dx in offsets:
-            neighbor = padded[1 + dy:1 + dy + height, 1 + dx:1 + dx + width]
-            if expand:
-                refined |= neighbor
-            else:
-                refined &= neighbor
-        if expand:
-            refined &= np.asarray(self._image)[:, :, 3] != 0
-        changed = refined != mask
-        if not changed.any():
-            self.status.setText("The mask cannot be changed further in that direction.")
-            return
+        def checkpoint():
+            QApplication.processEvents()
+            if progress.wasCanceled():
+                raise SeedSelectionCancelled()
+
         try:
-            if self._region_from_membership(refined) is None:
+            changes, output_count = _refinement_changes(
+                image, region, self.connectivity.currentData(),
+                expand, checkpoint,
+            )
+            if not changes:
+                self.status.setText("The mask cannot be changed further in that direction.")
+                return
+            if not output_count:
                 self.status.setText("Cannot contract the mask to an empty selection.")
                 return
+            for y, left, right in changes:
+                box = (left, y, right, y + 1)
+                self._manual_add.paste(255 if expand else 0, box)
+                self._manual_erase.paste(0 if expand else 255, box)
+        except SeedSelectionCancelled:
+            if self._image is image and self._region is region:
+                self.status.setText("Mask refinement cancelled. Selection unchanged.")
+            return
         except ValueError as error:
             self.status.setText(f"Could not refine mask: {error}. Selection unchanged.")
             return
-
-        add = np.array(self._manual_add, copy=True)
-        erase = np.array(self._manual_erase, copy=True)
-        add[changed] = 255 if expand else 0
-        erase[changed] = 0 if expand else 255
-        with Image.fromarray(add, "L") as add_image:
-            self._manual_add.paste(add_image)
-        with Image.fromarray(erase, "L") as erase_image:
-            self._manual_erase.paste(erase_image)
+        finally:
+            timer.stop()
+            timer.deleteLater()
+            progress.close()
+            progress.deleteLater()
+            self._refinement_progress = None
+            pending_result = self._pending_done_result
+            self._pending_done_result = None
+            if pending_result is not None:
+                self.done(pending_result)
+                return
+            if self._image is image and self._region is region:
+                enabled = self._selection_progress is None
+                self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(enabled)
+                self.expand_button.setEnabled(enabled and self._allow_manual_correction)
+                self.contract_button.setEnabled(enabled and self._allow_manual_correction)
         self._update_selection()
 
     def _update_selection(self) -> None:
+        if self._refinement_progress is not None:
+            self._refinement_progress.cancel()
         if self._image is None or self._seed is None:
             return
         cache_key = (
@@ -696,10 +806,7 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
             overlay_image.close()
         self._region = region
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
-        can_refine = (
-            self._allow_manual_correction
-            and self._image.width * self._image.height <= _MAX_REFINEMENT_PIXELS
-        )
+        can_refine = self._allow_manual_correction
         self.expand_button.setEnabled(can_refine)
         self.contract_button.setEnabled(can_refine)
         candidate = self._candidate_options[self._selected_candidate_index]
@@ -722,6 +829,8 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
         self._update_selection()
 
     def _reject_candidate(self) -> None:
+        if self._refinement_progress is not None:
+            self._refinement_progress.cancel()
         index = self._selected_candidate_index
         if not 0 <= index < len(self._candidate_options):
             return
@@ -764,10 +873,15 @@ class SeedColorRegionDialog(_ResponsiveAtlasDialog):
     def accept(self) -> None:
         if (self._region is not None
                 and self.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
-                and self._selection_progress is None):
+                and self._selection_progress is None
+                and self._refinement_progress is None):
             super().accept()
 
     def done(self, result: int) -> None:
+        if self._refinement_progress is not None:
+            self._refinement_progress.cancel()
+            self._pending_done_result = result
+            return
         if self._selection_progress is not None:
             self._selection_progress.cancel()
             self._pending_done_result = result

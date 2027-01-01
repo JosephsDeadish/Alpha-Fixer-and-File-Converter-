@@ -2,7 +2,11 @@
 import numpy as np
 import pytest
 
-from src.core.alpha_processor import capture_atlas_evidence, detect_atlas_cells
+from src.core.alpha_processor import (
+    AtlasDetectionCancelled,
+    capture_atlas_evidence,
+    detect_atlas_cells,
+)
 
 
 def scan(alpha, **kwargs):
@@ -161,3 +165,40 @@ def test_capture_resets_on_exception_and_nesting():
         assert not outer
         detect_atlas_cells(np.ones((4, 4), dtype=np.uint8))
         assert outer["method"] == "inconclusive"
+
+
+def test_cancel_check_is_cooperative_and_stops_batched_work():
+    alpha = np.full((600, 600), 255, dtype=np.uint8)
+    checks = 0
+
+    def cancel_during_batches():
+        nonlocal checks
+        checks += 1
+        return checks >= 3
+
+    with pytest.raises(AtlasDetectionCancelled):
+        detect_atlas_cells(alpha, cancel_check=cancel_during_batches)
+    assert checks == 3
+
+    with pytest.raises(ValueError, match="cancel_check must be callable"):
+        detect_atlas_cells(alpha, cancel_check=True)
+
+
+def test_cancel_hook_does_not_change_numeric_results():
+    alpha = np.full((20, 20), 255, dtype=np.uint8)
+    rgb = np.zeros((20, 20, 3), dtype=np.uint8)
+    rgb[:10, :10] = (255, 0, 0)
+    rgb[:10, 10:] = (0, 255, 0)
+    rgb[10:, :10] = (0, 0, 255)
+    rgb[10:, 10:] = (255, 255, 0)
+
+    expected = detect_atlas_cells(alpha, rgb=rgb)
+    with capture_atlas_evidence() as baseline_evidence:
+        detect_atlas_cells(alpha, rgb=rgb)
+    with capture_atlas_evidence() as checked_evidence:
+        actual = detect_atlas_cells(
+            alpha, rgb=rgb.astype(np.float32), cancel_check=lambda: False,
+        )
+
+    assert actual == expected
+    assert checked_evidence == baseline_evidence

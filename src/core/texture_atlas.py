@@ -15,7 +15,10 @@ import re
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from .alpha_processor import compose_alpha_channels, detect_atlas_cells
+from .alpha_processor import (
+    AtlasDetectionCancelled as GridDetectionCancelled,
+    compose_alpha_channels, detect_atlas_cells,
+)
 from .atomic_output import staged_output_path
 from .contour_triangulation import (
     MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,
@@ -154,13 +157,17 @@ def detect_regions(
     rgba = image.convert("RGBA")
     try:
         pixels = np.asarray(rgba)
-        boxes = detect_atlas_cells(
-            pixels[:, :, 3].copy(),
-            min_size=min_size,
-            alpha_threshold=alpha_threshold,
-            seam_tolerance=seam_tolerance,
-            rgb=pixels[:, :, :3] if opaque_gutters else None,
-        )
+        try:
+            boxes = detect_atlas_cells(
+                pixels[:, :, 3].copy(),
+                min_size=min_size,
+                alpha_threshold=alpha_threshold,
+                seam_tolerance=seam_tolerance,
+                rgb=pixels[:, :, :3] if opaque_gutters else None,
+                **({"cancel_check": cancel_event.is_set} if cancel_event is not None else {}),
+            )
+        except GridDetectionCancelled as error:
+            raise AtlasDetectionCancelled("Atlas detection was cancelled") from error
         _check_detection_cancel(cancel_event)
         opaque_regions = []
         if (not boxes and opaque_gutters and alpha_threshold < 255
@@ -2023,6 +2030,19 @@ def build_silhouette_mapping_triangles(
     return tuple(mapped)
 
 
+_MATERIAL_FULL_RES_PIXELS = 2048 * 2048
+_MATERIAL_FULL_RES_BUDGET_BYTES = 384 * 1024 * 1024
+
+
+class AtlasMaterialCancelled(Exception):
+    """Raised when a cooperative material mapping request is cancelled."""
+
+
+def _check_material_cancel(cancel_event) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AtlasMaterialCancelled("Atlas material mapping was cancelled")
+
+
 def _material_map(
     size: tuple[int, int],
     tile: Image.Image,
@@ -2044,9 +2064,11 @@ def _material_map(
     radial_center: tuple[float, float] = (0.5, 0.5),
     radial_radius: float = 1.0,
     radial_aspect: float = 1.0,
+    cancel_event=None,
 ) -> Image.Image:
     """Sample a bounded-size texture map in chunks of target coordinates."""
     width, height = size
+    _check_material_cancel(cancel_event)
     if tile_pixels is None:
         tile_pixels = np.asarray(tile, dtype=np.uint8)
     mapped = np.empty((height, width, 3), dtype=np.uint8)
@@ -2067,6 +2089,7 @@ def _material_map(
                           - min(point[1] for point in perspective_points))
 
     for start in range(0, width * height, MATERIAL_MAP_CHUNK_PIXELS):
+        _check_material_cancel(cancel_event)
         indices = np.arange(
             start, min(start + MATERIAL_MAP_CHUNK_PIXELS, width * height),
             dtype=np.int64,
@@ -2112,6 +2135,7 @@ def _material_map(
                 mapped_x = np.zeros_like(px)
                 mapped_y = np.zeros_like(py)
                 for (a, b, c), (sa, sb, sc), determinant in mesh_triangles:
+                    _check_material_cancel(cancel_event)
                     bbox_min_x = max(0, math.floor(min(a[0], b[0], c[0]) * (width - 1)))
                     bbox_max_x = min(width - 1, math.ceil(max(a[0], b[0], c[0]) * (width - 1)))
                     bbox_min_y = max(0, math.floor(min(a[1], b[1], c[1]) * (height - 1)))
@@ -2208,6 +2232,7 @@ def _material_map(
         mapped.reshape((-1, 3))[start:start + len(indices)] = np.clip(
             np.rint(sampled), 0, 255
         ).astype(np.uint8)
+    _check_material_cancel(cancel_event)
     return Image.fromarray(mapped, "RGB")
 
 
@@ -2243,6 +2268,7 @@ def apply_material(
     radial_radius: float = 1.0,
     radial_aspect: float = 1.0,
     radial_seam_width: int = 4,
+    cancel_event=None,
     _tile_cache: dict | None = None,
 ) -> Image.Image:
     """Apply a repeating or fitted 2D material within an atlas region.
@@ -2271,20 +2297,25 @@ def apply_material(
 
     The result retains source alpha and, by default, modulates material color
     with source luminance. The returned image is the region crop, not a full
-    atlas. Sampling uses bounded chunks and rejects regions larger than
-    ``MAX_MATERIAL_PIXELS`` or meshes exceeding ``MESH_MAX_PIXEL_TESTS``.
+    atlas. Sampling uses bounded chunks. Regions above ``MAX_MATERIAL_PIXELS``
+    are limited to 2048² pixels and subject to a conservative working-memory
+    estimate; mesh raster-work limits still apply.
     Atlas coordinates are available for planar mapping;
     a non-repeating material is fitted to the atlas instead of the region.
     ``contour_sample_points`` optionally overrides material coordinates at
     silhouette vertices without changing the region geometry or source alpha.
     ``interior_sample_points`` places local interior silhouette sampling
     handles with normalized material coordinates.
+    ``cancel_event`` may be a threading.Event-like object. Cancellation raises
+    ``AtlasMaterialCancelled`` without returning a partial image. Checks occur
+    between sampling chunks and preparation stages, not inside Pillow calls.
     """
+    _check_material_cancel(cancel_event)
     _validate_atlas(original)
     _validate_atlas(material)
     box = _region_box(region, original.size)
     width, height = box[2] - box[0], box[3] - box[1]
-    if width * height > MAX_MATERIAL_PIXELS:
+    if width * height > _MATERIAL_FULL_RES_PIXELS:
         raise ValueError("Material region exceeds the pixel working limit")
     transform_numbers = (opacity, scale, rotation, direction, variation)
     if (any(not isinstance(value, (int, float)) or isinstance(value, bool)
@@ -2383,41 +2414,68 @@ def apply_material(
     if perspective_quad is not None:
         _material_perspective_transform(perspective_quad)
 
-    generated_mask = _region_shape_mask((width, height), region)
-    combined_mask = None
-    if generated_mask is not None:
-        if mask is None:
-            mask = generated_mask
-        else:
-            provided_mask = mask.convert("L")
-            try:
-                combined_mask = ImageChops.multiply(provided_mask, generated_mask)
-            finally:
-                provided_mask.close()
-            mask = combined_mask
-    perspective_mask = None
-    if perspective_quad is not None:
-        perspective_mask = Image.new("L", (width, height), 0)
-        ImageDraw.Draw(perspective_mask).polygon(
-            [(round(x), round(y)) for x, y in perspective_quad], fill=255
+    _check_material_cancel(cancel_event)
+    if repeat:
+        tile_width = max(1, round(material.width * scale))
+        tile_height = max(1, round(material.height * scale))
+        if tile_width * tile_height > MAX_ATLAS_PIXELS:
+            raise ValueError("Scaled material tile exceeds the pixel working limit")
+    elif mapping in ("planar", "mesh"):
+        tile_width, tile_height = (
+            original.size if coordinate_space == "atlas" else (width, height)
         )
-        if mask is None:
-            mask = perspective_mask
-        else:
-            region_mask = mask.convert("L")
-            try:
-                next_mask = ImageChops.multiply(region_mask, perspective_mask)
-            finally:
-                region_mask.close()
-            if combined_mask is not None:
-                combined_mask.close()
-            combined_mask = next_mask
-            mask = combined_mask
-
-    source = original.crop(box).convert("RGBA")
+    else:
+        tile_width, tile_height = material.size
+    if width * height > MAX_MATERIAL_PIXELS:
+        # Include region intermediates, two cached tile copies, material
+        # conversion, atlas output/protection and bounded NumPy sampling work.
+        estimated_bytes = (
+            width * height * 48 + tile_width * tile_height * 24
+            + material.width * material.height * 4
+            + original.width * original.height * 5 + 16 * 1024 * 1024
+        )
+        if estimated_bytes > _MATERIAL_FULL_RES_BUDGET_BYTES:
+            raise ValueError("Material region exceeds the estimated memory working limit")
+    generated_mask = None
+    combined_mask = None
+    perspective_mask = None
+    source = None
     tile = None
     cached = False
     try:
+        generated_mask = _region_shape_mask((width, height), region)
+        if generated_mask is not None:
+            if mask is None:
+                mask = generated_mask
+            else:
+                provided_mask = mask.convert("L")
+                try:
+                    combined_mask = ImageChops.multiply(provided_mask, generated_mask)
+                finally:
+                    provided_mask.close()
+                mask = combined_mask
+        if perspective_quad is not None:
+            perspective_mask = Image.new("L", (width, height), 0)
+            ImageDraw.Draw(perspective_mask).polygon(
+                [(round(x), round(y)) for x, y in perspective_quad], fill=255
+            )
+            if mask is None:
+                mask = perspective_mask
+            else:
+                region_mask = mask.convert("L")
+                try:
+                    next_mask = ImageChops.multiply(region_mask, perspective_mask)
+                finally:
+                    region_mask.close()
+                if combined_mask is not None:
+                    combined_mask.close()
+                combined_mask = next_mask
+                mask = combined_mask
+
+        _check_material_cancel(cancel_event)
+        with closing(original.crop(box)) as crop:
+            source = crop.convert("RGBA")
+        _check_material_cancel(cancel_event)
         if _tile_cache is not None and "tile" in _tile_cache:
             tile = _tile_cache["tile"]
             cached = True
@@ -2425,10 +2483,6 @@ def apply_material(
             material_rgba = material.convert("RGBA")
             try:
                 if repeat:
-                    tile_width = max(1, round(material_rgba.width * scale))
-                    tile_height = max(1, round(material_rgba.height * scale))
-                    if tile_width * tile_height > MAX_ATLAS_PIXELS:
-                        raise ValueError("Scaled material tile exceeds the pixel working limit")
                     tile = material_rgba.resize((tile_width, tile_height), Image.Resampling.LANCZOS)
                 elif mapping in ("planar", "mesh"):
                     tile = ImageOps.fit(
@@ -2451,6 +2505,7 @@ def apply_material(
                 _tile_cache["tile"] = tile
                 cached = True
                 _tile_cache["pixels"] = np.asarray(tile, dtype=np.uint8)
+        _check_material_cancel(cancel_event)
         fitted = _material_map(
             (width, height), tile, mapping=mapping, angle=rotation + direction,
             offset=offset, repeat=repeat, mirror=mirror_axes, variation=variation,
@@ -2464,37 +2519,50 @@ def apply_material(
             radial_center=tuple(radial_center),
             radial_radius=radial_radius,
             radial_aspect=radial_aspect,
+            cancel_event=cancel_event,
         )
-        original_rgb = source.convert("RGB")
         material_rgb = fitted
+        original_rgb = None
         try:
+            original_rgb = source.convert("RGB")
+            _check_material_cancel(cancel_event)
             if preserve_shading:
                 shaded = preserve_reference_shading(material_rgb, original_rgb)
                 material_rgb.close()
                 material_rgb = shaded
             blend_mask = Image.new("L", (width, height), round(opacity * 255))
-            if mask is not None:
-                region_mask = mask.convert("L")
-                try:
-                    blend_combined = ImageChops.multiply(blend_mask, region_mask)
-                finally:
-                    blend_mask.close()
-                    region_mask.close()
-                blend_mask = blend_combined
-            blended = Image.composite(material_rgb, original_rgb, blend_mask)
-            alpha = source.getchannel("A")
             try:
-                result = Image.merge("RGBA", (*blended.split(), alpha))
+                if mask is not None:
+                    region_mask = mask.convert("L")
+                    try:
+                        blend_combined = ImageChops.multiply(blend_mask, region_mask)
+                    finally:
+                        region_mask.close()
+                    blend_mask.close()
+                    blend_mask = blend_combined
+                with closing(Image.composite(material_rgb, original_rgb, blend_mask)) as blended:
+                    with closing(source.getchannel("A")) as alpha:
+                        channels = blended.split()
+                        try:
+                            result = Image.merge("RGBA", (*channels, alpha))
+                        finally:
+                            for channel in channels:
+                                channel.close()
             finally:
-                alpha.close()
-                blended.close()
                 blend_mask.close()
+            try:
+                _check_material_cancel(cancel_event)
+            except BaseException:
+                result.close()
+                raise
             return result
         finally:
-            original_rgb.close()
+            if original_rgb is not None:
+                original_rgb.close()
             material_rgb.close()
     finally:
-        source.close()
+        if source is not None:
+            source.close()
         if tile is not None and not cached:
             tile.close()
         if generated_mask is not None:
@@ -2520,7 +2588,11 @@ def apply_material_regions(
     selected region's local coordinates. Perspective points may be supplied as
     normalized region coordinates with ``perspective_normalized=True``; omitted
     points use each region's full rectangular extent.
+    ``cancel_event`` is passed to each mapping; cancellation closes intermediate
+    images and never returns a partially modified atlas.
     """
+    cancel_event = options.get("cancel_event")
+    _check_material_cancel(cancel_event)
     _validate_atlas(original)
     if type(regions) is not list or len(regions) > MAX_REGIONS:
         raise ValueError("Invalid or oversized region list")
@@ -2579,6 +2651,7 @@ def apply_material_regions(
     mirrored_tile_cache = {}
     try:
         for region, box in zip(regions, boxes):
+            _check_material_cancel(cancel_event)
             if not region.get("locked", False):
                 continue
             shape = _region_shape_mask(
@@ -2595,6 +2668,7 @@ def apply_material_regions(
                 )
         output = original.convert("RGBA")
         for index, region, box in unlocked:
+            _check_material_cancel(cancel_event)
             with closing(original.crop(box).convert("RGBA")) as crop, closing(crop.getchannel("A")) as alpha:
                 shape = alpha.point(lambda value: 255 if value else 0)
             try:
@@ -2643,11 +2717,13 @@ def apply_material_regions(
                     coordinate_space=coordinate_space,
                     _tile_cache=region_tile_cache, **region_options,
                 )) as replacement:
+                    _check_material_cancel(cancel_event)
                     output.paste(replacement, box[:2], shape)
             finally:
                 shape.close()
+        _check_material_cancel(cancel_event)
         return output
-    except Exception:
+    except BaseException:
         if output is not None:
             output.close()
         raise

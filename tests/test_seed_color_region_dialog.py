@@ -10,7 +10,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
 from src.core.seed_color_region import MAX_SEED_IMAGE_PIXELS
-from src.ui.seed_color_region_dialog import SeedColorRegionDialog
+from src.ui.seed_color_region_dialog import SeedColorRegionDialog, _refinement_changes
 
 
 @pytest.fixture(scope="module")
@@ -156,15 +156,22 @@ def test_refinement_is_disabled_while_detection_is_pending(dialog):
         assert not dialog.expand_button.isEnabled()
 
 
-def test_refinement_limit_and_split_mode_disable_controls(app):
-    with Image.new("RGBA", (4, 4), "red") as image:
-        with patch("src.ui.seed_color_region_dialog._MAX_REFINEMENT_PIXELS", 15):
-            widget = SeedColorRegionDialog()
-            widget.set_image(image)
-            widget._select_seed(1, 1)
-            assert not widget.expand_button.isEnabled()
-            assert "15 pixels" in widget.expand_button.toolTip()
+def test_refinement_is_available_on_large_images_but_not_split_mode(app):
+    with Image.new("RGBA", (1001, 1000), "red") as image:
+        widget = SeedColorRegionDialog()
+        widget.set_image(image)
+        region = {"x": 500, "y": 500, "width": 1, "height": 1,
+                  "mask_runs": [[0, 0, 1]]}
+        candidate = {"label": "Balanced", "confidence": 80, "pixels": 1,
+                     "region": region}
+        with patch("src.ui.seed_color_region_dialog.rank_seed_color_candidates",
+                   return_value=[candidate]):
+            widget._select_seed(500, 500)
+        assert widget.expand_button.isEnabled()
+        widget._refine_mask(expand=True)
+        assert selection_mask(widget, image.size).sum() == 5
         widget.reject()
+    with Image.new("RGBA", (4, 4), "red") as image:
         widget = SeedColorRegionDialog(allow_manual_correction=False)
         widget.set_image(image)
         widget._select_seed(1, 1)
@@ -173,6 +180,95 @@ def test_refinement_limit_and_split_mode_disable_controls(app):
         widget._refine_mask(expand=False)
         assert widget.selected_region() == before
         widget.reject()
+
+
+def test_refinement_cancellation_and_stale_image_do_not_apply(dialog):
+    with Image.new("RGBA", (20, 20), "red") as image:
+        dialog.set_image(image)
+        dialog._select_seed(5, 5)
+        before = dialog.selected_region()
+        QTimer.singleShot(0, lambda: dialog._refinement_progress.cancel())
+        dialog._refine_mask(expand=False)
+        assert dialog.selected_region() == before
+        assert "cancelled" in dialog.status.text()
+        assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+        with Image.new("RGBA", (10, 10), "blue") as replacement:
+            QTimer.singleShot(0, lambda: dialog.set_image(replacement))
+            dialog._refine_mask(expand=False)
+            assert dialog.selected_region() is None
+            assert dialog._image.size == (10, 10)
+            assert not np.asarray(dialog._manual_erase).any()
+
+
+def test_refinement_close_during_checkpoint_cleans_up(dialog):
+    with Image.new("RGBA", (20, 20), "red") as image:
+        dialog.set_image(image)
+        dialog._select_seed(5, 5)
+        QTimer.singleShot(0, dialog.reject)
+        dialog._refine_mask(expand=False)
+        assert dialog.selected_region() is None
+        assert dialog._image is None
+        assert dialog._refinement_progress is None
+
+
+def test_refinement_cancel_mid_chunks_and_manual_edit_invalidate_result(dialog):
+    with Image.new("RGBA", (100, 8), "red") as image:
+        dialog.set_image(image)
+        dialog._select_seed(5, 5)
+        before = dialog.selected_region()
+        with patch("src.ui.seed_color_region_dialog._REFINEMENT_CHUNK_WIDTH", 1):
+            QTimer.singleShot(0, lambda: dialog._refinement_progress.cancel())
+            dialog._refine_mask(expand=False)
+        assert dialog.selected_region() == before
+        assert not np.asarray(dialog._manual_erase).any()
+
+        dialog.manual_mode.setCurrentIndex(1)
+        dialog.manual_brush.setValue(1)
+        with patch("src.ui.seed_color_region_dialog._REFINEMENT_CHUNK_WIDTH", 1):
+            QTimer.singleShot(0, lambda: dialog._paint_correction(50, 4))
+            dialog._refine_mask(expand=False)
+        mask = selection_mask(dialog, image.size)
+        assert not mask[4, 50]
+        assert mask[0, 0]
+        assert "cancelled" not in dialog.status.text()
+
+
+@pytest.mark.parametrize("connectivity", [4, 8])
+@pytest.mark.parametrize("expand", [False, True])
+def test_refinement_chunks_match_morphology_at_seams(connectivity, expand):
+    rng = np.random.default_rng(42)
+    original = rng.random((9, 17)) < .55
+    alpha = rng.random(original.shape) > .2
+    original &= alpha
+    region = {"x": 0, "y": 0, "width": 17, "height": 9, "mask_runs": []}
+    for y, row in enumerate(original):
+        boundaries = np.flatnonzero(np.diff(np.r_[False, row, False]))
+        region["mask_runs"].extend(
+            [y, int(left), int(right)]
+            for left, right in zip(boundaries[::2], boundaries[1::2])
+        )
+    pixels = np.zeros((9, 17, 4), dtype=np.uint8)
+    pixels[:, :, 3] = alpha * 255
+    padded = np.pad(original, 1)
+    expected = original.copy()
+    offsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    if connectivity == 8:
+        offsets += [(-1, -1), (-1, 1), (1, -1), (1, 1)]
+    for dy, dx in offsets:
+        neighbor = padded[1 + dy:10 + dy, 1 + dx:18 + dx]
+        if expand:
+            expected |= neighbor
+        else:
+            expected &= neighbor
+    if expand:
+        expected &= alpha
+    with Image.fromarray(pixels, "RGBA") as image:
+        with patch("src.ui.seed_color_region_dialog._REFINEMENT_CHUNK_WIDTH", 3):
+            changes, _ = _refinement_changes(image, region, connectivity, expand, lambda: None)
+    actual = original.copy()
+    for y, left, right in changes:
+        actual[y, left:right] = expand
+    assert np.array_equal(actual, expected)
 
 
 def test_compact_large_font_dialog_and_keyboard_preview(app):

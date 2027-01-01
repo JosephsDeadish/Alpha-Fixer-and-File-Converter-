@@ -41,6 +41,24 @@ fits; synthetic before/after linked-region renders were inspected, and 261
 mapping, dialog, Atlas UI and end-to-end tests passed on Linux. Contain does
 not yet support rotation, offset or bend. These tests overlap the run above.
 
+Full-resolution follow-up — partial: grid and seed detection now check
+cancellation during bounded batches; selection expansion and contraction use
+bounded row chunks with cooperative cancellation. Material mapping checks
+cancellation during sampling and between processing stages, and permits a
+2048²-pixel region subject to an estimated memory budget. Focused tests cover
+these changes and the existing protection and geometry behavior. A native 2K
+Poly Haven CC0 wood texture was mapped over a 2K region with shading and alpha
+preserved; measured peak RSS was 200,164 KiB on Linux. This does not establish
+full 4K/8K support: the 16-million-pixel atlas/seed cap, region and mesh work
+limits, full-image preview buffers, and synchronous Builder material rendering
+remain. Cancellation is cooperative and cannot interrupt individual Pillow
+operations. Real-world multi-category visual acceptance remains open.
+An offscreen Builder workflow using native 2K Poly Haven wood and pine-bark
+textures also verified preview, apply, undo and redo with synthetic varied alpha,
+a polygon and a locked area; peak RSS was 445 MiB including test arrays.
+Seed selection on both textures produced valid results at some settings; the
+pine texture exceeded the existing 8,192-run cap at broader settings.
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27

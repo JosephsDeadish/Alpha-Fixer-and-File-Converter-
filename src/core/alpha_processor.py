@@ -1045,6 +1045,16 @@ def _save_dds_raw(img: Image.Image, path: str, variant: str = "auto"):
 
 _atlas_evidence_sink = ContextVar("atlas_evidence_sink", default=None)
 _ATLAS_EVIDENCE_SAMPLE_LIMIT = 8
+_ATLAS_MAX_BATCH_PIXELS = 262_144
+
+
+class AtlasDetectionCancelled(Exception):
+    """Raised when a caller cancels atlas grid detection."""
+
+
+def _check_atlas_cancelled(cancel_check) -> None:
+    if cancel_check is not None and cancel_check():
+        raise AtlasDetectionCancelled("Atlas detection was cancelled")
 
 
 @contextmanager
@@ -1058,7 +1068,7 @@ def capture_atlas_evidence():
         _atlas_evidence_sink.reset(token)
 
 
-def _atlas_mask_evidence(mask):
+def _atlas_mask_evidence(mask, cancel_check=None):
     """Summarize candidate runs as (start, length), separating image edges."""
     result = {
         "edge": {"count": 0, "samples": []},
@@ -1066,6 +1076,8 @@ def _atlas_mask_evidence(mask):
     }
     start = None
     for i, value in enumerate(mask):
+        if i % 1024 == 0:
+            _check_atlas_cancelled(cancel_check)
         if value and start is None:
             start = i
         elif not value and start is not None:
@@ -1083,14 +1095,18 @@ def _atlas_mask_evidence(mask):
 
 
 def _atlas_axis_edge_scores(
-    colors: "np.ndarray", axis: int,
+    colors: "np.ndarray", axis: int, cancel_check=None,
 ) -> tuple["np.ndarray", "np.ndarray"]:
     """Score adjacent lines in bounded batches to avoid full-image diff buffers."""
     edge_count = colors.shape[axis] - 1
     scores = np.empty(edge_count, dtype=np.float64)
     coverage = np.empty(edge_count, dtype=np.float64)
-    batch_size = 128
+    cross_axis_pixels = colors.shape[1 - axis] * colors.shape[2]
+    batch_size = max(
+        1, min(128, _ATLAS_MAX_BATCH_PIXELS // max(1, cross_axis_pixels)),
+    )
     for start in range(0, edge_count, batch_size):
+        _check_atlas_cancelled(cancel_check)
         end = min(edge_count, start + batch_size)
         if axis == 0:
             first, second = colors[start:end], colors[start + 1:end + 1]
@@ -1101,6 +1117,8 @@ def _atlas_axis_edge_scores(
         if colors.dtype == np.uint8:
             differences = np.subtract(second, first, dtype=np.int16)
         else:
+            first = first.astype(np.float32, copy=False)
+            second = second.astype(np.float32, copy=False)
             differences = np.subtract(second, first, dtype=np.float32)
         np.abs(differences, out=differences)
         scores[start:end] = np.mean(
@@ -1109,7 +1127,33 @@ def _atlas_axis_edge_scores(
         pixel_scores = np.mean(differences, axis=2)
         coverage_axis = 1 if axis == 0 else 0
         coverage[start:end] = np.mean(pixel_scores >= 4.0, axis=coverage_axis)
+    _check_atlas_cancelled(cancel_check)
     return scores, coverage
+
+
+def _atlas_line_mask(
+    values: "np.ndarray", axis: int, predicate, cancel_check=None,
+    value_dtype=None,
+) -> "np.ndarray":
+    """Evaluate a per-line predicate in bounded pixel batches."""
+    line_count = values.shape[axis]
+    cross_axis_pixels = values.shape[1 - axis]
+    batch_size = max(
+        1, min(128, _ATLAS_MAX_BATCH_PIXELS // max(1, cross_axis_pixels)),
+    )
+    result = np.empty(line_count, dtype=bool)
+    for start in range(0, line_count, batch_size):
+        _check_atlas_cancelled(cancel_check)
+        end = min(line_count, start + batch_size)
+        if axis == 0:
+            batch = values[start:end]
+        else:
+            batch = values[:, start:end]
+        if value_dtype is not None:
+            batch = batch.astype(value_dtype, copy=False)
+        result[start:end] = predicate(batch, axis=1 if axis == 0 else 0)
+    _check_atlas_cancelled(cancel_check)
+    return result
 
 
 def detect_atlas_cells(
@@ -1119,6 +1163,7 @@ def detect_atlas_cells(
     seam_tolerance: float = 0.985,
     *,
     rgb: "np.ndarray | None" = None,
+    cancel_check=None,
 ) -> list[tuple[int, int, int, int]]:
     """Detect sprite atlas cells from an alpha channel array.
 
@@ -1146,6 +1191,9 @@ def detect_atlas_cells(
         conservative fallback for regular opaque or tightly packed grids.
         This fallback is opt-in; transparent-gutter detection remains the
         default.
+    cancel_check:
+        Optional zero-argument callable. If it returns true, detection raises
+        ``AtlasDetectionCancelled`` instead of returning partial results.
 
     Returns
     -------
@@ -1156,6 +1204,9 @@ def detect_atlas_cells(
     if evidence is not None:
         evidence.clear()
         evidence["method"] = "inconclusive"
+    if cancel_check is not None and not callable(cancel_check):
+        raise ValueError("cancel_check must be callable")
+    _check_atlas_cancelled(cancel_check)
     alpha = np.asarray(alpha)
     if alpha.ndim != 2:
         return []
@@ -1166,22 +1217,33 @@ def detect_atlas_cells(
     threshold = max(0, min(255, int(alpha_threshold)))
     tolerance = max(0.0, min(1.0, float(seam_tolerance)))
 
-    transparentish = alpha <= threshold
-    row_empty = np.mean(transparentish, axis=1) >= tolerance   # shape (h,)
-    col_empty = np.mean(transparentish, axis=0) >= tolerance   # shape (w,)
+    row_empty = _atlas_line_mask(
+        alpha, 0,
+        lambda batch, axis: np.mean(batch <= threshold, axis=axis) >= tolerance,
+        cancel_check,
+    )
+    col_empty = _atlas_line_mask(
+        alpha, 1,
+        lambda batch, axis: np.mean(batch <= threshold, axis=axis) >= tolerance,
+        cancel_check,
+    )
     if evidence is not None:
         evidence["transparent"] = {
-            "rows": _atlas_mask_evidence(row_empty),
-            "columns": _atlas_mask_evidence(col_empty),
+            "rows": _atlas_mask_evidence(row_empty, cancel_check),
+            "columns": _atlas_mask_evidence(col_empty, cancel_check),
         }
 
-    def _spans(empty_mask: "np.ndarray") -> list[tuple[int, int]]:
+    def _spans(
+        empty_mask: "np.ndarray",
+    ) -> list[tuple[int, int]]:
         """Return list of (start, end) index pairs for contiguous non-empty runs."""
         spans: list[tuple[int, int]] = []
         n = len(empty_mask)
         in_span = False
         start = 0
         for i in range(n):
+            if i % 1024 == 0:
+                _check_atlas_cancelled(cancel_check)
             if not empty_mask[i]:
                 if not in_span:
                     in_span = True
@@ -1197,16 +1259,33 @@ def detect_atlas_cells(
     def _valid_cells(
         rows: list[tuple[int, int]],
         columns: list[tuple[int, int]],
-        content: "np.ndarray",
+        source_alpha: "np.ndarray",
     ) -> list[tuple[int, int, int, int]]:
         cells = []
         for r_start, r_end in rows:
+            _check_atlas_cancelled(cancel_check)
             rh = r_end - r_start
             if rh < min_size:
                 continue
             for c_start, c_end in columns:
+                _check_atlas_cancelled(cancel_check)
                 cw = c_end - c_start
-                if cw >= min_size and np.any(content[r_start:r_end, c_start:c_end]):
+                if cw < min_size:
+                    continue
+                any_content = False
+                rows_per_batch = max(
+                    1, _ATLAS_MAX_BATCH_PIXELS // max(1, cw),
+                )
+                for content_start in range(r_start, r_end, rows_per_batch):
+                    _check_atlas_cancelled(cancel_check)
+                    content_end = min(r_end, content_start + rows_per_batch)
+                    if np.any(
+                        source_alpha[content_start:content_end, c_start:c_end]
+                        > threshold
+                    ):
+                        any_content = True
+                        break
+                if any_content:
                     cells.append((c_start, r_start, cw, rh))
         return cells
 
@@ -1214,8 +1293,9 @@ def detect_atlas_cells(
     col_spans = _spans(col_empty)
 
     if len(row_spans) > 1 or len(col_spans) > 1:
-        cells = _valid_cells(row_spans, col_spans, alpha > threshold)
+        cells = _valid_cells(row_spans, col_spans, alpha)
         if cells:
+            _check_atlas_cancelled(cancel_check)
             if evidence is not None:
                 evidence["method"] = "transparent"
             return cells
@@ -1225,21 +1305,33 @@ def detect_atlas_cells(
     colors = np.asarray(rgb)
     if colors.shape != (h, w, 3):
         return []
+    _check_atlas_cancelled(cancel_check)
 
     # First try solid opaque gutters: full-width/height lines with very little
     # color variation make reliable separators even when alpha is always 255.
-    row_gutters = np.max(np.max(colors, axis=1) - np.min(colors, axis=1), axis=1) <= 3
-    col_gutters = np.max(np.max(colors, axis=0) - np.min(colors, axis=0), axis=1) <= 3
+    def _uniform_lines(batch, axis):
+        return np.max(
+            np.max(batch, axis=axis) - np.min(batch, axis=axis), axis=1,
+        ) <= 3
+
+    gutter_dtype = np.uint8 if colors.dtype == np.uint8 else np.float32
+    row_gutters = _atlas_line_mask(
+        colors, 0, _uniform_lines, cancel_check, gutter_dtype,
+    )
+    col_gutters = _atlas_line_mask(
+        colors, 1, _uniform_lines, cancel_check, gutter_dtype,
+    )
     if evidence is not None:
         evidence["opaque_gutters"] = {
-            "rows": _atlas_mask_evidence(row_gutters),
-            "columns": _atlas_mask_evidence(col_gutters),
+            "rows": _atlas_mask_evidence(row_gutters, cancel_check),
+            "columns": _atlas_mask_evidence(col_gutters, cancel_check),
         }
     opaque_rows = _spans(row_gutters)
     opaque_cols = _spans(col_gutters)
     if opaque_rows and opaque_cols and (len(opaque_rows) > 1 or len(opaque_cols) > 1):
-        cells = _valid_cells(opaque_rows, opaque_cols, alpha > threshold)
+        cells = _valid_cells(opaque_rows, opaque_cols, alpha)
         if cells:
+            _check_atlas_cancelled(cancel_check)
             if evidence is not None:
                 evidence["method"] = "opaque_gutters"
             return cells
@@ -1247,10 +1339,12 @@ def detect_atlas_cells(
     # For tightly packed, regular grids, require unusually strong color
     # changes along both complete axes. Group adjacent boundary candidates so
     # one multi-pixel edge does not create several thin false cells.
-    if colors.dtype != np.uint8:
-        colors = colors.astype(np.float32, copy=False)
-    row_edges, row_coverage = _atlas_axis_edge_scores(colors, axis=0)
-    col_edges, col_coverage = _atlas_axis_edge_scores(colors, axis=1)
+    row_edges, row_coverage = _atlas_axis_edge_scores(
+        colors, axis=0, cancel_check=cancel_check,
+    )
+    col_edges, col_coverage = _atlas_axis_edge_scores(
+        colors, axis=1, cancel_check=cancel_check,
+    )
 
     def _strong_boundaries(
         scores: "np.ndarray", coverage: "np.ndarray", axis: str,
@@ -1260,30 +1354,54 @@ def detect_atlas_cells(
             evidence.setdefault("opaque_boundaries", {})[axis] = summary
         if scores.size < 3:
             return []
+        _check_atlas_cancelled(cancel_check)
         median = float(np.median(scores))
+        _check_atlas_cancelled(cancel_check)
         deviation = float(np.median(np.abs(scores - median)))
+        _check_atlas_cancelled(cancel_check)
         cutoff = median + max(8.0, deviation * 6.0)
-        candidates = np.flatnonzero(
-            (scores >= cutoff) & (coverage >= 0.65)
-        ).tolist()
-        groups: list[list[int]] = []
-        for candidate in candidates:
-            if not groups or candidate > groups[-1][-1] + 1:
-                groups.append([candidate])
-            else:
-                groups[-1].append(candidate)
         boundaries = []
-        for group in groups:
-            strongest = max(group, key=lambda idx: scores[idx])
+        group_start = previous = strongest = None
+        strongest_score = None
+
+        def finish_group():
+            if group_start is None:
+                return
             boundary = strongest + 1
             accepted = boundary >= min_size and scores.size + 1 - boundary >= min_size
             if evidence is not None:
                 summary["count"] += 1
                 summary["accepted"] += int(accepted)
                 if len(summary["samples"]) < _ATLAS_EVIDENCE_SAMPLE_LIMIT:
-                    summary["samples"].append((group[0] + 1, len(group), boundary, accepted))
+                    summary["samples"].append(
+                        (group_start + 1, previous - group_start + 1,
+                         boundary, accepted)
+                    )
             if accepted:
                 boundaries.append(boundary)
+
+        for candidate, (score, covered) in enumerate(zip(scores, coverage)):
+            if candidate % 1024 == 0:
+                _check_atlas_cancelled(cancel_check)
+            if score < cutoff or covered < 0.65:
+                finish_group()
+                group_start = previous = strongest = None
+                strongest_score = None
+                continue
+            if group_start is None:
+                group_start = candidate
+                strongest = candidate
+                strongest_score = score
+            elif candidate > previous + 1:
+                finish_group()
+                group_start = candidate
+                strongest = candidate
+                strongest_score = score
+            elif score > strongest_score:
+                strongest = candidate
+                strongest_score = score
+            previous = candidate
+        finish_group()
         return boundaries
 
     def _segments(size: int, boundaries: list[int]) -> list[tuple[int, int]]:
@@ -1299,6 +1417,7 @@ def detect_atlas_cells(
     tight_cols = _segments(
         w, _strong_boundaries(col_edges, col_coverage, "columns"),
     )
+    _check_atlas_cancelled(cancel_check)
     if len(tight_rows) <= 1 or len(tight_cols) <= 1:
         return []
 
@@ -1306,10 +1425,12 @@ def detect_atlas_cells(
     # a stable grid estimate. The opt-in mode favors missed detections over
     # returning arbitrary boxes.
     for spans in (tight_rows, tight_cols):
+        _check_atlas_cancelled(cancel_check)
         lengths = np.asarray([end - start for start, end in spans], dtype=np.float32)
         if lengths.size > 1 and float(np.std(lengths) / max(float(np.mean(lengths)), 1.0)) > 0.45:
             return []
-    cells = _valid_cells(tight_rows, tight_cols, alpha > threshold)
+    cells = _valid_cells(tight_rows, tight_cols, alpha)
+    _check_atlas_cancelled(cancel_check)
     if cells and evidence is not None:
         evidence["method"] = "opaque_boundaries"
     return cells

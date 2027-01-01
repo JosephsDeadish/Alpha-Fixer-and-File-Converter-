@@ -121,6 +121,24 @@ def test_region_detection_honors_cooperative_cancellation():
             detect_regions(image, cancel_event=cancellation)
 
 
+def test_region_detection_cancels_during_grid_scan_without_mutating_source():
+    class CancelDuringGrid:
+        def __init__(self):
+            self.checks = 0
+
+        def is_set(self):
+            self.checks += 1
+            return self.checks >= 5
+
+    cancellation = CancelDuringGrid()
+    with Image.new("RGBA", (256, 256), (40, 60, 80, 255)) as image:
+        before = image.tobytes()
+        with pytest.raises(AtlasDetectionCancelled, match="cancelled"):
+            detect_regions(image, cancel_event=cancellation)
+        assert image.tobytes() == before
+    assert cancellation.checks >= 5
+
+
 def test_alpha_island_detection_handles_irregular_separate_islands_and_noise():
     pixels = np.zeros((16, 24, 4), dtype=np.uint8)
     pixels[1:7, 2:8, :3] = (40, 80, 120)

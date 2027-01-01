@@ -81,8 +81,9 @@ and interactive height-map painting are not yet available in the inspector.
   Stability compares candidate-mask overlap across neighboring sensitivity
   settings; it does not evaluate manual corrections.
   Expand or contract the reviewed mask one pixel at a time using the selected
-  connectivity; expansion does not follow material boundaries. These
-  synchronous refinement controls are limited to one-million-pixel images.
+  connectivity; expansion does not follow material boundaries. Refinement
+  processes bounded row chunks and can be cancelled; candidate preview still
+  uses full-image buffers and the 16-million-pixel selection limit applies.
 - Tune minimum region size, alpha threshold, gutter tolerance and opaque-gutter
   detection. For small, fully opaque images with a uniform border, textured
   islands may also be detected when grid detection is inconclusive. Opaque
@@ -132,8 +133,8 @@ and interactive height-map painting are not yet available in the inspector.
   folded or nearly collapsed triangles are rejected. Uncheck custom points to
   restore exact planar placement. Controls are saved with projects, recovery
   and material presets; applying is undoable. Regions must be at least 2×2.
-  The region bounding box is limited to 4 million pixels; larger or denser
-  meshes may also exceed the raster work budget.
+  Mesh work limits still apply; silhouette meshes are limited to 4 million
+  pixels and larger or denser meshes may exceed the raster work budget.
   The boundary and silhouette do not deform, and this is not a general mesh
   editor or an all-region mapping mode.
 - Adjust scale, rotation, direction, offset, repetition, horizontal/vertical
@@ -156,8 +157,10 @@ and interactive height-map painting are not yet available in the inspector.
   one atlas-coordinate pattern across rectangular and polygon regions. Locked
   shapes remain unchanged, including where they overlap unlocked regions.
   Without repetition, the material is fitted to the atlas once per preview or
-  application. Each unlocked region is limited to 4 million pixels and the sum
-  of all region bounding-box areas to 16 million pixels.
+  application. A single region can reach 2048 × 2048 pixels subject to an
+  estimated memory budget; the sum of all region bounding-box areas remains
+  limited to 16 million pixels. Atlas Builder material rendering is synchronous;
+  the core mapping API supports cooperative cancellation.
 - The separate two-image continuous-material preview offers cover, contain and
   stretch fits when repetition is off. Contain leaves margins unchanged and
   currently requires zero rotation, offset and bend. This tool exports copies

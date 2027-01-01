@@ -7,6 +7,7 @@ import numpy as np
 
 MAX_SEED_IMAGE_PIXELS = 16_000_000
 MAX_SEED_REGION_RUNS = 8192
+_WORK_CHUNK_PIXELS = 262_144
 
 
 class SeedSelectionCancelled(Exception):
@@ -18,14 +19,31 @@ def _check_cancelled(cancel_check) -> None:
         raise SeedSelectionCancelled("Region selection was cancelled")
 
 
-def _neighbor_links(first, second, tolerance: int) -> np.ndarray:
-    links = np.ones(first.shape[:2], dtype=bool)
-    for channel in range(3):
-        difference = np.subtract(
-            first[:, :, channel], second[:, :, channel], dtype=np.int16,
-        )
-        np.abs(difference, out=difference)
-        links &= difference <= tolerance
+def _tiles(height, width):
+    """Yield rectangular slices whose area is bounded even for very wide images."""
+    columns = min(width, _WORK_CHUNK_PIXELS)
+    if not columns:
+        return
+    rows = max(1, _WORK_CHUNK_PIXELS // columns)
+    for top in range(0, height, rows):
+        for left in range(0, width, columns):
+            yield (slice(top, min(height, top + rows)),
+                   slice(left, min(width, left + columns)))
+
+
+def _neighbor_links(first, second, tolerance: int, cancel_check=None) -> np.ndarray:
+    links = np.empty(first.shape[:2], dtype=bool)
+    for tile in _tiles(*first.shape[:2]):
+        _check_cancelled(cancel_check)
+        result = links[tile]
+        result.fill(True)
+        for channel in range(3):
+            difference = np.subtract(
+                first[tile][:, :, channel], second[tile][:, :, channel],
+                dtype=np.int16,
+            )
+            np.abs(difference, out=difference)
+            result &= difference <= tolerance
     return links
 
 
@@ -113,38 +131,19 @@ def detect_seed_color_region(
     rgba = image.convert("RGBA")
     try:
         pixels = np.asarray(rgba).copy()
+        _check_cancelled(cancel_check)
         x, y = seed
         reference = pixels[y, x]
         if reference[3] == 0:
             return None
 
-        eligible = pixels[:, :, 3] != 0
-        alpha = pixels[:, :, 3]
-        eligible &= (alpha >= max(0, int(reference[3]) - alpha_tolerance))
-        eligible &= (alpha <= min(255, int(reference[3]) + alpha_tolerance))
         comparison_rgb = pixels[:, :, :3]
-        if texture_tolerance is None:
-            for channel in range(3):
-                value = int(reference[channel])
-                plane = pixels[:, :, channel]
-                eligible &= (plane >= max(0, value - color_tolerance))
-                eligible &= (plane <= min(255, value + color_tolerance))
-        else:
+        texture = None
+        if texture_tolerance is not None:
             with Image.fromarray(pixels[:, :, :3], "RGB") as color_image:
                 with color_image.filter(ImageFilter.BoxBlur(2)) as smooth:
                     local_rgb = np.asarray(smooth).copy()
             comparison_rgb = local_rgb
-            local_reference = local_rgb[y, x]
-            for channel in range(3):
-                value = int(local_reference[channel])
-                eligible &= (
-                    local_rgb[:, :, channel]
-                    >= max(0, value - color_tolerance)
-                )
-                eligible &= (
-                    local_rgb[:, :, channel]
-                    <= min(255, value + color_tolerance)
-                )
             _check_cancelled(cancel_check)
             luminance = _luminance_u8(
                 pixels, cancel_check,
@@ -154,15 +153,35 @@ def detect_seed_color_region(
             with Image.fromarray(luminance, "L") as luma_image:
                 with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
                     local_mean = np.asarray(local_mean_image).copy()
+            _check_cancelled(cancel_check)
             residual = np.subtract(luminance, local_mean, dtype=np.int16)
             np.abs(residual, out=residual)
             residual = residual.astype(np.uint8)
             with Image.fromarray(residual, "L") as residual_image:
                 with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
                     texture = np.asarray(texture_image).copy()
+            del luminance, local_mean, residual
+            _check_cancelled(cancel_check)
             texture_seed = int(texture[y, x])
-            eligible &= texture >= max(0, texture_seed - texture_tolerance)
-            eligible &= texture <= min(255, texture_seed + texture_tolerance)
+
+        eligible = np.empty((height, width), dtype=bool)
+        color_reference = comparison_rgb[y, x]
+        for tile in _tiles(height, width):
+            _check_cancelled(cancel_check)
+            alpha = pixels[tile][:, :, 3]
+            result = eligible[tile]
+            result[:] = alpha != 0
+            result &= alpha >= max(0, int(reference[3]) - alpha_tolerance)
+            result &= alpha <= min(255, int(reference[3]) + alpha_tolerance)
+            for channel in range(3):
+                value = int(color_reference[channel])
+                plane = comparison_rgb[tile][:, :, channel]
+                result &= plane >= max(0, value - color_tolerance)
+                result &= plane <= min(255, value + color_tolerance)
+            if texture is not None:
+                plane = texture[tile]
+                result &= plane >= max(0, texture_seed - texture_tolerance)
+                result &= plane <= min(255, texture_seed + texture_tolerance)
     finally:
         rgba.close()
 
@@ -171,17 +190,17 @@ def detect_seed_color_region(
     if gradient_tolerance is not None:
         rgb = comparison_rgb
         horizontal_links = _neighbor_links(
-            rgb[:, 1:, :], rgb[:, :-1, :], gradient_tolerance,
+            rgb[:, 1:, :], rgb[:, :-1, :], gradient_tolerance, cancel_check,
         )
         vertical_links = _neighbor_links(
-            rgb[1:, :, :], rgb[:-1, :, :], gradient_tolerance,
+            rgb[1:, :, :], rgb[:-1, :, :], gradient_tolerance, cancel_check,
         )
         if connectivity == 8:
             diagonal_down_right = _neighbor_links(
-                rgb[1:, 1:, :], rgb[:-1, :-1, :], gradient_tolerance,
+                rgb[1:, 1:, :], rgb[:-1, :-1, :], gradient_tolerance, cancel_check,
             )
             diagonal_down_left = _neighbor_links(
-                rgb[1:, :-1, :], rgb[:-1, 1:, :], gradient_tolerance,
+                rgb[1:, :-1, :], rgb[:-1, 1:, :], gradient_tolerance, cancel_check,
             )
 
     def diagonal_connected(row, column, adjacent, adjacent_column):
@@ -204,10 +223,14 @@ def detect_seed_color_region(
         while (left > 0 and eligible[row, left - 1]
                and (horizontal_links is None or horizontal_links[row, left - 1])):
             left -= 1
+            if left % 4096 == 0:
+                _check_cancelled(cancel_check)
         right = column + 1
         while (right < width and eligible[row, right]
                and (horizontal_links is None or horizontal_links[row, right - 1])):
             right += 1
+            if right % 4096 == 0:
+                _check_cancelled(cancel_check)
         eligible[row, left:right] = False
         if len(runs) >= MAX_SEED_REGION_RUNS:
             raise ValueError(f"region exceeds the {MAX_SEED_REGION_RUNS:,}-run limit")
@@ -232,9 +255,20 @@ def detect_seed_color_region(
             end = min(width, right + 1) if connectivity == 8 else right
             column = start
             while column < end:
+                if column % 4096 == 0:
+                    _check_cancelled(cancel_check)
                 if left <= column < right:
                     connected = (vertical_links is None
                                  or vertical_links[min(row, adjacent), column])
+                    if not connected and connectivity == 8:
+                        connected = (
+                            (column > left and diagonal_connected(
+                                row, column - 1, adjacent, column,
+                            ))
+                            or (column + 1 < right and diagonal_connected(
+                                row, column + 1, adjacent, column,
+                            ))
+                        )
                 else:
                     source_column = left if column < left else right - 1
                     connected = diagonal_connected(
@@ -248,6 +282,7 @@ def detect_seed_color_region(
     _check_cancelled(cancel_check)
     if progress_callback is not None:
         progress_callback(height, height)
+        _check_cancelled(cancel_check)
     top = min(run[0] for run in runs)
     bottom = max(run[0] for run in runs) + 1
     left = min(run[1] for run in runs)
@@ -329,6 +364,7 @@ def rank_seed_color_candidates(
         pixels = np.asarray(rgba).copy()
     finally:
         rgba.close()
+    _check_cancelled(cancel_check)
     feature_rgb = pixels[:, :, :3]
     texture_feature = None
     if texture_tolerance is not None:
@@ -346,12 +382,15 @@ def rank_seed_color_candidates(
         with Image.fromarray(luminance, "L") as luma_image:
             with luma_image.filter(ImageFilter.BoxBlur(2)) as local_mean_image:
                 local_mean = np.asarray(local_mean_image).copy()
+        _check_cancelled(cancel_check)
         residual = np.subtract(luminance, local_mean, dtype=np.int16)
         np.abs(residual, out=residual)
         residual = residual.astype(np.uint8)
         with Image.fromarray(residual, "L") as residual_image:
             with residual_image.filter(ImageFilter.BoxBlur(2)) as texture_image:
                 texture_feature = np.asarray(texture_image).copy()
+        del luminance, local_mean, residual
+        _check_cancelled(cancel_check)
     x, y = seed
     candidates = []
     detect = detector or detect_seed_color_region
@@ -413,26 +452,30 @@ def rank_seed_color_candidates(
             int(texture_feature[y, x]) if texture_feature is not None else 0
         )
         for row, left, right in region["mask_runs"]:
+            _check_cancelled(cancel_check)
             absolute_y = region["y"] + row
             absolute_left = region["x"] + left
             absolute_right = region["x"] + right
-            mask[absolute_y, absolute_left:absolute_right] = True
             run_count = right - left
             count += run_count
-            for channel in range(3):
-                differences = np.subtract(
-                    feature_rgb[absolute_y, absolute_left:absolute_right, channel],
-                    seed_rgb[channel], dtype=np.int16,
-                )
-                np.abs(differences, out=differences)
-                color_distance_sum += int(differences.sum(dtype=np.uint64))
-            if texture_feature is not None:
-                differences = np.subtract(
-                    texture_feature[absolute_y, absolute_left:absolute_right],
-                    seed_texture, dtype=np.int16,
-                )
-                np.abs(differences, out=differences)
-                texture_distance_sum += int(differences.sum(dtype=np.uint64))
+            for start in range(absolute_left, absolute_right, _WORK_CHUNK_PIXELS):
+                _check_cancelled(cancel_check)
+                end = min(absolute_right, start + _WORK_CHUNK_PIXELS)
+                mask[absolute_y, start:end] = True
+                for channel in range(3):
+                    differences = np.subtract(
+                        feature_rgb[absolute_y, start:end, channel],
+                        seed_rgb[channel], dtype=np.int16,
+                    )
+                    np.abs(differences, out=differences)
+                    color_distance_sum += int(differences.sum(dtype=np.uint64))
+                if texture_feature is not None:
+                    differences = np.subtract(
+                        texture_feature[absolute_y, start:end],
+                        seed_texture, dtype=np.int16,
+                    )
+                    np.abs(differences, out=differences)
+                    texture_distance_sum += int(differences.sum(dtype=np.uint64))
         if progress_callback is not None:
             progress_callback(
                 candidate_index * work_per_candidate + height + 1,
@@ -459,33 +502,32 @@ def rank_seed_color_candidates(
         edge_count = 0
         for edge_index, (dy, dx) in enumerate(
                 ((-1, 0), (1, 0), (0, -1), (0, 1))):
-            _check_cancelled(cancel_check)
-            shifted = np.roll(mask, (dy, dx), axis=(0, 1))
-            boundary = mask & ~shifted
-            if dy == -1:
-                boundary[-1, :] = False
-            elif dy == 1:
-                boundary[0, :] = False
-            elif dx == -1:
-                boundary[:, -1] = False
-            else:
-                boundary[:, 0] = False
-            if np.any(boundary):
-                edge_count += int(boundary.sum()) * 3
-                for channel in range(3):
-                    neighbor = np.roll(
-                        feature_rgb[:, :, channel], (dy, dx), axis=(0, 1),
-                    )
-                    difference = np.subtract(
-                        feature_rgb[:, :, channel], neighbor,
-                        dtype=np.int16,
-                    )
-                    np.abs(difference, out=difference)
-                    edge_sum += int(np.sum(
-                        difference, where=boundary, dtype=np.uint64,
-                    ))
-                del neighbor, difference
-            del shifted, boundary
+            # Compare only valid neighboring coordinates; image borders are
+            # not material edges, matching the original roll-based scoring.
+            for tile in _tiles(height - abs(dy), width - abs(dx)):
+                _check_cancelled(cancel_check)
+                row, col = tile
+                current = (
+                    slice(row.start + max(dy, 0), row.stop + max(dy, 0)),
+                    slice(col.start + max(dx, 0), col.stop + max(dx, 0)),
+                )
+                neighbor = (
+                    slice(row.start + max(-dy, 0), row.stop + max(-dy, 0)),
+                    slice(col.start + max(-dx, 0), col.stop + max(-dx, 0)),
+                )
+                boundary = mask[current] & ~mask[neighbor]
+                if np.any(boundary):
+                    edge_count += int(boundary.sum()) * 3
+                    for channel in range(3):
+                        difference = np.subtract(
+                            feature_rgb[current][:, :, channel],
+                            feature_rgb[neighbor][:, :, channel],
+                            dtype=np.int16,
+                        )
+                        np.abs(difference, out=difference)
+                        edge_sum += int(np.sum(
+                            difference, where=boundary, dtype=np.uint64,
+                        ))
             if progress_callback is not None:
                 progress_callback(
                     candidate_index * work_per_candidate + height + 3 + edge_index,
@@ -510,6 +552,7 @@ def rank_seed_color_candidates(
                 len(profiles) * work_per_candidate,
             )
     if not candidates:
+        _check_cancelled(cancel_check)
         return []
     for candidate_index, candidate in enumerate(candidates):
         profile_positions = [
@@ -544,4 +587,5 @@ def rank_seed_color_candidates(
     candidates.sort(key=lambda candidate: (
         -candidate["confidence"], candidate["pixels"], candidate["label"],
     ))
+    _check_cancelled(cancel_check)
     return candidates

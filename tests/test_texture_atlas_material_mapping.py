@@ -1,3 +1,4 @@
+from threading import Event
 from unittest.mock import patch
 
 import numpy as np
@@ -716,10 +717,11 @@ def test_mesh_respects_mask_and_rejects_oversized_region():
         mesh_points=[[.4, .4], [.67, .33], [.33, .67], [.67, .67]])
     assert result.getpixel((1, 1)) == (255, 0, 0, 99)
     assert result.getpixel((12, 12)) == (12, 15, 20, 99)
-    large = Image.new("RGBA", (2001, 2000))
+    large = Image.new("RGBA", (2049, 2048))
     with pytest.raises(ValueError, match="pixel working limit"):
-        texture_atlas.apply_material(large, {"x": 0, "y": 0, "width": 2001, "height": 2000},
+        texture_atlas.apply_material(large, {"x": 0, "y": 0, "width": 2049, "height": 2048},
                                      material, mapping="mesh")
+    large.close()
 
 
 def _color_grid():
@@ -1161,7 +1163,7 @@ def test_perspective_rejects_degenerate_quad_and_region_size_limit(monkeypatch):
             perspective_points=((0, 0), (2, 0), (4, 0), (6, 0)),
         )
 
-    monkeypatch.setattr(texture_atlas, "MAX_MATERIAL_PIXELS", 15)
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_FULL_RES_PIXELS", 15)
     with pytest.raises(ValueError, match="pixel working limit"):
         texture_atlas.apply_material(original, region, material)
     original.close()
@@ -1412,5 +1414,125 @@ def test_atlas_fitted_tile_and_pixels_are_prepared_once_and_closed(monkeypatch, 
     assert all(pixels is pixel_arrays[0] for pixels in pixel_arrays)
     with pytest.raises(ValueError, match="closed"):
         fits[0].getpixel((0, 0))
+    original.close()
+    material.close()
+
+
+def test_material_cancelled_during_chunk_sampling_closes_tile(monkeypatch):
+    original = Image.new("RGBA", (16, 16), (20, 30, 40, 100))
+    material = Image.new("RGBA", (2, 2), "red")
+    region = {"x": 0, "y": 0, "width": 16, "height": 16,
+              "points": [[0, 0], [15, 0], [0, 15]]}
+    event = Event()
+    tiles = []
+    resize = Image.Image.resize
+    arange = texture_atlas.np.arange
+
+    def record_resize(*args, **kwargs):
+        tile = resize(*args, **kwargs)
+        tiles.append(tile)
+        return tile
+
+    def cancel_after_chunk(*args, **kwargs):
+        result = arange(*args, **kwargs)
+        event.set()
+        return result
+
+    monkeypatch.setattr(texture_atlas, "MATERIAL_MAP_CHUNK_PIXELS", 8)
+    monkeypatch.setattr(Image.Image, "resize", record_resize)
+    monkeypatch.setattr(texture_atlas.np, "arange", cancel_after_chunk)
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        texture_atlas.apply_material(original, region, material, cancel_event=event)
+    assert len(tiles) == 1
+    with pytest.raises(ValueError, match="closed"):
+        tiles[0].getpixel((0, 0))
+    assert original.getpixel((0, 0)) == (20, 30, 40, 100)
+    assert material.getpixel((0, 0)) == (255, 0, 0, 255)
+    original.close()
+    material.close()
+
+
+def test_multi_region_cancellation_discards_output_and_cached_tile(monkeypatch):
+    original = Image.new("RGBA", (8, 4), (20, 30, 40, 127))
+    material = Image.new("RGBA", (2, 2), "red")
+    regions = [{"x": x, "y": 0, "width": 4, "height": 4} for x in (0, 4)]
+    event = Event()
+    sampled = []
+    outputs = []
+    apply = texture_atlas.apply_material
+    paste = Image.Image.paste
+
+    def cancel_after_first(*args, **kwargs):
+        result = apply(*args, **kwargs)
+        sampled.append(kwargs["_tile_cache"]["tile"])
+        if len(sampled) == 2:
+            event.set()
+        return result
+
+    def record_paste(image, *args, **kwargs):
+        if image.size == original.size and image.mode == "RGBA":
+            outputs.append(image)
+        return paste(image, *args, **kwargs)
+
+    monkeypatch.setattr(texture_atlas, "apply_material", cancel_after_first)
+    monkeypatch.setattr(Image.Image, "paste", record_paste)
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        texture_atlas.apply_material_regions(
+            original, regions, material, preserve_shading=False, cancel_event=event,
+        )
+    assert len(outputs) == 1 and sampled[0] is sampled[1]
+    for image in (outputs[0], sampled[0]):
+        with pytest.raises(ValueError, match="closed"):
+            image.getpixel((0, 0))
+    assert original.getpixel((0, 0)) == (20, 30, 40, 127)
+    original.close()
+    material.close()
+
+
+def test_material_preflight_rejects_oversized_tile_before_allocations(monkeypatch):
+    original = Image.new("RGBA", (4, 4))
+    material = Image.new("RGBA", (2, 2))
+    region = {"x": 0, "y": 0, "width": 4, "height": 4}
+    monkeypatch.setattr(texture_atlas, "MAX_ATLAS_PIXELS", 16)
+    with patch.object(material, "convert", side_effect=AssertionError("allocated")):
+        with pytest.raises(ValueError, match="Scaled material tile"):
+            texture_atlas.apply_material(original, region, material, scale=3)
+    event = Event()
+    event.set()
+    with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+        texture_atlas.apply_material(original, region, material, cancel_event=event)
+    original.close()
+    material.close()
+
+
+def test_full_2k_material_regions_preserve_alpha_and_locked_pixels():
+    original = Image.new("RGBA", (2048, 2048), (20, 30, 40, 127))
+    original.putpixel((3, 3), (10, 20, 30, 0))
+    material = Image.new("RGB", (2, 2), "red")
+    regions = [
+        {"x": 0, "y": 0, "width": 2048, "height": 2048},
+        {"x": 1, "y": 1, "width": 1, "height": 1, "locked": True},
+    ]
+    result = texture_atlas.apply_material_regions(
+        original, regions, material, preserve_shading=False,
+    )
+    assert result.getpixel((0, 0)) == (255, 0, 0, 127)
+    assert result.getpixel((1, 1)) == (20, 30, 40, 127)
+    assert result.getpixel((3, 3)) == (10, 20, 30, 0)
+    assert original.getpixel((0, 0)) == (20, 30, 40, 127)
+    result.close()
+    original.close()
+    material.close()
+
+
+def test_full_resolution_memory_budget_rejects_before_image_allocation(monkeypatch):
+    original = Image.new("RGBA", (4, 4))
+    material = Image.new("RGBA", (2, 2))
+    region = {"x": 0, "y": 0, "width": 4, "height": 4}
+    monkeypatch.setattr(texture_atlas, "MAX_MATERIAL_PIXELS", 15)
+    monkeypatch.setattr(texture_atlas, "_MATERIAL_FULL_RES_BUDGET_BYTES", 1)
+    with patch.object(original, "crop", side_effect=AssertionError("allocated")):
+        with pytest.raises(ValueError, match="memory working limit"):
+            texture_atlas.apply_material(original, region, material)
     original.close()
     material.close()

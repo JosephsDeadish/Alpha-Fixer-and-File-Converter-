@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import src.core.seed_color_region as seed_region
 from src.core.seed_color_region import (
     MAX_SEED_IMAGE_PIXELS,
     MAX_SEED_REGION_RUNS,
@@ -323,7 +324,8 @@ def test_matches_reference_flood_fill_for_random_images():
             image.close()
 
 
-def test_local_gradient_matches_bounded_reference_flood_fill():
+@pytest.mark.parametrize("connectivity", [4, 8])
+def test_local_gradient_matches_bounded_reference_flood_fill(connectivity):
     rng = np.random.default_rng(7)
     for _ in range(40):
         pixels = rng.integers(0, 6, (7, 9, 4), dtype=np.uint8) * 40
@@ -335,6 +337,7 @@ def test_local_gradient_matches_bounded_reference_flood_fill():
                 image, (x, y), color_tolerance=color_tolerance,
                 alpha_tolerance=alpha_tolerance,
                 gradient_tolerance=gradient_tolerance,
+                connectivity=connectivity,
             )
             expected = np.zeros((7, 9), dtype=bool)
             reference = pixels[y, x].astype(int)
@@ -349,10 +352,12 @@ def test_local_gradient_matches_bounded_reference_flood_fill():
                         or diff[3] > alpha_tolerance):
                     continue
                 expected[row, col] = True
-                for next_row, next_col in (
-                    (row - 1, col), (row + 1, col),
-                    (row, col - 1), (row, col + 1),
-                ):
+                neighbors = [(row - 1, col), (row + 1, col),
+                             (row, col - 1), (row, col + 1)]
+                if connectivity == 8:
+                    neighbors.extend((row + dy, col + dx)
+                                     for dy in (-1, 1) for dx in (-1, 1))
+                for next_row, next_col in neighbors:
                     if 0 <= next_row < 7 and 0 <= next_col < 9:
                         neighbor = pixels[next_row, next_col].astype(int)
                         if np.all(np.abs(pixel[:3] - neighbor[:3])
@@ -446,3 +451,165 @@ def test_connected_selection_cooperatively_reports_and_honors_cancel():
     assert progress
     assert progress[0][1] == 128
     assert 0 < progress[0][0] < progress[0][1]
+
+
+def test_eight_connected_gradient_can_cross_diagonally_inside_a_span():
+    pixels = np.array([
+        [(100, 100, 100, 255), (104, 104, 104, 255)],
+        [(0, 0, 0, 0), (96, 96, 96, 255)],
+    ], dtype=np.uint8)
+    with Image.fromarray(pixels) as image:
+        region = detect_seed_color_region(
+            image, (0, 0), color_tolerance=10, gradient_tolerance=4,
+            connectivity=8,
+        )
+        assert np.array_equal(selected(region, image.size), [[1, 1], [0, 1]])
+
+
+def test_link_work_is_tiled_and_cancellable(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 8)
+    pixels = np.arange(60, dtype=np.uint8).reshape(4, 5, 3)
+    expected = np.max(np.abs(
+        pixels[:, 1:].astype(int) - pixels[:, :-1].astype(int),
+    ), axis=2) <= 3
+    assert np.array_equal(seed_region._neighbor_links(
+        pixels[:, 1:], pixels[:, :-1], 3,
+    ), expected)
+    tiles = list(seed_region._tiles(4, 17))
+    assert all((rows.stop - rows.start) * (cols.stop - cols.start) <= 8
+               for rows, cols in tiles)
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        return checks == 2
+
+    with pytest.raises(SeedSelectionCancelled):
+        seed_region._neighbor_links(pixels[:, 1:], pixels[:, :-1], 3, cancel)
+    assert checks == 2
+
+
+def test_cancellation_during_eligibility_preparation(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 8)
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        return checks == 4
+
+    with Image.new("RGBA", (16, 2), "white") as image:
+        with pytest.raises(SeedSelectionCancelled):
+            detect_seed_color_region(image, (0, 0), cancel_check=cancel)
+    assert checks == 4
+
+
+def test_candidate_edge_scoring_matches_reference_across_tiles(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 5)
+    rng = np.random.default_rng(912)
+    pixels = rng.integers(0, 256, (5, 7, 4), dtype=np.uint8)
+    mask = np.array([
+        [1, 1, 0, 0, 0, 1, 1],
+        [0, 1, 1, 0, 1, 1, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [1, 0, 0, 1, 0, 1, 1],
+        [1, 1, 0, 0, 0, 1, 1],
+    ], dtype=bool)
+    runs = []
+    for y, row in enumerate(mask):
+        for x in range(len(row)):
+            if row[x] and (x == 0 or not row[x - 1]):
+                end = x + 1
+                while end < len(row) and row[end]:
+                    end += 1
+                runs.append([y, x, end])
+    region = {"x": 0, "y": 0, "width": 7, "height": 5, "mask_runs": runs}
+    with Image.fromarray(pixels) as image:
+        candidate = rank_seed_color_candidates(
+            image, (0, 0), gradient_tolerance=255,
+            detector=lambda *_args, **_kwargs: region,
+        )[0]
+    differences = []
+    for y, x in zip(*np.where(mask)):
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = y + dy, x + dx
+            if 0 <= ny < 5 and 0 <= nx < 7 and not mask[ny, nx]:
+                differences.extend(np.abs(
+                    pixels[y, x, :3].astype(int) - pixels[ny, nx, :3].astype(int)
+                ))
+    expected = min(100.0, np.mean(differences) / (255 * 0.72) * 100)
+    assert candidate["edge_score"] == pytest.approx(expected)
+
+
+def test_candidate_scoring_cancels_within_long_run(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 4)
+    original_subtract = np.subtract
+    cancelled = False
+
+    def subtract(*args, **kwargs):
+        nonlocal cancelled
+        cancelled = True
+        return original_subtract(*args, **kwargs)
+
+    monkeypatch.setattr(seed_region.np, "subtract", subtract)
+    region = {"x": 0, "y": 0, "width": 12, "height": 1,
+              "mask_runs": [[0, 0, 12]]}
+    with Image.new("RGBA", (12, 1), "white") as image:
+        with pytest.raises(SeedSelectionCancelled):
+            rank_seed_color_candidates(
+                image, (0, 0), detector=lambda *_args, **_kwargs: region,
+                cancel_check=lambda: cancelled,
+            )
+
+
+def test_candidate_edge_scoring_cancels_between_tiles(monkeypatch):
+    monkeypatch.setattr(seed_region, "_WORK_CHUNK_PIXELS", 4)
+    original_tiles = seed_region._tiles
+    cancelled = False
+
+    def tiles(*args):
+        nonlocal cancelled
+        for tile in original_tiles(*args):
+            yield tile
+            cancelled = True
+
+    monkeypatch.setattr(seed_region, "_tiles", tiles)
+    region = {"x": 0, "y": 0, "width": 4, "height": 4,
+              "mask_runs": [[row, 0, 4] for row in range(4)]}
+    with Image.new("RGBA", (4, 4), "white") as image:
+        with pytest.raises(SeedSelectionCancelled):
+            rank_seed_color_candidates(
+                image, (0, 0), detector=lambda *_args, **_kwargs: region,
+                cancel_check=lambda: cancelled,
+            )
+    assert cancelled
+
+
+def test_long_span_honors_cancel_during_discovery():
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        return checks == 4
+
+    with Image.new("RGBA", (16_384, 1), "white") as image:
+        with pytest.raises(SeedSelectionCancelled):
+            detect_seed_color_region(image, (0, 0), cancel_check=cancel)
+    assert checks == 4
+
+
+def test_cancellation_requested_by_final_progress_callback_is_honored():
+    cancelled = False
+
+    def progress(current, total):
+        nonlocal cancelled
+        cancelled = current == total
+
+    with Image.new("RGBA", (1, 1), "white") as image:
+        with pytest.raises(SeedSelectionCancelled):
+            detect_seed_color_region(
+                image, (0, 0), cancel_check=lambda: cancelled,
+                progress_callback=progress,
+            )
