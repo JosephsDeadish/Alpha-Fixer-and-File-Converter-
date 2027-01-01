@@ -97,6 +97,31 @@ unverified. The prior milestone remains partial: general opaque/material
 segmentation, production contour fitting, intelligent wrapping, full
 4K-square/8K support, and broader rendered acceptance are still open.
 
+Guided surface reconstruction — partial: the Details workflow can import and
+fit a user reference to a selected region, retain its contour/protection mask,
+sample neighboring opaque pixels (including unclassified context while
+excluding locked pixels), and adapt color, contrast, lighting and grain. It
+offers a before/after preview with cancel or apply, then stores the accepted
+result as an editable Details layer in existing project, undo/redo and
+autosave paths. A valid active silhouette mesh can conform the layer; invalid
+mapping falls back to a fitted layer. This is texture-based visual
+compensation, not model deformation. Feathered Details now fade at layer
+bounds instead of leaving a hard edge. The focused reconstruction and Details
+regressions passed (88 tests, three existing Pillow deprecation warnings);
+the earlier broader focused Atlas selection passed 196 tests before this
+renderer follow-up. A real 240×320 electronics-on-wood photograph was used
+through Builder import, preview and apply with a neighboring wood crop, and
+the rendered before/after was inspected. The softened replacement remained
+visibly distinct in this simple fixture, so this is not evidence of broadly
+natural reconstruction or representative multi-category acceptance.
+Material-aware segmentation and confidence ranking, production contour
+fitting, continuity across varied patterns, seam concealment/material
+transitions, automatic fitting/wrapping controls, and integrated depth and
+relighting reconstruction remain open. Details source layers remain limited
+to 1,000,000 pixels, Details rendering to 4,000,000 pixels and atlas
+processing to 16,000,000 pixels; cancellable, memory-aware 4K-square/8K
+processing and varied real-asset visual acceptance are not delivered.
+
 ## Verified starting point
 
 ### Real-world correction audit — 2026-12-27
