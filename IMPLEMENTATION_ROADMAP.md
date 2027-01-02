@@ -67,6 +67,11 @@ size limit. Resource-free shading layers can be materialized for 8K tile
 documents, while embedded shading masks and depth maps retain their existing
 pixel and project budgets. Tile-backed depth maps within those budgets can be
 encoded without first materializing the full image.
+A synthetic 8192² document workflow imported a PNG, edited across a tile
+boundary, saved and reopened a v2 project, and exported PNG. A banded SHA-256
+comparison checked all exported channels, including transparent RGB. The test
+passed in 18.8 s with a sampled pipeline peak of 137 MiB; it did not exercise
+Builder or representative texture assets.
 
 Replacing an atlas now waits for pending explicit project saves rather than
 silently cancelling them. Workspace autosave remains synchronous: an attempted
@@ -75,7 +80,9 @@ recovery consistency and concurrent-save risks. Focused importer, shading and
 Builder/workspace tests passed 64, 90 and 117 tests respectively. The full
 theme/settings regression suite passed 597 tests, including the three previously
 failing effect-toggle cases. These results do not complete 4K feature acceptance,
-enable 8K Builder editing, or qualify crash-safe multi-file publication.
+enable 8K Builder editing, or qualify crash-safe multi-file publication. A
+post-commit CodeQL attempt failed during Git diff with a timeout/SIGPIPE and
+did not provide an analysis result.
 
 Current integration follow-up — **partial, not Builder acceptance**:
 document material mapping and linked-edge correction now have bounded,
