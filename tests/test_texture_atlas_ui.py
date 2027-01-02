@@ -2606,6 +2606,7 @@ def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_pa
     assert len(polygons) == 1
     assert len(polygons[0]["points"]) >= 3
     assert polygons[0]["width"] > 0 and polygons[0]["height"] > 0
+
     canvas.close()
     sip.delete(canvas)
     image.close()
@@ -2627,6 +2628,25 @@ def test_canvas_rectangle_selection_and_tool_isolated_mainwindow_tab(app, tmp_pa
         settings.sync()
         sip.delete(settings._qs)
         app.processEvents()
+
+
+def test_large_canvas_preview_is_bounded_without_changing_atlas_coordinates(app):
+    canvas = AtlasCanvas()
+    image = Image.new("RGBA", (4096, 4096), (10, 30, 50, 255))
+    canvas.resize(800, 600)
+    try:
+        canvas.set_image(image, [])
+        pixmap = canvas._pixmap_item.pixmap()
+        bounds = canvas._pixmap_item.sceneBoundingRect()
+        assert pixmap.width() * pixmap.height() <= 1_000_000
+        assert bounds.width() == pytest.approx(image.width)
+        assert bounds.height() == pytest.approx(image.height)
+        assert canvas._scene.sceneRect().width() == image.width
+        assert canvas._scene.sceneRect().height() == image.height
+        assert image.size == (4096, 4096)
+    finally:
+        image.close()
+        canvas.close()
 
 
 @pytest.mark.parametrize("size", [(480, 350), (760, 420)])

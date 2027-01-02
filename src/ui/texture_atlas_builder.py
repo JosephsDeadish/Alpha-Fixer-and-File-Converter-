@@ -21,7 +21,8 @@ from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtCore import QMimeData
 from PyQt6.QtGui import (
-    QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
+    QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap,
+    QShortcut, QTransform,
 )
 from PyQt6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
@@ -123,6 +124,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
+_ATLAS_CANVAS_PREVIEW_MAX_PIXELS = 1_000_000
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
 _MATERIAL_WORKERS = set()
@@ -525,6 +527,23 @@ def _pil_to_pixmap(image: Image.Image) -> QPixmap:
         rgba.close()
 
 
+def _atlas_canvas_preview(image: Image.Image) -> tuple[Image.Image, bool]:
+    """Return a bounded display image while keeping editing data full resolution."""
+    if image.width * image.height <= _ATLAS_CANVAS_PREVIEW_MAX_PIXELS:
+        return image, False
+    factor = max(
+        2, math.ceil(math.sqrt(
+            image.width * image.height / _ATLAS_CANVAS_PREVIEW_MAX_PIXELS
+        )),
+    )
+    while (
+        math.ceil(image.width / factor) * math.ceil(image.height / factor)
+        > _ATLAS_CANVAS_PREVIEW_MAX_PIXELS
+    ):
+        factor += 1
+    return image.reduce(factor), True
+
+
 class AtlasCanvas(QGraphicsView):
     image_dropped = pyqtSignal(str)
     asset_dropped = pyqtSignal(str, QPointF)
@@ -663,7 +682,16 @@ class AtlasCanvas(QGraphicsView):
         self._rubber_band = None
         self._selection_points.clear()
         self._selection_path_item = None
-        self._pixmap_item = self._scene.addPixmap(_pil_to_pixmap(image))
+        preview, owns_preview = _atlas_canvas_preview(image)
+        try:
+            pixmap = _pil_to_pixmap(preview)
+        finally:
+            if owns_preview:
+                preview.close()
+        self._pixmap_item = self._scene.addPixmap(pixmap)
+        self._pixmap_item.setTransform(QTransform.fromScale(
+            image.width / pixmap.width(), image.height / pixmap.height(),
+        ))
         self._pixmap_item.setZValue(0)
         self._detection_candidate_preview_item = None
         if not candidate_preview:

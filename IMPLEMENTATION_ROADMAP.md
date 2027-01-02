@@ -33,7 +33,10 @@ supports cooperative cancellation; Details compositing, shading and depth
 lighting/normal rendering use bounded working tiles, and material mask
 preparation processes blocks. PNG export forwards cancellation into Details
 and shading. Tile-equivalence tests cover feathering, blending, alpha and
-protected pixels, but individual Pillow operations are not interruptible.
+protected pixels, but individual Pillow operations are not interruptible. The
+Atlas canvas now creates a display-only preview capped at one million pixels
+and maps that preview back to the original scene dimensions; editing and export
+continue to use the full-resolution image.
 On Linux, a synthetic 2048² Details render with a 1000² layer took 0.136 s
 and peaked at 146,748 KiB process RSS; a 4096² core shading render took
 1.053 s and peaked at 218,496 KiB. These are isolated measurements, not
@@ -49,7 +52,8 @@ open.
 
 The 1-million-pixel Details source, 4-million-pixel Details transform and
 16-million-pixel atlas limits still prevent the requested 4096² and 8192²
-Builder workflows. Full-image buffers, mask preparation, transforms,
+Builder workflows. Bounded canvas display alone does not bound the full-image
+working image, composite, masks, transforms,
 neutralization, depth brushes, preview, project persistence/recovery, undo
 and PNG encoding require further memory-aware work. Complete import, edit,
 preview, apply, undo, save, reopen and full-resolution export at both sizes,
