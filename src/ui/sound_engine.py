@@ -734,6 +734,10 @@ class SoundEngine(QObject):
         super().__init__(parent)
         self._settings = settings
         self._effect = None          # QSoundEffect for click (may be None)
+        self._pending_sound: str | None = None
+        self._closed = False
+        self._app = None
+        self._volume_limitations_reported: set[str] = set()
         self._click_wav: str = ""
         self._success_wav: str = ""
         self._error_wav: str = ""
@@ -801,6 +805,7 @@ class SoundEngine(QObject):
             from PyQt6.QtMultimedia import QSoundEffect
             from PyQt6.QtCore import QUrl
             self._effect = QSoundEffect(self)
+            self._effect.statusChanged.connect(self._on_effect_status_changed)
             self._effect.setSource(QUrl.fromLocalFile(self._click_wav))
             self._effect.setVolume(0.45)
             logger.info("SoundEngine: using QSoundEffect")
@@ -822,7 +827,12 @@ class SoundEngine(QObject):
 
     def install_on_app(self, app: QObject) -> None:
         """Install event filter so every button click triggers a sound."""
+        if self._closed:
+            return
+        if self._filter is not None and self._app is not None:
+            self._app.removeEventFilter(self._filter)
         self._filter = _ButtonClickFilter(self)
+        self._app = app
         app.installEventFilter(self._filter)
 
     def set_theme(self, theme_name: str) -> None:
@@ -841,12 +851,10 @@ class SoundEngine(QObject):
         # Theme sound path
         if self._settings.get("use_theme_sound", False):
             try:
-                # Use the explicitly-selected sound theme preset if one is set,
-                # otherwise fall back to the active visual theme.
-                preset_name = str(self._settings.get("sound_theme_preset", "")).strip()
-                if preset_name:
-                    theme_name = preset_name
-                else:
+                # Use the saved theme-sound override when present; otherwise
+                # follow the currently active visual theme.
+                theme_name = str(self._settings.get("sound_theme_preset", "")).strip()
+                if not theme_name:
                     theme = self._settings.get_theme()
                     theme_name = theme.get("name", "")
                 # Goth/rock themes cycle between three rock sub-profiles
@@ -856,7 +864,8 @@ class SoundEngine(QObject):
                 else:
                     profile = _THEME_SOUND_PROFILES.get(theme_name, "soft")
                 wav_path = self._theme_click_wavs.get(profile, self._click_wav)
-            except Exception:
+            except Exception as exc:
+                logger.warning("Themed click sound fallback failed; using default click sound: %s", exc)
                 wav_path = self._click_wav
         else:
             # Custom user-supplied WAV overrides the manual profile choice.
@@ -1045,20 +1054,49 @@ class SoundEngine(QObject):
 
     def _play(self, wav_path: str) -> None:
         """Route playback through QSoundEffect when available, else subprocess."""
+        if self._closed:
+            return
         if self._effect is not None:
             try:
                 from PyQt6.QtCore import QUrl
-                current_src = self._effect.source().toLocalFile()
-                if current_src != wav_path:
-                    self._effect.setSource(QUrl.fromLocalFile(wav_path))
-                # Apply master volume (0.0–1.0) from settings
+                source = QUrl.fromLocalFile(wav_path)
+                self._pending_sound = None
+                self._effect.stop()
                 self._effect.setVolume(self._volume())
-                if not self._effect.isPlaying():
-                    self._effect.play()
+                self._pending_sound = wav_path
+                if self._effect.source() != source:
+                    self._effect.setSource(source)
+                self._on_effect_status_changed()
             except Exception as exc:
                 logger.debug("QSoundEffect play failed: %s", exc)
+                self._pending_sound = None
+                self._play_subprocess(wav_path)
         else:
             self._play_subprocess(wav_path)
+
+    def _on_effect_status_changed(self) -> None:
+        """Play the latest request once its source has finished loading."""
+        if self._closed or self._effect is None or self._pending_sound is None:
+            return
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtMultimedia import QSoundEffect
+
+        path = self._pending_sound
+        try:
+            if self._effect.source() != QUrl.fromLocalFile(path):
+                return
+            status = self._effect.status()
+            if status == QSoundEffect.Status.Ready:
+                self._pending_sound = None
+                self._effect.play()
+            elif status == QSoundEffect.Status.Error:
+                self._pending_sound = None
+                logger.debug("QSoundEffect could not load %s", path)
+                self._play_subprocess(path)
+        except Exception as exc:
+            self._pending_sound = None
+            logger.debug("QSoundEffect play failed: %s", exc)
+            self._play_subprocess(path)
 
     # ------------------------------------------------------------------
     # Subprocess fallback
@@ -1067,31 +1105,72 @@ class SoundEngine(QObject):
     def _play_subprocess(self, path: str) -> None:
         import subprocess
         try:
+            volume = self._volume()
+            if volume <= 0.0:
+                return
+
             if sys.platform == "win32":
+                if volume < 1.0:
+                    self._warn_volume_limitation("winsound")
                 import winsound  # type: ignore
-                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                winsound.PlaySound(
+                    path, winsound.SND_FILENAME | winsound.SND_ASYNC
+                )
             elif sys.platform == "darwin":
-                subprocess.Popen(["afplay", path],
+                subprocess.Popen(["afplay", "-v", str(volume), path],
                                  stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
             else:
-                for cmd in ["paplay", "aplay"]:
-                    try:
-                        subprocess.Popen([cmd, path],
-                                         stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL)
-                        return
-                    except FileNotFoundError:
-                        continue
+                try:
+                    subprocess.Popen(
+                        ["paplay", f"--volume={round(volume * 65536)}", path],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                except FileNotFoundError:
+                    if volume < 1.0:
+                        self._warn_volume_limitation("aplay")
+                    subprocess.Popen(
+                        ["aplay", path],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
         except Exception as exc:
             logger.debug("subprocess sound fallback failed: %s", exc)
+
+    def _warn_volume_limitation(self, backend: str) -> None:
+        """Log an unsupported fallback volume control only once per engine."""
+        if backend in self._volume_limitations_reported:
+            return
+        self._volume_limitations_reported.add(backend)
+        logger.warning(
+            "%s fallback cannot adjust master volume; playing at the system volume",
+            backend,
+        )
 
     # ------------------------------------------------------------------
     # Cleanup
     # ------------------------------------------------------------------
 
     def cleanup(self) -> None:
-        """Remove temp WAV files on application exit."""
+        """Release the audio backend before removing its source files."""
+        if self._closed:
+            return
+        self._closed = True
+        self._pending_sound = None
+        if self._filter is not None and self._app is not None:
+            self._app.removeEventFilter(self._filter)
+        self._app = None
+        if self._effect is not None:
+            from PyQt6 import sip
+            from PyQt6.QtCore import QUrl
+            effect = self._effect
+            self._effect = None
+            effect.stop()
+            effect.setSource(QUrl())
+            # deleteLater() alone may never run once the main event loop exits.
+            # Destroy the native audio resources while QApplication still exists.
+            sip.delete(effect)
         all_wavs = [self._click_wav, self._success_wav,
                     self._error_wav, self._unlock_wav,
                     self._file_add_wav, self._preview_wav,
