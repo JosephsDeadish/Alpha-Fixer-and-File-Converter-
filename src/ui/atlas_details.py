@@ -1235,7 +1235,9 @@ def render_details(
     try:
         with ExitStack() as stack:
             original_alpha = None
-            if shading_layers is None:
+            if shading_layers is None and not any(
+                    region.get("points") is not None
+                    for region in regions if isinstance(region, dict)):
                 allowed = _TiledDetailsPermission(base, regions, protected_mask)
             else:
                 protected = stack.enter_context(build_locked_region_mask(base.size, regions))
@@ -1251,13 +1253,14 @@ def render_details(
                 with original_alpha.point(lambda a: 255 if a else 0) as opaque_shape:
                     with ImageChops.invert(opaque_shape) as transparent:
                         allowed.paste(0, (0, 0), transparent)
-                check_cancelled(cancel_check)
-                shaded = render_shading_layers(
-                    base, shading_layers, permitted_mask=allowed,
-                    cancel_check=cancel_check,
-                )
-                result.close()
-                result = shaded
+                if shading_layers is not None:
+                    check_cancelled(cancel_check)
+                    shaded = render_shading_layers(
+                        base, shading_layers, permitted_mask=allowed,
+                        cancel_check=cancel_check,
+                    )
+                    result.close()
+                    result = shaded
             for layer in layers if include_details else ():
                 check_cancelled(cancel_check)
                 if not layer["visible"] or not layer["opacity"]:

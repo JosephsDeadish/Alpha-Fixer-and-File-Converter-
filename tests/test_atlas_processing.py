@@ -120,6 +120,26 @@ def test_details_protection_masks_are_built_only_for_requested_tiles(tmp_path):
             assert right - left <= 512 and bottom - top <= 512
 
 
+def test_polygon_details_use_one_full_mask_instead_of_one_per_tile(tmp_path):
+    with Image.new("RGBA", (900, 600), (90, 40, 20, 200)) as reference:
+        path = tmp_path / "reference.png"
+        reference.save(path)
+    layer = atlas_details.import_layer(path)
+    regions = [{
+        "x": 0, "y": 0, "width": 900, "height": 600, "locked": False,
+        "points": [[0, 0], [899, 0], [899, 599], [0, 599]],
+    }]
+    with Image.new("RGBA", (900, 600), (20, 30, 40, 150)) as base:
+        with patch.object(
+            atlas_details, "build_locked_region_mask",
+            wraps=atlas_details.build_locked_region_mask,
+        ) as masks:
+            with atlas_details.render_details(base, regions, [layer]) as result:
+                assert result.getpixel((511, 12))[3] == 150
+        assert masks.call_count == 2
+        assert all("box" not in call.kwargs for call in masks.call_args_list)
+
+
 def test_export_cancellation_during_detail_tiles_preserves_existing_file(tmp_path):
     with Image.new("RGBA", (900, 600), (90, 40, 20, 200)) as reference:
         path = tmp_path / "reference.png"

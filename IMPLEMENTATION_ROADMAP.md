@@ -123,6 +123,37 @@ export workflow, full-resolution editing, responsiveness and peak-memory
 acceptance, tile-boundary inspection on representative assets, and the 8192²
 extension remain open. No pixel limit was raised.
 
+Atlas preview and mask follow-up — **incomplete**: the canvas keeps the
+coarse preview while incrementally loading visible 256-pixel full-resolution
+tiles when zoomed in. The detail cache is capped at 16 MiB and coarse pixels
+are clipped beneath detail tiles to preserve transparency. Rectangular and
+run-mask regions use windowed protection masks during unshaded Details
+compositing. Polygon regions use a full-mask fallback to retain exact raster
+boundaries without regenerating the full polygon for every tile; shading also
+retains full masks. These changes do not provide tiled atlas backing or
+persistence. The preview retains a full composited Pillow source, its initial
+creation is synchronous, and only 64 prioritized visible tiles are displayed.
+
+Synthetic canvas-only 4096² and 8192² probes measured setup times of 116 ms
+and 426 ms, queued-event delays of 115 ms and 425 ms, and peak RSS of
+207,720 KiB and 601,696 KiB. These are not Builder editing workflows, and
+the delays do not establish responsiveness acceptance. A synthetic zoomed
+tile boundary showed no visible seam; no representative real texture was
+inspected. An Atlas-focused selection passed 778 tests before the follow-up
+fixes. Under concurrent test load, a material-preview test read the preview
+after a fixed 150 ms wait before it was ready. The test now waits for the
+debounce timer and workers to settle and retains its pixel and history
+assertions. The exact test behind the earlier failure was not recorded, so
+this does not establish that the earlier failure is resolved. After the fix,
+concurrent material, Builder/UI, and Details/shading UI groups passed 56,
+154, and 61 tests respectively; a separate core regression selection passed
+322 tests.
+
+The 8192² limit remains in place. Complete 4K and 8K workflows, full-size
+Details and transforms, tiled compositing and persistence, linked-atlas memory,
+recovery under load, representative visual inspection, exact export validation
+and end-to-end memory and responsiveness acceptance remain open.
+
 Atlas milestone — partial: opaque grid scoring now uses bounded batches and
 requires broad line coverage; candidate confidence compares mask overlap
 across sensitivity settings. Selection review offers one-pixel expansion and

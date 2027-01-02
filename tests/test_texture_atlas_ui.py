@@ -2747,6 +2747,10 @@ def test_large_canvas_zoom_loads_full_detail_without_double_compositing_alpha(ap
         assert pixmap.toImage().pixelColor(768 - box[0], 768 - box[1]).getRgb() == (
             0, 0, 255, 128
         )
+        assert canvas._pixmap_item._show_detail
+        QTest.keyClick(canvas, Qt.Key.Key_0, Qt.KeyboardModifier.ControlModifier)
+        QTest.qWait(20)
+        assert not canvas._pixmap_item._show_detail
 
         old_source = canvas._preview_source
         with Image.new("RGBA", (8, 8), (3, 5, 7, 255)) as replacement:

@@ -590,6 +590,12 @@ class _AtlasPreviewItem(QGraphicsPixmapItem):
         self._source_size = size
         self._tiles = OrderedDict()
         self._tile_bytes = 0
+        self._show_detail = False
+
+    def set_detail_enabled(self, enabled):
+        if self._show_detail != enabled:
+            self._show_detail = enabled
+            self.update()
 
     def add_tile(self, box, pixmap):
         previous = self._tiles.pop(box, None)
@@ -603,7 +609,7 @@ class _AtlasPreviewItem(QGraphicsPixmapItem):
         self.update()
 
     def paint(self, painter, option, widget=None):
-        if not self._tiles:
+        if not self._show_detail or not self._tiles:
             super().paint(painter, option, widget)
             return
         sx = self.pixmap().width() / self._source_size[0]
@@ -845,8 +851,10 @@ class AtlasCanvas(QGraphicsView):
                             item.pixmap().height() / image.height)
         view_scale = max(abs(self.transform().m11()), abs(self.transform().m22()))
         if view_scale <= preview_scale:
+            item.set_detail_enabled(False)
             self._preview_pending.clear()
             return
+        item.set_detail_enabled(True)
         visible = self.mapToScene(self.viewport().rect()).boundingRect()
         visible = visible.intersected(QRectF(0, 0, image.width, image.height))
         if visible.isEmpty():

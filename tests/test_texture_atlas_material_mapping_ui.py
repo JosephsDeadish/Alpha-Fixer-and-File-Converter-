@@ -13,6 +13,18 @@ from src.core.texture_atlas import apply_material, load_project, save_project
 from src.ui.texture_atlas_builder import TextureAtlasBuilder
 
 
+def _wait_for_material_preview(builder):
+    for _ in range(500):
+        if (not builder._material_preview_timer.isActive()
+                and not builder._material_workers
+                and builder._material_pending is None
+                and builder._preview_kind == "material"
+                and builder._preview_image is not None):
+            return
+        QTest.qWait(10)
+    pytest.fail(f"Timed out waiting for material preview: {builder._status.text()}")
+
+
 @pytest.fixture
 def builder(tmp_path):
     app = QApplication.instance() or QApplication([])
@@ -455,7 +467,7 @@ def test_auto_curved_flow_preview_apply_history_and_settings(builder, tmp_path):
     builder._material_mapping.setCurrentIndex(
         builder._material_mapping.findData("silhouette_mesh")
     )
-    QTest.qWait(150)
+    _wait_for_material_preview(builder)
     original = builder._working_image.tobytes()
     original_alpha = builder._working_image.getchannel("A").tobytes()
     outside_pixel = builder._working_image.getpixel((0, 0))
@@ -464,7 +476,7 @@ def test_auto_curved_flow_preview_apply_history_and_settings(builder, tmp_path):
     before_history = builder._history_index
 
     builder._btn_auto_curved_flow.click()
-    QTest.qWait(150)
+    _wait_for_material_preview(builder)
 
     record = builder._interior_sampling_record()
     assert record is not None, builder._status.text()
