@@ -147,7 +147,8 @@ assertions. The exact test behind the earlier failure was not recorded, so
 this does not establish that the earlier failure is resolved. After the fix,
 concurrent material, Builder/UI, and Details/shading UI groups passed 56,
 154, and 61 tests respectively; a separate core regression selection passed
-322 tests.
+322 tests. The complete `tests/*atlas*.py` selection passed 805 tests after
+the follow-up fixes. CodeQL reported no alerts for the committed changes.
 
 The 8192² limit remains in place. Complete 4K and 8K workflows, full-size
 Details and transforms, tiled compositing and persistence, linked-atlas memory,
