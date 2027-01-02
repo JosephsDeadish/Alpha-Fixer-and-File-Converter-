@@ -177,6 +177,16 @@ passed in isolation, so the combined failure remains unresolved. This does not
 raise Atlas limits, demonstrate 8K editing, or complete 4K acceptance.
 CodeQL timed out during Git diff and supplied no analysis result.
 
+Selected-region material rendering now builds the locked-region protection
+mask for the selected window instead of the full atlas. Rectangle, polygon,
+run-mask and contour protection match the former full-mask-then-crop result
+in focused tests, including transparent pixels. A synthetic 4096² test
+checks that a 20² selection uses a 20² protection mask; polygon rasterization
+can still allocate a full locked-region mask, and the atlas result itself
+remains full-sized. Atlas core, material, protection and Details UI suites
+passed 291 tests. This is not complete 4K acceptance or 8K Builder editing.
+CodeQL again timed out during Git diff without an analysis result.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
