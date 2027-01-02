@@ -1,5 +1,6 @@
 """Synthetic 4K Builder feature regression, not a real-asset benchmark."""
 import copy
+import hashlib
 import time
 import zipfile
 from unittest.mock import patch
@@ -21,6 +22,14 @@ def _wait_until(predicate, label, timeout=120):
     while not predicate() and time.monotonic() < deadline:
         QTest.qWait(20)
     assert predicate(), f"Timed out waiting for {label}"
+
+
+def _rgba_digest(image):
+    digest = hashlib.sha256()
+    for top in range(0, image.height, 128):
+        with image.crop((0, top, image.width, min(image.height, top + 128))) as band:
+            digest.update(band.tobytes())
+    return digest.digest()
 
 
 def test_synthetic_4k_builder_material_layers_history_recovery_export(
@@ -125,6 +134,7 @@ def test_synthetic_4k_builder_material_layers_history_recovery_export(
         assert builder._working_image.getpixel((280, 280)) == mapped
         assert builder._working_image.getpixel((258, 258)) == original_locked
 
+        before_recovery = _rgba_digest(builder._canvas._preview_source)
         builder._autosave()
         _wait_for_project_save(builder)
         assert zipfile.is_zipfile(builder._recovery_path)
@@ -140,6 +150,7 @@ def test_synthetic_4k_builder_material_layers_history_recovery_export(
         assert not builder._material_shading.isChecked()
         assert builder._working_image.getpixel((280, 280)) == mapped
         assert isinstance(builder._canvas._preview_source, TileDocument)
+        assert _rgba_digest(builder._canvas._preview_source) == before_recovery
 
         with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                    return_value=(str(output_path), "")), \
@@ -150,6 +161,8 @@ def test_synthetic_4k_builder_material_layers_history_recovery_export(
         assert not errors
         with Image.open(output_path) as exported:
             assert exported.size == (4096, 4096)
+            assert exported.mode == "RGBA"
+            assert _rgba_digest(exported) == before_recovery
             for point in ((255, 255), (256, 255), (255, 256), (256, 256)):
                 alpha = int(pixels[point[1] - 220, point[0] - 220, 3])
                 assert exported.getpixel(point) == (25, 205, 70, alpha)
