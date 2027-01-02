@@ -261,10 +261,14 @@ def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
 def test_4096_builder_material_undo_project_reopen_and_png_export(
         atlas_builder, tmp_path):
     builder = atlas_builder
-    builder._load_atlas(
-        str(tmp_path / "source-4096.png"),
-        Image.new("RGBA", (4096, 4096), (35, 60, 95, 180)),
-    )
+    source_path = tmp_path / "source-4096.png"
+    with Image.new("RGBA", (4096, 4096), (35, 60, 95, 180)) as source:
+        source.save(source_path)
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+        return_value=(str(source_path), ""),
+    ), patch.object(builder, "_confirm_replace_open_atlas", return_value=True):
+        builder._open_atlas()
     original_pixel = builder._working_image.getpixel((48, 48))
     outside_pixel = builder._working_image.getpixel((256, 256))
     builder._add_region_from_selection(32, 32, 64, 64)

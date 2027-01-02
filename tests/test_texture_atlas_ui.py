@@ -2561,7 +2561,7 @@ def test_atlas_history_prunes_region_deltas_and_keeps_undo_anchor(atlas_builder)
 
     assert builder._history_index == len(builder._history) - 1
     assert len(builder._history) < 12
-    assert builder._history_memory_bytes() <= 64_000_000
+    assert builder._history_memory_bytes() <= 4096 * 4096 * 4
     assert builder._working_image.getpixel((0, 0)) == (11, 11, 11, 255)
     builder.undo()
     assert builder._working_image.getpixel((0, 0)) == (10, 10, 10, 255)

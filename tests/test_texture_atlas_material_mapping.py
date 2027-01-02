@@ -1654,10 +1654,10 @@ def test_uhd_material_mapping_is_bounded_and_preserves_alpha(monkeypatch):
     material.close()
 
 
-@pytest.mark.parametrize("size", [(4096, 4096), (7680, 4320)])
+@pytest.mark.parametrize("size", [(4097, 4096), (7680, 4320)])
 def test_material_mapping_rejects_images_above_global_atlas_limit(size):
     with Image.new("1", size) as original, Image.new("RGB", (1, 1)) as material:
-        with pytest.raises(ValueError, match="16,000,000-pixel working limit"):
+        with pytest.raises(ValueError, match="16,777,216-pixel working limit"):
             texture_atlas.apply_material(
                 original, {"x": 0, "y": 0, "width": size[0], "height": size[1]}, material,
             )
