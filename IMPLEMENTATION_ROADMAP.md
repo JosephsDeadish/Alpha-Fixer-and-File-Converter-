@@ -28,6 +28,50 @@ critical usability defects. The remaining detection, cross-tool, workspace,
 browser, shading, reconstruction, seam, LOD and optional 3D requirements
 remain open below.
 
+Shared tile-document milestone — **integrated in part, not full-resolution
+Builder acceptance**: L/RGBA documents now store exact tile bytes in temporary
+SQLite databases with immutable-byte LRU caches, atomic region edits,
+disk-backed snapshots and reversible patches. Windowed layer-stack
+compositing, Details permission masks, shading, directional lighting and
+normal-map rendering can use these documents instead of full output buffers.
+The document PNG exporter streams scanlines from a consistent disk-backed
+snapshot and publishes atomically. Transparent RGB values are preserved by
+storage and export; Atlas Details/shading continue to preserve source alpha.
+
+Tile-document project saves use a version-2 ZIP container with validated
+metadata and raw RGBA tile entries; existing version-1 JSON projects and
+templates remain readable and the legacy Pillow save path remains available.
+Saving, loading and exporting support cancellation and progress callbacks.
+Loaded tiled projects own temporary storage and must be closed explicitly;
+image decoding remains an explicit full-buffer compatibility boundary.
+Workspace resolution and reconciliation understand tiled member projects,
+while migration of legacy projects retains its strict version-1 contract.
+
+The document paths admit 8192² image storage, patches, saving, reopening,
+export and core shading/depth rendering. Rectangular/run-mask/contour Details
+permission windows may opt into 8K dimensions only with bounded mask windows;
+polygon rasterization retains its full-mask safety limit. This is not
+permission to increase every Builder processing limit: material mapping,
+reconstruction, brush/detection paths, encoded Details/shading resources,
+linked transactions and several compatibility buffers still require broader
+integration and acceptance. All other application requirements remain open
+in the complete roadmap below.
+
+Measured synthetic document workflows (Linux, not Builder acceptance) used
+two RGBA layers and an L mask, cross-tile edits, patch undo/redo, transactional
+project/recovery saves, reopening and full-resolution PNG export. Every
+exported channel was checked against the composited document using SHA-256
+over scanline bands. At 4096², the edit, composite, save, reopen and export took
+0.023, 0.720, 2.588, 0.687 and 0.751 s; at 8192² they took 0.016, 2.153,
+7.425, 2.616 and 2.767 s. Sampled pipeline peaks were 191,220 and 218,980 KiB;
+the independent Pillow PNG verifier increased sampled peaks to 228,468 and
+448,960 KiB. RSS was sampled from `/proc/self/status` every 5 ms because
+`ru_maxrss` could include an inherited launch high-water mark. Sampling can
+miss shorter spikes. An additional 8K rerun was interrupted when its temporary
+workspace disappeared; this does not supersede the earlier passing workflow.
+These procedural textures do not establish representative visual quality,
+GUI responsiveness or comprehensive 8K Builder support.
+
 Full-resolution Atlas foundation — **incomplete**: shared tile traversal now
 supports cooperative cancellation; Details compositing, shading and depth
 lighting/normal rendering use bounded working tiles, and material mask

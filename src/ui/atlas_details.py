@@ -16,6 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from ..core.alpha_processor import load_image
 from ..core.atlas_processing import check_cancelled, iter_tiles
+from ..core.atlas_document import TileDocument
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas import (
     MAX_ATLAS_PIXELS, MESH_MAX_PIXEL_TESTS, build_silhouette_mapping_triangles,
@@ -1186,37 +1187,66 @@ class _TiledDetailsPermission:
     def __init__(self, base, regions, protected_mask):
         self.base = base
         self.regions = regions
-        with build_locked_region_mask(base.size, regions, box=(0, 0, 1, 1)):
+        self._window_options = (
+            {"tiled_document": True} if isinstance(base, TileDocument) else {}
+        )
+        with build_locked_region_mask(
+                base.size, regions, box=(0, 0, 1, 1), **self._window_options):
             pass
         self.unlocked = [
             dict(region, locked=True)
             for region in regions if not region.get("locked", False)
         ]
         self.protected_mask = protected_mask
-        with build_locked_region_mask(base.size, self.unlocked, box=(0, 0, 1, 1)):
+        with build_locked_region_mask(
+                base.size, self.unlocked, box=(0, 0, 1, 1), **self._window_options):
             pass
+        self._polygon_permission = None
+        if any(region.get("points") is not None for region in regions):
+            with build_locked_region_mask(base.size, regions) as protected:
+                with build_locked_region_mask(base.size, self.unlocked) as allowed:
+                    allowed.paste(0, (0, 0), protected)
+                    self._polygon_permission = TileDocument.from_image(allowed)
+
+    def close(self):
+        if self._polygon_permission is not None:
+            self._polygon_permission.close()
+            self._polygon_permission = None
 
     def crop(self, box):
-        with build_locked_region_mask(self.base.size, self.regions, box=box) as protected:
+        if self._polygon_permission is not None:
+            allowed = self._polygon_permission.crop(box)
+            try:
+                self._restrict(allowed, box)
+                return allowed
+            except Exception:
+                allowed.close()
+                raise
+        with build_locked_region_mask(
+                self.base.size, self.regions, box=box, **self._window_options) as protected:
             if self.regions:
                 allowed = build_locked_region_mask(
                     self.base.size, self.unlocked, box=box,
+                    **self._window_options,
                 )
             else:
                 allowed = Image.new("L", (box[2] - box[0], box[3] - box[1]), 255)
             try:
                 allowed.paste(0, (0, 0), protected)
-                if self.protected_mask is not None:
-                    with self.protected_mask.crop(box) as additional:
-                        allowed.paste(0, (0, 0), additional)
-                with self.base.crop(box) as base_tile:
-                    with base_tile.getchannel("A") as alpha:
-                        with alpha.point(lambda a: 0 if a else 255) as transparent:
-                            allowed.paste(0, (0, 0), transparent)
+                self._restrict(allowed, box)
                 return allowed
             except Exception:
                 allowed.close()
                 raise
+
+    def _restrict(self, allowed, box):
+        if self.protected_mask is not None:
+            with self.protected_mask.crop(box) as additional:
+                allowed.paste(0, (0, 0), additional)
+        with self.base.crop(box) as base_tile:
+            with base_tile.getchannel("A") as alpha:
+                with alpha.point(lambda a: 0 if a else 255) as transparent:
+                    allowed.paste(0, (0, 0), transparent)
 
 
 def render_details(
@@ -1224,21 +1254,40 @@ def render_details(
         cancel_check=None, protected_mask=None):
     """Composite shading and detail layers within unlocked shapes without changing alpha."""
     check_cancelled(cancel_check)
+    if isinstance(base, TileDocument) and base.mode != "RGBA":
+        raise ValueError("Detail documents must use RGBA mode")
     if protected_mask is not None and (
-            not isinstance(protected_mask, Image.Image)
+            not isinstance(protected_mask, (Image.Image, TileDocument))
             or protected_mask.mode != "L" or protected_mask.size != base.size):
         raise ValueError("Invalid additional detail protection mask")
-    result = base.copy()
+    result = (base.copy(cancel_check=cancel_check) if isinstance(base, TileDocument)
+              else base.copy())
     if shading_layers is None and (
             not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers)):
         return result
     try:
         with ExitStack() as stack:
             original_alpha = None
-            if shading_layers is None and not any(
+            if isinstance(base, TileDocument):
+                allowed = _TiledDetailsPermission(base, regions, protected_mask)
+                stack.callback(allowed.close)
+                if shading_layers is not None:
+                    permission = stack.enter_context(TileDocument(base.size, "L"))
+                    for box, _halo in iter_tiles(
+                            (0, 0, *base.size), cancel_check=cancel_check):
+                        with allowed.crop(box) as tile:
+                            permission.paste(tile, box)
+                    shaded = render_shading_layers(
+                        base, shading_layers, permitted_mask=permission,
+                        cancel_check=cancel_check,
+                    )
+                    result.close()
+                    result = shaded
+            elif shading_layers is None and not any(
                     region.get("points") is not None
                     for region in regions if isinstance(region, dict)):
                 allowed = _TiledDetailsPermission(base, regions, protected_mask)
+                stack.callback(allowed.close)
             else:
                 protected = stack.enter_context(build_locked_region_mask(base.size, regions))
                 if regions:

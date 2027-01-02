@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import zipfile
+import zlib
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageOps
@@ -21,7 +23,7 @@ from .alpha_processor import (
     compose_alpha_channels, detect_atlas_cells,
 )
 from .atomic_output import staged_output_path
-from .atlas_processing import AtlasProcessingCancelled, iter_tiles
+from .atlas_processing import AtlasProcessingCancelled, check_cancelled, iter_tiles
 from .contour_triangulation import (
     MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,
     insert_interior_vertices, triangulate_contours, triangulate_mask,
@@ -89,11 +91,13 @@ def _validate_atlas(image: Image.Image) -> None:
 
 
 class _ProjectPayloadWriter:
-    def __init__(self, handle):
+    def __init__(self, handle, cancel_check=None):
         self.handle = handle
         self.size = 0
+        self.cancel_check = cancel_check
 
     def write(self, data: bytes) -> int:
+        check_cancelled(self.cancel_check)
         size = len(data)
         if self.size + size > MAX_PROJECT_BYTES:
             raise ValueError("Atlas project exceeds the 96 MiB limit")
@@ -3510,7 +3514,9 @@ def tiled_preview(
             source.close()
 
 
-def _validate_project(document: dict) -> dict:
+def _validate_project(document: dict, *, max_pixels=None) -> dict:
+    if max_pixels is None:
+        max_pixels = MAX_ATLAS_PIXELS
     expected = {"format", "version", "source", "size", "regions", "settings", "working_png"}
     if type(document) is not dict or set(document) != expected:
         raise ValueError("Invalid atlas project fields")
@@ -3521,7 +3527,7 @@ def _validate_project(document: dict) -> dict:
     size = document["size"]
     if (type(size) is not list or len(size) != 2
             or any(type(value) is not int or value < 1 for value in size)
-            or size[0] * size[1] > MAX_ATLAS_PIXELS):
+            or size[0] * size[1] > max_pixels):
         raise ValueError("Invalid atlas project dimensions")
     regions = document["regions"]
     if type(regions) is not list or len(regions) > MAX_REGIONS:
@@ -3589,7 +3595,15 @@ def _validate_project(document: dict) -> dict:
         raise ValueError("Invalid atlas project settings")
     if "shading_layers" in document["settings"]:
         from .texture_atlas_shading_layers import validate_shading_layers
-        validate_shading_layers(document["settings"]["shading_layers"], size)
+        layers = document["settings"]["shading_layers"]
+        # Unmasked layers have no size-dependent data. Keep existing mask and
+        # depth-map limits for larger tile documents.
+        layer_size = size
+        if (size[0] * size[1] > MAX_ATLAS_PIXELS and type(layers) is list
+                and all(type(layer) is dict and layer.get("mask") is None
+                        and layer.get("depth_map") is None for layer in layers)):
+            layer_size = (1, 1)
+        validate_shading_layers(layers, layer_size)
     working_png = document["working_png"]
     if working_png is not None:
         if type(working_png) is not str or len(working_png) > MAX_PROJECT_BYTES:
@@ -3608,9 +3622,112 @@ def _validate_project(document: dict) -> dict:
     return document
 
 
+_MAX_PROJECT_TILES = 65_536
+
+
+class _TiledProject(dict):
+    """Project metadata with an independently owned, non-JSON tile document."""
+
+    def __init__(self, metadata, tile_document):
+        super().__init__(metadata)
+        self.tile_document = tile_document
+
+    def close(self):
+        if getattr(self, "tile_document", None) is not None:
+            self.tile_document.close()
+            self.tile_document = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def __del__(self):
+        self.close()
+
+    def copy(self):
+        return type(self)(self, None if self.tile_document is None
+                          else self.tile_document.copy())
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        result = type(self)(copy.deepcopy(dict(self), memo),
+                            None if self.tile_document is None
+                            else self.tile_document.copy())
+        memo[id(self)] = result
+        return result
+
+
+def _project_tiles(size, tile_size):
+    if type(tile_size) is not int or tile_size < 1:
+        raise ValueError("Invalid project tile size")
+    width, height = size
+    count = ((width + tile_size - 1) // tile_size
+             * ((height + tile_size - 1) // tile_size))
+    if count > _MAX_PROJECT_TILES:
+        raise ValueError("Too many project tiles")
+    for y in range(0, height, tile_size):
+        for x in range(0, width, tile_size):
+            right, bottom = min(x + tile_size, width), min(y + tile_size, height)
+            yield {"path": f"tiles/{x}_{y}.rgba", "x": x, "y": y,
+                   "width": right - x, "height": bottom - y}
+
+
+def _project_progress(progress, completed, total):
+    if progress is not None:
+        progress(completed, total)
+
+
+def _save_tiled_project(path, document, working_image, cancel_check, progress):
+    if working_image.mode != "RGBA":
+        raise ValueError("Tiled project image must be RGBA")
+    tiles = list(_project_tiles(document["size"], working_image.tile_size))
+    manifest = {"format": "formatomancer-texture-atlas-tiles", "version": 2,
+                "project": document, "mode": "RGBA",
+                "tile_size": working_image.tile_size, "tiles": tiles}
+    encoded = json.dumps(manifest, ensure_ascii=True, separators=(",", ":"),
+                         allow_nan=False).encode("ascii")
+    if len(encoded) > MAX_PROJECT_BYTES:
+        raise ValueError("Atlas project metadata exceeds the 96 MiB limit")
+    check_cancelled(cancel_check)
+    _project_progress(progress, 0, len(tiles))
+    # A snapshot prevents edits made during compression from mixing revisions.
+    snapshot = working_image.copy(cancel_check=cancel_check)
+    try:
+        with staged_output_path(path, preserve_existing_mode=True) as staged:
+            with open(staged, "w+b") as handle:
+                with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED,
+                                     allowZip64=True) as archive:
+                    archive.writestr("metadata.json", encoded)
+                    for index, tile in enumerate(tiles, 1):
+                        check_cancelled(cancel_check)
+                        x, y = tile["x"], tile["y"]
+                        box = (x, y, x + tile["width"], y + tile["height"])
+                        with snapshot.crop(box) as image:
+                            archive.writestr(tile["path"], image.tobytes())
+                        _project_progress(progress, index, len(tiles))
+                handle.flush()
+                os.fsync(handle.fileno())
+            check_cancelled(cancel_check)
+    finally:
+        snapshot.close()
+
+
 def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[int, int],
                  regions: list[dict], settings: dict | None = None,
-                 working_image: Image.Image | None = None) -> None:
+                 working_image: Image.Image | None = None, *,
+                 cancel_check=None, progress=None) -> None:
+    """Atomically save legacy JSON or a tile-document ZIP.
+
+    Progress receives (completed, total); cancellation raises
+    AtlasProcessingCancelled without replacing the destination.
+    """
+    from .atlas_document import MAX_DOCUMENT_PIXELS, TileDocument
+
+    check_cancelled(cancel_check)
     document = {
         "format": "formatomancer-texture-atlas",
         "version": 1,
@@ -3621,18 +3738,24 @@ def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[in
         "working_png": None,
     }
     if working_image is not None:
-        _validate_atlas(working_image)
+        if not isinstance(working_image, TileDocument):
+            _validate_atlas(working_image)
         if working_image.size != tuple(image_size):
             raise ValueError("Embedded atlas image dimensions do not match project")
-    _validate_project(document)
+    _validate_project(document, max_pixels=MAX_DOCUMENT_PIXELS
+                      if isinstance(working_image, TileDocument) else None)
+    if isinstance(working_image, TileDocument):
+        _save_tiled_project(path, document, working_image, cancel_check, progress)
+        return
     encoder = json.JSONEncoder(
         ensure_ascii=True, separators=(",", ":"), allow_nan=False,
     )
+    _project_progress(progress, 0, 1)
     with staged_output_path(path, preserve_existing_mode=True) as staged:
         with (nullcontext(None) if working_image is None else
               tempfile.TemporaryFile(mode="w+b", dir=Path(staged).parent)) as png_copy:
             with open(staged, "wb") as handle:
-                writer = _ProjectPayloadWriter(handle)
+                writer = _ProjectPayloadWriter(handle, cancel_check)
                 if working_image is None:
                     for chunk in encoder.iterencode(document):
                         writer.write(chunk.encode("ascii"))
@@ -3666,11 +3789,128 @@ def save_project(path: str | os.PathLike, source_path: str, image_size: tuple[in
                         image.verify()
                 except Exception as error:
                     raise ValueError(f"Invalid embedded atlas image: {error}") from error
+            _project_progress(progress, 1, 1)
+            check_cancelled(cancel_check)
 
 
-def load_project(path: str | os.PathLike) -> dict:
+def _strict_project_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate atlas project JSON field")
+        result[key] = value
+    return result
+
+
+def _invalid_project_constant(value):
+    raise ValueError("Invalid atlas project JSON constant")
+
+
+def _finite_project_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Invalid atlas project JSON number")
+    return number
+
+
+def _load_tiled_project(path, cancel_check, progress):
+    from .atlas_document import MAX_DIMENSION, MAX_DOCUMENT_PIXELS, MAX_TILE_SIZE, TileDocument
+
+    # Bound central-directory and compressed data before ZipFile parses it.
+    if os.path.getsize(path) > MAX_PROJECT_BYTES + MAX_DOCUMENT_PIXELS * 4 + 16 * 1024 * 1024:
+        raise ValueError("Atlas project archive exceeds the size limit")
+    result = None
+    try:
+        with zipfile.ZipFile(path, "r") as archive:
+            infos = archive.infolist()
+            if not infos or len(infos) > _MAX_PROJECT_TILES + 1:
+                raise ValueError("Invalid atlas project archive entries")
+            names = [info.filename for info in infos]
+            if len(set(names)) != len(names) or "metadata.json" not in names:
+                raise ValueError("Duplicate or missing atlas project entries")
+            for info in infos:
+                if (info.is_dir() or info.flag_bits & 1
+                        or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        or info.file_size < 0 or info.compress_size < 0):
+                    raise ValueError("Unsupported atlas project entry")
+            meta_info = archive.getinfo("metadata.json")
+            if meta_info.file_size > MAX_PROJECT_BYTES:
+                raise ValueError("Atlas project metadata exceeds the 96 MiB limit")
+            check_cancelled(cancel_check)
+            with archive.open(meta_info) as stream:
+                raw = stream.read(MAX_PROJECT_BYTES + 1)
+            if len(raw) != meta_info.file_size:
+                raise ValueError("Invalid atlas project metadata size")
+            manifest = json.loads(raw, object_pairs_hook=_strict_project_object,
+                                  parse_constant=_invalid_project_constant,
+                                  parse_float=_finite_project_float)
+            if (type(manifest) is not dict
+                    or set(manifest) != {"format", "version", "project", "mode", "tile_size", "tiles"}
+                    or manifest["format"] != "formatomancer-texture-atlas-tiles"
+                    or type(manifest["version"]) is not int or manifest["version"] != 2
+                    or manifest["mode"] != "RGBA"):
+                raise ValueError("Invalid tiled atlas project metadata")
+            metadata = manifest["project"]
+            if (type(metadata) is not dict or type(metadata.get("version")) is not int
+                    or metadata.get("working_png") is not None):
+                raise ValueError("Invalid tiled atlas project fields")
+            _validate_project(metadata, max_pixels=MAX_DOCUMENT_PIXELS)
+            if (max(metadata["size"]) > MAX_DIMENSION
+                    or type(manifest["tile_size"]) is not int
+                    or not 1 <= manifest["tile_size"] <= MAX_TILE_SIZE):
+                raise ValueError("Invalid atlas project tile dimensions")
+            expected = list(_project_tiles(metadata["size"], manifest["tile_size"]))
+            tiles = manifest["tiles"]
+            if type(tiles) is not list or len(tiles) != len(expected):
+                raise ValueError("Invalid atlas project tile list")
+            for tile, required in zip(tiles, expected):
+                if (type(tile) is not dict or set(tile) != set(required)
+                        or any(type(tile[key]) is not type(value) or tile[key] != value
+                               for key, value in required.items())):
+                    raise ValueError("Invalid atlas project tile description")
+            if set(names) != {"metadata.json", *(tile["path"] for tile in expected)}:
+                raise ValueError("Unexpected atlas project archive entries")
+            for tile in expected:
+                info = archive.getinfo(tile["path"])
+                if info.file_size != tile["width"] * tile["height"] * 4:
+                    raise ValueError("Invalid atlas project tile byte size")
+            _project_progress(progress, 0, len(expected))
+            check_cancelled(cancel_check)
+            result = TileDocument(tuple(metadata["size"]), mode="RGBA",
+                                  tile_size=manifest["tile_size"])
+            for index, tile in enumerate(expected, 1):
+                check_cancelled(cancel_check)
+                size = tile["width"] * tile["height"] * 4
+                with archive.open(tile["path"]) as stream:
+                    pixels = stream.read(size + 1)
+                if len(pixels) != size:
+                    raise ValueError("Invalid atlas project tile byte size")
+                with Image.frombytes("RGBA", (tile["width"], tile["height"]), pixels) as image:
+                    result.paste(image, (tile["x"], tile["y"]))
+                _project_progress(progress, index, len(expected))
+            check_cancelled(cancel_check)
+            loaded = _TiledProject(metadata, result)
+            result = None
+            return loaded
+    except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeError, json.JSONDecodeError,
+            RecursionError, NotImplementedError) as error:
+        raise ValueError("Invalid tiled atlas project archive") from error
+    finally:
+        if result is not None:
+            result.close()
+
+
+def load_project(path: str | os.PathLike, *, cancel_check=None, progress=None) -> dict:
+    """Load project metadata; tiled results own a closeable tile_document."""
+    check_cancelled(cancel_check)
+    with open(path, "rb") as handle:
+        signature = handle.read(4)
+    if signature.startswith(b"PK"):
+        return _load_tiled_project(path, cancel_check, progress)
+    _project_progress(progress, 0, 1)
     with open(path, "rb") as handle:
         payload = handle.read(MAX_PROJECT_BYTES + 1)
+    check_cancelled(cancel_check)
     if len(payload) > MAX_PROJECT_BYTES:
         raise ValueError("Atlas project exceeds the 96 MiB limit")
     try:
@@ -3678,10 +3918,19 @@ def load_project(path: str | os.PathLike) -> dict:
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid atlas project JSON") from error
     del payload
-    return _validate_project(document)
+    result = _validate_project(document)
+    _project_progress(progress, 1, 1)
+    check_cancelled(cancel_check)
+    return result
 
 
 def decode_project_image(document: dict) -> Image.Image | None:
+    if isinstance(document, _TiledProject):
+        from .atlas_document import MAX_DOCUMENT_PIXELS
+        _validate_project(dict(document), max_pixels=MAX_DOCUMENT_PIXELS)
+        if document.tile_document is None:
+            raise ValueError("Tiled atlas project is closed")
+        return document.tile_document.to_image()
     document = _validate_project(document)
     if document["working_png"] is None:
         return None
@@ -3689,6 +3938,28 @@ def decode_project_image(document: dict) -> Image.Image | None:
     with _BytesViewReader(raw) as stream, closing(Image.open(stream)) as image:
         image.load()
         return image.convert("RGBA")
+
+
+def decode_project_document(document: dict, *, cancel_check=None, progress=None):
+    """Return an independently owned disk-backed image, or None if absent."""
+    from .atlas_document import MAX_DOCUMENT_PIXELS, TileDocument
+
+    check_cancelled(cancel_check)
+    if isinstance(document, _TiledProject):
+        _validate_project(dict(document), max_pixels=MAX_DOCUMENT_PIXELS)
+        if document.tile_document is None:
+            raise ValueError("Tiled atlas project is closed")
+        return document.tile_document.copy(cancel_check=cancel_check, progress=progress)
+    document = _validate_project(document)
+    if document["working_png"] is None:
+        return None
+    raw = base64.b64decode(document["working_png"], validate=True)
+    with _BytesViewReader(raw) as stream, closing(Image.open(stream)) as image:
+        image.load()
+        if image.mode == "RGBA":
+            return TileDocument.from_image(image, cancel_check=cancel_check, progress=progress)
+        with image.convert("RGBA") as rgba:
+            return TileDocument.from_image(rgba, cancel_check=cancel_check, progress=progress)
 
 
 def save_extractions(directory: str | os.PathLike, regions: list[tuple[str, Image.Image]]) -> list[str]:

@@ -525,6 +525,18 @@ def _read_legacy_project(path):
     return texture_atlas._validate_project(document)
 
 
+def _read_workspace_project(path):
+    with open(path, "rb") as stream:
+        signature = stream.read(4)
+    if not signature.startswith(b"PK"):
+        return _read_legacy_project(path)
+    document = texture_atlas.load_project(path)
+    try:
+        return dict(document)
+    finally:
+        document.close()
+
+
 def _legacy_atlas_id(reference, document):
     descriptor = json.dumps(
         [reference, document["source"], document["size"]],
@@ -583,7 +595,7 @@ def resolve_region_ids(workspace_path, atlas_id):
     project_path = (workspace_directory / atlas_entry["project"]).resolve()
     if not project_path.is_relative_to(workspace_directory):
         raise ValueError("Workspace project resolves outside the workspace")
-    project = _read_legacy_project(project_path)
+    project = _read_workspace_project(project_path)
     if _source_identity(project) != atlas_entry["source_identity"]:
         raise ValueError(
             "Referenced atlas project source identity does not match the workspace",
@@ -630,7 +642,7 @@ def reconcile_atlas(
     if supplied_path != expected_path:
         raise ValueError("Replacement project path does not match its workspace reference")
 
-    project = _read_legacy_project(supplied_path)
+    project = _read_workspace_project(supplied_path)
     regions = project["regions"]
     old_ids = set(atlas_entry["region_ids"])
     assigned = {}

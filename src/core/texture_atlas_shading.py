@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from .atlas_processing import check_cancelled, iter_tiles
+from .atlas_document import TileDocument, MAX_DOCUMENT_PIXELS
 from .texture_atlas_brushes import MAX_BRUSH_SIZE, MAX_BRUSH_WORK_PIXELS, _validate_points
 
 MAX_SHADING_PIXELS = 16_777_216
@@ -130,9 +131,10 @@ def paint_height_map(
     Gradient interpolates from zero to ``target`` along the stroke endpoints.
     A permitted mask supplies fractional coverage; black pixels remain unchanged.
     """
-    if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
+    if (not isinstance(height_map, (Image.Image, TileDocument)) or height_map.mode != "L"
             or min(height_map.size) < 1
-            or height_map.width * height_map.height > MAX_SHADING_PIXELS):
+            or height_map.width * height_map.height > (
+                MAX_DOCUMENT_PIXELS if isinstance(height_map, TileDocument) else MAX_SHADING_PIXELS)):
         raise ValueError("Height map must be a bounded L-mode image")
     if (mode not in ("raise", "lower", "flatten", "smooth", "gradient")
             or type(size) is not int or not 1 <= size <= MAX_BRUSH_SIZE
@@ -140,7 +142,7 @@ def paint_height_map(
             or type(target) is not int or not 0 <= target <= 255):
         raise ValueError("Invalid depth brush settings")
     if permitted_mask is not None and (
-            not isinstance(permitted_mask, Image.Image) or permitted_mask.mode != "L"
+            not isinstance(permitted_mask, (Image.Image, TileDocument)) or permitted_mask.mode != "L"
             or permitted_mask.size != height_map.size):
         raise ValueError("Depth protection mask must match the height map")
     points = _validate_points(points, height_map.size)
@@ -232,9 +234,10 @@ def directional_lighting_mask(
     is measured above the image plane. The output is suitable as a soft layer mask.
     Optional callbacks cancel or report completed/total tiles.
     """
-    if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
+    if (not isinstance(height_map, (Image.Image, TileDocument)) or height_map.mode != "L"
             or height_map.width < 1 or height_map.height < 1
-            or height_map.width * height_map.height > MAX_SHADING_PIXELS):
+            or height_map.width * height_map.height > (
+                MAX_DOCUMENT_PIXELS if isinstance(height_map, TileDocument) else MAX_SHADING_PIXELS)):
         raise ValueError("Height map must be a bounded L-mode image")
     if (type(azimuth) not in (int, float) or not math.isfinite(azimuth)
             or type(elevation) not in (int, float) or not math.isfinite(elevation)
@@ -249,7 +252,8 @@ def directional_lighting_mask(
     light_y = math.cos(elevation_radians) * math.sin(azimuth_radians)
     light_z = math.sin(elevation_radians)
     total = _progress_start(height_map.size, cancel_check, progress_callback)
-    result = Image.new("L", height_map.size)
+    result = (TileDocument(height_map.size, "L") if isinstance(height_map, TileDocument)
+              else Image.new("L", height_map.size))
     try:
         tiles = iter_tiles((0, 0, *height_map.size), tile_size=_TILE_SIZE, halo=1,
                            cancel_check=cancel_check)
@@ -280,14 +284,16 @@ def height_to_normal_map(
     directional lighting. The provided alpha is copied exactly. Optional
     callbacks cancel or report completed/total tiles.
     """
-    if (not isinstance(height_map, Image.Image) or height_map.mode != "L"
+    if (not isinstance(height_map, (Image.Image, TileDocument)) or height_map.mode != "L"
             or min(height_map.size) < 1
-            or height_map.width * height_map.height > MAX_SHADING_PIXELS
-            or not isinstance(alpha, Image.Image) or alpha.mode != "L"
+            or height_map.width * height_map.height > (
+                MAX_DOCUMENT_PIXELS if isinstance(height_map, TileDocument) else MAX_SHADING_PIXELS)
+            or not isinstance(alpha, (Image.Image, TileDocument)) or alpha.mode != "L"
             or alpha.size != height_map.size):
         raise ValueError("Normal map requires matching bounded grayscale height and alpha")
     total = _progress_start(height_map.size, cancel_check, progress_callback)
-    result = Image.new("RGBA", height_map.size)
+    result = (TileDocument(height_map.size) if isinstance(height_map, TileDocument)
+              else Image.new("RGBA", height_map.size))
     try:
         tiles = iter_tiles((0, 0, *height_map.size), tile_size=_TILE_SIZE, halo=1,
                            cancel_check=cancel_check)
@@ -419,14 +425,15 @@ def render_shading_layers(
     Optional callbacks cooperatively cancel and report completed/total tiles;
     cancellation raises ``AtlasProcessingCancelled`` without returning a partial image.
     """
-    if (not isinstance(base, Image.Image) or base.mode != "RGBA"
+    if (not isinstance(base, (Image.Image, TileDocument)) or base.mode != "RGBA"
             or base.width < 1 or base.height < 1
-            or base.width * base.height > MAX_SHADING_PIXELS):
+            or base.width * base.height > (
+                MAX_DOCUMENT_PIXELS if isinstance(base, TileDocument) else MAX_SHADING_PIXELS)):
         raise ValueError("Shading input must be a bounded RGBA image")
     if type(layers) is not list or len(layers) > MAX_SHADING_LAYERS:
         raise ValueError("Invalid shading layer list")
     if permitted_mask is not None and (
-            not isinstance(permitted_mask, Image.Image)
+            not isinstance(permitted_mask, (Image.Image, TileDocument))
             or permitted_mask.mode != "L" or permitted_mask.size != base.size):
         raise ValueError("Shading protection mask must match the atlas")
     for layer in layers:
@@ -459,12 +466,12 @@ def render_shading_layers(
             raise ValueError("Shading color must be an RGB triple")
         mask = layer.get("mask")
         if mask is not None and (
-                not isinstance(mask, Image.Image)
+                not isinstance(mask, (Image.Image, TileDocument))
                 or mask.mode != "L" or mask.size != base.size):
             raise ValueError("Shading layer mask must match the atlas")
         depth_map = layer.get("depth_map")
         if depth_map is not None and (
-                not isinstance(depth_map, Image.Image)
+                not isinstance(depth_map, (Image.Image, TileDocument))
                 or depth_map.mode != "L" or depth_map.size != base.size):
             raise ValueError("Shading depth map must match the atlas")
 
@@ -472,7 +479,8 @@ def render_shading_layers(
     active = [layer for layer in layers if layer["visible"] and layer["strength"]]
     halo = max((3 * (layer.get("softness", 0) + 1)
                 for layer in active if layer.get("softness", 0)), default=0)
-    result = base.copy()
+    result = (base.copy(cancel_check=cancel_check) if isinstance(base, TileDocument)
+              else base.copy())
     try:
         tiles = iter_tiles((0, 0, *base.size), tile_size=_TILE_SIZE, halo=halo,
                            cancel_check=cancel_check)

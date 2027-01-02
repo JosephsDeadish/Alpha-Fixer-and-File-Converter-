@@ -48,11 +48,13 @@ from ..core.texture_atlas import (
     save_extractions, save_project,
     silhouette_contour_vertices, suggest_curved_material_flow, suggest_material_direction,
     suggest_material_flow_handles, tiled_preview,
-    validate_material_mesh, validate_material_sampling_mesh, _region_shape_mask,
+    validate_material_mesh, validate_material_sampling_mesh, _region_box, _region_shape_mask,
     _validate_mask_runs,
 )
 from ..core.app_paths import legacy_application_data_directory
 from ..core.atlas_processing import AtlasProcessingCancelled, iter_tiles
+from ..core.atlas_document import MAX_DOCUMENT_PIXELS, TileDocument, TilePatch
+from ..core.atlas_document_export import export_document_png
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_complexion import (
     MAX_COMPLEXION_PIXELS, apply_complexion_tone, sample_complexion_color,
@@ -129,6 +131,7 @@ _ATLAS_CANVAS_PREVIEW_MAX_PIXELS = 1_000_000
 _ATLAS_CANVAS_TILE_SIZE = 256
 _ATLAS_CANVAS_CACHE_BYTES = 16 * 1024 * 1024
 _ATLAS_HISTORY_TILE_SIZE = 256
+_ATLAS_DOCUMENT_MIN_PIXELS = 1_000_000
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
 _MATERIAL_WORKERS = set()
@@ -445,6 +448,29 @@ class _AtlasExportWorker(QThread):
                 cancel_check=self.cancel_event.is_set,
             ) as composite:
                 self._check_cancelled()
+                if isinstance(composite, TileDocument) and self.snapshot["upscale"] == 1:
+                    regions = self.snapshot["regions"]
+                    if type(regions) is not list or len(regions) > MAX_REGIONS:
+                        raise ValueError("Invalid or oversized region list")
+                    for region in regions:
+                        _region_box(region, composite.size)
+
+                    def before_document_publish(_staged):
+                        nonlocal locked
+                        self._publish_lock.acquire()
+                        locked = True
+                        self._check_cancelled()
+
+                    try:
+                        export_document_png(
+                            composite, self.path, cancel_check=self.cancel_event.is_set,
+                            before_publish=before_document_publish,
+                        )
+                        self._published = True
+                    finally:
+                        if locked:
+                            self._publish_lock.release()
+                    return
                 with reconstruct_atlas(
                     composite, self.snapshot["regions"], upscale=self.snapshot["upscale"],
                 ) as atlas:
@@ -473,7 +499,7 @@ class _AtlasExportWorker(QThread):
             error = str(exception)
         finally:
             self.snapshot["image"].close()
-        self.result_ready.emit(error, cancelled)
+            self.result_ready.emit(error, cancelled)
 
 
 def _dropped_image_path(mime_data):
@@ -531,9 +557,10 @@ def _pil_to_pixmap(image: Image.Image) -> QPixmap:
         rgba.close()
 
 
-def _atlas_canvas_preview(image: Image.Image) -> tuple[Image.Image, bool]:
+def _atlas_canvas_preview(image) -> tuple[Image.Image, bool]:
     """Return a bounded display image while keeping editing data full resolution."""
-    if image.width * image.height <= _ATLAS_CANVAS_PREVIEW_MAX_PIXELS:
+    if (image.width * image.height <= _ATLAS_CANVAS_PREVIEW_MAX_PIXELS
+            and not isinstance(image, TileDocument)):
         return image, False
     factor = max(
         2, math.ceil(math.sqrt(
@@ -545,43 +572,140 @@ def _atlas_canvas_preview(image: Image.Image) -> tuple[Image.Image, bool]:
         > _ATLAS_CANVAS_PREVIEW_MAX_PIXELS
     ):
         factor += 1
-    return image.reduce(factor), True
+    if not isinstance(image, TileDocument):
+        return image.reduce(factor), True
+    preview = Image.new(image.mode, (
+        math.ceil(image.width / factor), math.ceil(image.height / factor),
+    ))
+    try:
+        for (left, top, right, bottom), _ in iter_tiles(
+                (0, 0, preview.width, preview.height), tile_size=128):
+            with image.crop((left * factor, top * factor,
+                             min(right * factor, image.width),
+                             min(bottom * factor, image.height))) as window:
+                with window.reduce(factor) as reduced:
+                    preview.paste(reduced, (left, top))
+        return preview, True
+    except Exception:
+        preview.close()
+        raise
+
+
+def _atlas_history_checkpoint(image):
+    if image.width * image.height >= _ATLAS_DOCUMENT_MIN_PIXELS:
+        return TileDocument.from_image(image)
+    return image.copy()
+
+
+def _atlas_history_pillow(image):
+    return image.to_image() if isinstance(image, TileDocument) else image.copy()
+
+
+def _atlas_images_equal(first, second):
+    if first is None or first.size != second.size or first.mode != second.mode:
+        return False
+    for box, _ in iter_tiles((0, 0, second.width, second.height),
+                             tile_size=_ATLAS_HISTORY_TILE_SIZE):
+        with first.crop(box) as old, second.crop(box) as new:
+            with ImageChops.difference(old, new) as diff:
+                if diff.getbbox(alpha_only=False) is not None:
+                    return False
+    return True
+
+
+def _close_project(document):
+    close = getattr(document, "close", None)
+    if close is not None:
+        close()
+
+
+class _ProjectMetadata(dict):
+    """Detached metadata; embedded v2 pixels are reopened only when needed."""
+
+
+def _project_content_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        signature = stream.read(4)
+        limit = (MAX_PROJECT_BYTES + MAX_DOCUMENT_PIXELS * 4 + 16 * 1024 * 1024
+                 if signature.startswith(b"PK") else MAX_PROJECT_BYTES)
+        if os.fstat(stream.fileno()).st_size > limit:
+            raise ValueError("Atlas project exceeds the size limit")
+        digest.update(signature)
+        count = len(signature)
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            count += len(chunk)
+            if count > limit:
+                raise ValueError("Atlas project exceeds the size limit")
+            digest.update(chunk)
+    return digest.digest()
+
+
+def _load_project_metadata(path):
+    fingerprint = _project_content_digest(path)
+    document = load_project(path)
+    try:
+        result = _ProjectMetadata(document)
+        result.embedded_path = path if getattr(document, "tile_document", None) is not None else None
+        if result.embedded_path is not None and _project_content_digest(path) != fingerprint:
+            raise ValueError("Workspace project changed while loading")
+        result.fingerprint = fingerprint
+        return result
+    finally:
+        _close_project(document)
 
 
 def _atlas_history_delta(before: Image.Image, after: Image.Image):
     """Capture changed pixels as bounded reversible tiles; None signals a size change."""
     if before.size != after.size or before.mode != after.mode:
         return None
+    if isinstance(before, TileDocument):
+        return TilePatch.between(before, after)
     changes = []
-    for (left, top, right, bottom), _expanded in iter_tiles(
-            (0, 0, before.width, before.height),
-            tile_size=_ATLAS_HISTORY_TILE_SIZE):
-        box = (left, top, right, bottom)
-        with before.crop(box) as old_tile, after.crop(box) as new_tile:
-            with ImageChops.difference(old_tile, new_tile) as difference:
-                changed = difference.getbbox(alpha_only=False)
-        if changed is None:
-            continue
-        patch_box = (
-            left + changed[0], top + changed[1],
-            left + changed[2], top + changed[3],
-        )
-        changes.append((
-            patch_box, before.crop(patch_box), after.crop(patch_box),
-        ))
-    return changes
+    try:
+        for (left, top, right, bottom), _expanded in iter_tiles(
+                (0, 0, before.width, before.height),
+                tile_size=_ATLAS_HISTORY_TILE_SIZE):
+            box = (left, top, right, bottom)
+            with before.crop(box) as old_tile, after.crop(box) as new_tile:
+                with ImageChops.difference(old_tile, new_tile) as difference:
+                    changed = difference.getbbox(alpha_only=False)
+                if changed is None:
+                    continue
+                patch_box = (
+                    left + changed[0], top + changed[1],
+                    left + changed[2], top + changed[3],
+                )
+                with old_tile.crop(changed) as old_patch, new_tile.crop(changed) as new_patch:
+                    old_saved = old_patch.copy()
+                    try:
+                        new_saved = new_patch.copy()
+                    except Exception:
+                        old_saved.close()
+                        raise
+                    changes.append((patch_box, old_saved, new_saved))
+        return changes
+    except Exception:
+        _close_atlas_history_delta(changes)
+        raise
 
 
 def _close_atlas_history_delta(delta) -> None:
-    if delta is not None:
+    if isinstance(delta, TilePatch):
+        delta.close()
+    elif delta is not None:
         for _box, before, after in delta:
             before.close()
             after.close()
 
 
 def _apply_atlas_history_delta(image: Image.Image, delta, *, forward: bool) -> None:
+    if isinstance(delta, TilePatch):
+        delta.apply_image(image, forward=forward)
+        return
     for box, before, after in delta:
-        image.paste(after if forward else before, box)
+        patch = after if forward else before
+        image.paste(patch, box)
 
 
 class _AtlasPreviewItem(QGraphicsPixmapItem):
@@ -5911,7 +6035,7 @@ class TextureAtlasBuilder(QWidget):
                         raise ValueError("Workspace project resolves outside the workspace")
                     project_bytes = self._workspace_project_bytes(project_path)
                     before_projects[project_path] = project_bytes
-                    project = load_project(project_path)
+                    project = _load_project_metadata(project_path)
                     layers = validate_layers(copy.deepcopy(
                         project["settings"].get("details", [])
                     ))
@@ -8198,7 +8322,7 @@ class TextureAtlasBuilder(QWidget):
                     raise ValueError("Workspace project resolves outside the workspace")
                 raw = self._workspace_project_bytes(project_path)
                 project_snapshots[project_path] = raw
-                project = load_project(project_path)
+                project = _load_project_metadata(project_path)
                 projects[atlas["id"]] = (project_path, project)
                 members.append({
                     "atlas_id": atlas["id"], "name": atlas["project"],
@@ -11876,7 +12000,17 @@ class TextureAtlasBuilder(QWidget):
             path += ".png"
         image = None
         try:
-            image = self._working_image.copy()
+            if (self._upscale.value() == 1 and self._working_image.width
+                    * self._working_image.height >= _ATLAS_DOCUMENT_MIN_PIXELS):
+                checkpoint = (self._history[self._history_index][0]
+                              if self._history_index >= 0 else None)
+                if (isinstance(checkpoint, TileDocument)
+                        and _atlas_images_equal(checkpoint, self._working_image)):
+                    image = checkpoint.copy()
+                else:
+                    image = TileDocument.from_image(self._working_image)
+            else:
+                image = self._working_image.copy()
             snapshot = dict(
                 image=image, regions=copy.deepcopy(self._regions),
                 details=copy.deepcopy(self._detail_layers),
@@ -12238,7 +12372,7 @@ class TextureAtlasBuilder(QWidget):
                 workspace_path, atlas_id,
             )
             if recovery_path.is_file():
-                recovery = load_project(recovery_path)
+                recovery = _load_project_metadata(recovery_path)
                 metadata = recovery["settings"].get("workspace_recovery")
                 if not self._restore_workspace_recovery(
                         recovery, metadata, recovery_path=recovery_path,
@@ -12331,7 +12465,7 @@ class TextureAtlasBuilder(QWidget):
             checkpoint.parent.mkdir(parents=True, exist_ok=True)
             save_project(
                 checkpoint, self._source_path, self._working_image.size,
-                self._regions, settings, self._working_image,
+                self._regions, settings, self._project_image_for_save(),
             )
             return True
         except Exception as error:
@@ -12821,7 +12955,7 @@ class TextureAtlasBuilder(QWidget):
         project_path = (workspace_path.parent.resolve() / atlas["project"]).resolve()
         if not project_path.is_relative_to(workspace_path.parent.resolve()):
             raise ValueError("Workspace project resolves outside the workspace")
-        project = load_project(project_path)
+        project = _load_project_metadata(project_path)
         image = self._workspace_project_image(project)
         try:
             box = (
@@ -13494,7 +13628,7 @@ class TextureAtlasBuilder(QWidget):
                         raise ValueError("Workspace project resolves outside the workspace")
                     raw = self._workspace_project_bytes(path)
                     before_projects[path] = raw
-                    project = load_project(path)
+                    project = _load_project_metadata(path)
                     if atlas_id == self._workspace_atlas_id:
                         regions_by_id = {
                             region_id: region
@@ -13622,7 +13756,7 @@ class TextureAtlasBuilder(QWidget):
                 workspace_path, participating,
             )
             for path, output in outputs.items():
-                project = load_project(path)
+                project = _load_project_metadata(path)
                 settings = settings_overrides.get(path, project["settings"])
                 with tempfile.NamedTemporaryFile(
                         prefix=".atlas_workspace_txn_", suffix=".atlas.json",
@@ -13747,7 +13881,7 @@ class TextureAtlasBuilder(QWidget):
                         "history limit"
                     )
                 before_projects[project_path] = project_bytes
-                project = load_project(project_path)
+                project = _load_project_metadata(project_path)
                 resolved = resolve_region_ids(workspace_path, atlas_id)
                 ids_to_regions = dict(resolved)
                 if any(region_id not in ids_to_regions for region_id in region_ids):
@@ -14030,7 +14164,20 @@ class TextureAtlasBuilder(QWidget):
 
     @staticmethod
     def _workspace_project_image(project) -> Image.Image:
-        image = decode_project_image(project)
+        path = getattr(project, "embedded_path", None)
+        if path is not None:
+            if _project_content_digest(path) != project.fingerprint:
+                raise ValueError("Workspace project changed while loading")
+            owner = load_project(path)
+            try:
+                if (dict(owner) != project or getattr(owner, "tile_document", None) is None
+                        or _project_content_digest(path) != project.fingerprint):
+                    raise ValueError("Workspace project changed while loading")
+                image = decode_project_image(owner)
+            finally:
+                _close_project(owner)
+        else:
+            image = decode_project_image(dict(project))
         if image is not None:
             if image.size != tuple(project["size"]):
                 image.close()
@@ -14131,7 +14278,7 @@ class TextureAtlasBuilder(QWidget):
                 raise ValueError("Workspace atlas project exceeds the 96 MiB limit")
             save_project(
                 project, self._source_path, self._working_image.size, self._regions,
-                self._project_settings(), self._working_image,
+                self._project_settings(), self._project_image_for_save(),
             )
             self._workspace_project_fingerprint = self._workspace_project_digest(project)
             region_mapping = {
@@ -14204,7 +14351,7 @@ class TextureAtlasBuilder(QWidget):
             checkpoint.unlink(missing_ok=True)
         if self._recovery_path.is_file():
             try:
-                recovery = load_project(self._recovery_path)
+                recovery = _load_project_metadata(self._recovery_path)
                 metadata = recovery["settings"].get("workspace_recovery")
                 if (type(metadata) is dict
                         and metadata.get("workspace")
@@ -14231,7 +14378,7 @@ class TextureAtlasBuilder(QWidget):
         try:
             save_project(
                 path, self._source_path, self._working_image.size, self._regions,
-                self._project_settings(), None if template else self._working_image,
+                self._project_settings(), None if template else self._project_image_for_save(),
             )
             self._set_status(f"{'Template' if template else 'Project'} saved to {path}")
         except Exception as error:
@@ -14245,8 +14392,11 @@ class TextureAtlasBuilder(QWidget):
 
     def _load_project(self, path: str) -> None:
         image = None
+        document = None
         try:
             document = load_project(path)
+            if document["size"][0] * document["size"][1] > MAX_ATLAS_PIXELS:
+                raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
             pending = [document["settings"]]
             while pending:
                 value = pending.pop()
@@ -14306,6 +14456,8 @@ class TextureAtlasBuilder(QWidget):
             self._show_error("Cannot open atlas project", error)
             return False
         finally:
+            if document is not None:
+                _close_project(document)
             if image is not None:
                 image.close()
 
@@ -14739,9 +14891,10 @@ class TextureAtlasBuilder(QWidget):
             workspace_recovery = self._workspace_recovery_settings()
             if workspace_recovery is not None:
                 settings["workspace_recovery"] = workspace_recovery
+            save_image = self._project_image_for_save()
             save_project(
                 self._recovery_path, self._source_path, self._working_image.size,
-                self._regions, settings, self._working_image,
+                self._regions, settings, save_image,
             )
             if self._workspace_atlas_id is not None:
                 checkpoint = self._workspace_member_recovery_file(
@@ -14750,7 +14903,7 @@ class TextureAtlasBuilder(QWidget):
                 checkpoint.parent.mkdir(parents=True, exist_ok=True)
                 save_project(
                     checkpoint, self._source_path, self._working_image.size,
-                    self._regions, settings, self._working_image,
+                    self._regions, settings, save_image,
                 )
                 self._persist_workspace_history()
             self._update_recovery_button()
@@ -14790,7 +14943,7 @@ class TextureAtlasBuilder(QWidget):
                     if not accepted:
                         return
                     recovery_path = dict(recoveries)[label]
-                    recovery = load_project(recovery_path)
+                    recovery = _load_project_metadata(recovery_path)
                     metadata = recovery["settings"].get("workspace_recovery")
                     if not self._checkpoint_workspace_member():
                         return
@@ -14810,7 +14963,7 @@ class TextureAtlasBuilder(QWidget):
         )
         if response == QMessageBox.StandardButton.Yes:
             try:
-                recovery = load_project(self._recovery_path)
+                recovery = _load_project_metadata(self._recovery_path)
                 metadata = recovery["settings"].get("workspace_recovery")
                 if metadata is not None:
                     self._restore_workspace_recovery(recovery, metadata)
@@ -14853,7 +15006,7 @@ class TextureAtlasBuilder(QWidget):
         project_path = (root / atlas["project"]).resolve()
         if not project_path.is_relative_to(root):
             raise ValueError("Workspace recovery project escapes its directory")
-        current = load_project(project_path)
+        current = _load_project_metadata(project_path)
         if (self._workspace_project_digest(project_path)
                 != metadata["base_fingerprint"]):
             raise ValueError(
@@ -14862,7 +15015,8 @@ class TextureAtlasBuilder(QWidget):
             )
         if (recovery["source"] != current["source"]
                 or (recovery["size"] != current["size"]
-                    and recovery["working_png"] is None)):
+                    and recovery["working_png"] is None
+                    and getattr(recovery, "embedded_path", None) is None)):
             raise ValueError(
                 "Autosaved workspace atlas source or dimensions no longer match"
             )
@@ -14987,17 +15141,23 @@ class TextureAtlasBuilder(QWidget):
         self._history_index = -1
         self._update_primary_action_state()
 
-    def _history_memory_bytes(self) -> int:
-        atlas_bytes = sum(
-            image.width * image.height * 4
-            for image, _regions in self._history
-            if image is not None
+    def _history_storage_bytes(self) -> tuple[int, int]:
+        # Budget uncompressed pixel payload, irrespective of SQLite sparsity.
+        memory = disk = 0
+        images = [image for image, _ in self._history if image is not None]
+        images.extend(
+            image for delta in self._history_deltas
+            if delta is not None and not isinstance(delta, TilePatch)
+            for _box, before, after in delta for image in (before, after)
         )
-        delta_bytes = sum(
-            (before.width * before.height + after.width * after.height) * 4
-            for delta in self._history_deltas if delta is not None
-            for _box, before, after in delta
-        )
+        disk += sum(delta.payload_bytes for delta in self._history_deltas
+                    if isinstance(delta, TilePatch))
+        for image in images:
+            size = image.width * image.height * 4
+            if isinstance(image, TileDocument):
+                disk += size
+            else:
+                memory += size
         details_bytes = sum(
             len(layer.get("png") or "") + len(layer.get("mask_png") or "")
             for layers in self._history_details for layer in layers
@@ -15006,7 +15166,11 @@ class TextureAtlasBuilder(QWidget):
             len(layer.get("mask") or "") + len(layer.get("depth_map") or "")
             for layers in self._history_shading for layer in layers
         )
-        return atlas_bytes + delta_bytes + details_bytes + shading_bytes
+        return memory + details_bytes + shading_bytes, disk
+
+    def _history_memory_bytes(self) -> int:
+        # This historical method is the total logical history budget.
+        return sum(self._history_storage_bytes())
 
     def _history_state_is_resize_boundary(self, index: int) -> bool:
         return (
@@ -15018,7 +15182,7 @@ class TextureAtlasBuilder(QWidget):
     def _history_image_at(self, index: int) -> Image.Image:
         checkpoint = self._history[index][0]
         if checkpoint is not None:
-            return checkpoint.copy()
+            return _atlas_history_pillow(checkpoint)
         if self._working_image is None or index > self._history_index:
             raise RuntimeError("Atlas history checkpoint cannot be reconstructed")
         image = self._working_image.copy()
@@ -15029,7 +15193,7 @@ class TextureAtlasBuilder(QWidget):
                 checkpoint = self._history[step - 1][0]
                 if checkpoint is None:
                     raise RuntimeError("Atlas resize checkpoint is missing")
-                image = checkpoint.copy()
+                image = _atlas_history_pillow(checkpoint)
             else:
                 _apply_atlas_history_delta(image, delta, forward=False)
         return image
@@ -15038,7 +15202,11 @@ class TextureAtlasBuilder(QWidget):
         if self._history[index][0] is not None:
             return
         image = self._history_image_at(index)
-        self._history[index] = (image, self._history[index][1])
+        try:
+            checkpoint = _atlas_history_checkpoint(image)
+        finally:
+            image.close()
+        self._history[index] = (checkpoint, self._history[index][1])
 
     def _push_history(self, *, material_settings: dict | None = None) -> None:
         if (self._material_drop_transaction is not None
@@ -15074,17 +15242,24 @@ class TextureAtlasBuilder(QWidget):
         tokens = [self._region_token(region) for region in self._regions]
         self._region_tokens = list(zip(self._regions, tokens))
         delta = None
-        if self._history:
-            previous_image = self._history[self._history_index][0]
-            if previous_image is None:
-                raise RuntimeError("Current Atlas history checkpoint is missing")
-            delta = _atlas_history_delta(previous_image, self._working_image)
-            if delta is not None:
-                previous_image.close()
-                self._history[self._history_index] = (
-                    None, self._history[self._history_index][1],
-                )
-        self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
+        checkpoint = _atlas_history_checkpoint(self._working_image)
+        try:
+            regions = copy.deepcopy(self._regions)
+            if self._history:
+                previous_image = self._history[self._history_index][0]
+                if previous_image is None:
+                    raise RuntimeError("Current Atlas history checkpoint is missing")
+                delta = _atlas_history_delta(previous_image, self._working_image)
+                if delta is not None:
+                    previous_image.close()
+                    self._history[self._history_index] = (
+                        None, self._history[self._history_index][1],
+                    )
+        except Exception:
+            checkpoint.close()
+            _close_atlas_history_delta(delta)
+            raise
+        self._history.append((checkpoint, regions))
         self._history_deltas.append(delta)
         self._history_region_tokens.append(tokens)
         self._history_details.append(copy.deepcopy(self._detail_layers))
@@ -15121,6 +15296,19 @@ class TextureAtlasBuilder(QWidget):
             self._history_seam_links.pop(0)
             self._history_index -= 1
         self._update_primary_action_state()
+
+    def _project_image_for_save(self):
+        image = self._working_image
+        if image.width * image.height < _ATLAS_DOCUMENT_MIN_PIXELS:
+            return image
+        checkpoint = (
+            self._history[self._history_index][0] if self._history_index >= 0 else None
+        )
+        matches = _atlas_images_equal(checkpoint, image)
+        if not matches or not isinstance(checkpoint, TileDocument):
+            self._push_history()
+            checkpoint = self._history[self._history_index][0]
+        return checkpoint
 
     def _active_workspace_transaction(self, index: int):
         if (not 0 <= index < len(self._workspace_history)
@@ -15321,14 +15509,14 @@ class TextureAtlasBuilder(QWidget):
         if delta is None:
             if saved_image is None:
                 raise RuntimeError("Atlas resize history checkpoint is missing")
-            self._working_image = saved_image.copy()
+            self._working_image = _atlas_history_pillow(saved_image)
         else:
             _apply_atlas_history_delta(
                 self._working_image, delta,
                 forward=self._history_index > previous_index,
             )
             if saved_image is None:
-                saved_image = self._working_image.copy()
+                saved_image = _atlas_history_checkpoint(self._working_image)
                 self._history[self._history_index] = (saved_image, saved_regions)
             source_image, source_regions = self._history[previous_index]
             if (source_image is not None
@@ -15416,23 +15604,34 @@ class TextureAtlasBuilder(QWidget):
                     ) as layers, layers[0]["depth_map"].copy() as depth:
                         with self._working_image.getchannel("A") as alpha:
                             depth.putalpha(alpha)
-                        self._canvas.set_image(
-                            depth, self._regions, self._selected, preserve_view=True,
-                        )
+                        self._set_canvas_composite(depth)
                 else:
-                    composite = _render_atlas(
-                        self._working_image, self._regions, self._detail_layers,
-                        [] if self._detail_before_after.isChecked() else self._shading_layers,
-                        include_details=not self._detail_before_after.isChecked(),
-                    )
+                    base = self._working_image
+                    temporary = None
+                    if base.width * base.height >= _ATLAS_DOCUMENT_MIN_PIXELS:
+                        checkpoint = (self._history[self._history_index][0]
+                                      if self._history_index >= 0 else None)
+                        if isinstance(checkpoint, TileDocument) and _atlas_images_equal(checkpoint, base):
+                            base = checkpoint
+                        else:
+                            temporary = TileDocument.from_image(base)
+                            base = temporary
                     try:
-                        self._canvas.set_image(
-                            composite, self._regions, self._selected,
-                            take_ownership=True, preserve_view=True,
+                        composite = _render_atlas(
+                            base, self._regions, self._detail_layers,
+                            [] if self._detail_before_after.isChecked() else self._shading_layers,
+                            include_details=not self._detail_before_after.isChecked(),
                         )
-                    except Exception:
-                        composite.close()
-                        raise
+                    finally:
+                        if temporary is not None:
+                            temporary.close()
+                    try:
+                        self._set_canvas_composite(composite)
+                        if isinstance(composite, TileDocument):
+                            composite = None
+                    finally:
+                        if composite is not None:
+                            composite.close()
             except Exception as error:
                 self._canvas.set_image(
                     self._working_image, self._regions, self._selected,
@@ -15488,6 +15687,23 @@ class TextureAtlasBuilder(QWidget):
         if (self._inspector.currentIndex() == self._character_skin_tab_index
                 and self._complexion_preview.isChecked()):
             self._show_complexion_preview()
+
+    def _set_canvas_composite(self, image):
+        if isinstance(image, TileDocument):
+            self._canvas.set_image(image, self._regions, self._selected,
+                                   take_ownership=True, preserve_view=True)
+            return
+        if image.width * image.height < _ATLAS_DOCUMENT_MIN_PIXELS:
+            self._canvas.set_image(image, self._regions, self._selected,
+                                   preserve_view=True)
+            return
+        document = TileDocument.from_image(image)
+        try:
+            self._canvas.set_image(document, self._regions, self._selected,
+                                   take_ownership=True, preserve_view=True)
+        except Exception:
+            document.close()
+            raise
 
     @staticmethod
     def _show_error(title: str, error: Exception) -> None:
