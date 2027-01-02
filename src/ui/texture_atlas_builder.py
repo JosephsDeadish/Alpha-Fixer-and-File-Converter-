@@ -327,11 +327,6 @@ def _render_material_snapshot(snapshot, cancel_event, progress_callback=None):
     with image.crop(box) as original, original.getchannel("A") as alpha:
         shape = alpha.point(lambda value: 255 if value else 0)
     try:
-        if region.get("points") is not None:
-            with polygon_mask((region["width"], region["height"]), region["points"]) as polygon:
-                combined = ImageChops.multiply(shape, polygon)
-            shape.close()
-            shape = combined
         if any(item.get("locked", False) for item in regions):
             with build_locked_region_mask(image.size, regions, box=box) as protected:
                 combined = ImageChops.subtract(shape, protected)

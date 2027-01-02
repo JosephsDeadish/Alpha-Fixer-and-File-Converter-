@@ -105,6 +105,46 @@ def test_4k_selected_material_protection_uses_region_window(monkeypatch):
         assert sizes == [(20, 20)]
 
 
+@pytest.mark.parametrize("opacity,preserve_shading", [(1.0, False), (0.45, True)])
+def test_selected_polygon_material_matches_previous_masking(
+        monkeypatch, opacity, preserve_shading):
+    with Image.new("RGBA", (12, 12), (90, 110, 130, 170)) as image, \
+            Image.new("RGBA", (2, 2), (240, 20, 40, 255)) as material:
+        image.putpixel((3, 3), (17, 18, 19, 0))
+        region = {
+            "x": 2, "y": 2, "width": 8, "height": 8,
+            "points": [[0, 0], [7, 0], [7, 3], [3, 3], [3, 7], [0, 7]],
+        }
+        locked = {"x": 4, "y": 4, "width": 2, "height": 2, "locked": True}
+        regions = [region, locked]
+        box = (2, 2, 10, 10)
+        options = {"opacity": opacity, "preserve_shading": preserve_shading}
+        snapshot = {
+            "image": image, "material": material, "regions": regions,
+            "options": options, "scope": "selected", "selected": 0,
+        }
+        with image.crop(box) as original, original.getchannel("A") as alpha, \
+                alpha.point(lambda value: 255 if value else 0) as visible, \
+                module.polygon_mask((8, 8), region["points"]) as polygon, \
+                module.ImageChops.multiply(visible, polygon) as polygon_visible, \
+                module.build_locked_region_mask(image.size, regions, box=box) as protected, \
+                module.ImageChops.subtract(polygon_visible, protected) as previous_mask, \
+                module.apply_material(image, region, material, mask=previous_mask, **options) as mapped, \
+                module.reconstruct_atlas(image, [region], {0: mapped}) as expected:
+            expected_bytes = expected.tobytes()
+
+        def unexpected_polygon(*_args, **_kwargs):
+            pytest.fail("selected-region pre-mask should not rasterize the polygon")
+
+        monkeypatch.setattr(module, "polygon_mask", unexpected_polygon)
+        with module._render_material_snapshot(snapshot, Event()) as output:
+            assert output.tobytes() == expected_bytes
+            assert output.getpixel((3, 3)) == (17, 18, 19, 0)
+            assert output.getpixel((4, 4)) == (90, 110, 130, 170)
+            assert output.getpixel((8, 8)) == (90, 110, 130, 170)
+            assert output.getpixel((2, 2)) != (90, 110, 130, 170)
+
+
 def wait_until(predicate):
     for _ in range(500):
         if predicate():
