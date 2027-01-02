@@ -50,23 +50,36 @@ CodeQL reported no alerts before the final material cancellation fix; the
 post-commit scan timed out, so security validation of the final change remains
 open.
 
-The 1-million-pixel Details source, 4-million-pixel Details transform and
-16-million-pixel atlas limits still prevent the requested 4096² and 8192²
-Builder workflows. Bounded canvas display alone does not bound the full-image
-working image, composite, masks, transforms,
-neutralization, depth brushes, preview, project persistence/recovery, undo
-and PNG encoding require further memory-aware work. Complete import, edit,
-preview, apply, undo, save, reopen and full-resolution export at both sizes,
-including peak memory, responsiveness and visual/tile-boundary inspection,
-remain unverified. Do not treat this foundation as full-resolution acceptance.
+The Atlas working limit now admits exactly 4096² pixels. A synthetic Builder
+workflow imported a 4096² PNG, added a manual region, applied material,
+undid/redid, saved and reopened the project, then asynchronously exported PNG;
+inside/outside pixel values and alpha were read back exactly. This single basic
+path took 4.64 s wall time and peaked at 584,532 KiB process RSS. It does not
+establish all existing Atlas operations at 4K, representative-asset quality,
+tile-boundary equivalence or production responsiveness. The 1-million-pixel
+Details source and 4-million-pixel transform limits remain, and the global
+Atlas limit still excludes 8192². Full-image working/composite buffers, masks,
+transforms, neutralization, depth brushes, preview and project/recovery paths
+still need broader memory-aware processing before 8K acceptance.
+
+Same-size undo now stores reversible changed-region patches discovered in
+256-pixel tiles and retains a current checkpoint; dimension-changing history
+keeps full checkpoints at resize boundaries. Pruning promotes a replayable
+checkpoint and counts patch payloads. This reduces retained image history for
+localized same-size edits, but is not tiled atlas storage and does not bound
+working/source buffers or all snapshot metadata. Full 4096² feature coverage
+and the complete 8192² import/edit/preview/apply/undo/save/reopen/export
+workflow, including memory, responsiveness and pixel-accuracy measurements,
+remain open. Do not treat the basic 4K path as full-resolution acceptance.
 Synthetic canvas-only probes displayed 4096² and 8192² inputs with 672,400
 and 829,921 preview pixels in 0.111 s and 0.420 s respectively; process peak
 RSS reached 198.9 MiB and 596.5 MiB. These include the full-resolution source
 image and Qt runtime, and are not editing-workflow measurements. The complete
-Atlas-focused test selection passed 770 tests. The material async suite and
-preview/undo/recovery workflow selection also passed; the earlier
-preview-readiness failure was not reproduced, but its original exact failing
-test/command is not recorded, so its root cause remains open.
+Atlas-focused test selection passed 772 tests after the limit/history changes.
+The material async suite and preview/undo/recovery workflow selection also
+passed. The earlier preview-readiness failure was not reproduced, but its
+original exact failing test/command is not recorded, so its root cause remains
+open.
 
 Builder integration follow-up — **incomplete**: grid detection now reads its
 image planes in cancellable tiles, and Details feather compositing uses
@@ -75,9 +88,10 @@ the candidate moves. Material preview cancellation now reaches Details and
 shading compositing, and PNG export checks cancellation between encoded writes
 before atomic publication. A moved, feathered candidate can still differ
 from the final render at preview crop edges. Undo checkpoints are isolated
-from later edits and use a size-dependent retention budget; at least two
-full-image snapshots are still retained, and the budget excludes the
-working/source images and object overhead. Project saves stream the embedded
+from later edits and use a size-dependent retention budget. Same-size image
+history uses changed-region patches; resize boundaries retain full checkpoints,
+and the history budget excludes working/source images and object overhead.
+Project saves stream the embedded
 PNG into the existing atomic JSON format, and reopening avoids an additional
 full PNG buffer copy. Save-time PNG validation uses a temporary disk file;
 project size limits and synchronous save behavior remain.
