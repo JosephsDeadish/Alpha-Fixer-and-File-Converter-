@@ -129,6 +129,13 @@ signals. The test now waits for those signals without dropping its assertions;
 the background-save suite passed 13 tests and the affected test passed 20
 consecutive isolated runs.
 
+The synthetic 4096² Builder feature regression now compares every RGBA byte
+of the rendered preview before autosave, after recovery and in the exported
+PNG using banded SHA-256 digests. The focused test passed in 39.16 s, with a
+sampled peak RSS of 651,920 KiB on Linux. This checks consistency, not an
+independent rendering oracle or representative texture quality; it does not
+complete 4K acceptance, 8K Builder editing, or background workspace autosave.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
