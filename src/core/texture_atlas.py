@@ -2661,7 +2661,15 @@ def apply_material(
             material_for_tile = material.convert("RGBA")
             try:
                 if neutralize_material_shading:
-                    normalized = neutralize_texture_shading(material_for_tile)
+                    try:
+                        normalized = neutralize_texture_shading(
+                            material_for_tile,
+                            cancel_check=cancel_event.is_set if cancel_event is not None else None,
+                        )
+                    except AtlasProcessingCancelled as error:
+                        raise AtlasMaterialCancelled(
+                            "Atlas material mapping was cancelled"
+                        ) from error
                     material_for_tile.close()
                     material_for_tile = normalized
                 if repeat:

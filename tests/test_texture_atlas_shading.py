@@ -112,6 +112,40 @@ def test_4k_neutralization_bounds_numpy_image_conversions(monkeypatch):
                for width, height in seen)
 
 
+@pytest.mark.parametrize("cancel_at", [1, 3, 7, 10, 14, 18])
+def test_neutralization_cancellation_closes_partial_result(monkeypatch, cancel_at):
+    monkeypatch.setattr(shading, "_TILE_SIZE", 4)
+    with Image.new("RGBA", (8, 8), (40, 50, 60, 127)) as image:
+        before = image.tobytes()
+        checks = 0
+        copies = []
+        original_copy = Image.Image.copy
+
+        def capture_copy(source):
+            result = original_copy(source)
+            if source is image:
+                copies.append(result)
+            return result
+
+        def cancel():
+            nonlocal checks
+            checks += 1
+            return checks >= cancel_at
+
+        monkeypatch.setattr(Image.Image, "copy", capture_copy)
+        with pytest.raises(AtlasProcessingCancelled):
+            neutralize_texture_shading(image, cancel_check=cancel)
+        assert image.tobytes() == before
+        for result in copies:
+            with pytest.raises(ValueError, match="closed"):
+                result.getpixel((0, 0))
+
+
+def test_neutralization_rejects_invalid_cancellation_callback():
+    with Image.new("RGB", (1, 1)) as image, pytest.raises(ValueError, match="cancel_check"):
+        neutralize_texture_shading(image, cancel_check=True)
+
+
 @pytest.mark.parametrize("kwargs", [
     {"strength": True}, {"strength": 101}, {"radius": 0}, {"radius": 65},
 ])

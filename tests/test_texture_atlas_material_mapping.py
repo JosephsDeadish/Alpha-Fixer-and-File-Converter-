@@ -1687,6 +1687,31 @@ def test_material_application_can_neutralize_broad_input_lighting():
     material.close()
 
 
+def test_material_cancellation_during_neutralization_preserves_inputs(monkeypatch):
+    event = Event()
+    original_neutralize = texture_atlas.neutralize_texture_shading
+    inputs = []
+
+    def cancel_during_neutralization(image, **kwargs):
+        inputs.append(image)
+        event.set()
+        return original_neutralize(image, **kwargs)
+
+    monkeypatch.setattr(texture_atlas, "neutralize_texture_shading", cancel_during_neutralization)
+    with Image.new("RGBA", (16, 16), (20, 30, 40, 100)) as original, \
+            Image.new("RGBA", (8, 8), (140, 70, 30, 160)) as material:
+        before = original.tobytes(), material.tobytes()
+        with pytest.raises(texture_atlas.AtlasMaterialCancelled):
+            texture_atlas.apply_material(
+                original, {"x": 0, "y": 0, "width": 16, "height": 16}, material,
+                neutralize_material_shading=True, cancel_event=event,
+            )
+        assert (original.tobytes(), material.tobytes()) == before
+    assert len(inputs) == 1
+    with pytest.raises(ValueError, match="closed"):
+        inputs[0].getpixel((0, 0))
+
+
 def test_material_progress_reports_pixels_and_stops_before_completion_on_cancel(monkeypatch):
     original = Image.new("RGBA", (11, 8), "white")
     material = Image.new("RGB", (2, 2), "red")

@@ -329,14 +329,15 @@ def preserve_reference_shading(material: Image.Image, reference: Image.Image) ->
 
 def neutralize_texture_shading(
     image: Image.Image, *, strength: int = 100, radius: int = 12,
-    mask: Image.Image | None = None,
+    mask: Image.Image | None = None, cancel_check=None,
 ) -> Image.Image:
     """Reduce broad baked-in lighting while retaining local texture and alpha.
 
     A blurred, alpha-weighted luminance field estimates broad illumination.
     Pixel color is scaled toward the median visible illumination, with bounded
     gain to avoid amplifying near-black areas without limit. A grayscale mask
-    localizes the adjustment; inputs and alpha are preserved.
+    localizes the adjustment; inputs and alpha are preserved. Cancellation is
+    cooperative between tiles and blur operations, not during a Pillow blur.
     """
     if (not isinstance(image, Image.Image) or image.mode not in ("RGB", "RGBA")
             or image.width < 1 or image.height < 1
@@ -348,6 +349,9 @@ def neutralize_texture_shading(
     if mask is not None and (
             not isinstance(mask, Image.Image) or mask.mode != "L" or mask.size != image.size):
         raise ValueError("Shading-neutralization mask must match the image")
+    if cancel_check is not None and not callable(cancel_check):
+        raise ValueError("cancel_check must be callable")
+    check_cancelled(cancel_check)
     result = image.copy()
     if strength == 0:
         return result
@@ -358,7 +362,8 @@ def neutralize_texture_shading(
             else:
                 alpha = stack.enter_context(Image.new("L", image.size, 255))
             weighted_image = stack.enter_context(Image.new("L", image.size))
-            for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
+            for box, _ in iter_tiles(
+                    (0, 0, *image.size), tile_size=_TILE_SIZE, cancel_check=cancel_check):
                 with image.crop(box) as band, band.convert("RGB") as rgb, \
                         ImageOps.grayscale(rgb) as luminance, alpha.crop(box) as local_alpha:
                     weighted = np.rint(
@@ -370,12 +375,15 @@ def neutralize_texture_shading(
             blurred_weighted = stack.enter_context(
                 weighted_image.filter(ImageFilter.GaussianBlur(radius=radius))
             )
+            check_cancelled(cancel_check)
             blurred_alpha = stack.enter_context(
                 alpha.filter(ImageFilter.GaussianBlur(radius=radius))
             )
+            check_cancelled(cancel_check)
             # Each field value depends only on these two 8-bit blurred samples.
             histogram = np.zeros(256 * 256, dtype=np.int64)
-            for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
+            for box, _ in iter_tiles(
+                    (0, 0, *image.size), tile_size=_TILE_SIZE, cancel_check=cancel_check):
                 with blurred_weighted.crop(box) as weighted, blurred_alpha.crop(box) as blurred, \
                         alpha.crop(box) as local_alpha:
                     visible = np.asarray(local_alpha) > 0
@@ -393,7 +401,8 @@ def neutralize_texture_shading(
             cumulative = np.cumsum(histogram[keys[order]])
             median_indices = np.searchsorted(cumulative, [(count - 1) // 2, count // 2], side="right")
             target = float(np.median(values[order[median_indices]]))
-            for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
+            for box, _ in iter_tiles(
+                    (0, 0, *image.size), tile_size=_TILE_SIZE, cancel_check=cancel_check):
                 with ExitStack() as band_stack:
                     band = band_stack.enter_context(image.crop(box))
                     rgb = band_stack.enter_context(band.convert("RGB"))
