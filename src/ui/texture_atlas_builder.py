@@ -1891,6 +1891,7 @@ class TextureAtlasBuilder(QWidget):
         self._build_ui()
         self._setup_shortcuts()
         self._recovery_path = app_data / "texture_atlas_recovery.atlas.json"
+        self._recovery_save_failed = False
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(1500)
@@ -8650,6 +8651,7 @@ class TextureAtlasBuilder(QWidget):
             raise
         self._autosave_timer.stop()
         self._cancel_project_saves()
+        self._recovery_save_failed = False
         self._invalidate_detection_request()
         self._detection_cancel_message = ""
         self._clear_queued_seam_links(record_history=False)
@@ -14424,6 +14426,7 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_member_dirty = False
             self._workspace_clean_state = self._workspace_state_digest()
             self._remove_workspace_recovery()
+            self._recovery_save_failed = False
             return True
         except Exception as error:
             self._show_error("Cannot save workspace atlas", error)
@@ -14564,10 +14567,12 @@ class TextureAtlasBuilder(QWidget):
             self._close_after_project_save = False
         if worker.autosave:
             if error:
+                self._recovery_save_failed = True
                 logger.warning("Texture atlas recovery save failed: %s", error)
                 if closing_failed:
                     self._show_error("Cannot save atlas recovery", RuntimeError(error))
             elif not cancelled:
+                self._recovery_save_failed = False
                 self._update_recovery_button()
         elif error:
             self._show_error("Cannot save atlas project", RuntimeError(error))
@@ -15121,16 +15126,17 @@ class TextureAtlasBuilder(QWidget):
                 self._workspace_member_dirty = True
             self._autosave_timer.start()
 
-    def _autosave(self) -> None:
+    def _autosave(self, *, report_errors=False) -> bool:
         if self._material_drop_transaction is not None:
-            return
+            return True
         if self._source_image is None or self._working_image is None or not self._source_path:
-            return
+            return True
+        self._recovery_save_failed = True
         try:
             self._recovery_path.parent.mkdir(parents=True, exist_ok=True)
             if self._workspace_atlas_id is None:
                 self._queue_project_save(self._recovery_path, autosave=True)
-                return
+                return True
             # Workspace recovery also persists linked history/checkpoints as a
             # transaction; keep that existing synchronous path together.
             settings = self._project_settings()
@@ -15153,8 +15159,13 @@ class TextureAtlasBuilder(QWidget):
                 )
                 self._persist_workspace_history()
             self._update_recovery_button()
+            self._recovery_save_failed = False
+            return True
         except Exception as error:
             logger.warning("Texture atlas recovery save failed: %s", error)
+            if report_errors:
+                self._show_error("Cannot save atlas recovery", error)
+            return False
 
     def _recover(self) -> None:
         if self._atlas_workspace_path:
@@ -15971,10 +15982,14 @@ class TextureAtlasBuilder(QWidget):
 
     def closeEvent(self, event) -> None:
         if not self._close_after_project_save:
-            flush_recovery = self._autosave_timer.isActive()
-            if flush_recovery:
-                self._autosave()
+            flush_recovery = (
+                self._autosave_timer.isActive() or self._recovery_save_failed
+            )
             self._autosave_timer.stop()
+            if flush_recovery:
+                if not self._autosave(report_errors=True):
+                    event.ignore()
+                    return
         if self._project_save_worker is not None:
             self._close_after_project_save = True
             event.ignore()

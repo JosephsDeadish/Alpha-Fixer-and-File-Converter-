@@ -1779,6 +1779,58 @@ def test_workspace_autosave_recovers_unsaved_member_edits_and_stable_ids(
     assert not builder._recovery_path.exists()
 
 
+@pytest.mark.parametrize("failure_point", ["recovery", "checkpoint", "history"])
+def test_workspace_recovery_failure_prevents_close_and_can_retry(
+        atlas_builder, tmp_path, monkeypatch, failure_point):
+    builder = atlas_builder
+    project_path = tmp_path / "member.atlas.json"
+    with Image.new("RGBA", (6, 6), (30, 50, 70, 193)) as original:
+        save_project(
+            project_path, "/assets/member.png", original.size,
+            [{"name": "body", "x": 1, "y": 1, "width": 4, "height": 4}],
+            {}, original,
+        )
+    workspace_path = tmp_path / "project.atlas-workspace.json"
+    manifest = builder._create_atlas_workspace([project_path], workspace_path)
+    atlas_id = manifest["atlases"][0]["id"]
+    builder._open_workspace_member(str(workspace_path), atlas_id)
+    original_project = project_path.read_bytes()
+    checkpoint = builder._workspace_member_recovery_file(workspace_path, atlas_id)
+    builder._working_image.putpixel((2, 2), (220, 40, 60, 137))
+    builder._schedule_autosave()
+    builder._autosave_timer.stop()
+    builder.show()
+    errors = []
+    monkeypatch.setattr(builder, "_show_error", lambda title, error: errors.append(str(error)))
+    with monkeypatch.context() as failing:
+        if failure_point == "history":
+            def fail_history():
+                raise OSError("history failed")
+            failing.setattr(builder, "_persist_workspace_history", fail_history)
+        else:
+            target = builder._recovery_path if failure_point == "recovery" else checkpoint
+
+            def fail_save(path, *args, **kwargs):
+                if path == target:
+                    raise OSError(f"{failure_point} failed")
+                return save_project(path, *args, **kwargs)
+
+            failing.setattr("src.ui.texture_atlas_builder.save_project", fail_save)
+        assert not builder._autosave()
+        builder.close()
+        assert builder.isVisible()
+        assert builder._working_image.getpixel((2, 2)) == (220, 40, 60, 137)
+        assert builder._workspace_member_dirty
+        assert builder._recovery_save_failed
+        assert project_path.read_bytes() == original_project
+        assert errors == [f"{failure_point} failed"]
+    builder.close()
+    assert builder._working_image is None
+    assert project_path.read_bytes() == original_project
+    with decode_project_image(load_project(checkpoint)) as image:
+        assert image.getpixel((2, 2)) == (220, 40, 60, 137)
+
+
 def test_workspace_autosave_refuses_recovery_after_external_member_change(
         atlas_builder, tmp_path):
     builder = atlas_builder

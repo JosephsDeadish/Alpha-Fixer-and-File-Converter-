@@ -201,6 +201,47 @@ def test_close_flushes_latest_recovery_without_blocking(builder, monkeypatch):
         assert image.getpixel((0, 0)) == (7, 8, 9, 10)
 
 
+def test_failed_background_recovery_is_retried_on_close(builder, monkeypatch):
+    errors = []
+    builder.show()
+    builder._working_image.putpixel((0, 0), (7, 8, 9, 10))
+    with monkeypatch.context() as failing:
+        def fail_save(*args, **kwargs):
+            raise OSError("disk full")
+        failing.setattr(module, "save_project", fail_save)
+        builder._autosave()
+        wait_until(lambda: builder._project_save_worker is None)
+    assert builder._recovery_save_failed
+    builder._autosave_timer.stop()
+    monkeypatch.setattr(builder, "_show_error", lambda title, error: errors.append(str(error)))
+    builder.close()
+    wait_until(lambda: builder._project_save_worker is None and builder._working_image is None)
+    assert not errors
+    with decode_project_image(load_project(builder._recovery_path)) as image:
+        assert image.getpixel((0, 0)) == (7, 8, 9, 10)
+
+
+def test_close_preserves_edits_if_recovery_snapshot_fails(builder, monkeypatch):
+    errors = []
+    builder.show()
+    builder._working_image.putpixel((0, 0), (7, 8, 9, 10))
+    builder._schedule_autosave()
+    monkeypatch.setattr(builder, "_show_error", lambda title, error: errors.append(str(error)))
+    with monkeypatch.context() as failing:
+        def fail_snapshot():
+            raise OSError("snapshot failed")
+        failing.setattr(builder, "_project_image_for_save", fail_snapshot)
+        builder.close()
+        assert builder.isVisible()
+        assert builder._working_image.getpixel((0, 0)) == (7, 8, 9, 10)
+        assert builder._recovery_save_failed
+        assert errors == ["snapshot failed"]
+    builder.close()
+    wait_until(lambda: builder._project_save_worker is None and builder._working_image is None)
+    with decode_project_image(load_project(builder._recovery_path)) as image:
+        assert image.getpixel((0, 0)) == (7, 8, 9, 10)
+
+
 def test_large_save_owns_tiled_snapshot_until_worker_finishes(builder, tmp_path, monkeypatch):
     with Image.new("RGBA", (1000, 1000), (3, 5, 7, 9)) as image:
         builder._load_atlas(str(tmp_path / "large.png"), image)
