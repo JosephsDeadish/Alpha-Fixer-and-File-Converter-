@@ -22,7 +22,7 @@ from src.core.texture_atlas_workspace import resolve_region_ids
 from src.ui.texture_atlas_builder import (
     AtlasCanvas, _load_project_metadata, _atlas_canvas_preview,
 )
-from tests.test_texture_atlas_ui import app, atlas_builder
+from tests.test_texture_atlas_ui import _wait_for_project_save, app, atlas_builder
 from tests.test_atlas_document_workflows import rss_sampler
 
 
@@ -124,6 +124,7 @@ def test_large_autosave_and_dialog_synchronize_untracked_pixels(atlas_builder, t
     _large_atlas(builder, tmp_path / "source.png")
     builder._working_image.putpixel((999, 999), (90, 80, 70, 60))
     builder._autosave()
+    _wait_for_project_save(builder)
     assert zipfile.is_zipfile(builder._recovery_path)
     checkpoint = builder._history[builder._history_index][0]
     assert isinstance(checkpoint, TileDocument)
@@ -133,6 +134,7 @@ def test_large_autosave_and_dialog_synchronize_untracked_pixels(atlas_builder, t
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(destination), "")):
         builder._save_project_dialog_impl(template=False)
+        _wait_for_project_save(builder)
     assert builder._history[builder._history_index][0] is checkpoint
     with load_project(destination) as saved:
         assert saved.tile_document.getpixel((999, 999)) == (90, 80, 70, 60)
@@ -193,6 +195,7 @@ def test_metadata_load_closes_document_and_reopens_pixels(atlas_builder, tmp_pat
     builder = atlas_builder
     _large_atlas(builder, tmp_path / "source.png")
     builder._autosave()
+    _wait_for_project_save(builder)
     from src.ui import texture_atlas_builder as module
     paths = []
     real_load = module.load_project
@@ -245,6 +248,7 @@ def test_wide_legacy_atlas_keeps_pillow_history_and_save(atlas_builder, tmp_path
     builder.redo()
     assert builder._working_image.getpixel((16000, 63)) == (10, 20, 30, 40)
     builder._autosave()
+    _wait_for_project_save(builder)
     assert not zipfile.is_zipfile(builder._recovery_path)
     assert builder._load_project(str(builder._recovery_path))
     assert builder._working_image.size == (16384, 64)
@@ -264,6 +268,7 @@ def test_large_profiled_atlas_keeps_pillow_history_and_export(atlas_builder, tmp
     builder.undo()
     builder.redo()
     builder._autosave()
+    _wait_for_project_save(builder)
     assert not zipfile.is_zipfile(builder._recovery_path)
     with decode_project_image(load_project(builder._recovery_path)) as saved:
         assert saved.info["icc_profile"] == profile
@@ -304,6 +309,7 @@ def test_large_workspace_member_and_recovery_save_as_v2(atlas_builder, tmp_path)
     builder._working_image.putpixel((900, 900), (40, 50, 60, 70))
     builder._schedule_autosave()
     builder._autosave()
+    _wait_for_project_save(builder)
     recovery = builder._workspace_member_recovery_file(workspace_path, atlas["id"])
     assert zipfile.is_zipfile(recovery)
     with patch.object(builder, "_show_error", side_effect=AssertionError):
@@ -421,6 +427,7 @@ def test_synthetic_4k_builder_history_save_preview_and_export(atlas_builder, tmp
     assert builder._working_image.getpixel((3000, 3000)) == (50, 60, 70, 88)
     builder.undo()
     builder._autosave()
+    _wait_for_project_save(builder)
     assert zipfile.is_zipfile(builder._recovery_path)
     assert builder._load_project(str(builder._recovery_path))
     assert builder._seam_width.value() == 13

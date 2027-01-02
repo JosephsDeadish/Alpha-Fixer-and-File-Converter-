@@ -650,6 +650,8 @@ def test_theme_effect_display_and_manual_choice_survive_toggles(dialog, name, ke
     host = Mock()
     host._settings = manager
     host._click_effects = Mock()
+    # An unset Mock attribute is truthy, unlike MainWindow's initial state.
+    host._settings_dialog_active = False
     MainWindow._apply_theme_effect(host)
     assert widget._effect_combo.currentData() == key
     host._click_effects.set_effect.assert_called_once_with(key)

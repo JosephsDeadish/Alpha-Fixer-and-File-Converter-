@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from PIL import Image
 import pytest
+from tests.test_texture_atlas_ui import _wait_for_project_save
 from PyQt6 import sip
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QDialog
@@ -33,6 +34,7 @@ def builder(app, tmp_path):
         yield widget
     finally:
         widget.close()
+        _wait_for_project_save(widget)
         sip.delete(widget)
         settings.sync()
         sip.delete(settings._qs)
@@ -157,6 +159,7 @@ def test_seed_selection_uses_current_atlas_and_undo_autosave(builder):
     ]
     assert builder._autosave_timer.isActive()
     builder._autosave()
+    _wait_for_project_save(builder)
     assert load_project(builder._recovery_path)["regions"] == [region]
     assert builder._working_image.tobytes() == before
     builder.undo()

@@ -3,13 +3,19 @@
 ``paste(..., capture_patch=True)`` returns a disk-backed TilePatch owned by the
 caller. Close documents and patches explicitly, preferably with a context
 manager. Progress callbacks receive (completed_tiles, total_tiles).
+
+``cleanup_orphaned_temp_storage()`` explicitly reclaims marked, unlocked temp
+databases. Unmarked legacy files and uncertain storage are deliberately left
+alone; no PID-based liveness inference is used.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import ExitStack
 import os
+import re
 import sqlite3
+import stat
 import tempfile
 import threading
 
@@ -21,28 +27,176 @@ MAX_DIMENSION = 8192
 MAX_DOCUMENT_PIXELS = MAX_DIMENSION * MAX_DIMENSION
 MAX_TILE_SIZE = 256
 DEFAULT_CACHE_BYTES = 16 * 1024 * 1024
+_TEMP_APPLICATION_ID = 0x41544C54
+_TEMP_NAME = re.compile(r"atlas-[a-z0-9_]{8}\.sqlite\Z")
+_leases = {}
+_leases_lock = threading.RLock()
+_SQLITE_SIDECARS = ("-journal", "-wal", "-shm")
+
+
+def _try_storage_lock(fd):
+    """Lock independently of SQLite, including on Windows and after fork."""
+    try:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif os.name == "nt":
+            import msvcrt
+            # Outside SQLite's locking bytes and all supported tile payloads.
+            os.lseek(fd, 1 << 62, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            return False
+        return True
+    except (ImportError, OSError):
+        return False
+
+
+def _safe_file(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and bool(info.st_ino)
+            and not (getattr(info, "st_file_attributes", 0)
+                     & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+            and (not hasattr(os, "getuid") or info.st_uid == os.getuid()))
+
+
+def _same_file(a, b):
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
+
+def _open_storage(path):
+    """Reject links (also on platforms without O_NOFOLLOW) before using a file."""
+    before = os.lstat(path)
+    if not _safe_file(before):
+        return None
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_NONBLOCK", 0))
+    try:
+        opened = os.fstat(fd)
+        if not _safe_file(opened) or not _same_file(before, opened):
+            os.close(fd)
+            return None
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def cleanup_orphaned_temp_storage():
+    """Return the number of abandoned databases removed from tempfile.gettempdir().
+
+    Only new-format atlas temp databases with our SQLite application ID, owned
+    by this user, and protected by a successfully acquired OS advisory lock are
+    eligible. Active documents/patches, legacy files, links, hard links, and
+    databases with SQLite sidecars are skipped. In particular, interrupted
+    transactions are left for manual cleanup rather than guessing which
+    adjacent files belong to them. Unsupported locking/filesystems fail closed.
+    Windows currently leaves orphans because its unlink semantics require
+    releasing the lock before deletion. Normal explicit close works there.
+    Call explicitly, for example once when opening the atlas Builder.
+    """
+    removed = 0
+    try:
+        entries = os.listdir(tempfile.gettempdir())
+    except OSError:
+        return removed
+    for name in entries:
+        if not _TEMP_NAME.fullmatch(name):
+            continue
+        path = os.path.join(tempfile.gettempdir(), name)
+        fd = None
+        try:
+            with _leases_lock:
+                if path in _leases:
+                    continue
+                fd = _open_storage(path)
+                if fd is None or not _try_storage_lock(fd):
+                    continue
+                os.lseek(fd, 0, os.SEEK_SET)
+                header = os.read(fd, 100)
+                if (len(header) != 100 or header[:16] != b"SQLite format 3\x00"
+                        or int.from_bytes(header[68:72], "big") != _TEMP_APPLICATION_ID):
+                    continue
+                if any(os.path.lexists(path + suffix) for suffix in _SQLITE_SIDECARS):
+                    continue
+                current = os.lstat(path)
+                if not _safe_file(current) or not _same_file(current, os.fstat(fd)):
+                    continue
+                # Windows cannot unlink a file while our descriptor is open.
+                # Do not release the lifetime lock and introduce a claim race.
+                if os.name == "nt":
+                    continue
+                os.unlink(path)
+                removed += 1
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                os.close(fd)
+    return removed
+
+
+def _mark_storage(path, db):
+    with _leases_lock:
+        lease = _leases.get(path)
+        marked = bool(lease and lease[1] == os.getpid() and lease[2])
+        db.execute(f"PRAGMA application_id={_TEMP_APPLICATION_ID if marked else 0}")
 
 
 def _database():
     handle = tempfile.NamedTemporaryFile(prefix="atlas-", suffix=".sqlite", delete=False)
     path = handle.name
     handle.close()
+    fd = None
+    db = None
     try:
+        with _leases_lock:
+            fd = _open_storage(path)
+            if fd is None:
+                raise OSError("Atlas temporary database identity is uncertain")
+            locked = _try_storage_lock(fd)
+            _leases[path] = (fd, os.getpid(), locked)
+            fd = None
         db = sqlite3.connect(path, check_same_thread=False)
         db.execute("PRAGMA cache_size=-256")
         db.execute("PRAGMA temp_store=FILE")
+        _mark_storage(path, db)
         return path, db
     except BaseException:
-        os.unlink(path)
+        if db is not None:
+            db.close()
+        if fd is not None:
+            os.close(fd)
+        _remove_database(path)
         raise
 
 
 def _remove_database(path):
-    for suffix in ("", "-journal", "-wal", "-shm"):
+    with _leases_lock:
+        lease = _leases.pop(path, None)
+        if lease is None:
+            return
+        fd, pid, _ = lease
         try:
-            os.unlink(path + suffix)
-        except FileNotFoundError:
-            pass
+            # A forked child must never remove a parent's still-live document.
+            if pid != os.getpid():
+                return
+            original = os.fstat(fd) if fd is not None else None
+            # Windows requires releasing our descriptor after SQLite closes.
+            if os.name == "nt" and fd is not None:
+                os.close(fd)
+                fd = None
+            try:
+                info = os.lstat(path)
+                if _safe_file(info) and original is not None and _same_file(original, info):
+                    # SQLite removes its own sidecars on close. Never unlink
+                    # arbitrary adjacent files just because their names match.
+                    os.unlink(path)
+            except FileNotFoundError:
+                pass
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 def _box(box):
@@ -307,11 +461,18 @@ class TileDocument:
             check_cancelled(cancel_check)
             result = TileDocument(self.size, self.mode, self.tile_size, self.cache_bytes)
             try:
+                if (not _leases[result.path][2]
+                        and self._db.execute("PRAGMA application_id").fetchone()[0]
+                        == _TEMP_APPLICATION_ID):
+                    # Backup copies the marker too; never publish it into an
+                    # unlocked, live destination, even for a brief interval.
+                    raise OSError("Cannot copy marked atlas storage without a lifetime lock")
                 def report(status, remaining, total):
                     check_cancelled(cancel_check)
                     if progress is not None:
                         progress(total - remaining, total)
                 self._db.backup(result._db, pages=64, progress=report)
+                _mark_storage(result.path, result._db)
                 check_cancelled(cancel_check)
                 result._revision = self._revision
                 result._dirty_box = self._dirty_box

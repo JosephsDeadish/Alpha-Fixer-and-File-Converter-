@@ -59,6 +59,34 @@ linked transactions and several compatibility buffers still require broader
 integration and acceptance. All other application requirements remain open
 in the complete roadmap below.
 
+Current integration follow-up — **partial, not Builder acceptance**:
+document material mapping and linked-edge correction now have bounded,
+cancellable tile-document paths. Material region work remains capped at four
+million pixels and oversized atlas-fit preparation is rejected; linked-edge
+correction has a separate sample-work limit. These core APIs do not by
+themselves enable the corresponding 8K Builder workflows. Shading layer
+materialization can produce tiled masks and depth maps, although serialized
+PNG inputs still require a full Pillow decode. The Builder selects this path
+for document-based shading renders. Ordinary project saves and non-workspace
+autosaves now use serialized cancellable workers with progress reporting and
+deferred close. Snapshot capture, workspace autosave and templates remain
+synchronous. A manual or recovery save failure during close keeps the Builder
+open and reports the error.
+
+The implementing agents reported 204 passing material tests (including 22
+new tests), 73 seam tests, 84 shading tests, and 85 storage and orphan-cleanup
+tests. Orphan cleanup conservatively skips uncertain, locked, legacy,
+sidecar-bearing and Windows files; its API is not yet invoked by Builder and
+it is not a general cleanup guarantee. A later offscreen Atlas regression run
+reported 978 passing tests and eight warnings in 249.29 s, including the
+tiled shading and background-save tests. Separate focused save tests reported
+13 passing.
+The three theme regression cases have a mock-host initialization correction;
+the complete theme suite has not been rerun. No representative
+real-texture acceptance, new 4K/8K Builder performance measurements, or
+complete 8K Builder workflow has been demonstrated in this follow-up.
+The existing Builder size limit remains in place.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit

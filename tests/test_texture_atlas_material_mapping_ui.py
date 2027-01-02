@@ -4,6 +4,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageOps
 import pytest
+from tests.test_texture_atlas_ui import _wait_for_project_save
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
@@ -50,6 +51,7 @@ def builder(tmp_path):
     yield widget
     widget._autosave_timer.stop()
     widget.close()
+    _wait_for_project_save(widget)
     for _ in range(500):
         if not widget._material_workers:
             break
@@ -676,6 +678,7 @@ def test_mesh_drag_preview_apply_undo_and_recovery(builder, tmp_path):
     assert builder._history_index == history
     assert builder._autosave_timer.isActive()
     builder._autosave()
+    _wait_for_project_save(builder)
     settings = load_project(builder._recovery_path)["settings"]
     points = builder._mesh_control_values()
     builder._restore_project_settings({})

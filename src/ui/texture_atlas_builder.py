@@ -137,7 +137,15 @@ _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
 _MATERIAL_WORKERS = set()
 _EXPORT_WORKERS = set()
+_PROJECT_SAVE_WORKERS = set()
 _SEAM_WORKERS = set()
+
+
+def _dispose_project_save_pending(pending):
+    for worker in pending.values():
+        worker.dispose_snapshot()
+        worker.deleteLater()
+    pending.clear()
 
 
 def _material_image_fingerprint(image, cancel_event=None):
@@ -417,6 +425,72 @@ class _CancellablePngWriter:
         return getattr(self._stream, name)
 
 
+class _AtlasProjectSaveWorker(QThread):
+    progress_ready = pyqtSignal(int, int)
+    result_ready = pyqtSignal(str, bool)
+
+    def __init__(self, snapshot, path, token, *, autosave=False):
+        super().__init__()
+        self.snapshot = snapshot
+        self.path = path
+        self.token = token
+        self.autosave = autosave
+        self.cancel_event = Event()
+        self._publish_lock = Lock()
+        self._published = False
+
+    def cancel(self):
+        with self._publish_lock:
+            if not self._published:
+                self.cancel_event.set()
+
+    def _check_cancelled(self):
+        if self.cancel_event.is_set():
+            raise AtlasProcessingCancelled("Project save cancelled")
+
+    def dispose_snapshot(self):
+        image = self.snapshot.pop("image", None)
+        self.snapshot.clear()
+        if image is not None:
+            image.close()
+
+    def run(self):
+        error, cancelled, locked = "", False, False
+        try:
+            self._check_cancelled()
+
+            def before_publish(_staged):
+                nonlocal locked
+                self._publish_lock.acquire()
+                locked = True
+                self._check_cancelled()
+
+            try:
+                # Core saving publishes only into our private staging file.
+                # Cancellation and final publication share one short lock.
+                with staged_output_path(
+                        self.path, preserve_existing_mode=True,
+                        before_publish=before_publish) as staged:
+                    save_project(
+                        staged, self.snapshot["source"], self.snapshot["size"],
+                        self.snapshot["regions"], self.snapshot["settings"],
+                        self.snapshot["image"],
+                        cancel_check=self.cancel_event.is_set,
+                        progress=self.progress_ready.emit,
+                    )
+                self._published = True
+            finally:
+                if locked:
+                    self._publish_lock.release()
+        except AtlasProcessingCancelled:
+            cancelled = True
+        except Exception as exc:
+            error = str(exc)
+        finally:
+            self.dispose_snapshot()
+            self.result_ready.emit(error, cancelled)
+
+
 class _AtlasExportWorker(QThread):
     result_ready = pyqtSignal(str, bool)
 
@@ -530,7 +604,9 @@ def _load_import_image(path, pixel_limit=MAX_ATLAS_PIXELS):
 def _render_atlas(
         base, regions, details, shading, *, include_details=True,
         cancel_check=None):
-    with materialize_shading_layers(shading, base.size) as layers:
+    with materialize_shading_layers(
+            shading, base.size, tiled=isinstance(base, TileDocument),
+            cancel_check=cancel_check) as layers:
         return render_details(
             base, regions, details, include_details=include_details,
             shading_layers=layers if layers else None,
@@ -1773,6 +1849,15 @@ class TextureAtlasBuilder(QWidget):
         self._close_after_material = False
         self._export_worker = None
         self._close_after_export = False
+        self._project_save_worker = None
+        self._project_save_pending = OrderedDict()
+        self._project_save_generation = 0
+        self._project_save_tokens = {}
+        self._close_after_project_save = False
+        self.destroyed.connect(
+            lambda _obj, pending=self._project_save_pending:
+            _dispose_project_save_pending(pending)
+        )
         self._preview_image: Image.Image | None = None
         self._preview_kind: str | None = None
         self._linked_edge_dialog = None
@@ -2136,6 +2221,16 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             primary_toolbar.addWidget(button, 1)
             setattr(self, "_btn_" + key, button)
+
+        self._project_save_progress = QProgressBar()
+        self._project_save_progress.setAccessibleName("Atlas project save progress")
+        self._project_save_progress.setMaximumWidth(120)
+        self._project_save_progress.hide()
+        primary_toolbar.addWidget(self._project_save_progress)
+        self._btn_cancel_project_save = QPushButton("Cancel Save")
+        self._btn_cancel_project_save.clicked.connect(self._cancel_project_save_request)
+        self._btn_cancel_project_save.hide()
+        primary_toolbar.addWidget(self._btn_cancel_project_save)
 
         self._import_menu_button = QPushButton("Import")
         self._import_menu_button.setAccessibleName("Import Atlas editing assets")
@@ -8549,6 +8644,8 @@ class TextureAtlasBuilder(QWidget):
         except Exception:
             source_image.close()
             raise
+        self._autosave_timer.stop()
+        self._cancel_project_saves()
         self._invalidate_detection_request()
         self._detection_cancel_message = ""
         self._clear_queued_seam_links(record_history=False)
@@ -14382,13 +14479,139 @@ class TextureAtlasBuilder(QWidget):
         if not path.endswith(".atlas.json"):
             path += ".atlas.json"
         try:
-            save_project(
-                path, self._source_path, self._working_image.size, self._regions,
-                self._project_settings(), None if template else self._project_image_for_save(),
-            )
-            self._set_status(f"{'Template' if template else 'Project'} saved to {path}")
+            if template:
+                save_project(
+                    path, self._source_path, self._working_image.size,
+                    self._regions, self._project_settings(), None,
+                )
+                self._set_status(f"Template saved to {path}")
+            else:
+                self._queue_project_save(path)
         except Exception as error:
             self._show_error("Cannot save atlas project", error)
+
+    def _queue_project_save(self, path, *, autosave=False):
+        if self._close_after_project_save:
+            return
+        path = str(Path(path).absolute())
+        image = None
+        try:
+            image = self._project_image_for_save().copy()
+            snapshot = dict(
+                image=image, source=self._source_path, size=self._working_image.size,
+                regions=copy.deepcopy(self._regions),
+                settings=copy.deepcopy(self._project_settings()),
+            )
+            self._project_save_generation += 1
+            token = self._project_save_generation
+            worker = _AtlasProjectSaveWorker(snapshot, path, token, autosave=autosave)
+        except Exception:
+            if image is not None:
+                image.close()
+            raise
+        self._project_save_tokens[path] = token
+        previous = self._project_save_pending.pop(path, None)
+        if previous is not None:
+            previous.dispose_snapshot()
+            previous.deleteLater()
+        active = self._project_save_worker
+        if active is not None and active.path == path:
+            active.cancel()
+        self._project_save_pending[path] = worker
+        self._start_project_save()
+
+    def _start_project_save(self):
+        if self._project_save_worker is not None or not self._project_save_pending:
+            return
+        _path, worker = self._project_save_pending.popitem(last=False)
+        self._project_save_worker = worker
+        _PROJECT_SAVE_WORKERS.add(worker)
+        self.destroyed.connect(worker.cancel)
+        worker.progress_ready.connect(
+            lambda done, total, w=worker: self._project_save_progress_changed(w, done, total)
+        )
+        worker.result_ready.connect(
+            lambda error, cancelled, w=worker: self._project_save_result(w, error, cancelled)
+        )
+        worker.finished.connect(lambda w=worker: _PROJECT_SAVE_WORKERS.discard(w))
+        worker.finished.connect(lambda w=worker: self._project_save_finished(w))
+        self._project_save_progress.setRange(0, 0)
+        self._project_save_progress.show()
+        self._btn_cancel_project_save.setEnabled(True)
+        self._btn_cancel_project_save.show()
+        if not worker.autosave:
+            self._set_status("Saving Atlas project…")
+        worker.start()
+
+    def _project_save_is_current(self, worker):
+        return (not sip.isdeleted(self)
+                and self._project_save_tokens.get(worker.path) == worker.token)
+
+    def _project_save_progress_changed(self, worker, completed, total):
+        if self._project_save_is_current(worker):
+            self._project_save_progress.setRange(0, max(1, total))
+            self._project_save_progress.setValue(completed)
+
+    def _project_save_result(self, worker, error, cancelled):
+        if not self._project_save_is_current(worker):
+            return
+        closing_failed = bool(error and self._close_after_project_save)
+        if closing_failed:
+            self._close_after_project_save = False
+        if worker.autosave:
+            if error:
+                logger.warning("Texture atlas recovery save failed: %s", error)
+                if closing_failed:
+                    self._show_error("Cannot save atlas recovery", RuntimeError(error))
+            elif not cancelled:
+                self._update_recovery_button()
+        elif error:
+            self._show_error("Cannot save atlas project", RuntimeError(error))
+        elif cancelled:
+            self._set_status("Atlas project save cancelled.")
+        else:
+            self._set_status(f"Project saved to {worker.path}")
+
+    def _project_save_finished(self, worker):
+        worker.deleteLater()
+        if sip.isdeleted(self):
+            return
+        self.destroyed.disconnect(worker.cancel)
+        if self._project_save_tokens.get(worker.path) == worker.token:
+            self._project_save_tokens.pop(worker.path, None)
+        if self._project_save_worker is worker:
+            self._project_save_worker = None
+        self._project_save_progress.hide()
+        self._btn_cancel_project_save.hide()
+        if self._close_after_project_save:
+            if self._project_save_pending:
+                self._start_project_save()
+            else:
+                self.close()
+        else:
+            self._start_project_save()
+
+    def _cancel_project_save_request(self):
+        self._cancel_project_saves()
+        self._btn_cancel_project_save.setEnabled(False)
+        self._set_status("Atlas project save cancelled.")
+
+    def _cancel_project_saves(self):
+        self._project_save_tokens.clear()
+        _dispose_project_save_pending(self._project_save_pending)
+        if self._project_save_worker is not None:
+            self._project_save_worker.cancel()
+
+    def _invalidate_project_autosave(self):
+        path = str(self._recovery_path.absolute())
+        self._project_save_tokens.pop(path, None)
+        pending = self._project_save_pending.pop(path, None)
+        if pending is not None:
+            pending.dispose_snapshot()
+            pending.deleteLater()
+        active = self._project_save_worker
+        if active is not None and active.autosave:
+            active.cancel()
 
     def _open_project(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Open Atlas Project or Template", "", "Atlas project (*.atlas.json);;All Files (*)")
@@ -14882,6 +15105,7 @@ class TextureAtlasBuilder(QWidget):
                 or self._material_drop_restoring):
             return
         if self._source_image is not None and self._working_image is not None:
+            self._invalidate_project_autosave()
             if self._workspace_atlas_id is not None:
                 self._workspace_member_dirty = True
             self._autosave_timer.start()
@@ -14893,6 +15117,11 @@ class TextureAtlasBuilder(QWidget):
             return
         try:
             self._recovery_path.parent.mkdir(parents=True, exist_ok=True)
+            if self._workspace_atlas_id is None:
+                self._queue_project_save(self._recovery_path, autosave=True)
+                return
+            # Workspace recovery also persists linked history/checkpoints as a
+            # transaction; keep that existing synchronous path together.
             settings = self._project_settings()
             workspace_recovery = self._workspace_recovery_settings()
             if workspace_recovery is not None:
@@ -15730,6 +15959,15 @@ class TextureAtlasBuilder(QWidget):
         QMessageBox.critical(None, title, str(error))
 
     def closeEvent(self, event) -> None:
+        if not self._close_after_project_save:
+            flush_recovery = self._autosave_timer.isActive()
+            if flush_recovery:
+                self._autosave()
+            self._autosave_timer.stop()
+        if self._project_save_worker is not None:
+            self._close_after_project_save = True
+            event.ignore()
+            return
         if self._export_worker is not None:
             self._close_after_export = True
             self._cancel_reconstruction_export()
@@ -15771,8 +16009,6 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.set_detection_candidate_preview(None)
         self._canvas._clear_preview_source()
         self._material_preview_timer.stop()
-        if self._autosave_timer.isActive():
-            self._autosave()
         self._autosave_timer.stop()
         self._clear_history()
         if self._source_image is not None:

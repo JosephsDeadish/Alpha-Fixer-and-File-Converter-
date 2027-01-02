@@ -56,11 +56,20 @@ def atlas_builder(app, tmp_path):
         yield widget
     finally:
         widget.close()
+        _wait_for_project_save(widget)
         _wait_for_material(widget)
         sip.delete(widget)
         settings.sync()
         sip.delete(settings._qs)
         app.processEvents()
+
+
+def _wait_for_project_save(builder):
+    for _ in range(1000):
+        if builder._project_save_worker is None and not builder._project_save_pending:
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for atlas project save")
 
 
 def _wait_for_material(builder):
@@ -111,6 +120,7 @@ def test_standalone_tab_region_edit_material_undo_redo_and_recovery(
 
     builder._recovery_path = tmp_path / "recovery.atlas.json"
     builder._autosave()
+    _wait_for_project_save(builder)
     assert builder._recovery_path.is_file()
     builder._regions[0]["name"] = "changed"
     builder._load_project(str(builder._recovery_path))
@@ -183,6 +193,7 @@ def test_radial_tiling_controls_refresh_preview_and_persist(atlas_builder, tmp_p
 
     builder._recovery_path = tmp_path / "radial-recovery.atlas.json"
     builder._autosave()
+    _wait_for_project_save(builder)
     builder._tile_radial.setChecked(False)
     builder._load_project(str(builder._recovery_path))
     assert builder._tile_radial.isChecked() is True
@@ -220,6 +231,7 @@ def test_resizing_detected_mask_region_updates_persisted_shape(atlas_builder, tm
                for y, left, right in region["mask_runs"])
     builder._recovery_path = tmp_path / "mask-recovery.atlas.json"
     builder._autosave()
+    _wait_for_project_save(builder)
     assert load_project(builder._recovery_path)["regions"] == [region]
 
 
@@ -355,6 +367,7 @@ def test_queued_seam_links_project_and_recovery_round_trip(atlas_builder, tmp_pa
     assert builder._autosave_timer.isActive()
     expected = [(0, "right", 1, "left", True)]
     builder._autosave()
+    _wait_for_project_save(builder)
     assert load_project(builder._recovery_path)["settings"]["seam_links"] == [
         [0, "right", 1, "left", True]
     ]
@@ -363,6 +376,7 @@ def test_queued_seam_links_project_and_recovery_round_trip(atlas_builder, tmp_pa
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(path), "")):
         builder._save_project_dialog_impl(template=template)
+        _wait_for_project_save(builder)
     for saved in (path, builder._recovery_path):
         builder._clear_queued_seam_links()
         builder._load_project(str(saved))
@@ -456,11 +470,13 @@ def test_removing_and_clearing_seam_links_schedule_recovery(atlas_builder):
     builder._remove_queued_seam_link()
     assert builder._autosave_timer.isActive()
     builder._autosave()
+    _wait_for_project_save(builder)
     assert len(load_project(builder._recovery_path)["settings"]["seam_links"]) == 1
     builder._autosave_timer.stop()
     builder._clear_queued_seam_links()
     assert builder._autosave_timer.isActive()
     builder._autosave()
+    _wait_for_project_save(builder)
     assert load_project(builder._recovery_path)["settings"]["seam_links"] == []
 
 
@@ -754,6 +770,7 @@ def test_detection_settings_round_trip_project_and_template(atlas_builder, tmp_p
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(path), "")):
         builder._save_project_dialog_impl(template=template)
+        _wait_for_project_save(builder)
     assert load_project(path)["settings"]["seam_tolerance"] == 98.5
     builder._detect_min.setValue(1)
     builder._detect_alpha.setValue(0)
@@ -793,6 +810,7 @@ def test_detection_settings_round_trip_recovery(atlas_builder):
     builder._detect_opaque_gutters.setChecked(False)
     builder._detect_color_tolerance.setValue(27)
     builder._autosave()
+    _wait_for_project_save(builder)
     builder._detect_tolerance.setValue(0)
     builder._detect_opaque_gutters.setChecked(True)
     builder._detect_color_tolerance.setValue(0)
@@ -1932,6 +1950,7 @@ def test_refine_checked_detection_bounds_from_alpha_is_reviewable_and_undoable(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog_impl(template=False)
+        _wait_for_project_save(builder)
     builder._load_project(str(project))
     assert builder._regions[0]["mask_runs"] == refined["mask_runs"]
     with Image.open(output) as exported:
@@ -2848,6 +2867,7 @@ def test_close_flushes_pending_autosave_for_recovery(atlas_builder):
     builder._add_region_from_selection(2, 2, 8, 8)
     assert builder._autosave_timer.isActive()
     builder.close()
+    _wait_for_project_save(builder)
     assert builder._recovery_path.is_file()
     document = load_project(builder._recovery_path)
     assert document["regions"][0]["x"] == 2

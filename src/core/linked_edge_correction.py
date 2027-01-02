@@ -4,9 +4,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from collections.abc import Hashable, Mapping, Sequence
+from contextlib import ExitStack
 
 import numpy as np
 from PIL import Image
+
+from .atlas_document import TileDocument
+from .atlas_processing import check_cancelled
 
 
 MAX_IMAGE_PIXELS = 16_000_000
@@ -28,7 +32,7 @@ class EdgeRef:
     image_id: Hashable
     region: Mapping
     edge: str
-    mask: Image.Image | None = None
+    mask: Image.Image | TileDocument | None = None
 
 
 @dataclass(frozen=True)
@@ -472,3 +476,370 @@ def correct_linked_edges_batch(
             result.close()
         raise
     return results
+
+
+def correct_linked_edges_document_batch(
+    images: Mapping[Hashable, TileDocument],
+    links: Sequence[EdgeLink],
+    *,
+    blend_width: int = 1,
+    strength: float = 1.0,
+    protected: Mapping[Hashable, TileDocument] | None = None,
+    color_tolerance: float | None = None,
+    unify_corners: bool = False,
+    anchor_protected: bool = False,
+    cancel_check=None,
+    progress=None,
+) -> dict[Hashable, TileDocument]:
+    """Correct RGBA documents from one immutable snapshot; caller closes results.
+
+    Edge and protection masks must be matching L documents. Pillow inputs and
+    mixed backends are deliberately rejected. The PIL algorithm's sample limit
+    also bounds shape scans and proposal memory, independently of image size.
+    Progress is reported as (completed links, total links); cancellation is also
+    checked during snapshotting, tile reads and writes. All results are closed
+    on failure, and caller-owned documents are never changed.
+
+    Inputs are locked together while snapshots are made. Callbacks must not
+    mutate inputs during snapshotting; such mutations are detected and rejected.
+    """
+    if not isinstance(images, Mapping) or not 1 <= len(images) <= MAX_IMAGES:
+        raise ValueError(f"images must contain 1 to {MAX_IMAGES} images")
+    if type(blend_width) is not int or not 1 <= blend_width <= 1024:
+        raise ValueError("blend_width must be an integer from 1 to 1024")
+    if type(unify_corners) is not bool or type(anchor_protected) is not bool:
+        raise ValueError("unify_corners and anchor_protected must be booleans")
+    if (type(strength) not in (int, float) or not math.isfinite(strength)
+            or not 0 <= strength <= 1):
+        raise ValueError("strength must be a finite number from 0 to 1")
+    if color_tolerance is not None and (
+        type(color_tolerance) not in (int, float)
+        or not math.isfinite(color_tolerance)
+        or not 0 <= color_tolerance <= math.sqrt(3 * 255 ** 2)
+    ):
+        raise ValueError("color_tolerance must be None or a finite number from 0 to 441.7")
+    if (not isinstance(links, Sequence) or isinstance(links, (str, bytes))
+            or not 1 <= len(links) <= MAX_LINKS):
+        raise ValueError(f"links must contain 1 to {MAX_LINKS} edge links")
+    if protected is not None and not isinstance(protected, Mapping):
+        raise ValueError("protected must map image identifiers to masks")
+    if ((cancel_check is not None and not callable(cancel_check))
+            or (progress is not None and not callable(progress))):
+        raise ValueError("Invalid cancellation or progress callback")
+
+    image_ids = list(images)
+    id_to_index = {key: index for index, key in enumerate(image_ids)}
+    documents = [images[key] for key in image_ids]
+    if any(not isinstance(doc, TileDocument) or doc.mode != "RGBA" for doc in documents):
+        raise ValueError("Every input must be an RGBA TileDocument")
+    masks = []
+    protections = [None] * len(documents)
+    if protected is not None:
+        for key, mask in protected.items():
+            if key not in id_to_index:
+                raise ValueError("A protected mask refers to an unknown image")
+            index = id_to_index[key]
+            if (not isinstance(mask, TileDocument) or mask.mode != "L"
+                    or mask.size != documents[index].size):
+                raise ValueError("Protected masks must be matching L TileDocuments")
+            protections[index] = mask
+            masks.append(mask)
+
+    def region_box(region, size):
+        if not isinstance(region, Mapping):
+            raise ValueError("Edge regions must be coordinate mappings")
+        values = tuple(region.get(key) for key in ("x", "y", "width", "height"))
+        if any(type(value) is not int for value in values):
+            raise ValueError("Region coordinates must be integers")
+        x, y, width, height = values
+        if (width < 1 or height < 1 or x < 0 or y < 0
+                or x + width > size[0] or y + height > size[1]):
+            raise ValueError("Edge region lies outside its image")
+        return x, y, x + width, y + height
+
+    prepared = []
+    samples = 0
+    for link in links:
+        if (not isinstance(link, EdgeLink)
+                or not isinstance(link.first, EdgeRef)
+                or not isinstance(link.second, EdgeRef)
+                or type(link.reverse) is not bool
+                or type(link.alignment) is not str
+                or link.alignment not in ("normalized", "start", "center")
+                or type(link.offset) is not int or abs(link.offset) > MAX_SAMPLES
+                or type(link.wrap) is not bool
+                or type(link.first.edge) is not str or link.first.edge not in _EDGES
+                or type(link.second.edge) is not str or link.second.edge not in _EDGES):
+            raise ValueError("Each link must contain two valid edge references")
+        try:
+            a, b = id_to_index[link.first.image_id], id_to_index[link.second.image_id]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("An edge link refers to an unknown image") from exc
+        boxes = (region_box(link.first.region, documents[a].size),
+                 region_box(link.second.region, documents[b].size))
+        shapes = []
+        for ref, index, box in zip((link.first, link.second), (a, b), boxes):
+            if ref.mask is not None:
+                if (not isinstance(ref.mask, TileDocument) or ref.mask.mode != "L"
+                        or ref.mask.size != documents[index].size):
+                    raise ValueError("Edge masks must be matching L TileDocuments")
+                masks.append(ref.mask)
+            width, height = box[2] - box[0], box[3] - box[1]
+            shapes.append((height, width) if ref.edge in ("left", "right")
+                          else (width, height))
+        (length_a, depth_a), (length_b, depth_b) = shapes
+        band = min(blend_width, depth_a, depth_b)
+        if a == b and boxes[0] == boxes[1]:
+            same_axis = ((link.first.edge in ("left", "right"))
+                         == (link.second.edge in ("left", "right")))
+            if not same_axis or link.first.edge == link.second.edge:
+                raise ValueError("A same-region self-link must pair opposite edges")
+            band = min(band, depth_a // 2)
+        samples += length_a * band
+        if link.first.mask is not None:
+            samples += length_a * depth_a
+        if link.second.mask is not None:
+            samples += length_b * depth_b
+        if samples > MAX_SAMPLES:
+            raise ValueError(f"Correction exceeds the {MAX_SAMPLES:,}-sample limit")
+        prepared.append((link, a, b, boxes, length_a, length_b, band))
+
+    # Lock all inputs in a stable order, including masks shared between links.
+    inputs = sorted(set(documents + masks), key=id)
+    snapshots = {}
+    with ExitStack() as cleanup, ExitStack() as output_cleanup:
+        with ExitStack() as locks:
+            for doc in inputs:
+                locks.enter_context(doc._lock)
+                doc._ensure_open()
+            revisions = {doc: doc.revision for doc in inputs}
+            check_cancelled(cancel_check)
+            original = []
+            for doc in documents:
+                snapshot = doc.snapshot(cancel_check=cancel_check)
+                output_cleanup.callback(snapshot.close)
+                original.append(snapshot)
+            for doc in set(masks):
+                snapshots[doc] = doc.snapshot(cancel_check=cancel_check)
+                cleanup.callback(snapshots[doc].close)
+            if any(doc.revision != revisions[doc] for doc in inputs):
+                raise ValueError("Inputs changed during snapshot creation")
+        protection = [snapshots[doc] if doc is not None else None for doc in protections]
+        indices = [[] for _ in documents]
+        targets = [[] for _ in documents]
+        weights = [[] for _ in documents]
+        parents = {}
+
+        def root(node):
+            while parents[node] != node:
+                parents[node] = parents[parents[node]]
+                node = parents[node]
+            return node
+
+        def gather(doc, x, y):
+            """Gather coordinates grouped by tile without reading full images."""
+            x, y = np.broadcast_arrays(x, y)
+            shape = x.shape
+            x, y = x.ravel(), y.ravel()
+            channels = 4 if doc.mode == "RGBA" else 1
+            out = np.empty((x.size, channels), dtype=np.uint8)
+            if not x.size:
+                return out.reshape((*shape, channels))
+            tile = doc.tile_size
+            columns = (doc.width + tile - 1) // tile
+            keys = (y // tile) * columns + x // tile
+            order = np.argsort(keys, kind="stable")
+            sorted_keys = keys[order]
+            boundaries = np.r_[0, np.flatnonzero(np.diff(sorted_keys)) + 1, len(order)]
+            for start, end in zip(boundaries[:-1], boundaries[1:]):
+                check_cancelled(cancel_check)
+                selection = order[start:end]
+                tile_x = int(x[selection[0]] // tile * tile)
+                tile_y = int(y[selection[0]] // tile * tile)
+                box = doc._tile_box(tile_x, tile_y)
+                with doc.crop(box) as window:
+                    pixels = np.asarray(window).reshape(box[3] - box[1], box[2] - box[0], channels)
+                    out[selection] = pixels[y[selection] - tile_y, x[selection] - tile_x]
+            return out.reshape((*shape, channels))
+
+        def positions(edge, box, along, depth, mask):
+            x0, y0, x1, y1 = box
+            valid = np.ones((along.size, depth.size), dtype=bool)
+            if mask is not None:
+                mask_doc = snapshots[mask]
+                region = np.empty((y1 - y0, x1 - x0), dtype=bool)
+                for core, _ in mask_doc.iter_tiles(box, cancel_check=cancel_check):
+                    area = (max(x0, core[0]), max(y0, core[1]),
+                            min(x1, core[2]), min(y1, core[3]))
+                    with mask_doc.crop(area) as window:
+                        region[area[1] - y0:area[3] - y0,
+                               area[0] - x0:area[2] - x0] = np.asarray(window) > 0
+                if edge == "left":
+                    scan = region
+                elif edge == "right":
+                    scan = region[:, ::-1]
+                elif edge == "top":
+                    scan = region.T
+                else:
+                    scan = region[::-1, :].T
+                offsets = scan.argmax(axis=1)
+                present = scan.any(axis=1)
+                rows = along.ravel()
+                valid &= present[rows, None]
+                depth = offsets[rows, None] + depth
+                valid &= depth < scan.shape[1]
+                in_shape = scan[rows[:, None], np.minimum(depth, scan.shape[1] - 1)]
+                valid &= np.logical_and.accumulate(in_shape, axis=1)
+            if edge == "left":
+                x, y = x0 + depth, y0 + along
+            elif edge == "right":
+                x, y = x1 - 1 - depth, y0 + along
+            elif edge == "top":
+                x, y = x0 + along, y0 + depth
+            else:
+                x, y = x0 + along, y1 - 1 - depth
+            x, y = np.broadcast_arrays(np.clip(x, x0, x1 - 1),
+                                       np.clip(y, y0, y1 - 1))
+            return x, y, valid
+
+        for done, (link, a, b, boxes, length_a, length_b, band) in enumerate(prepared, 1):
+            check_cancelled(cancel_check)
+            if band:
+                along_a = np.arange(length_a, dtype=np.int64)
+                if link.alignment == "normalized":
+                    if length_b == 1:
+                        along_b = np.zeros(length_a, dtype=np.int64)
+                    elif length_a == 1:
+                        along_b = np.full(length_a, length_b - 1 if link.reverse else 0,
+                                          dtype=np.int64)
+                    else:
+                        fractions = along_a / (length_a - 1)
+                        if link.reverse:
+                            fractions = 1 - fractions
+                        along_b = np.rint(fractions * (length_b - 1)).astype(np.int64)
+                else:
+                    along_b = along_a + (0 if link.alignment == "start"
+                                         else (length_b - length_a) // 2)
+                    if link.reverse:
+                        along_b = length_b - 1 - along_b
+                along_b = along_b + link.offset
+                if link.wrap:
+                    along_b %= length_b
+                    along_valid = np.ones(length_a, dtype=bool)
+                else:
+                    along_valid = (along_b >= 0) & (along_b < length_b)
+                safe_b = np.clip(along_b, 0, length_b - 1)
+                depths = np.arange(band, dtype=np.int64)[None, :]
+                ax, ay, av = positions(link.first.edge, boxes[0], along_a[:, None],
+                                       depths, link.first.mask)
+                bx, by, bv = positions(link.second.edge, boxes[1], safe_b[:, None],
+                                       depths, link.second.mask)
+                pa, pb = gather(original[a], ax, ay), gather(original[b], bx, by)
+                valid = av & bv & along_valid[:, None]
+                if a == b:
+                    valid &= (ax != bx) | (ay != by)
+                valid &= (pa[:, :, 3] > 0) & (pb[:, :, 3] > 0)
+                if color_tolerance is not None:
+                    delta = pa[:, :, :3].astype(np.int32) - pb[:, :, :3].astype(np.int32)
+                    valid &= np.sum(delta * delta, axis=2) <= color_tolerance ** 2
+                weight = np.broadcast_to(strength * (blend_width - depths) / blend_width,
+                                         valid.shape)
+                valid &= weight > 0
+                if np.any(valid):
+                    flat_a = ay[valid] * original[a].width + ax[valid]
+                    flat_b = by[valid] * original[b].width + bx[valid]
+                    allowed_a = (np.ones(flat_a.size, dtype=bool) if protection[a] is None
+                                 else gather(protection[a], ax[valid], ay[valid])[:, 0] == 0)
+                    allowed_b = (np.ones(flat_b.size, dtype=bool) if protection[b] is None
+                                 else gather(protection[b], bx[valid], by[valid])[:, 0] == 0)
+                    proposal = ((pa[:, :, :3].astype(np.float32)
+                                 + pb[:, :, :3].astype(np.float32)) * 0.5)[valid]
+                    if anchor_protected:
+                        anchored_a = ~allowed_a & allowed_b
+                        anchored_b = allowed_a & ~allowed_b
+                        proposal[anchored_a] = pa[:, :, :3][valid][anchored_a]
+                        proposal[anchored_b] = pb[:, :, :3][valid][anchored_b]
+                    if unify_corners:
+                        for k in {0, length_a - 1}:
+                            if not valid[k, 0] or safe_b[k] not in (0, length_b - 1):
+                                continue
+                            nodes = ((a, int(ay[k, 0] * original[a].width + ax[k, 0])),
+                                     (b, int(by[k, 0] * original[b].width + bx[k, 0])))
+                            if any(protection[i] is not None and
+                                   gather(protection[i], np.array([flat % original[i].width]),
+                                          np.array([flat // original[i].width]))[0, 0]
+                                   for i, flat in nodes):
+                                continue
+                            for node in nodes:
+                                parents.setdefault(node, node)
+                            first_root, second_root = map(root, nodes)
+                            if first_root != second_root:
+                                parents[second_root] = first_root
+                    for index, flat, allowed in ((a, flat_a, allowed_a), (b, flat_b, allowed_b)):
+                        if np.any(allowed):
+                            indices[index].append(flat[allowed])
+                            targets[index].append(proposal[allowed])
+                            weights[index].append(weight[valid][allowed])
+            if progress is not None:
+                progress(done, len(prepared))
+            check_cancelled(cancel_check)
+
+        corner_targets = [{} for _ in documents]
+        groups = {}
+        for node in parents:
+            groups.setdefault(root(node), []).append(node)
+        for nodes in groups.values():
+            colors = []
+            for index, flat in nodes:
+                width = original[index].width
+                colors.append(gather(original[index], np.array([flat % width]),
+                                     np.array([flat // width]))[0, :3].astype(np.float32))
+            mean = np.mean(colors, axis=0)
+            for index, flat in nodes:
+                corner_targets[index][flat] = mean
+
+        for index, doc in enumerate(original):
+            if not indices[index]:
+                continue
+            flat = np.concatenate(indices[index])
+            proposal = np.concatenate(targets[index])
+            weight = np.concatenate(weights[index]).astype(np.float32, copy=False)
+            if corner_targets[index]:
+                keys = np.array(sorted(corner_targets[index]), dtype=np.int64)
+                pos = np.searchsorted(keys, flat)
+                safe = np.minimum(pos, len(keys) - 1)
+                matches = (pos < len(keys)) & (keys[safe] == flat)
+                lookup = np.array([corner_targets[index][int(key)] for key in keys])
+                proposal[matches] = lookup[safe[matches]]
+            unique, inverse = np.unique(flat, return_inverse=True)
+            sums = np.zeros((unique.size, 3), dtype=np.float32)
+            weight_sums = np.zeros(unique.size, dtype=np.float32)
+            strongest = np.zeros(unique.size, dtype=np.float32)
+            np.add.at(sums, inverse, proposal * weight[:, None])
+            np.add.at(weight_sums, inverse, weight)
+            np.maximum.at(strongest, inverse, weight)
+            xs, ys = unique % doc.width, unique // doc.width
+            rgb = gather(doc, xs, ys)[:, :3].astype(np.float32)
+            corrected = np.rint(rgb * (1 - strongest[:, None])
+                                + (sums / weight_sums[:, None]) * strongest[:, None]).astype(np.uint8)
+            tile = doc.tile_size
+            columns = (doc.width + tile - 1) // tile
+            tile_keys = (ys // tile) * columns + xs // tile
+            order = np.argsort(tile_keys, kind="stable")
+            boundaries = np.r_[0, np.flatnonzero(np.diff(tile_keys[order])) + 1, len(order)]
+            for start, end in zip(boundaries[:-1], boundaries[1:]):
+                check_cancelled(cancel_check)
+                selection = order[start:end]
+                tx = int(xs[selection[0]] // tile * tile)
+                ty = int(ys[selection[0]] // tile * tile)
+                box = doc._tile_box(tx, ty)
+                with doc.crop(box) as window:
+                    pixels = np.array(window, dtype=np.uint8, copy=True)
+                pixels[ys[selection] - ty, xs[selection] - tx, :3] = corrected[selection]
+                with Image.fromarray(pixels, "RGBA") as window:
+                    doc.paste(window, box, cancel_check=cancel_check)
+
+        check_cancelled(cancel_check)
+        results = dict(zip(image_ids, original))
+        output_cleanup.pop_all()
+        return results

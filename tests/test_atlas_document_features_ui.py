@@ -13,7 +13,7 @@ from src.core.atlas_document import TileDocument
 from src.core.texture_atlas import load_project
 from src.ui.atlas_details import validate_layers
 from tests.test_atlas_document_workflows import rss_sampler
-from tests.test_texture_atlas_ui import app, atlas_builder
+from tests.test_texture_atlas_ui import _wait_for_project_save, app, atlas_builder
 
 
 def _wait_until(predicate, label, timeout=120):
@@ -126,6 +126,7 @@ def test_synthetic_4k_builder_material_layers_history_recovery_export(
         assert builder._working_image.getpixel((258, 258)) == original_locked
 
         builder._autosave()
+        _wait_for_project_save(builder)
         assert zipfile.is_zipfile(builder._recovery_path)
         with load_project(builder._recovery_path) as saved:
             assert isinstance(saved.tile_document, TileDocument)

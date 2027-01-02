@@ -2485,14 +2485,27 @@ def apply_material(
     masks, and prepared material tile can still be full resolution.
     ``progress_callback(completed_pixels, total_pixels)`` receives an initial
     zero, updates after blocks, and the total only after successful rendering.
+    An RGBA TileDocument may also supply the source, with a region bounded by
+    ``MAX_MATERIAL_PIXELS``; only source windows are read. The return value is
+    still a Pillow region crop. Atlas-fit material preparation retains its
+    existing pixel limit.
     """
+    from .atlas_document import TileDocument
+
     _check_material_cancel(cancel_event)
-    _validate_atlas(original)
+    document_source = isinstance(original, TileDocument)
+    if document_source:
+        if original.mode != "RGBA":
+            raise ValueError("Material document must be RGBA")
+    else:
+        _validate_atlas(original)
     _validate_atlas(material)
     if progress_callback is not None and not callable(progress_callback):
         raise ValueError("Material progress callback must be callable")
     box = _region_box(region, original.size)
     width, height = box[2] - box[0], box[3] - box[1]
+    if document_source and width * height > MAX_MATERIAL_PIXELS:
+        raise ValueError("Material document region exceeds the 4,000,000-pixel working limit")
     transform_numbers = (opacity, scale, rotation, direction, variation)
     if (any(not isinstance(value, (int, float)) or isinstance(value, bool)
             or not math.isfinite(value) for value in transform_numbers)
@@ -2603,6 +2616,8 @@ def apply_material(
         )
     else:
         tile_width, tile_height = material.size
+    if document_source and tile_width * tile_height > MAX_ATLAS_PIXELS:
+        raise ValueError("Fitted material tile exceeds the pixel working limit")
     # Account for the result, full-region masks, caller-owned multi-region
     # intermediates, tile preparation/cache, and bounded block/sampling work.
     block_pixels = min(width, _MATERIAL_RENDER_BLOCK_WIDTH) * min(
@@ -2611,7 +2626,8 @@ def apply_material(
     estimated_bytes = (
         width * height * 9 + tile_width * tile_height * 24
         + material.width * material.height * 4
-        + original.width * original.height * 9
+        + (3 * original.cache_bytes + width * height * 9
+           if document_source else original.width * original.height * 9)
         + block_pixels * 48 + 16 * 1024 * 1024
     )
     if neutralize_material_shading:
@@ -2778,10 +2794,52 @@ def apply_material_regions(
     and each mapped region remain full-resolution allocations.
     Progress counts the bounding-box pixels of unlocked regions, including
     overlaps and masked pixels; the total is reported only after all are pasted.
+    RGBA TileDocument inputs dispatch to ``apply_material_document`` and return
+    an independent document, subject to that API's smaller region-work limit.
     """
+    from .atlas_document import TileDocument
+
+    if isinstance(original, TileDocument):
+        return apply_material_document(original, regions, material, **options)
+    return _apply_material_regions(original, regions, material, **options)
+
+
+def apply_material_document(original, regions: list[dict], material: Image.Image, **options):
+    """Return an independent RGBA TileDocument with selected material edits.
+
+    Options and pixel/protection semantics match ``apply_material_regions``.
+    Source sampling uses a private disk-backed snapshot, never a full atlas
+    image. All region bounding boxes, including locked ones, must total at most
+    ``MAX_MATERIAL_PIXELS``. Region masks and mapped crops remain bounded Pillow
+    allocations; mappings are not split into artificial tiles or re-originated.
+    Non-repeating planar atlas-fit is rejected above ``MAX_ATLAS_PIXELS`` because
+    the existing sampler prepares an atlas-sized material tile. The Builder's
+    Pillow atlas cap is unchanged. Close the returned document explicitly.
+    Cancellation or callback errors close every private document.
+    """
+    from .atlas_document import TileDocument
+
+    if not isinstance(original, TileDocument) or original.mode != "RGBA":
+        raise ValueError("Material document must be an RGBA TileDocument")
     cancel_event = options.get("cancel_event")
     _check_material_cancel(cancel_event)
-    _validate_atlas(original)
+
+    def cancel_check():
+        _check_material_cancel(cancel_event)
+        return False
+
+    with original.snapshot(cancel_check=cancel_check) as source:
+        return _apply_material_regions(source, copy.deepcopy(regions), material, **options)
+
+
+def _apply_material_regions(original, regions, material, **options):
+    from .atlas_document import TileDocument
+
+    document_source = isinstance(original, TileDocument)
+    cancel_event = options.get("cancel_event")
+    _check_material_cancel(cancel_event)
+    if not document_source:
+        _validate_atlas(original)
     if type(regions) is not list or len(regions) > MAX_REGIONS:
         raise ValueError("Invalid or oversized region list")
     mapping = options.get("mapping", "planar")
@@ -2831,13 +2889,19 @@ def apply_material_regions(
                 if not region.get("locked", False)]
     if not unlocked:
         raise ValueError("No unlocked regions")
+    region_limit = MAX_MATERIAL_PIXELS if document_source else MAX_ATLAS_PIXELS
     if sum((box[2] - box[0]) * (box[3] - box[1])
-           for box in boxes) > MAX_ATLAS_PIXELS:
+           for box in boxes) > region_limit:
         raise ValueError("Material regions exceed the total pixel working limit")
     total_pixels = sum((box[2] - box[0]) * (box[3] - box[1])
                        for _, _, box in unlocked)
 
-    protected = Image.new("L", original.size, 0)
+    def cancel_check():
+        _check_material_cancel(cancel_event)
+        return False
+
+    protected = (TileDocument(original.size, "L", original.tile_size, original.cache_bytes)
+                 if document_source else Image.new("L", original.size, 0))
     output = None
     tile_cache = {}
     mirrored_material = None
@@ -2855,14 +2919,24 @@ def apply_material_regions(
             )
             if shape is not None:
                 try:
-                    protected.paste(255, box[:2], shape)
+                    if document_source:
+                        with protected.crop(box) as previous:
+                            previous.paste(255, (0, 0), shape)
+                            protected.paste(previous, box, cancel_check=cancel_check)
+                    else:
+                        protected.paste(255, box[:2], shape)
                 finally:
                     shape.close()
             else:
-                ImageDraw.Draw(protected).rectangle(
-                    (box[0], box[1], box[2] - 1, box[3] - 1), fill=255
-                )
-        output = original.convert("RGBA")
+                if document_source:
+                    with Image.new("L", (region["width"], region["height"]), 255) as full:
+                        protected.paste(full, box, cancel_check=cancel_check)
+                else:
+                    ImageDraw.Draw(protected).rectangle(
+                        (box[0], box[1], box[2] - 1, box[3] - 1), fill=255
+                    )
+        output = (original.copy(cancel_check=cancel_check) if document_source
+                  else original.convert("RGBA"))
         completed_pixels = 0
         for index, region, box in unlocked:
             _check_material_cancel(cancel_event)
@@ -2936,7 +3010,12 @@ def apply_material_regions(
                     _tile_cache=region_tile_cache, **region_options,
                 )) as replacement:
                     _check_material_cancel(cancel_event)
-                    output.paste(replacement, box[:2], shape)
+                    if document_source:
+                        with output.crop(box) as previous:
+                            previous.paste(replacement, (0, 0), shape)
+                            output.paste(previous, box, cancel_check=cancel_check)
+                    else:
+                        output.paste(replacement, box[:2], shape)
                 completed_pixels += region["width"] * region["height"]
             finally:
                 shape.close()

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from tests.test_texture_atlas_ui import _wait_for_project_save
 from PIL import Image, ImageChops, ImageFilter
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, QPointF, Qt
@@ -42,6 +43,7 @@ def builder(tmp_path):
     widget._recovery_path = tmp_path / "recovery.atlas.json"
     yield widget
     widget.close()
+    _wait_for_project_save(widget)
     sip.delete(widget)
     settings.sync()
     sip.delete(settings._qs)
@@ -285,7 +287,9 @@ def test_detail_workflow_undo_redo_and_embedded_project_recovery(builder, tmp_pa
     project = tmp_path / "project.atlas.json"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._autosave()
+    _wait_for_project_save(builder)
     red.unlink()
     blue.unlink()
     builder._load_project(str(project))
@@ -557,6 +561,7 @@ def test_conformed_details_brush_maps_through_mesh_and_preserves_conformation(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._load_project(str(project))
     assert builder._detail_layers[0]["conform"] == original_conform
     with _decode(builder._detail_layers[0]) as reopened:
@@ -627,6 +632,7 @@ def test_body_layout_landmarks_persist_and_place_details_with_undo(
     builder._restore_project_settings(settings)
     assert builder._body_layout["landmarks"][0]["name"] == "Snout tip"
     builder._autosave()
+    _wait_for_project_save(builder)
     builder._body_layout = default_body_layout("realistic")
     builder._refresh_body_layout(0)
     with patch("src.ui.texture_atlas_builder.QMessageBox.question",
@@ -1010,6 +1016,7 @@ def test_bad_import_and_invalid_embedded_layer_do_not_replace_work(builder, tmp_
     project = tmp_path / "project.atlas.json"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     bad = tmp_path / "bad.png"
     bad.write_bytes(b"not an image")
     with patch.object(builder, "_show_error") as error:
@@ -1245,6 +1252,7 @@ def test_detail_sample_actions_and_before_after_preview(builder, tmp_path):
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._load_project(str(project))
     assert builder._detail_layers[0]["match_color"] == [12, 34, 56]
     assert builder._detail_layers[0]["match_strength"] == 75
@@ -1280,6 +1288,7 @@ def test_detail_tone_controls_preview_persist_and_protect_pixels(builder, tmp_pa
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._load_project(str(project))
     assert builder._detail_layers[0]["brightness"] == 20
     assert builder._detail_layers[0]["warmth"] == 30
@@ -1525,6 +1534,7 @@ def test_surface_detail_edit_roundtrip_workflow(builder, tmp_path, surface):
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project_path), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._load_project(str(project_path))
     np.testing.assert_array_equal(pixels(builder), result)
     output_path = tmp_path / f"{surface}-output.png"
@@ -1722,6 +1732,7 @@ def test_detail_conforms_to_contour_mesh_and_roundtrips(builder, tmp_path):
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._load_project(str(project))
     np.testing.assert_array_equal(pixels(builder), deformed)
     export_path = tmp_path / "conformed.png"

@@ -5,6 +5,7 @@ import uuid
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 import pytest
+from tests.test_texture_atlas_ui import _wait_for_project_save
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -292,6 +293,7 @@ def test_4096_builder_material_undo_project_reopen_and_png_export(
         return_value=(str(project_path), ""),
     ):
         builder._save_project_dialog_impl(template=False)
+        _wait_for_project_save(builder)
     builder._load_project(str(project_path))
     assert builder._working_image.size == (4096, 4096)
     assert builder._working_image.getpixel((48, 48)) == applied_pixel
@@ -1752,6 +1754,7 @@ def test_workspace_autosave_recovers_unsaved_member_edits_and_stable_ids(
     builder._regions[0]["name"] = "edited body"
     builder._schedule_autosave()
     builder._autosave()
+    _wait_for_project_save(builder)
 
     recovery = load_project(builder._recovery_path)
     metadata = recovery["settings"]["workspace_recovery"]
@@ -1793,6 +1796,7 @@ def test_workspace_autosave_refuses_recovery_after_external_member_change(
     builder._open_workspace_member(str(workspace_path), atlas["id"])
     builder._working_image.putpixel((1, 1), (200, 30, 40, 255))
     builder._autosave()
+    _wait_for_project_save(builder)
     recovery = load_project(builder._recovery_path)
 
     external = load_project(project_path)
@@ -2491,6 +2495,7 @@ def test_soft_alpha_foliage_material_undo_project_and_reconstruction(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog_impl(template=False)
+        _wait_for_project_save(builder)
     saved = load_project(project)
     assert saved["regions"] == builder._regions
     assert saved["settings"]["material_shading"] is False
@@ -2844,6 +2849,7 @@ def test_queued_protected_seams_blend_together_with_undo_and_project_round_trip(
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog_impl(template=False)
+        _wait_for_project_save(builder)
     builder._clear_queued_seam_links()
     builder._load_project(str(project))
     assert builder._seam_links == [

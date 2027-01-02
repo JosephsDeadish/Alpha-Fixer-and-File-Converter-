@@ -3,6 +3,7 @@ import json
 from unittest.mock import patch
 
 import pytest
+from tests.test_texture_atlas_ui import _wait_for_project_save
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, Qt
@@ -41,6 +42,7 @@ def builder(tmp_path):
     widget._reset_history()
     yield widget
     widget.close()
+    _wait_for_project_save(widget)
     sip.delete(widget)
     settings.sync()
     sip.delete(settings._qs)
@@ -108,7 +110,9 @@ def test_inspector_preview_export_history_recovery_and_legacy(builder, tmp_path)
     project = tmp_path / "project.atlas.json"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._autosave()
+    _wait_for_project_save(builder)
     builder._shading_remove.click()
     assert builder._load_project(str(project))
     with rendered(builder) as loaded:
@@ -151,6 +155,7 @@ def test_profile_edit_resize_and_invalid_mask_fail_closed(builder, tmp_path):
     project = tmp_path / "invalid.atlas.json"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName", return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     data = json.loads(project.read_text())
     data["settings"]["shading_layers"][0]["mask"] = "invalid"
     project.write_text(json.dumps(data))
@@ -199,6 +204,7 @@ def test_depth_lighting_controls_render_save_and_reopen(builder, tmp_path):
         return_value=(str(project), ""),
     ):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     expected = rendered(builder)
     expected_bytes = expected.tobytes()
     expected.close()
@@ -287,6 +293,7 @@ def test_pointer_depth_stroke_protection_history_project_and_map_exports(builder
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     builder._shading_remove.click()
     assert builder._load_project(str(project))
     assert builder._shading_layers[0]["depth_map"] == layer["depth_map"]
@@ -409,6 +416,7 @@ def test_workspace_member_shading_save_recovery_and_lod_export(builder, tmp_path
 
     builder._shading_strength.setValue(50)
     builder._autosave()
+    _wait_for_project_save(builder)
     recovery = load_project(builder._recovery_path)
     assert recovery["settings"]["shading_layers"][0]["strength"] == 50
     builder._shading_strength.setValue(25)
@@ -463,6 +471,7 @@ def test_open_project_starts_history_at_saved_layers(builder, tmp_path):
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
         builder._save_project_dialog()
+        _wait_for_project_save(builder)
     assert builder._load_project(str(project))
     saved = copy.deepcopy(builder._shading_layers)
     assert builder._history_index == 0
@@ -523,6 +532,7 @@ def test_workspace_recovery_restores_resized_shading_snapshot(builder, tmp_path)
     builder._shading_capture_region()
     builder._resize_atlas_to_size((8, 4))
     builder._autosave()
+    _wait_for_project_save(builder)
     recovery = load_project(builder._recovery_path)
     assert recovery["size"] == [8, 4]
     with rendered(builder) as expected:
@@ -565,6 +575,7 @@ def test_workspace_history_save_boundary_region_edits_and_untracked_settings(bui
     builder._after_region_change("Edited region", clear_links=False)
     builder._shading_strength.setValue(80)
     builder._autosave()
+    _wait_for_project_save(builder)
     builder.undo()
     assert builder._shading_layers == saved_shading
     assert builder._regions[0]["name"] == "edited"

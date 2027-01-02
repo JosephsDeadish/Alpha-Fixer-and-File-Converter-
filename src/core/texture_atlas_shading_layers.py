@@ -13,6 +13,8 @@ import io
 
 from PIL import Image
 
+from .atlas_document import TileDocument
+from .atlas_processing import check_cancelled
 from .texture_atlas import MAX_ATLAS_PIXELS, _region_box, _region_shape_mask
 from .texture_atlas_shading import (
     MAX_SHADING_LAYERS, MAX_SHADING_PIXELS, _BLEND_MODES,
@@ -39,12 +41,17 @@ def _decode_mask(encoded, size):
         raw = base64.b64decode(encoded, validate=True)
         if len(raw) > MAX_MASK_BYTES:
             raise ValueError("Shading mask is too large")
-        with Image.open(io.BytesIO(raw)) as image:
-            if (image.format != "PNG" or image.mode != "L"
-                    or image.size != size or getattr(image, "n_frames", 1) != 1):
-                raise ValueError("Shading mask must be a matching grayscale PNG")
-            image.load()
-            return image.copy()
+        with io.BytesIO(raw) as stream:
+            image = Image.open(stream)
+            try:
+                if (image.format != "PNG" or image.mode != "L"
+                        or image.size != size or getattr(image, "n_frames", 1) != 1):
+                    raise ValueError("Shading mask must be a matching grayscale PNG")
+                image.load()
+                return image
+            except BaseException:
+                image.close()
+                raise
     except (binascii.Error, OSError, Image.DecompressionBombError) as error:
         raise ValueError("Invalid embedded shading mask") from error
 
@@ -57,12 +64,17 @@ def _decode_depth_map(encoded, size):
         raw = base64.b64decode(encoded, validate=True)
         if len(raw) > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
             raise ValueError("Shading depth maps are too large")
-        with Image.open(io.BytesIO(raw)) as image:
-            if (image.format != "PNG" or image.mode != "L"
-                    or image.size != size or getattr(image, "n_frames", 1) != 1):
-                raise ValueError("Shading depth map must be a matching grayscale PNG")
-            image.load()
-            return image.copy()
+        with io.BytesIO(raw) as stream:
+            image = Image.open(stream)
+            try:
+                if (image.format != "PNG" or image.mode != "L"
+                        or image.size != size or getattr(image, "n_frames", 1) != 1):
+                    raise ValueError("Shading depth map must be a matching grayscale PNG")
+                image.load()
+                return image
+            except BaseException:
+                image.close()
+                raise
     except (binascii.Error, OSError, Image.DecompressionBombError) as error:
         raise ValueError("Invalid embedded shading depth map") from error
 
@@ -84,6 +96,10 @@ def encode_shading_depth_map(image):
 
 def validate_shading_layers(layers, size):
     """Validate JSON-compatible layers, including embedded masks, without mutation."""
+    return _validate_shading_layers(layers, size)
+
+
+def _validate_shading_layers(layers, size, *, on_decoded=None, cancel_check=None):
     size = _validate_size(size)
     if type(layers) is not list or len(layers) > MAX_SHADING_LAYERS:
         raise ValueError("Invalid shading layer list")
@@ -91,7 +107,8 @@ def validate_shading_layers(layers, size):
     encoded_bytes = 0
     depth_map_pixels = 0
     depth_map_bytes = 0
-    for layer in layers:
+    for index, layer in enumerate(layers):
+        check_cancelled(cancel_check)
         if (type(layer) is not dict
                 or set(layer) - {
                     "kind", "strength", "visible", "mask", "opacity", "color", "blend_mode",
@@ -130,8 +147,16 @@ def validate_shading_layers(layers, size):
             encoded_bytes += len(mask)
             if encoded_bytes > (MAX_MASK_BYTES + 2) // 3 * 4:
                 raise ValueError("Shading masks exceed the size budget")
-            with closing(_decode_mask(mask, size)):
-                pass
+            image = _decode_mask(mask, size)
+            if on_decoded is None:
+                image.close()
+            else:
+                try:
+                    on_decoded(index, "mask", image)
+                except BaseException:
+                    image.close()
+                    raise
+        check_cancelled(cancel_check)
         depth_map = layer.get("depth_map")
         if depth_map is not None:
             if size[0] * size[1] > MAX_SHADING_PIXELS:
@@ -144,8 +169,16 @@ def validate_shading_layers(layers, size):
             depth_map_bytes += len(depth_map) * 3 // 4
             if depth_map_bytes > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
                 raise ValueError("Shading depth maps exceed the size budget")
-            with closing(_decode_depth_map(depth_map, size)):
-                pass
+            image = _decode_depth_map(depth_map, size)
+            if on_decoded is None:
+                image.close()
+            else:
+                try:
+                    on_decoded(index, "depth_map", image)
+                except BaseException:
+                    image.close()
+                    raise
+    check_cancelled(cancel_check)
     return layers
 
 
@@ -181,24 +214,40 @@ def shading_region_mask(size, region):
 
 
 @contextmanager
-def materialize_shading_layers(layers, size):
-    """Yield renderer-ready layers and close the temporary masks on exit."""
+def materialize_shading_layers(layers, size, *, tiled=False, cancel_check=None):
+    """Yield renderer-ready layers, closing temporary images/documents on exit.
+
+    Tiled masks and depth maps still require one full Pillow PNG decode each;
+    each decoded image is released as soon as its tiles have been written.
+    """
     size = _validate_size(size)
-    validate_shading_layers(layers, size)
+    if cancel_check is not None and not callable(cancel_check):
+        raise ValueError("cancel_check must be callable")
     with ExitStack() as stack:
+        decoded = {}
+
+        def retain(index, key, image):
+            if tiled:
+                with closing(image):
+                    decoded[index, key] = stack.enter_context(
+                        TileDocument.from_image(image, cancel_check=cancel_check, cache_bytes=0)
+                    )
+            else:
+                decoded[index, key] = stack.enter_context(closing(image))
+
+        _validate_shading_layers(layers, size, on_decoded=retain, cancel_check=cancel_check)
         result = []
-        for layer in layers:
-            mask = layer.get("mask")
+        for index, layer in enumerate(layers):
+            check_cancelled(cancel_check)
             materialized = {
                 **layer,
-                "mask": stack.enter_context(closing(_decode_mask(mask, size)))
-                if mask is not None else None,
-                "depth_map": stack.enter_context(closing(_decode_depth_map(layer["depth_map"], size)))
-                if layer.get("depth_map") is not None else None,
+                "mask": decoded.get((index, "mask")),
+                "depth_map": decoded.get((index, "depth_map")),
             }
             if layer.get("color") is not None:
                 materialized["color"] = tuple(layer["color"])
             result.append(materialized)
+        check_cancelled(cancel_check)
         yield result
 
 
