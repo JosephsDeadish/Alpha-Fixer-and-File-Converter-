@@ -4,6 +4,29 @@ import pytest
 
 from src.core import atlas_protection
 from src.core.atlas_protection import build_locked_region_mask
+from src.core.texture_atlas import _region_shape_mask
+
+
+@pytest.mark.parametrize("region", [
+    {"points": [[0, 0], [15, 2], [12, 14], [5, 10], [0, 15]]},
+    {"contours": [
+        [[0, 0], [16, 0], [16, 16], [0, 16]],
+        [[3, 3], [13, 3], [13, 13], [3, 13]],
+    ]},
+    {"mask_runs": [[y, 0, 5] for y in range(16)] +
+                  [[y, 8, 16] for y in range(16)]},
+])
+def test_windowed_region_shape_matches_full_mask(region):
+    if "mask_runs" in region:
+        region["mask_runs"].sort()
+    region = dict(region, width=16, height=16)
+    with _region_shape_mask((16, 16), region) as full:
+        for top in range(0, 16, 3):
+            for left in range(0, 16, 3):
+                box = (left, top, min(left + 3, 16), min(top + 3, 16))
+                with _region_shape_mask((16, 16), region, box=box) as tile:
+                    with full.crop(box) as expected:
+                        assert tile.tobytes() == expected.tobytes()
 
 
 def test_locked_shapes_union_preserves_holes_and_overlaps():
@@ -47,6 +70,26 @@ def test_no_locked_regions_returns_empty_mask():
         assert mask.getbbox() is None
     finally:
         mask.close()
+
+
+def test_windowed_locked_mask_matches_full_overlapping_shapes():
+    regions = [
+        {"x": 1, "y": 2, "width": 15, "height": 15, "locked": True,
+         "points": [[0, 0], [14, 2], [12, 14], [0, 10]]},
+        {"x": 5, "y": 4, "width": 12, "height": 12, "locked": True,
+         "contours": [
+             [[0, 0], [12, 0], [12, 12], [0, 12]],
+             [[3, 3], [9, 3], [9, 9], [3, 9]],
+         ]},
+        {"x": 0, "y": 0, "width": 20, "height": 20, "locked": False},
+    ]
+    with build_locked_region_mask((20, 20), regions) as full:
+        for top in range(0, 20, 3):
+            for left in range(0, 20, 3):
+                box = (left, top, min(left + 3, 20), min(top + 3, 20))
+                with build_locked_region_mask((20, 20), regions, box=box) as actual:
+                    with full.crop(box) as expected:
+                        assert actual.tobytes() == expected.tobytes()
 
 
 @pytest.mark.parametrize("size,regions", [

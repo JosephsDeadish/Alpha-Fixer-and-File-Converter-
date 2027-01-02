@@ -1177,7 +1177,46 @@ def _composite_detail(
                 composite = tile_stack.enter_context(
                     Image.composite(blended, old, effective)
                 )
+                with old_rgba.getchannel("A") as old_alpha:
+                    composite.putalpha(old_alpha)
                 result.paste(composite, tile_box)
+
+
+class _TiledDetailsPermission:
+    def __init__(self, base, regions, protected_mask):
+        self.base = base
+        self.regions = regions
+        with build_locked_region_mask(base.size, regions, box=(0, 0, 1, 1)):
+            pass
+        self.unlocked = [
+            dict(region, locked=True)
+            for region in regions if not region.get("locked", False)
+        ]
+        self.protected_mask = protected_mask
+        with build_locked_region_mask(base.size, self.unlocked, box=(0, 0, 1, 1)):
+            pass
+
+    def crop(self, box):
+        with build_locked_region_mask(self.base.size, self.regions, box=box) as protected:
+            if self.regions:
+                allowed = build_locked_region_mask(
+                    self.base.size, self.unlocked, box=box,
+                )
+            else:
+                allowed = Image.new("L", (box[2] - box[0], box[3] - box[1]), 255)
+            try:
+                allowed.paste(0, (0, 0), protected)
+                if self.protected_mask is not None:
+                    with self.protected_mask.crop(box) as additional:
+                        allowed.paste(0, (0, 0), additional)
+                with self.base.crop(box) as base_tile:
+                    with base_tile.getchannel("A") as alpha:
+                        with alpha.point(lambda a: 0 if a else 255) as transparent:
+                            allowed.paste(0, (0, 0), transparent)
+                return allowed
+            except Exception:
+                allowed.close()
+                raise
 
 
 def render_details(
@@ -1194,66 +1233,70 @@ def render_details(
             not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers)):
         return result
     try:
-        with build_locked_region_mask(base.size, regions) as protected:
-            if regions:
-                unlocked = [dict(region, locked=True) for region in regions if not region.get("locked", False)]
-                allowed = build_locked_region_mask(base.size, unlocked)
+        with ExitStack() as stack:
+            original_alpha = None
+            if shading_layers is None:
+                allowed = _TiledDetailsPermission(base, regions, protected_mask)
             else:
-                allowed = Image.new("L", base.size, 255)
-            with allowed:
+                protected = stack.enter_context(build_locked_region_mask(base.size, regions))
+                if regions:
+                    unlocked = [dict(region, locked=True) for region in regions if not region.get("locked", False)]
+                    allowed = stack.enter_context(build_locked_region_mask(base.size, unlocked))
+                else:
+                    allowed = stack.enter_context(Image.new("L", base.size, 255))
                 allowed.paste(0, (0, 0), protected)
                 if protected_mask is not None:
                     allowed.paste(0, (0, 0), protected_mask)
-                with base.getchannel("A") as original_alpha:
-                    with original_alpha.point(lambda a: 255 if a else 0) as opaque_shape:
-                        with ImageChops.invert(opaque_shape) as transparent:
-                            allowed.paste(0, (0, 0), transparent)
-                    if shading_layers is not None:
-                        check_cancelled(cancel_check)
-                        shaded = render_shading_layers(
-                            base, shading_layers, permitted_mask=allowed,
-                            cancel_check=cancel_check,
-                        )
-                        result.close()
-                        result = shaded
-                    for layer in layers if include_details else ():
-                        check_cancelled(cancel_check)
-                        if not layer["visible"] or not layer["opacity"]:
-                            continue
-                        if layer["conform"] is not None:
-                            image, effective = _render_conformed_layer(layer, regions)
-                            with image:
-                                x, y = effective["x"], effective["y"]
+                original_alpha = stack.enter_context(base.getchannel("A"))
+                with original_alpha.point(lambda a: 255 if a else 0) as opaque_shape:
+                    with ImageChops.invert(opaque_shape) as transparent:
+                        allowed.paste(0, (0, 0), transparent)
+                check_cancelled(cancel_check)
+                shaded = render_shading_layers(
+                    base, shading_layers, permitted_mask=allowed,
+                    cancel_check=cancel_check,
+                )
+                result.close()
+                result = shaded
+            for layer in layers if include_details else ():
+                check_cancelled(cancel_check)
+                if not layer["visible"] or not layer["opacity"]:
+                    continue
+                if layer["conform"] is not None:
+                    image, effective = _render_conformed_layer(layer, regions)
+                    with image:
+                        x, y = effective["x"], effective["y"]
+                        left, top = max(x, 0), max(y, 0)
+                        right, bottom = min(x + image.width, base.width), min(y + image.height, base.height)
+                        if right > left and bottom > top:
+                            _composite_detail(
+                                result, allowed, effective, image, image,
+                                (left, top, right, bottom), x, y,
+                                cancel_check=cancel_check,
+                            )
+                    continue
+                with _decode(layer) as image:
+                    with _match_detail_color(
+                        image, layer["match_color"], layer["match_strength"],
+                        layer["brightness"], layer["warmth"],
+                    ) as matched:
+                        size = _transformed_size(matched.size, layer)
+                        with matched.resize(size, Image.Resampling.LANCZOS) as scaled:
+                            with scaled.rotate(-layer["rotation"], resample=Image.Resampling.BICUBIC,
+                                               expand=True) as rotated:
+                                x, y = layer["x"], layer["y"]
                                 left, top = max(x, 0), max(y, 0)
-                                right, bottom = min(x + image.width, base.width), min(y + image.height, base.height)
-                                if right > left and bottom > top:
-                                    _composite_detail(
-                                        result, allowed, effective, image, image,
-                                        (left, top, right, bottom), x, y,
-                                        cancel_check=cancel_check,
-                                    )
-                            continue
-                        with _decode(layer) as image:
-                            with _match_detail_color(
-                                image, layer["match_color"], layer["match_strength"],
-                                layer["brightness"], layer["warmth"],
-                            ) as matched:
-                                size = _transformed_size(matched.size, layer)
-                                with matched.resize(size, Image.Resampling.LANCZOS) as scaled:
-                                    with scaled.rotate(-layer["rotation"], resample=Image.Resampling.BICUBIC,
-                                                       expand=True) as rotated:
-                                        x, y = layer["x"], layer["y"]
-                                        left, top = max(x, 0), max(y, 0)
-                                        right, bottom = min(x + rotated.width, base.width), min(y + rotated.height, base.height)
-                                        if right <= left or bottom <= top:
-                                            continue
-                                        box = (left, top, right, bottom)
-                                        _composite_detail(
-                                            result, allowed, layer, matched, rotated,
-                                            box, x, y, cancel_check=cancel_check,
-                                        )
-                    check_cancelled(cancel_check)
-                    result.putalpha(original_alpha)
+                                right, bottom = min(x + rotated.width, base.width), min(y + rotated.height, base.height)
+                                if right <= left or bottom <= top:
+                                    continue
+                                box = (left, top, right, bottom)
+                                _composite_detail(
+                                    result, allowed, layer, matched, rotated,
+                                    box, x, y, cancel_check=cancel_check,
+                                )
+            check_cancelled(cancel_check)
+            if original_alpha is not None:
+                result.putalpha(original_alpha)
         return result
     except Exception:
         result.close()

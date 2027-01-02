@@ -62,6 +62,9 @@ def test_tiled_details_match_full_box_with_feather_alpha_and_protection(
     ]
     with Image.fromarray(original, "RGBA") as base:
         with atlas_details.render_details(base, regions, [layer]) as tiled:
+            with atlas_details.render_details(
+                    base, regions, [layer], shading_layers=[]) as full_mask:
+                assert tiled.tobytes() == full_mask.tobytes()
             with patch.object(
                     atlas_details, "iter_tiles",
                     side_effect=lambda box, **kwargs: iter_tiles(
@@ -92,6 +95,29 @@ def test_detail_tile_cancellation_keeps_source_unchanged(tmp_path):
         with pytest.raises(AtlasProcessingCancelled):
             atlas_details.render_details(base, [], [layer], cancel_check=cancel)
         assert base.tobytes() == original
+
+
+def test_details_protection_masks_are_built_only_for_requested_tiles(tmp_path):
+    with Image.new("RGBA", (900, 600), (90, 40, 20, 200)) as reference:
+        path = tmp_path / "reference.png"
+        reference.save(path)
+    layer = atlas_details.import_layer(path)
+    regions = [
+        {"x": 0, "y": 0, "width": 900, "height": 600, "locked": False},
+        {"x": 510, "y": 10, "width": 8, "height": 20, "locked": True},
+    ]
+    with Image.new("RGBA", (900, 600), (20, 30, 40, 150)) as base:
+        with patch.object(
+            atlas_details, "build_locked_region_mask",
+            wraps=atlas_details.build_locked_region_mask,
+        ) as masks:
+            with atlas_details.render_details(base, regions, [layer]) as result:
+                assert result.getpixel((511, 12)) == (20, 30, 40, 150)
+                assert result.getpixel((520, 12))[3] == 150
+        assert masks.call_count > 2
+        for call in masks.call_args_list:
+            left, top, right, bottom = call.kwargs["box"]
+            assert right - left <= 512 and bottom - top <= 512
 
 
 def test_export_cancellation_during_detail_tiles_preserves_existing_file(tmp_path):

@@ -824,18 +824,35 @@ def polygon_mask(size: tuple[int, int], points: list[tuple[int, int]]) -> Image.
 
 
 def _region_shape_mask(
-    size: tuple[int, int], region: dict,
+    size: tuple[int, int], region: dict, *, box=None,
 ) -> Image.Image | None:
     """Create the exact local shape mask for a polygon, contour, or run-length region."""
     _validate_region_shape(region)
+    if box is None:
+        box = (0, 0, *size)
+    if (type(box) not in (tuple, list) or len(box) != 4
+            or any(type(value) is not int for value in box)
+            or not 0 <= box[0] < box[2] <= size[0]
+            or not 0 <= box[1] < box[3] <= size[1]):
+        raise ValueError("Invalid region mask window")
+    left, top, right, bottom = box
+    window_size = (right - left, bottom - top)
     points = region.get("points")
     if points is not None:
-        return polygon_mask(size, points)
+        if (type(points) is not list or len(points) < 3 or len(points) > 16_384
+                or any(type(point) not in (tuple, list) or len(point) != 2
+                       or any(type(value) is not int for value in point)
+                       for point in points)):
+            raise ValueError("Invalid polygon mask dimensions or points")
+        if tuple(box) == (0, 0, *size):
+            return polygon_mask(size, points)
+        with polygon_mask(size, points) as full:
+            return full.crop(box)
     contours = region.get("contours")
     if contours is not None:
         _validate_contours(contours, size)
-        pixels = np.zeros((size[1], size[0]), dtype=np.uint8)
-        centers = np.arange(size[0], dtype=np.float64) + 0.5
+        pixels = np.zeros((window_size[1], window_size[0]), dtype=np.uint8)
+        centers = np.arange(left, right, dtype=np.float64) + 0.5
         starts: dict[int, list[tuple[int, int, int, int]]] = {}
         ends: dict[int, list[tuple[int, int, int, int]]] = {}
         for contour in contours:
@@ -844,11 +861,14 @@ def _region_shape_mask(
                 x2, y2 = second
                 if y1 == y2:
                     continue
-                top, bottom = min(y1, y2), max(y1, y2)
-                starts.setdefault(top, []).append((x1, y1, x2, y2))
-                ends.setdefault(bottom, []).append((x1, y1, x2, y2))
-        active = []
-        for y in range(size[1]):
+                edge_top, edge_bottom = min(y1, y2), max(y1, y2)
+                starts.setdefault(edge_top, []).append((x1, y1, x2, y2))
+                ends.setdefault(edge_bottom, []).append((x1, y1, x2, y2))
+        active = [
+            edge for start, edges in starts.items() if start < top
+            for edge in edges if max(edge[1], edge[3]) > top
+        ]
+        for y in range(top, bottom):
             if y in ends:
                 ending = set(ends[y])
                 active = [edge for edge in active if edge not in ending]
@@ -860,19 +880,23 @@ def _region_shape_mask(
                     x1 + (scan_y - y1) * (x2 - x1) / (y2 - y1)
                 )
             crossings.sort()
-            for left, right in zip(crossings[::2], crossings[1::2]):
-                start = int(np.searchsorted(centers, left, side="right"))
-                end = int(np.searchsorted(centers, right, side="left"))
-                pixels[y, start:end] = 255
+            for crossing_left, crossing_right in zip(crossings[::2], crossings[1::2]):
+                start = int(np.searchsorted(centers, crossing_left, side="right"))
+                end = int(np.searchsorted(centers, crossing_right, side="left"))
+                pixels[y - top, start:end] = 255
         return Image.fromarray(pixels, "L")
     runs = region.get("mask_runs")
     if runs is None:
         return None
     _validate_mask_runs(runs, size)
-    mask = Image.new("L", size, 0)
+    mask = Image.new("L", window_size, 0)
     draw = ImageDraw.Draw(mask)
-    for y, left, right in runs:
-        draw.rectangle((left, y, right - 1, y), fill=255)
+    for y, run_left, run_right in runs:
+        if top <= y < bottom and run_left < right and run_right > left:
+            draw.rectangle((
+                max(run_left, left) - left, y - top,
+                min(run_right, right) - left - 1, y - top,
+            ), fill=255)
     return mask
 
 
