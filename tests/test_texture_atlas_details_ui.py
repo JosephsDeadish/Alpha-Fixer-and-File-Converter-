@@ -454,7 +454,10 @@ def test_history_budget_counts_embedded_details(builder, tmp_path, monkeypatch):
         str(tmp_path / "base.png"), Image.new("RGBA", (8, 8), (1, 2, 3, 255))
     )
     detail_path = tmp_path / "detail.png"
-    Image.new("RGBA", (8, 8), (200, 30, 10, 255)).save(detail_path)
+    detail_pixels = np.random.default_rng(7).integers(
+        0, 256, size=(32, 32, 4), dtype=np.uint8,
+    )
+    Image.fromarray(detail_pixels).save(detail_path)
     builder._detail_layers = [import_layer(detail_path)]
     builder._refresh_details(0)
     monkeypatch.setattr("src.ui.texture_atlas_builder.MAX_ATLAS_PIXELS", 66)

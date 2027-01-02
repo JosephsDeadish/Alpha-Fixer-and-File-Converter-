@@ -258,6 +258,59 @@ def test_atlas_brush_workflow_respects_locked_regions_alpha_and_undo(
     assert builder._brush_adaptation["grain"].value() == 42
 
 
+def test_4096_builder_material_undo_project_reopen_and_png_export(
+        atlas_builder, tmp_path):
+    builder = atlas_builder
+    builder._load_atlas(
+        str(tmp_path / "source-4096.png"),
+        Image.new("RGBA", (4096, 4096), (35, 60, 95, 180)),
+    )
+    original_pixel = builder._working_image.getpixel((48, 48))
+    outside_pixel = builder._working_image.getpixel((256, 256))
+    builder._add_region_from_selection(32, 32, 64, 64)
+    builder._material = Image.new("RGBA", (2, 2), (200, 20, 30, 255))
+    builder._material_shading.setChecked(False)
+    builder._apply_material()
+    _wait_for_material(builder)
+
+    applied_pixel = builder._working_image.getpixel((48, 48))
+    assert applied_pixel[:3] != original_pixel[:3]
+    assert applied_pixel[3] == original_pixel[3]
+    assert builder._working_image.getpixel((256, 256)) == outside_pixel
+    builder.undo()
+    assert builder._working_image.getpixel((48, 48)) == original_pixel
+    builder.redo()
+    assert builder._working_image.getpixel((48, 48)) == applied_pixel
+
+    project_path = tmp_path / "edited.atlas.json"
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+        return_value=(str(project_path), ""),
+    ):
+        builder._save_project_dialog_impl(template=False)
+    builder._load_project(str(project_path))
+    assert builder._working_image.size == (4096, 4096)
+    assert builder._working_image.getpixel((48, 48)) == applied_pixel
+    assert builder._working_image.getpixel((256, 256)) == outside_pixel
+
+    export_path = tmp_path / "edited.png"
+    with patch(
+        "src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+        return_value=(str(export_path), ""),
+    ):
+        builder._save_reconstruction()
+    for _ in range(1000):
+        if builder._export_worker is None:
+            break
+        QTest.qWait(10)
+    else:
+        pytest.fail("Timed out waiting for 4096×4096 Atlas export")
+    with Image.open(export_path) as exported:
+        assert exported.size == (4096, 4096)
+        assert exported.getpixel((48, 48)) == applied_pixel
+        assert exported.getpixel((256, 256)) == outside_pixel
+
+
 def test_reconstruction_shifted_preview_matches_locked_final_render(
         atlas_builder, tmp_path):
     builder = atlas_builder

@@ -31,7 +31,7 @@ from .texture_atlas_shading import (
     neutralize_texture_shading, preserve_reference_shading,
 )
 
-MAX_ATLAS_PIXELS = 16_000_000
+MAX_ATLAS_PIXELS = 4096 * 4096
 MAX_REGIONS = 4096
 MAX_PROJECT_BYTES = 96 * 1024 * 1024
 MAX_ISLAND_PIXELS = 262_144
