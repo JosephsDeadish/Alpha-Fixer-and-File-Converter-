@@ -153,6 +153,8 @@ def test_cancellation_after_compression_cannot_publish(builder, tmp_path, monkey
     start_save(builder, target)
     try:
         wait_until(entered.is_set)
+        wait_until(lambda: builder._project_save_progress.maximum() == 1
+                   and builder._project_save_progress.value() == 1)
         assert builder._project_save_progress.maximum() == 1
         assert builder._project_save_progress.value() == 1
         builder._btn_cancel_project_save.click()

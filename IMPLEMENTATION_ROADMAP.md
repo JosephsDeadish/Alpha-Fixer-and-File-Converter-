@@ -98,6 +98,12 @@ safe document ownership and failure handling, unsupported operations, and
 end-to-end persistence and pixel accuracy remain blockers. The Builder's
 existing size limit is unchanged.
 
+A subsequent Atlas regression run had 321 passes and one cancellation-test
+failure: the test inspected the progress bar before Qt delivered queued worker
+signals. The test now waits for those signals without dropping its assertions;
+the background-save suite passed 13 tests and the affected test passed 20
+consecutive isolated runs.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
