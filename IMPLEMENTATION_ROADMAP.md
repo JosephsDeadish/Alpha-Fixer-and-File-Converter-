@@ -59,6 +59,14 @@ and PNG encoding require further memory-aware work. Complete import, edit,
 preview, apply, undo, save, reopen and full-resolution export at both sizes,
 including peak memory, responsiveness and visual/tile-boundary inspection,
 remain unverified. Do not treat this foundation as full-resolution acceptance.
+Synthetic canvas-only probes displayed 4096² and 8192² inputs with 672,400
+and 829,921 preview pixels in 0.111 s and 0.420 s respectively; process peak
+RSS reached 198.9 MiB and 596.5 MiB. These include the full-resolution source
+image and Qt runtime, and are not editing-workflow measurements. The complete
+Atlas-focused test selection passed 770 tests. The material async suite and
+preview/undo/recovery workflow selection also passed; the earlier
+preview-readiness failure was not reproduced, but its original exact failing
+test/command is not recorded, so its root cause remains open.
 
 Builder integration follow-up — **incomplete**: grid detection now reads its
 image planes in cancellable tiles, and Details feather compositing uses
