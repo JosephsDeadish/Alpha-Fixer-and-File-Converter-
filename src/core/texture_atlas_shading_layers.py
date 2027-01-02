@@ -10,10 +10,13 @@ import binascii
 import copy
 from contextlib import ExitStack, closing, contextmanager
 import io
+import struct
+import zlib
 
 from PIL import Image
 
-from .atlas_document import TileDocument
+from .atlas_document import MAX_DIMENSION, TileDocument
+from .atlas_document_export import _chunk
 from .atlas_processing import check_cancelled
 from .texture_atlas import MAX_ATLAS_PIXELS, _region_box, _region_shape_mask
 from .texture_atlas_shading import (
@@ -26,10 +29,11 @@ MAX_TOTAL_DEPTH_MAP_PIXELS = MAX_ATLAS_PIXELS * 2
 MAX_TOTAL_DEPTH_MAP_BASE64_BYTES = 64 * 1024 * 1024
 
 
-def _validate_size(size):
+def _validate_size(size, *, tiled=False):
     if (type(size) not in (tuple, list) or len(size) != 2
             or any(type(value) is not int or value < 1 for value in size)
-            or size[0] * size[1] > MAX_ATLAS_PIXELS):
+            or (any(value > MAX_DIMENSION for value in size) if tiled
+                else size[0] * size[1] > MAX_ATLAS_PIXELS)):
         raise ValueError("Invalid shading atlas dimensions")
     return tuple(size)
 
@@ -79,28 +83,64 @@ def _decode_depth_map(encoded, size):
         raise ValueError("Invalid embedded shading depth map") from error
 
 
-def encode_shading_depth_map(image):
-    """Encode a matching grayscale atlas depth map as a bounded project field."""
-    if not isinstance(image, Image.Image) or image.mode != "L":
+def encode_shading_depth_map(image, *, cancel_check=None):
+    """Encode a grayscale depth map, borrowing tile documents via a snapshot.
+
+    The existing project and renderer budgets apply to both input types.
+    """
+    if (not isinstance(image, (Image.Image, TileDocument)) or image.mode != "L"
+            or (cancel_check is not None and not callable(cancel_check))):
         raise ValueError("Shading depth maps must be grayscale images")
     _validate_size(image.size)
     if image.width * image.height > MAX_SHADING_PIXELS:
         raise ValueError("Shading depth map exceeds the renderer pixel limit")
-    with io.BytesIO() as buffer:
-        image.save(buffer, format="PNG")
-        raw = buffer.getvalue()
+    check_cancelled(cancel_check)
+    if isinstance(image, TileDocument):
+        with image.copy(cancel_check=cancel_check) as snapshot, io.BytesIO() as buffer:
+            buffer.write(b"\x89PNG\r\n\x1a\n")
+            _chunk(buffer, b"IHDR", struct.pack(">IIBBBBB", *snapshot.size, 8, 0, 0, 0, 0))
+            compressor = zlib.compressobj()
+
+            def write_data(data):
+                if data:
+                    if buffer.tell() + len(data) + 12 > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
+                        raise ValueError("Shading depth map exceeds the project size budget")
+                    _chunk(buffer, b"IDAT", data)
+
+            for top in range(0, snapshot.height, snapshot.tile_size):
+                check_cancelled(cancel_check)
+                bottom = min(top + snapshot.tile_size, snapshot.height)
+                with snapshot.crop((0, top, snapshot.width, bottom)) as band:
+                    pixels = band.tobytes()
+                for offset in range(0, len(pixels), snapshot.width):
+                    check_cancelled(cancel_check)
+                    write_data(compressor.compress(b"\0" + pixels[offset:offset + snapshot.width]))
+            write_data(compressor.flush())
+            _chunk(buffer, b"IEND", b"")
+            check_cancelled(cancel_check)
+            raw = buffer.getvalue()
+    else:
+        with io.BytesIO() as buffer:
+            image.save(buffer, format="PNG")
+            raw = buffer.getvalue()
+        check_cancelled(cancel_check)
     if len(raw) > MAX_TOTAL_DEPTH_MAP_BASE64_BYTES:
         raise ValueError("Shading depth map exceeds the project size budget")
     return base64.b64encode(raw).decode("ascii")
 
 
-def validate_shading_layers(layers, size):
-    """Validate JSON-compatible layers, including embedded masks, without mutation."""
-    return _validate_shading_layers(layers, size)
+def validate_shading_layers(layers, size, *, tiled=False):
+    """Validate JSON-compatible layers without mutation.
+
+    Tiled mode accepts document dimensions for resource-free layers only;
+    embedded PNGs retain the existing pixel and size budgets.
+    """
+    return _validate_shading_layers(layers, size, tiled=tiled)
 
 
-def _validate_shading_layers(layers, size, *, on_decoded=None, cancel_check=None):
-    size = _validate_size(size)
+def _validate_shading_layers(layers, size, *, on_decoded=None, cancel_check=None,
+                             tiled=False):
+    size = _validate_size(size, tiled=tiled)
     if type(layers) is not list or len(layers) > MAX_SHADING_LAYERS:
         raise ValueError("Invalid shading layer list")
     mask_count = 0
@@ -139,6 +179,8 @@ def _validate_shading_layers(layers, size, *, on_decoded=None, cancel_check=None
             raise ValueError("Shading color must be a JSON RGB array")
         mask = layer.get("mask")
         if mask is not None:
+            if size[0] * size[1] > MAX_ATLAS_PIXELS:
+                raise ValueError("Shading mask exceeds the embedded pixel limit")
             mask_count += 1
             if mask_count * size[0] * size[1] > MAX_TOTAL_MASK_PIXELS:
                 raise ValueError("Shading masks exceed the pixel budget")
@@ -219,8 +261,9 @@ def materialize_shading_layers(layers, size, *, tiled=False, cancel_check=None):
 
     Tiled masks and depth maps still require one full Pillow PNG decode each;
     each decoded image is released as soon as its tiles have been written.
+    Larger document dimensions are supported only without embedded resources.
     """
-    size = _validate_size(size)
+    size = _validate_size(size, tiled=tiled)
     if cancel_check is not None and not callable(cancel_check):
         raise ValueError("cancel_check must be callable")
     with ExitStack() as stack:
@@ -235,7 +278,8 @@ def materialize_shading_layers(layers, size, *, tiled=False, cancel_check=None):
             else:
                 decoded[index, key] = stack.enter_context(closing(image))
 
-        _validate_shading_layers(layers, size, on_decoded=retain, cancel_check=cancel_check)
+        _validate_shading_layers(layers, size, on_decoded=retain, cancel_check=cancel_check,
+                                 tiled=tiled)
         result = []
         for index, layer in enumerate(layers):
             check_cancelled(cancel_check)

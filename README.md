@@ -170,6 +170,11 @@ and interactive height-map painting are not yet available in the inspector.
   The atlas and sum of region bounding-box areas remain limited to 16 million
   pixels, and other mapping and mesh limits still apply. Full 4096² and 8K
   atlases are not yet supported.
+- The core `import_document_png` API can independently import non-interlaced
+  8-bit L, LA, RGB, and RGBA PNGs up to 8192² into a disk-backed RGBA document.
+  It preserves raw samples (including transparent RGB), ignores colour profiles
+  and metadata, and rejects other PNG formats. The caller must close the returned
+  document. This API does not change the Builder's existing import limits.
 - The separate two-image continuous-material preview offers cover, contain and
   stretch fits when repetition is off. Contain leaves margins unchanged and
   currently requires zero rotation, offset and bend. This tool exports copies

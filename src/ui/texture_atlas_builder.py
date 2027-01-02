@@ -8631,6 +8631,10 @@ class TextureAtlasBuilder(QWidget):
                 atlas.close()
 
     def _load_atlas(self, path: str, image: Image.Image) -> None:
+        if self._manual_project_save_pending():
+            raise ValueError(
+                "Wait for pending Atlas project saves to finish before replacing the atlas."
+            )
         if self._material_drop_transaction is not None:
             self._restore_material_drop_transaction(
                 "Material preview cancelled before loading another atlas."
@@ -14601,6 +14605,13 @@ class TextureAtlasBuilder(QWidget):
         _dispose_project_save_pending(self._project_save_pending)
         if self._project_save_worker is not None:
             self._project_save_worker.cancel()
+
+    def _manual_project_save_pending(self) -> bool:
+        active = self._project_save_worker
+        if active is not None and not active.autosave:
+            return True
+        return any(not worker.autosave
+                   for worker in self._project_save_pending.values())
 
     def _invalidate_project_autosave(self):
         path = str(self._recovery_path.absolute())

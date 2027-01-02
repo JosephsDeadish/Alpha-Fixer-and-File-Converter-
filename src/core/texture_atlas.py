@@ -24,6 +24,7 @@ from .alpha_processor import (
     compose_alpha_channels, detect_atlas_cells,
 )
 from .atomic_output import staged_output_path
+from .atlas_document_import import import_document_png
 from .atlas_processing import AtlasProcessingCancelled, check_cancelled, iter_tiles
 from .contour_triangulation import (
     MAX_CONTOUR_OPERATIONS, MAX_CONTOUR_TRIANGLES, MAX_CONTOUR_VERTICES,

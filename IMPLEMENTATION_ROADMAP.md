@@ -59,6 +59,24 @@ linked transactions and several compatibility buffers still require broader
 integration and acceptance. All other application requirements remain open
 in the complete roadmap below.
 
+Latest follow-up — **partial**: a bounded core PNG importer streams supported
+non-interlaced 8-bit L, LA, RGB and RGBA files into tile documents, retaining
+pixel samples and transparency but not image metadata. Unsupported formats are
+rejected; this API is not connected to Builder import and does not change its
+size limit. Resource-free shading layers can be materialized for 8K tile
+documents, while embedded shading masks and depth maps retain their existing
+pixel and project budgets. Tile-backed depth maps within those budgets can be
+encoded without first materializing the full image.
+
+Replacing an atlas now waits for pending explicit project saves rather than
+silently cancelling them. Workspace autosave remains synchronous: an attempted
+multi-file background publication was discarded after review identified
+recovery consistency and concurrent-save risks. Focused importer, shading and
+Builder/workspace tests passed 64, 90 and 117 tests respectively. The full
+theme/settings regression suite passed 597 tests, including the three previously
+failing effect-toggle cases. These results do not complete 4K feature acceptance,
+enable 8K Builder editing, or qualify crash-safe multi-file publication.
+
 Current integration follow-up — **partial, not Builder acceptance**:
 document material mapping and linked-edge correction now have bounded,
 cancellable tile-document paths. Material region work remains capped at four

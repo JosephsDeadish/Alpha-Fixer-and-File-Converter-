@@ -226,6 +226,38 @@ def test_large_save_owns_tiled_snapshot_until_worker_finishes(builder, tmp_path,
         assert saved.tile_document.getpixel((999, 999)) == (10, 20, 30, 40)
 
 
+def test_replacing_atlas_waits_for_active_and_queued_manual_saves(
+        builder, tmp_path, monkeypatch):
+    entered, release = block_save(monkeypatch)
+    first = tmp_path / "first.atlas.json"
+    second = tmp_path / "second.atlas.json"
+    expected = builder._working_image.tobytes()
+    start_save(builder, first)
+    worker = builder._project_save_worker
+    try:
+        wait_until(entered.is_set)
+        start_save(builder, second)
+        queued = builder._project_save_pending[str(second)]
+        with Image.new("RGBA", (2, 2), (70, 80, 90, 100)) as replacement:
+            with pytest.raises(ValueError, match="project saves to finish"):
+                builder._load_atlas(str(tmp_path / "replacement.png"), replacement)
+        assert not worker.cancel_event.is_set()
+        assert "image" in queued.snapshot
+        assert builder._working_image.size == (4, 3)
+    finally:
+        release.set()
+    wait_until(lambda: builder._project_save_worker is None
+               and not builder._project_save_pending)
+
+    for path in (first, second):
+        with decode_project_image(load_project(path)) as image:
+            assert image.tobytes() == expected
+
+    with Image.new("RGBA", (2, 2), (70, 80, 90, 100)) as replacement:
+        builder._load_atlas(str(tmp_path / "replacement.png"), replacement)
+    assert builder._working_image.size == (2, 2)
+
+
 def test_close_finishes_explicit_save_and_queued_latest_recovery(builder, tmp_path, monkeypatch):
     entered, release = block_save(monkeypatch)
     target = tmp_path / "explicit.atlas.json"
