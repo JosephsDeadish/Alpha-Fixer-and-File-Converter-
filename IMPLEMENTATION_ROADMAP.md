@@ -136,6 +136,13 @@ sampled peak RSS of 651,920 KiB on Linux. This checks consistency, not an
 independent rendering oracle or representative texture quality; it does not
 complete 4K acceptance, 8K Builder editing, or background workspace autosave.
 
+Recovery failures now remain pending after the autosave timer fires. Closing
+retries the save and keeps the Builder open with an error if snapshot capture
+or synchronous workspace recovery fails; failed or cancelled background
+recovery is also retried. Focused workspace, recovery and background-save
+suites passed 104 tests. Workspace autosave is still synchronous, and these
+checks do not establish atomic multi-file publication or crash safety.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
