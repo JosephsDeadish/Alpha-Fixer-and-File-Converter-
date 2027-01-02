@@ -123,6 +123,26 @@ safe document ownership and failure handling, unsupported operations, and
 end-to-end persistence and pixel accuracy remain blockers. The Builder's
 existing size limit is unchanged.
 
+Follow-up on that shading failure — **experimental, not public 8K support**:
+Builder shading edits now validate resource-free layers using tiled dimension
+limits when the image is eligible for the tiled rendering path. Loading a v2
+tiled project likewise validates its shading with tiled limits. Embedded mask
+and depth-map budgets remain enforced; the UI depth hint now describes the
+depth-map limit rather than all shading. A synthetic 8192² regression streamed
+a PNG into a document, explicitly materialized a full Pillow image, and
+temporarily bypassed the Builder size guard. It exercised the actual shading
+controls, tiled preview, protected and transparent pixels, undo/redo, v2
+project save/reopen, and PNG export; a banded SHA-256 comparison covered all
+RGBA output bytes between preview, reopened preview, and export. The focused
+test passed in 84.93 s; the broader shading, document, and background-save
+run passed 62 tests, and Builder feature, material and importer tests passed
+32. This is not a public import path or representative
+texture acceptance. Builder import and project loading still reject 8K;
+source and working images still require full Pillow buffers, and many editing
+operations are not yet safe for 8K. Streaming import integration, material
+editing, bounded document ownership and history, per-operation guards, and
+crash-safe background workspace autosave remain open.
+
 A subsequent Atlas regression run had 321 passes and one cancellation-test
 failure: the test inspected the progress bar before Qt delivered queued worker
 signals. The test now waits for those signals without dropping its assertions;

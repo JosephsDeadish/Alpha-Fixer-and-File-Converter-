@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 from unittest.mock import patch
 
@@ -12,7 +13,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
 
 from src.core.settings_manager import SettingsManager
-from src.core.texture_atlas import load_project, save_project
+from src.core.atlas_document import TileDocument
+from src.core.texture_atlas import import_document_png, load_project, save_project
 from src.core.texture_atlas_shading_layers import materialize_shading_layers
 from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
@@ -74,6 +76,80 @@ def test_shading_page_actions_and_depth_disclosure_preserve_edits(builder):
     assert builder._shading_layers[0]["strength"] == 73
     builder.undo()
     assert builder._shading_layers[0]["strength"] != 73
+
+
+def test_experimental_8k_builder_shading_and_history(builder, tmp_path, monkeypatch):
+    """Exercise shading past the import guard; this is not public 8K support."""
+    from src.ui import texture_atlas_builder as module
+
+    source = tmp_path / "synthetic.png"
+    with Image.new("RGBA", (8192, 8192), (80, 90, 100, 123)) as image:
+        image.putpixel((256, 256), (11, 12, 13, 0))
+        image.save(source)
+    with import_document_png(source) as imported:
+        image = imported.to_image()
+    with monkeypatch.context() as patched:
+        patched.setattr(module, "MAX_ATLAS_PIXELS", 8192 * 8192)
+        builder._load_atlas(str(source), image)
+    builder._regions = [
+        {"name": "unlocked", "x": 0, "y": 0, "width": 8192, "height": 8192,
+         "locked": False},
+        {"name": "protected", "x": 512, "y": 512, "width": 2, "height": 2,
+         "locked": True},
+    ]
+    builder._reset_history()
+    builder._shading_add.click()
+    assert len(builder._shading_layers) == 1, builder._status.text()
+    preview = builder._canvas._preview_source
+    assert isinstance(preview, TileDocument), builder._status.text()
+    assert preview.getpixel((255, 255)) != (80, 90, 100, 123)
+    assert preview.getpixel((255, 255))[3] == 123
+    assert preview.getpixel((256, 256)) == (11, 12, 13, 0)
+    assert preview.getpixel((512, 512)) == (80, 90, 100, 123)
+    builder.undo()
+    assert builder._shading_layers == []
+    builder.redo()
+    assert len(builder._shading_layers) == 1
+    assert builder._canvas._preview_source.getpixel((512, 512)) == (80, 90, 100, 123)
+    builder._autosave_timer.stop()
+    before = copy.deepcopy(builder._shading_layers)
+    assert not builder._shading_commit(
+        [dict(before[0], mask="invalid")], 0,
+    )
+    assert builder._shading_layers == before
+    assert "embedded pixel limit" in builder._status.text()
+
+    def digest(image):
+        result = hashlib.sha256()
+        for top in range(0, 8192, 256):
+            with image.crop((0, top, 8192, top + 256)) as band:
+                result.update(band.tobytes())
+        return result.digest()
+
+    expected = digest(builder._canvas._preview_source)
+    project = tmp_path / "experimental.atlas"
+    save_project(project, str(source), builder._working_image.size, builder._regions,
+                 builder._project_settings(), builder._project_image_for_save())
+    with monkeypatch.context() as patched:
+        patched.setattr(module, "MAX_ATLAS_PIXELS", 8192 * 8192)
+        assert builder._load_project(str(project))
+    assert builder._shading_layers == before
+    assert digest(builder._canvas._preview_source) == expected
+
+    export = tmp_path / "experimental.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(export), "")):
+        builder._save_reconstruction()
+    for _ in range(12000):
+        if builder._export_worker is None:
+            break
+        QTest.qWait(10)
+    else:
+        pytest.fail("Timed out waiting for experimental 8K export")
+    assert export.is_file(), builder._status.text()
+    with Image.open(export) as output:
+        assert output.size == (8192, 8192)
+        assert digest(output) == expected
 
 
 def test_inspector_preview_export_history_recovery_and_legacy(builder, tmp_path):

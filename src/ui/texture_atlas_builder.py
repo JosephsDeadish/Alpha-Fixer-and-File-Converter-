@@ -3420,7 +3420,7 @@ class TextureAtlasBuilder(QWidget):
             "and this layer's captured mask. Gradient runs from zero to the target "
             "along the stroke. Normal PNG uses +X red, +image-down Y green and +Z blue. "
             "Lightness-based depth is only a starting suggestion, not surface recognition. "
-            f"Shading currently supports up to {MAX_SHADING_PIXELS:,} pixels "
+            f"Embedded depth maps currently support up to {MAX_SHADING_PIXELS:,} pixels "
             "(4096 × 4096). This is a 2D lighting illusion, not model geometry."
         )
         depth_hint.setWordWrap(True)
@@ -3541,7 +3541,10 @@ class TextureAtlasBuilder(QWidget):
 
     def _shading_commit(self, layers, index):
         try:
-            validate_shading_layers(layers, self._working_image.size)
+            validate_shading_layers(
+                layers, self._working_image.size,
+                tiled=_supports_atlas_document(self._working_image),
+            )
         except ValueError as error:
             self._set_status(f"Shading unchanged: {error}")
             self._refresh_shading(self._shading_list.currentRow())
@@ -14650,7 +14653,9 @@ class TextureAtlasBuilder(QWidget):
                         raise ValueError("Invalid numeric atlas project setting")
             details = copy.deepcopy(validate_layers(document["settings"].get("details", [])))
             shading = copy.deepcopy(validate_shading_layers(
-                document["settings"].get("shading_layers", []), document["size"]))
+                document["settings"].get("shading_layers", []), document["size"],
+                tiled=isinstance(getattr(document, "tile_document", None), TileDocument),
+            ))
             image = decode_project_image(document)
             if image is None:
                 if self._working_image is not None and self._working_image.size == tuple(document["size"]):
