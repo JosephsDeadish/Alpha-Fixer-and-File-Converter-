@@ -242,6 +242,7 @@ class TileDocument:
         self._lock = threading.RLock()
         self._closed = False
         self._revision = 0
+        self._content_identity = object()
         self._dirty_box = None
         self.path, self._db = _database()
         try:
@@ -261,6 +262,11 @@ class TileDocument:
         """Number of committed operations that changed at least one tile."""
         with self._lock:
             return self._revision
+
+    @property
+    def content_identity(self):
+            """Opaque identity shared only by exact snapshots of the same pixels."""
+            return self._content_identity
 
     @property
     def dirty_box(self):
@@ -345,6 +351,7 @@ class TileDocument:
     def _mark_changed(self, bounds):
         if bounds is not None:
             self._revision += 1
+            self._content_identity = object()
             self._dirty_box = _union(self._dirty_box, bounds)
 
     def crop(self, box):
@@ -475,6 +482,7 @@ class TileDocument:
                 _mark_storage(result.path, result._db)
                 check_cancelled(cancel_check)
                 result._revision = self._revision
+                result._content_identity = self._content_identity
                 result._dirty_box = self._dirty_box
                 return result
             except BaseException:
@@ -547,6 +555,10 @@ class TilePatch:
             check_cancelled(cancel_check)
             patch = cls(before)
             try:
+                if (isinstance(after, TileDocument)
+                        and before.content_identity is after.content_identity):
+                    patch._db.commit()
+                    return patch
                 for core, _ in before.iter_tiles(cancel_check=cancel_check):
                     x, y = core[:2]
                     size = core[2] - x, core[3] - y

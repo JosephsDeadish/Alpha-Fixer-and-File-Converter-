@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
 
 from src.core.settings_manager import SettingsManager
 from src.core.atlas_document import TileDocument
-from src.core.texture_atlas import import_document_png, load_project, save_project
+from src.core.texture_atlas import load_project, save_project
 from src.core.texture_atlas_shading_layers import materialize_shading_layers
 from src.ui.texture_atlas_builder import TextureAtlasBuilder, _render_atlas
 from src.ui.tooltip_manager import TooltipManager, _MODE_TIPS
@@ -78,19 +78,28 @@ def test_shading_page_actions_and_depth_disclosure_preserve_edits(builder):
     assert builder._shading_layers[0]["strength"] != 73
 
 
-def test_experimental_8k_builder_shading_and_history(builder, tmp_path, monkeypatch):
-    """Exercise shading past the import guard; this is not public 8K support."""
+def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
+    """Verify the public bounded 8K Builder path without claiming full editing."""
     from src.ui import texture_atlas_builder as module
 
     source = tmp_path / "synthetic.png"
     with Image.new("RGBA", (8192, 8192), (80, 90, 100, 123)) as image:
         image.putpixel((256, 256), (11, 12, 13, 0))
         image.save(source)
-    with import_document_png(source) as imported:
-        image = imported.to_image()
-    with monkeypatch.context() as patched:
-        patched.setattr(module, "MAX_ATLAS_PIXELS", 8192 * 8192)
-        builder._load_atlas(str(source), image)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(source), "Images")), \
+            patch.object(builder, "_confirm_replace_open_atlas", return_value=True):
+        builder._open_atlas()
+    assert isinstance(builder._working_image, TileDocument)
+    assert builder._working_image.size == (8192, 8192)
+    assert builder._large_document_mode
+    builder._material = Image.new("RGBA", (2, 2), (220, 40, 30, 255))
+    builder._update_material_action_state()
+    assert not builder._btn_apply_material.isEnabled()
+    assert "disabled" in builder._btn_apply_material.toolTip().lower()
+    assert not builder._inspector.isTabEnabled(builder._details_tab_index)
+    assert not builder._inspector.isTabEnabled(builder._shading_tab_index)
+    assert not builder._inspector.isTabEnabled(builder._brush_tab_index)
     builder._regions = [
         {"name": "unlocked", "x": 0, "y": 0, "width": 8192, "height": 8192,
          "locked": False},
@@ -98,26 +107,15 @@ def test_experimental_8k_builder_shading_and_history(builder, tmp_path, monkeypa
          "locked": True},
     ]
     builder._reset_history()
-    builder._shading_add.click()
-    assert len(builder._shading_layers) == 1, builder._status.text()
-    preview = builder._canvas._preview_source
-    assert isinstance(preview, TileDocument), builder._status.text()
-    assert preview.getpixel((255, 255)) != (80, 90, 100, 123)
-    assert preview.getpixel((255, 255))[3] == 123
-    assert preview.getpixel((256, 256)) == (11, 12, 13, 0)
-    assert preview.getpixel((512, 512)) == (80, 90, 100, 123)
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._region_name.setText("full UV atlas")
+    builder._commit_region_fields()
+    assert builder._regions[0]["name"] == "full UV atlas"
     builder.undo()
-    assert builder._shading_layers == []
+    assert builder._regions[0]["name"] == "unlocked"
     builder.redo()
-    assert len(builder._shading_layers) == 1
-    assert builder._canvas._preview_source.getpixel((512, 512)) == (80, 90, 100, 123)
-    builder._autosave_timer.stop()
-    before = copy.deepcopy(builder._shading_layers)
-    assert not builder._shading_commit(
-        [dict(before[0], mask="invalid")], 0,
-    )
-    assert builder._shading_layers == before
-    assert "embedded pixel limit" in builder._status.text()
+    assert builder._regions[0]["name"] == "full UV atlas"
 
     def digest(image):
         result = hashlib.sha256()
@@ -126,17 +124,22 @@ def test_experimental_8k_builder_shading_and_history(builder, tmp_path, monkeypa
                 result.update(band.tobytes())
         return result.digest()
 
-    expected = digest(builder._canvas._preview_source)
-    project = tmp_path / "experimental.atlas"
-    save_project(project, str(source), builder._working_image.size, builder._regions,
-                 builder._project_settings(), builder._project_image_for_save())
-    with monkeypatch.context() as patched:
-        patched.setattr(module, "MAX_ATLAS_PIXELS", 8192 * 8192)
-        assert builder._load_project(str(project))
-    assert builder._shading_layers == before
-    assert digest(builder._canvas._preview_source) == expected
+    expected = digest(builder._working_image)
+    project = tmp_path / "public.atlas.json"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(project), "")):
+        builder._save_project_dialog_impl(template=False)
+    _wait_for_project_save(builder)
+    assert project.is_file()
+    builder._autosave_timer.stop()
+    assert builder._autosave()
+    _wait_for_project_save(builder)
+    assert builder._load_project(str(builder._recovery_path))
+    assert digest(builder._working_image) == expected
+    assert builder._load_project(str(project))
+    assert digest(builder._working_image) == expected
 
-    export = tmp_path / "experimental.png"
+    export = tmp_path / "public.png"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(export), "")):
         builder._save_reconstruction()
@@ -145,7 +148,7 @@ def test_experimental_8k_builder_shading_and_history(builder, tmp_path, monkeypa
             break
         QTest.qWait(10)
     else:
-        pytest.fail("Timed out waiting for experimental 8K export")
+        pytest.fail("Timed out waiting for public 8K export")
     assert export.is_file(), builder._status.text()
     with Image.open(export) as output:
         assert output.size == (8192, 8192)

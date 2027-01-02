@@ -151,6 +151,20 @@ def test_revision_dirty_bounds_and_snapshot_metadata():
             assert (doc.revision, doc.dirty_box) == (4, (16, 16, 20, 19))
 
 
+def test_snapshot_content_identity_shortcuts_only_exact_pixels():
+    with TileDocument((64, 64), tile_size=16) as original:
+        with original.copy() as same:
+            assert original.content_identity is same.content_identity
+            with TilePatch.between(original, same) as unchanged:
+                assert unchanged.count == unchanged.payload_bytes == 0
+            with Image.new("RGBA", (1, 1), (255, 0, 0, 255)) as pixel:
+                same.paste(pixel, (1, 1))
+            assert original.content_identity is not same.content_identity
+            with TilePatch.between(original, same) as changed:
+                assert changed.count == 1
+                assert changed.payload_bytes == 8
+
+
 def test_revision_dirty_unchanged_on_cancelled_edits_and_replay():
     with TileDocument((24, 24), tile_size=8) as doc, \
             Image.new("RGBA", (24, 24), "red") as edit:

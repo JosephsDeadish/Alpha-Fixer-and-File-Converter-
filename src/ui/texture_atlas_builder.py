@@ -39,7 +39,8 @@ from ..core.texture_atlas import (
     apply_material, apply_material_regions,
     build_fold_guided_sampling_mesh, build_silhouette_mapping_triangles,
     correct_linked_edges,
-    correct_linked_edges_many, correct_wrapping, decode_project_image,
+    correct_linked_edges_many, correct_wrapping, decode_project_document,
+    decode_project_image, import_document_png,
     detect_regions, extract_regions, load_project,
     mask_runs_from_image, mask_runs_to_contours, merge_candidate_regions, polygon_mask, reconstruct_atlas,
     replace_region, replace_regions,
@@ -316,6 +317,10 @@ def _render_material_snapshot(snapshot, cancel_event, progress_callback=None):
     material = snapshot["material"]
     regions = snapshot["regions"]
     options = snapshot["options"]
+    if isinstance(image, TileDocument):
+        raise ValueError(
+            "Material application is not enabled for large tile-backed documents yet."
+        )
     if snapshot["scope"] == "all":
         return apply_material_regions(
             image, regions, material, **options, cancel_event=cancel_event,
@@ -596,6 +601,21 @@ def _load_import_image(path, pixel_limit=MAX_ATLAS_PIXELS):
     return image
 
 
+def _load_builder_import(path):
+    """Use streaming storage for oversized PNGs; retain legacy support otherwise."""
+    with Image.open(path) as probe:
+        oversized = probe.width * probe.height > MAX_ATLAS_PIXELS
+        image_format = probe.format
+    if not oversized:
+        return _load_import_image(path)
+    if image_format != "PNG":
+        raise ValueError(
+            "Large Atlas Builder documents currently require a non-interlaced "
+            "8-bit PNG; other formats remain limited to the standard working size."
+        )
+    return import_document_png(path)
+
+
 def _render_atlas(
         base, regions, details, shading, *, include_details=True,
         cancel_check=None):
@@ -664,24 +684,31 @@ def _atlas_canvas_preview(image) -> tuple[Image.Image, bool]:
 
 
 def _supports_atlas_document(image):
+    if isinstance(image, TileDocument):
+        return max(image.size) <= MAX_DIMENSION and image.width * image.height <= MAX_DOCUMENT_PIXELS
     return (image.width * image.height >= _ATLAS_DOCUMENT_MIN_PIXELS
             and max(image.size) <= MAX_DIMENSION
             and not any(image.info.get(key) for key in ("icc_profile", "exif")))
 
 
 def _atlas_history_checkpoint(image):
+    if isinstance(image, TileDocument):
+        return image.copy()
     if _supports_atlas_document(image):
         return TileDocument.from_image(image)
     return image.copy()
 
 
 def _atlas_history_pillow(image):
-    return image.to_image() if isinstance(image, TileDocument) else image.copy()
+    return image.copy()
 
 
 def _atlas_images_equal(first, second):
     if first is None or first.size != second.size or first.mode != second.mode:
         return False
+    if (isinstance(first, TileDocument) and isinstance(second, TileDocument)
+            and first.content_identity is second.content_identity):
+        return True
     for box, _ in iter_tiles((0, 0, second.width, second.height),
                              tile_size=_ATLAS_HISTORY_TILE_SIZE):
         with first.crop(box) as old, second.crop(box) as new:
@@ -1801,6 +1828,7 @@ class TextureAtlasBuilder(QWidget):
         self._workspace_history_path = None
         self._source_image: Image.Image | None = None
         self._working_image: Image.Image | None = None
+        self._large_document_mode = False
         self._regions: list[dict] = []
         self._seam_links: list[tuple[int, str, int, str, bool]] = []
         self._selected = -1
@@ -2589,6 +2617,8 @@ class TextureAtlasBuilder(QWidget):
         )
         self._btn_undo.setEnabled(undo_available)
         self._btn_redo.setEnabled(redo_available)
+        if getattr(self, "_large_document_mode", False):
+            self._update_large_document_controls()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -3255,6 +3285,50 @@ class TextureAtlasBuilder(QWidget):
             self._btn_asset_apply.setEnabled(
                 self._selected_library_asset() is not None
             )
+        if getattr(self, "_large_document_mode", False):
+            reason = (
+                "Unavailable for large tile-backed documents. Manual region metadata, "
+                "undo/redo, save, recovery and export remain available."
+            )
+            for control in (
+                self._btn_detect, self._btn_seed_region, self._btn_split_region,
+                self._btn_replace_selected, self._btn_replace_batch,
+                self._btn_visual_replace_batch, self._btn_reference_alpha,
+                self._btn_segment_material, self._btn_smart_apply,
+                self._btn_continuous_material, self._btn_workspace_material,
+                self._btn_workspace_seams, self._btn_workspace_export_lod,
+            ):
+                control.setEnabled(False)
+                control.setToolTip(reason)
+            self._shading_region.setEnabled(False)
+            self._shading_region.setToolTip(
+                "Embedded full-atlas masks exceed the large-document resource limit."
+            )
+            self._material_scope.setToolTip(
+                "Material application is disabled until large-document rendering is "
+                "bounded and responsive."
+            )
+
+    def _update_large_document_controls(self):
+        if not hasattr(self, "_inspector"):
+            return
+        large = bool(getattr(self, "_large_document_mode", False))
+        unsupported_tabs = (
+            self._seam_tab_index, self._character_skin_tab_index,
+            self._brush_tab_index, self._clothing_tab_index,
+            self._details_tab_index, self._shading_tab_index,
+        )
+        for index in unsupported_tabs:
+            self._inspector.setTabEnabled(index, not large)
+            self._inspector.setTabToolTip(
+                index,
+                "Not available for large tile-backed documents yet."
+                if large else "",
+            )
+        if large:
+            if hasattr(self, "_btn_apply_material"):
+                self._update_material_action_state()
+            self._refresh_contextual_properties()
 
     def _rename_selected_detail(self) -> None:
         index = self._detail_list.currentRow()
@@ -3507,6 +3581,22 @@ class TextureAtlasBuilder(QWidget):
                     self._shading_azimuth, self._shading_elevation, self._shading_ambient,
                 ):
                     control.setEnabled(has_depth)
+                if getattr(self, "_large_document_mode", False):
+                    self._shading_load_depth.setEnabled(False)
+                    self._shading_create_depth.setEnabled(False)
+                    self._shading_suggest_depth.setEnabled(False)
+                    self._depth_paint.setEnabled(False)
+                    self._depth_preview.setEnabled(False)
+                    for control in (
+                        self._depth_mode, self._depth_size, self._depth_strength,
+                        self._depth_target, self._depth_export_height,
+                        self._depth_export_normal, self._shading_azimuth,
+                        self._shading_elevation, self._shading_ambient,
+                    ):
+                        control.setEnabled(False)
+                    self._shading_load_depth.setToolTip(
+                        "Embedded depth maps are limited to 4096 × 4096."
+                    )
             else:
                 self._shading_depth_status.setText("Select a shading layer to add a depth map.")
                 self._shading_load_depth.setEnabled(False)
@@ -3756,6 +3846,11 @@ class TextureAtlasBuilder(QWidget):
             self._shading_set_field("color", [chosen.red(), chosen.green(), chosen.blue()])
 
     def _shading_capture_region(self):
+        if getattr(self, "_large_document_mode", False):
+            self._set_status(
+                "Region-captured shading masks are unavailable above the embedded mask limit."
+            )
+            return
         if self._working_image is None or not 0 <= self._selected < len(self._regions):
             self._set_status("Select an unlocked region first.")
             return
@@ -8585,7 +8680,7 @@ class TextureAtlasBuilder(QWidget):
                     or not Path(path).is_file()):
                 self._set_status("Drop one supported local image file.")
                 return False
-            image = _load_import_image(path)
+            image = _load_builder_import(path)
         except Exception as error:
             self._show_error("Cannot open dropped atlas", error)
             return False
@@ -8594,6 +8689,7 @@ class TextureAtlasBuilder(QWidget):
             return False
         try:
             self._load_atlas(path, image)
+            image = None
         except Exception as error:
             image.close()
             self._show_error("Cannot open dropped atlas", error)
@@ -8619,10 +8715,11 @@ class TextureAtlasBuilder(QWidget):
         self._remember_asset_dialog_path(path)
         atlas = None
         try:
-            atlas = _load_import_image(path)
+            atlas = _load_builder_import(path)
             if not self._confirm_replace_open_atlas():
                 return
             self._load_atlas(path, atlas)
+            atlas = None
         except Exception as error:
             self._show_error("Cannot open atlas", error)
         finally:
@@ -8638,15 +8735,28 @@ class TextureAtlasBuilder(QWidget):
             self._restore_material_drop_transaction(
                 "Material preview cancelled before loading another atlas."
             )
-        if image.width * image.height > MAX_ATLAS_PIXELS:
+        if (image.width * image.height > MAX_DOCUMENT_PIXELS
+                or (isinstance(image, TileDocument) and max(image.size) > MAX_DIMENSION)):
+            image.close()
+            raise ValueError(
+                f"Atlas exceeds the {MAX_DIMENSION:,}-pixel-per-side document limit"
+            )
+        if (not isinstance(image, TileDocument)
+                and image.width * image.height > MAX_ATLAS_PIXELS):
             image.close()
             raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
-        source_image = image.convert("RGBA")
-        try:
-            working_image = source_image.copy()
-        except Exception:
-            source_image.close()
-            raise
+        if isinstance(image, TileDocument):
+            if image.mode != "RGBA":
+                image.close()
+                raise ValueError("Large Atlas PNG documents must use RGBA mode")
+            source_image = working_image = image
+        else:
+            source_image = image.convert("RGBA")
+            try:
+                working_image = source_image.copy()
+            except Exception:
+                source_image.close()
+                raise
         self._autosave_timer.stop()
         self._cancel_project_saves()
         self._recovery_save_failed = False
@@ -8677,6 +8787,9 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
+        self._large_document_mode = isinstance(working_image, TileDocument) and (
+            working_image.width * working_image.height > MAX_ATLAS_PIXELS
+        )
         self._regions = []
         self._selected = -1
         self._pending_detection_candidates = None
@@ -8691,10 +8804,12 @@ class TextureAtlasBuilder(QWidget):
         self._preview_image = None
         self._reset_history()
         self._refresh_region_list()
+        self._update_large_document_controls()
         self._refresh_canvas()
         self._autosave_timer.stop()
         self._set_status(f"Loaded {Path(path).name} · {image.width} × {image.height} · original UV placement preserved.")
-        image.close()
+        if not isinstance(image, TileDocument):
+            image.close()
 
     def _require_image(self) -> bool:
         if self._working_image is None:
@@ -11019,10 +11134,17 @@ class TextureAtlasBuilder(QWidget):
             self._working_image is not None
             and self._material is not None
             and self._material_targets_available()
+            and not getattr(self, "_large_document_mode", False)
         )
         button.setEnabled(ready)
         if hasattr(self, "_btn_quick_material_preview"):
             self._btn_quick_material_preview.setEnabled(ready)
+            if getattr(self, "_large_document_mode", False):
+                button.setToolTip(
+                    "Material application is disabled for large documents until "
+                    "the operation is bounded and background-safe."
+                )
+                self._btn_quick_material_preview.setToolTip(button.toolTip())
             self._btn_quick_material_cancel.setEnabled(
                 self._preview_kind == "material" or bool(self._material_workers)
             )
@@ -11126,6 +11248,11 @@ class TextureAtlasBuilder(QWidget):
             raise
 
     def _start_material_worker(self, preview, success_message=None):
+        if getattr(self, "_large_document_mode", False):
+            self._set_status(
+                "Material application is unavailable for large tile-backed documents yet."
+            )
+            return
         self._invalidate_material_workers()
         state = self._material_request_state()
         if self._material_workers:
@@ -12475,6 +12602,12 @@ class TextureAtlasBuilder(QWidget):
             project = (root / atlas["project"]).resolve()
             if not project.is_relative_to(root):
                 raise ValueError("Workspace project resolves outside the workspace.")
+            metadata = _load_project_metadata(project)
+            if metadata["size"][0] * metadata["size"][1] > MAX_ATLAS_PIXELS:
+                raise ValueError(
+                    "Large tile-backed atlases cannot enter a workspace until "
+                    "transactional workspace autosave and recovery are supported."
+                )
             recovery_path = self._workspace_member_recovery_file(
                 workspace_path, atlas_id,
             )
@@ -14639,8 +14772,16 @@ class TextureAtlasBuilder(QWidget):
         document = None
         try:
             document = load_project(path)
-            if document["size"][0] * document["size"][1] > MAX_ATLAS_PIXELS:
-                raise ValueError(f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit")
+            tiled_pixels = isinstance(
+                getattr(document, "tile_document", None), TileDocument,
+            )
+            if (document["size"][0] * document["size"][1]
+                    > (MAX_DOCUMENT_PIXELS if tiled_pixels else MAX_ATLAS_PIXELS)):
+                raise ValueError(
+                    f"Atlas exceeds the {MAX_ATLAS_PIXELS:,}-pixel working limit"
+                    if not tiled_pixels else
+                    f"Atlas exceeds the {MAX_DOCUMENT_PIXELS:,}-pixel document limit"
+                )
             pending = [document["settings"]]
             while pending:
                 value = pending.pop()
@@ -14654,9 +14795,9 @@ class TextureAtlasBuilder(QWidget):
             details = copy.deepcopy(validate_layers(document["settings"].get("details", [])))
             shading = copy.deepcopy(validate_shading_layers(
                 document["settings"].get("shading_layers", []), document["size"],
-                tiled=isinstance(getattr(document, "tile_document", None), TileDocument),
+                tiled=tiled_pixels,
             ))
-            image = decode_project_image(document)
+            image = decode_project_document(document) if tiled_pixels else decode_project_image(document)
             if image is None:
                 if self._working_image is not None and self._working_image.size == tuple(document["size"]):
                     image = self._working_image.copy()
@@ -15869,6 +16010,22 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._working_image is not None:
             try:
+                if getattr(self, "_large_document_mode", False):
+                    self._canvas.set_image(
+                        self._working_image, self._regions, self._selected,
+                        preserve_view=True,
+                    )
+                    self._canvas.set_detail_handles(
+                        self._detail_layers, self._detail_list.currentRow(),
+                        enabled=False, regions=self._regions,
+                        snap=self._detail_snap.isChecked(),
+                    )
+                    self._set_status(
+                        "Large document opened in tiled mode. Layer compositing and "
+                        "pixel-editing tools remain disabled until background preview "
+                        "and editing support is complete."
+                    )
+                    return
                 index = self._shading_list.currentRow()
                 show_depth = (
                     self._inspector.currentIndex() == self._shading_tab_index
