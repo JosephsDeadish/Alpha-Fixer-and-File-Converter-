@@ -187,6 +187,17 @@ remains full-sized. Atlas core, material, protection and Details UI suites
 passed 291 tests. This is not complete 4K acceptance or 8K Builder editing.
 CodeQL again timed out during Git diff without an analysis result.
 
+Selected-region material rendering no longer rasterizes an extra polygon
+mask before calling the material renderer, which already applies the same
+binary region shape. Focused comparisons preserve previous output, including
+protected and transparent pixels. The renderer and reconstruction still create
+full-region shape masks. Drawing translated polygons directly into a window
+was not adopted: a test with an out-of-bounds self-intersecting polygon
+produced different pixels from cropping the full Pillow mask. Atlas core,
+material, protection and UI suites passed 342 tests. This does not complete
+4K acceptance or enable 8K Builder editing. CodeQL timed out during Git diff
+and supplied no analysis result.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
