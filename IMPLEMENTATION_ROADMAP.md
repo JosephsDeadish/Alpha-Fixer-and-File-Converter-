@@ -139,8 +139,10 @@ complete 4K acceptance, 8K Builder editing, or background workspace autosave.
 Recovery failures now remain pending after the autosave timer fires. Closing
 retries the save and keeps the Builder open with an error if snapshot capture
 or synchronous workspace recovery fails; failed or cancelled background
-recovery is also retried. Focused workspace, recovery and background-save
-suites passed 104 tests. Workspace autosave is still synchronous, and these
+recovery is also retried. Cancelling a save during deferred close keeps the
+Builder open, as does a pending material preview that prevents recovery.
+Focused workspace, recovery, background-save and UI suites passed 200 tests.
+Workspace autosave is still synchronous, and these
 checks do not establish atomic multi-file publication or crash safety.
 
 Builder integration now uses disk-backed checkpoints and one compact patch

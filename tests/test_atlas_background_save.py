@@ -242,6 +242,29 @@ def test_close_preserves_edits_if_recovery_snapshot_fails(builder, monkeypatch):
         assert image.getpixel((0, 0)) == (7, 8, 9, 10)
 
 
+def test_cancelling_deferred_close_keeps_edits_and_retries_recovery(builder, monkeypatch):
+    entered, release = block_save(monkeypatch)
+    builder.show()
+    builder._working_image.putpixel((0, 0), (7, 8, 9, 10))
+    builder._schedule_autosave()
+    builder.close()
+    try:
+        wait_until(entered.is_set)
+        assert builder._close_after_project_save
+        builder._btn_cancel_project_save.click()
+        assert not builder._close_after_project_save
+    finally:
+        release.set()
+    wait_until(lambda: builder._project_save_worker is None)
+    assert builder.isVisible()
+    assert builder._recovery_save_failed
+    assert builder._working_image.getpixel((0, 0)) == (7, 8, 9, 10)
+    builder.close()
+    wait_until(lambda: builder._project_save_worker is None and builder._working_image is None)
+    with decode_project_image(load_project(builder._recovery_path)) as image:
+        assert image.getpixel((0, 0)) == (7, 8, 9, 10)
+
+
 def test_large_save_owns_tiled_snapshot_until_worker_finishes(builder, tmp_path, monkeypatch):
     with Image.new("RGBA", (1000, 1000), (3, 5, 7, 9)) as image:
         builder._load_atlas(str(tmp_path / "large.png"), image)

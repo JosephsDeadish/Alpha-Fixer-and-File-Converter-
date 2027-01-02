@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import QApplication, QGroupBox, QMessageBox
 from src.core.settings_manager import SettingsManager
 from src.core.tim_handler import load_tim, save_tim
 from src.core.texture_atlas import (
-    AtlasDetectionCancelled, _region_shape_mask, load_project, save_project,
+    AtlasDetectionCancelled, _region_shape_mask, decode_project_image, load_project,
+    save_project,
 )
 from src.core.texture_atlas_presets import MATERIAL_PRESET_DEFAULTS
 from src.core.texture_atlas_asset_library import (
@@ -1269,6 +1270,34 @@ def test_material_asset_drop_cancel_preserves_settings_handles_and_redo(atlas_bu
         restored_item.data(0, Qt.ItemDataRole.UserRole)
         if restored_item is not None else None
     ) == original_browser_selection
+
+
+def test_close_with_pending_recovery_and_material_drop_keeps_edits(atlas_builder, monkeypatch):
+    builder = atlas_builder
+    builder._add_region_from_selection(2, 2, 10, 10)
+    builder._working_image.putpixel((3, 3), (3, 4, 5, 6))
+    builder._schedule_autosave()
+    asset = _material_asset()
+    builder._asset_library["assets"] = [asset]
+    builder._handle_library_asset_drop(asset["id"], QPointF(3, 3))
+    _wait_for_material(builder)
+    assert builder._material_drop_transaction is not None
+    builder._autosave_timer.stop()
+    assert not builder._autosave()
+    errors = []
+    monkeypatch.setattr(builder, "_show_error", lambda title, error: errors.append(str(error)))
+    builder.show()
+    builder.close()
+    assert builder.isVisible()
+    assert builder._working_image.getpixel((3, 3)) == (3, 4, 5, 6)
+    assert errors == ["Apply or cancel the material preview before closing."]
+    builder._cancel_material_preview()
+    _wait_for_material(builder)
+    builder.close()
+    _wait_for_project_save(builder)
+    assert builder._working_image is None
+    with decode_project_image(load_project(builder._recovery_path)) as image:
+        assert image.getpixel((3, 3)) == (3, 4, 5, 6)
 
 
 def test_material_asset_drop_apply_undo_redo_restores_material_settings(atlas_builder):

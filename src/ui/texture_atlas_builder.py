@@ -14601,6 +14601,7 @@ class TextureAtlasBuilder(QWidget):
             self._start_project_save()
 
     def _cancel_project_save_request(self):
+        self._close_after_project_save = False
         self._cancel_project_saves()
         self._btn_cancel_project_save.setEnabled(False)
         self._set_status("Atlas project save cancelled.")
@@ -15128,7 +15129,13 @@ class TextureAtlasBuilder(QWidget):
 
     def _autosave(self, *, report_errors=False) -> bool:
         if self._material_drop_transaction is not None:
-            return True
+            self._recovery_save_failed = True
+            if report_errors:
+                self._show_error(
+                    "Cannot save atlas recovery",
+                    RuntimeError("Apply or cancel the material preview before closing."),
+                )
+            return False
         if self._source_image is None or self._working_image is None or not self._source_path:
             return True
         self._recovery_save_failed = True
