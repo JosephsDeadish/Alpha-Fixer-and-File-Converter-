@@ -86,8 +86,8 @@ the complete theme suite has not been rerun. No representative
 real-texture acceptance, full 4K/8K Builder performance characterization, or
 complete 8K Builder workflow has been demonstrated in this follow-up.
 The existing Builder size limit remains in place. Secret scanning found no
-secrets. The post-commit CodeQL check failed during its Git diff with a timeout
-and SIGPIPE; it did not provide an analysis result and was not retried.
+secrets. CodeQL checks failed during Git diff with a timeout and SIGPIPE; they
+did not provide an analysis result.
 
 An experimental 8K Builder integration was not retained: a synthetic PNG
 import and material application succeeded, but shading editing failed before
