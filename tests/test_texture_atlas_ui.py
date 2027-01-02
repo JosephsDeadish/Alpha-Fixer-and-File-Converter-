@@ -12,8 +12,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt, QUrl
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QGroupBox, QMessageBox
 
@@ -2680,6 +2680,85 @@ def test_large_canvas_preview_is_bounded_without_changing_atlas_coordinates(app)
     finally:
         image.close()
         canvas.close()
+
+
+def test_large_canvas_zoom_loads_full_detail_without_double_compositing_alpha(app):
+    canvas = AtlasCanvas()
+    canvas.resize(500, 500)
+    image = Image.new("RGBA", (1536, 1536), (0, 0, 0, 0))
+    for x, color in ((767, (255, 0, 0, 128)), (768, (0, 255, 0, 128))):
+        image.putpixel((x, 768), color)
+    try:
+        canvas.set_image(image, [])
+        image.close()
+        canvas.show()
+        app.processEvents()
+        position = QPointF(canvas.viewport().rect().center())
+        wheel = QWheelEvent(
+            position, QPointF(canvas.viewport().mapToGlobal(position.toPoint())),
+            QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        for _ in range(4):
+            QApplication.sendEvent(canvas.viewport(), wheel)
+        canvas.centerOn(QPointF(768, 768))
+        for _ in range(500):
+            QTest.qWait(10)
+            if not canvas._preview_timer.isActive():
+                break
+        else:
+            pytest.fail("Timed out waiting for full-detail canvas tiles")
+        tiles = canvas._pixmap_item._tiles
+        assert any(box[0] <= 767 < box[2] and box[1] <= 768 < box[3]
+                   for box in tiles)
+        assert any(box[0] <= 768 < box[2] and box[1] <= 768 < box[3]
+                   for box in tiles)
+        assert canvas._pixmap_item._tile_bytes <= 16 * 1024 * 1024
+        result = QImage(2, 1, QImage.Format.Format_ARGB32_Premultiplied)
+        result.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(result)
+        canvas._scene.render(
+            painter, QRectF(0, 0, 2, 1), QRectF(767, 768, 2, 1),
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+        )
+        painter.end()
+        assert result.pixelColor(0, 0).getRgb() == (255, 0, 0, 128)
+        assert result.pixelColor(1, 0).getRgb() == (0, 255, 0, 128)
+
+        old_source = canvas._preview_source
+        scale = canvas.transform().m11()
+        with Image.new("RGBA", (1536, 1536), (0, 0, 255, 128)) as replacement:
+            canvas.set_image(replacement, [], preserve_view=True)
+        with pytest.raises(ValueError, match="closed"):
+            old_source.getpixel((0, 0))
+        assert canvas.transform().m11() == pytest.approx(scale)
+        assert not canvas._pixmap_item._tiles
+        for _ in range(500):
+            QTest.qWait(10)
+            if not canvas._preview_timer.isActive():
+                break
+        else:
+            pytest.fail("Timed out waiting for replacement canvas tiles")
+        center_tile = next(
+            (box, pixmap) for box, pixmap in canvas._pixmap_item._tiles.items()
+            if box[0] <= 768 < box[2] and box[1] <= 768 < box[3]
+        )
+        box, pixmap = center_tile
+        assert pixmap.toImage().pixelColor(768 - box[0], 768 - box[1]).getRgb() == (
+            0, 0, 255, 128
+        )
+
+        old_source = canvas._preview_source
+        with Image.new("RGBA", (8, 8), (3, 5, 7, 255)) as replacement:
+            canvas.set_image(replacement, [])
+        with pytest.raises(ValueError, match="closed"):
+            old_source.getpixel((0, 0))
+        assert not canvas._preview_timer.isActive()
+        assert not canvas._pixmap_item._tiles
+    finally:
+        image.close()
+        canvas.close()
+        sip.delete(canvas)
 
 
 @pytest.mark.parametrize("size", [(480, 350), (760, 420)])

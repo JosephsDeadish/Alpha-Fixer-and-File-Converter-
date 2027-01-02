@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 from contextlib import ExitStack
 import copy
 import hashlib
@@ -27,7 +28,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGraphicsItem, QGraphicsPathItem, QGraphicsRectItem,
     QInputDialog,
-    QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
+    QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
     QGroupBox, QMenu, QProgressBar, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -125,6 +126,8 @@ logger = logging.getLogger(__name__)
 _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
 _ATLAS_CANVAS_PREVIEW_MAX_PIXELS = 1_000_000
+_ATLAS_CANVAS_TILE_SIZE = 256
+_ATLAS_CANVAS_CACHE_BYTES = 16 * 1024 * 1024
 _ATLAS_HISTORY_TILE_SIZE = 256
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
@@ -581,6 +584,49 @@ def _apply_atlas_history_delta(image: Image.Image, delta, *, forward: bool) -> N
         image.paste(after if forward else before, box)
 
 
+class _AtlasPreviewItem(QGraphicsPixmapItem):
+    def __init__(self, pixmap, size):
+        super().__init__(pixmap)
+        self._source_size = size
+        self._tiles = OrderedDict()
+        self._tile_bytes = 0
+
+    def add_tile(self, box, pixmap):
+        previous = self._tiles.pop(box, None)
+        if previous is not None:
+            self._tile_bytes -= previous.width() * previous.height() * 4
+        self._tiles[box] = pixmap
+        self._tile_bytes += pixmap.width() * pixmap.height() * 4
+        while self._tile_bytes > _ATLAS_CANVAS_CACHE_BYTES:
+            _box, removed = self._tiles.popitem(last=False)
+            self._tile_bytes -= removed.width() * removed.height() * 4
+        self.update()
+
+    def paint(self, painter, option, widget=None):
+        if not self._tiles:
+            super().paint(painter, option, widget)
+            return
+        sx = self.pixmap().width() / self._source_size[0]
+        sy = self.pixmap().height() / self._source_size[1]
+        coarse = QPainterPath()
+        coarse.addRect(self.boundingRect())
+        tiles = QPainterPath()
+        for left, top, right, bottom in self._tiles:
+            tiles.addRect(QRectF(left * sx, top * sy,
+                                 (right - left) * sx, (bottom - top) * sy))
+        painter.save()
+        painter.setClipPath(coarse.subtracted(tiles), Qt.ClipOperation.IntersectClip)
+        super().paint(painter, option, widget)
+        painter.restore()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        for (left, top, right, bottom), pixmap in self._tiles.items():
+            target = QRectF(left * sx, top * sy,
+                            (right - left) * sx, (bottom - top) * sy)
+            painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
+        painter.restore()
+
+
 class AtlasCanvas(QGraphicsView):
     image_dropped = pyqtSignal(str)
     asset_dropped = pyqtSignal(str, QPointF)
@@ -608,7 +654,14 @@ class AtlasCanvas(QGraphicsView):
         )
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setBackgroundBrush(QColor("#20242b"))
+        self.setToolTip("Ctrl+wheel to zoom; Ctrl+0 fits the atlas.")
         self._pixmap_item = None
+        self._preview_source = None
+        self._preview_pending = []
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._load_visible_preview_tile)
+        self._zoomed = False
         self._detection_candidate_preview = None
         self._detection_candidate_preview_item = None
         self._selection_enabled = False
@@ -701,8 +754,19 @@ class AtlasCanvas(QGraphicsView):
 
     def set_image(
         self, image: Image.Image, regions: list[dict], selected: int = -1, *,
-        candidate_preview: bool = True,
+        candidate_preview: bool = True, take_ownership: bool = False,
+        preserve_view: bool = False,
     ) -> None:
+        preserve_view = (
+            preserve_view and self._pixmap_item is not None and self._zoomed
+            and self._scene.sceneRect().size() == QRectF(
+                0, 0, image.width, image.height,
+            ).size()
+        )
+        if preserve_view:
+            previous_transform = self.transform()
+            previous_center = self.mapToScene(self.viewport().rect().center())
+        self._clear_preview_source()
         self._scene.clear()
         self._region_items.clear()
         self._material_handles.clear()
@@ -725,7 +789,10 @@ class AtlasCanvas(QGraphicsView):
         finally:
             if owns_preview:
                 preview.close()
-        self._pixmap_item = self._scene.addPixmap(pixmap)
+        self._pixmap_item = _AtlasPreviewItem(pixmap, image.size)
+        self._scene.addItem(self._pixmap_item)
+        if owns_preview:
+            self._preview_source = image if take_ownership else image.copy()
         self._pixmap_item.setTransform(QTransform.fromScale(
             image.width / pixmap.width(), image.height / pixmap.height(),
         ))
@@ -747,7 +814,73 @@ class AtlasCanvas(QGraphicsView):
             self._scene.addItem(item)
             self._region_items.append(item)
         self._scene.setSceneRect(QRectF(0, 0, image.width, image.height))
-        self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        if preserve_view:
+            self.setTransform(previous_transform)
+            self.centerOn(previous_center)
+        else:
+            self._zoomed = False
+            self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        self._schedule_visible_preview()
+        if take_ownership and not owns_preview:
+            image.close()
+
+    def _clear_preview_source(self):
+        self._preview_timer.stop()
+        self._preview_pending.clear()
+        if self._preview_source is not None:
+            self._preview_source.close()
+            self._preview_source = None
+
+    def _schedule_visible_preview(self):
+        if self._preview_source is None or self._pixmap_item is None:
+            return
+        self._preview_timer.start(0)
+
+    def _load_visible_preview_tile(self):
+        if self._preview_source is None or self._pixmap_item is None:
+            return
+        item = self._pixmap_item
+        image = self._preview_source
+        preview_scale = min(item.pixmap().width() / image.width,
+                            item.pixmap().height() / image.height)
+        view_scale = max(abs(self.transform().m11()), abs(self.transform().m22()))
+        if view_scale <= preview_scale:
+            self._preview_pending.clear()
+            return
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        visible = visible.intersected(QRectF(0, 0, image.width, image.height))
+        if visible.isEmpty():
+            self._preview_pending.clear()
+            return
+        size = _ATLAS_CANVAS_TILE_SIZE
+        left = max(0, math.floor(visible.left() / size) * size)
+        top = max(0, math.floor(visible.top() / size) * size)
+        right = min(image.width, math.ceil(visible.right()))
+        bottom = min(image.height, math.ceil(visible.bottom()))
+        boxes = [
+            (x, y, min(image.width, x + size), min(image.height, y + size))
+            for y in range(top, bottom, size)
+            for x in range(left, right, size)
+        ]
+        center = visible.center()
+        boxes.sort(key=lambda box: (
+            (box[0] + box[2]) / 2 - center.x()
+        ) ** 2 + (
+            (box[1] + box[3]) / 2 - center.y()
+        ) ** 2)
+        max_tiles = _ATLAS_CANVAS_CACHE_BYTES // (size * size * 4)
+        boxes = boxes[:max_tiles]
+        for box in boxes:
+            if box in item._tiles:
+                item._tiles.move_to_end(box)
+        self._preview_pending = [box for box in boxes if box not in item._tiles]
+        if not self._preview_pending:
+            return
+        box = self._preview_pending.pop(0)
+        with image.crop(box) as tile:
+            item.add_tile(box, _pil_to_pixmap(tile))
+        if self._preview_pending:
+            self._preview_timer.start(0)
 
     def set_detection_candidate_preview(
         self, preview: Image.Image | QPainterPath | None,
@@ -1065,8 +1198,44 @@ class AtlasCanvas(QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self._pixmap_item is not None:
+        if self._pixmap_item is not None and not self._zoomed:
             self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        self._schedule_visible_preview()
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        if hasattr(self, "_preview_timer"):
+            self._schedule_visible_preview()
+
+    def wheelEvent(self, event):
+        if (self._pixmap_item is not None
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                and event.angleDelta().y()):
+            factor = 1.25 if event.angleDelta().y() > 0 else 0.8
+            scale = self.transform().m11()
+            if 0.01 <= scale * factor <= 16:
+                self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+                self.scale(factor, factor)
+                self._zoomed = True
+                self._schedule_visible_preview()
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def keyPressEvent(self, event):
+        if (self._pixmap_item is not None
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                and event.key() == Qt.Key.Key_0):
+            self._zoomed = False
+            self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+            self._schedule_visible_preview()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        self._clear_preview_source()
+        super().closeEvent(event)
 
     def set_brush_enabled(self, enabled: bool) -> None:
         self._brush_enabled = bool(enabled)
@@ -5245,7 +5414,7 @@ class TextureAtlasBuilder(QWidget):
             self._preview_kind = "complexion"
             self._canvas.set_image(
                 self._preview_image, self._regions, self._selected,
-                candidate_preview=False,
+                candidate_preview=False, preserve_view=True,
             )
             self._set_status(
                 "Complexion preview is non-destructive; Apply records one undo step."
@@ -5596,7 +5765,7 @@ class TextureAtlasBuilder(QWidget):
             with _render_atlas(self._working_image, self._regions, layers, self._shading_layers) as composite:
                 self._canvas.set_image(
                     composite, self._regions, self._selected,
-                    candidate_preview=False,
+                    candidate_preview=False, preserve_view=True,
                 )
                 self._canvas.set_detail_handles(
                     layers, index,
@@ -11001,7 +11170,7 @@ class TextureAtlasBuilder(QWidget):
             self._update_material_action_state()
             self._canvas.set_image(
                 preview, self._regions, self._selected,
-                candidate_preview=False,
+                candidate_preview=False, preserve_view=True,
             )
             if self._material_mapping.currentData() == "perspective":
                 region = self._regions[self._selected]
@@ -15239,17 +15408,27 @@ class TextureAtlasBuilder(QWidget):
                     ) as layers, layers[0]["depth_map"].copy() as depth:
                         with self._working_image.getchannel("A") as alpha:
                             depth.putalpha(alpha)
-                        self._canvas.set_image(depth, self._regions, self._selected)
+                        self._canvas.set_image(
+                            depth, self._regions, self._selected, preserve_view=True,
+                        )
                 else:
-                    with _render_atlas(
+                    composite = _render_atlas(
                         self._working_image, self._regions, self._detail_layers,
                         [] if self._detail_before_after.isChecked() else self._shading_layers,
                         include_details=not self._detail_before_after.isChecked(),
-                    ) as composite:
-                        self._canvas.set_image(composite, self._regions, self._selected)
+                    )
+                    try:
+                        self._canvas.set_image(
+                            composite, self._regions, self._selected,
+                            take_ownership=True, preserve_view=True,
+                        )
+                    except Exception:
+                        composite.close()
+                        raise
             except Exception as error:
                 self._canvas.set_image(
                     self._working_image, self._regions, self._selected,
+                    preserve_view=True,
                 )
                 self._set_status(f"Detail preview unavailable: {error}")
             self._canvas.set_detail_handles(
@@ -15346,6 +15525,7 @@ class TextureAtlasBuilder(QWidget):
         self._initial_editor_timer.stop()
         self._pending_detection_candidates = None
         self._canvas.set_detection_candidate_preview(None)
+        self._canvas._clear_preview_source()
         self._material_preview_timer.stop()
         if self._autosave_timer.isActive():
             self._autosave()
