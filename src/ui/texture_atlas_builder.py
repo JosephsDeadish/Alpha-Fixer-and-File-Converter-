@@ -333,8 +333,8 @@ def _render_material_snapshot(snapshot, cancel_event, progress_callback=None):
             shape.close()
             shape = combined
         if any(item.get("locked", False) for item in regions):
-            with build_locked_region_mask(image.size, regions) as protected, protected.crop(box) as local:
-                combined = ImageChops.subtract(shape, local)
+            with build_locked_region_mask(image.size, regions, box=box) as protected:
+                combined = ImageChops.subtract(shape, protected)
             shape.close()
             shape = combined
         with apply_material(

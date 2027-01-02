@@ -35,6 +35,76 @@ def test_material_fingerprint_hashes_bounded_bands_and_honors_cancellation(monke
     image.close()
 
 
+@pytest.mark.parametrize("locked", [
+    {"x": 4, "y": 3, "width": 4, "height": 5, "locked": True},
+    {"x": 4, "y": 3, "width": 4, "height": 5, "locked": True,
+     "points": [[0, 0], [3, 0], [0, 4]]},
+    {"x": 4, "y": 3, "width": 4, "height": 5, "locked": True,
+     "mask_runs": [[0, 0, 2], [1, 1, 4], [3, 0, 4]]},
+    {"x": 4, "y": 3, "width": 4, "height": 5, "locked": True,
+     "contours": [[[0, 0], [4, 0], [4, 5], [0, 5]]]},
+    {"x": 0, "y": 0, "width": 1, "height": 1, "locked": True},
+])
+def test_selected_material_window_matches_full_protection_mask(monkeypatch, locked):
+    with Image.new("RGBA", (12, 12), (90, 90, 90, 127)) as image, \
+            Image.new("RGBA", (2, 2), (240, 20, 40, 255)) as material:
+        image.putpixel((6, 6), (11, 12, 13, 0))
+        snapshot = {
+            "image": image, "material": material,
+            "regions": [{"x": 2, "y": 2, "width": 6, "height": 6}, locked],
+            "options": {"preserve_shading": False}, "scope": "selected", "selected": 0,
+        }
+        protection = module.build_locked_region_mask
+        windows = []
+
+        def capture_window(size, regions, *, box):
+            windows.append(box)
+            return protection(size, regions, box=box)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(module, "build_locked_region_mask", capture_window)
+            with module._render_material_snapshot(snapshot, Event()) as output:
+                actual = output.tobytes()
+        assert windows == [(2, 2, 8, 8)]
+
+        def full_then_crop(size, regions, *, box):
+            with protection(size, regions) as full:
+                return full.crop(box)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(module, "build_locked_region_mask", full_then_crop)
+            with module._render_material_snapshot(snapshot, Event()) as reference:
+                assert actual == reference.tobytes()
+                assert reference.getpixel((6, 6)) == (11, 12, 13, 0)
+
+
+def test_4k_selected_material_protection_uses_region_window(monkeypatch):
+    with Image.new("RGBA", (4096, 4096), (40, 60, 80, 120)) as image, \
+            Image.new("RGBA", (2, 2), (200, 30, 20, 255)) as material:
+        snapshot = {
+            "image": image, "material": material,
+            "regions": [
+                {"x": 250, "y": 250, "width": 20, "height": 20},
+                {"x": 255, "y": 255, "width": 3, "height": 3, "locked": True},
+            ],
+            "options": {"preserve_shading": False}, "scope": "selected", "selected": 0,
+        }
+        protection = module.build_locked_region_mask
+        sizes = []
+
+        def capture_window(size, regions, *, box):
+            result = protection(size, regions, box=box)
+            sizes.append(result.size)
+            return result
+
+        monkeypatch.setattr(module, "build_locked_region_mask", capture_window)
+        with module._render_material_snapshot(snapshot, Event()) as output:
+            assert output.getpixel((250, 250)) == (200, 30, 20, 120)
+            assert output.getpixel((255, 255)) == (40, 60, 80, 120)
+            assert output.getpixel((4095, 4095)) == (40, 60, 80, 120)
+        assert sizes == [(20, 20)]
+
+
 def wait_until(predicate):
     for _ in range(500):
         if predicate():
