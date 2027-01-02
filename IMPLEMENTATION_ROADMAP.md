@@ -141,7 +141,8 @@ texture acceptance. Builder import and project loading still reject 8K;
 source and working images still require full Pillow buffers, and many editing
 operations are not yet safe for 8K. Streaming import integration, material
 editing, bounded document ownership and history, per-operation guards, and
-crash-safe background workspace autosave remain open.
+crash-safe background workspace autosave remain open. The post-commit CodeQL
+attempt timed out during Git diff and supplied no analysis result.
 
 A subsequent Atlas regression run had 321 passes and one cancellation-test
 failure: the test inspected the progress bar before Qt delivered queued worker
