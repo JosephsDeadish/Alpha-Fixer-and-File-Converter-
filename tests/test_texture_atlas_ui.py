@@ -2474,13 +2474,24 @@ def test_history_discards_closed_redo_images_and_atlas_replacement(atlas_builder
     with pytest.raises(ValueError, match="closed"):
         discarded_redo.getpixel((0, 0))
 
-    old_history_images = [image for image, _regions in builder._history]
+    old_history_images = [
+        image for image, _regions in builder._history if image is not None
+    ]
+    old_history_patches = [
+        patch
+        for delta in builder._history_deltas if delta is not None
+        for _box, before, after in delta
+        for patch in (before, after)
+    ]
     old_working = builder._working_image
     replacement = Image.new("RGBA", (4, 4), (1, 2, 3, 255))
     builder._load_atlas(str(tmp_path / "replacement.png"), replacement)
     for image in old_history_images:
         with pytest.raises(ValueError, match="closed"):
             image.getpixel((0, 0))
+    for patch in old_history_patches:
+        with pytest.raises(ValueError, match="closed"):
+            patch.getpixel((0, 0))
     with pytest.raises(ValueError, match="closed"):
         old_working.getpixel((0, 0))
 
@@ -2489,16 +2500,17 @@ def test_history_snapshots_stay_immutable_when_restored_and_edited(atlas_builder
     builder = atlas_builder
     builder._reset_history()
     original = builder._working_image.tobytes()
-    original_snapshot = builder._history[0][0]
+    original_pixel = builder._working_image.getpixel((0, 0))
 
     builder._working_image.putpixel((0, 0), (220, 30, 40, 255))
     builder._push_history()
+    delta = builder._history_deltas[1]
+    assert delta and delta[0][1].getpixel((0, 0)) == original_pixel
     builder.undo()
     assert builder._working_image.tobytes() == original
 
     builder._working_image.putpixel((0, 0), (20, 210, 60, 255))
     builder._push_history()
-    assert original_snapshot.tobytes() == original
     builder.undo()
     assert builder._working_image.tobytes() == original
 
@@ -2516,8 +2528,9 @@ def test_uhd_history_uses_atlas_sized_memory_budget(atlas_builder):
         builder._push_history()
 
     expected_snapshot_bytes = 3840 * 2160 * 4
-    assert len(builder._history) == 3
-    assert builder._history_memory_bytes() == expected_snapshot_bytes * 3
+    assert len(builder._history) == 4
+    assert builder._history_memory_bytes() == expected_snapshot_bytes + 24
+    assert sum(image is not None for image, _regions in builder._history) == 1
     assert all(len(entries) == len(builder._history) for entries in (
         builder._history_region_tokens,
         builder._history_details,
@@ -2534,6 +2547,26 @@ def test_uhd_history_uses_atlas_sized_memory_budget(atlas_builder):
     assert builder._working_image.getpixel((0, 0)) == (40, 50, 60, 255)
     builder.redo()
     assert builder._working_image.getpixel((0, 0)) == (70, 80, 90, 255)
+
+
+def test_atlas_history_prunes_region_deltas_and_keeps_undo_anchor(atlas_builder):
+    builder = atlas_builder
+    builder._clear_history()
+    builder._working_image.close()
+    builder._working_image = Image.new("RGBA", (1024, 1024), (0, 0, 0, 255))
+    builder._push_history()
+    for value in range(1, 12):
+        builder._working_image.paste((value, value, value, 255), (0, 0, 1024, 1024))
+        builder._push_history()
+
+    assert builder._history_index == len(builder._history) - 1
+    assert len(builder._history) < 12
+    assert builder._history_memory_bytes() <= 64_000_000
+    assert builder._working_image.getpixel((0, 0)) == (11, 11, 11, 255)
+    builder.undo()
+    assert builder._working_image.getpixel((0, 0)) == (10, 10, 10, 255)
+    builder.redo()
+    assert builder._working_image.getpixel((0, 0)) == (11, 11, 11, 255)
 
 
 def test_replace_selected_region_uses_dialog_and_preserves_uvs(atlas_builder, tmp_path):

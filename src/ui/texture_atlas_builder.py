@@ -125,6 +125,7 @@ logger = logging.getLogger(__name__)
 _MAX_DETECTION_PREVIEW_PIXELS = 4_000_000
 _MAX_DETECTION_ALPHA_REFINE_PIXELS = 16_000_000
 _ATLAS_CANVAS_PREVIEW_MAX_PIXELS = 1_000_000
+_ATLAS_HISTORY_TILE_SIZE = 256
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
 _MATERIAL_WORKERS = set()
@@ -542,6 +543,42 @@ def _atlas_canvas_preview(image: Image.Image) -> tuple[Image.Image, bool]:
     ):
         factor += 1
     return image.reduce(factor), True
+
+
+def _atlas_history_delta(before: Image.Image, after: Image.Image):
+    """Capture changed pixels as bounded reversible tiles; None signals a size change."""
+    if before.size != after.size or before.mode != after.mode:
+        return None
+    changes = []
+    for (left, top, right, bottom), _expanded in iter_tiles(
+            (0, 0, before.width, before.height),
+            tile_size=_ATLAS_HISTORY_TILE_SIZE):
+        box = (left, top, right, bottom)
+        with before.crop(box) as old_tile, after.crop(box) as new_tile:
+            with ImageChops.difference(old_tile, new_tile) as difference:
+                changed = difference.getbbox(alpha_only=False)
+        if changed is None:
+            continue
+        patch_box = (
+            left + changed[0], top + changed[1],
+            left + changed[2], top + changed[3],
+        )
+        changes.append((
+            patch_box, before.crop(patch_box), after.crop(patch_box),
+        ))
+    return changes
+
+
+def _close_atlas_history_delta(delta) -> None:
+    if delta is not None:
+        for _box, before, after in delta:
+            before.close()
+            after.close()
+
+
+def _apply_atlas_history_delta(image: Image.Image, delta, *, forward: bool) -> None:
+    for box, before, after in delta:
+        image.paste(after if forward else before, box)
 
 
 class AtlasCanvas(QGraphicsView):
@@ -1436,7 +1473,8 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.setSingleShot(True)
         self._material_preview_timer.setInterval(100)
         self._material_preview_timer.timeout.connect(self._show_material_preview)
-        self._history: list[tuple[Image.Image, list[dict]]] = []
+        self._history: list[tuple[Image.Image | None, list[dict]]] = []
+        self._history_deltas = []
         self._history_index = -1
         self._atlas_state_generation = 0
         self._history_material_settings = []
@@ -11134,7 +11172,10 @@ class TextureAtlasBuilder(QWidget):
             rendered = None
             if (previous is not self._working_image
                     and previous is not self._source_image
-                    and not any(image is previous for image, _regions in self._history)):
+                    and not any(
+                        image is previous for image, _regions in self._history
+                        if image is not None
+                    )):
                 previous.close()
             if transaction is not None:
                 self._material_drop_transaction = None
@@ -14751,10 +14792,14 @@ class TextureAtlasBuilder(QWidget):
     def _clear_history(self) -> None:
         closed = set()
         for image, _regions in self._history:
-            if image is not self._working_image and id(image) not in closed:
+            if (image is not None and image is not self._working_image
+                    and id(image) not in closed):
                 image.close()
                 closed.add(id(image))
+        for delta in self._history_deltas:
+            _close_atlas_history_delta(delta)
         self._history = []
+        self._history_deltas = []
         self._history_region_tokens = []
         self._history_details = []
         self._history_shading = []
@@ -14769,6 +14814,12 @@ class TextureAtlasBuilder(QWidget):
         atlas_bytes = sum(
             image.width * image.height * 4
             for image, _regions in self._history
+            if image is not None
+        )
+        delta_bytes = sum(
+            (before.width * before.height + after.width * after.height) * 4
+            for delta in self._history_deltas if delta is not None
+            for _box, before, after in delta
         )
         details_bytes = sum(
             len(layer.get("png") or "") + len(layer.get("mask_png") or "")
@@ -14778,7 +14829,39 @@ class TextureAtlasBuilder(QWidget):
             len(layer.get("mask") or "") + len(layer.get("depth_map") or "")
             for layers in self._history_shading for layer in layers
         )
-        return atlas_bytes + details_bytes + shading_bytes
+        return atlas_bytes + delta_bytes + details_bytes + shading_bytes
+
+    def _history_state_is_resize_boundary(self, index: int) -> bool:
+        return (
+            (index > 0 and self._history_deltas[index] is None)
+            or (index + 1 < len(self._history)
+                and self._history_deltas[index + 1] is None)
+        )
+
+    def _history_image_at(self, index: int) -> Image.Image:
+        checkpoint = self._history[index][0]
+        if checkpoint is not None:
+            return checkpoint.copy()
+        if self._working_image is None or index > self._history_index:
+            raise RuntimeError("Atlas history checkpoint cannot be reconstructed")
+        image = self._working_image.copy()
+        for step in range(self._history_index, index, -1):
+            delta = self._history_deltas[step]
+            if delta is None:
+                image.close()
+                checkpoint = self._history[step - 1][0]
+                if checkpoint is None:
+                    raise RuntimeError("Atlas resize checkpoint is missing")
+                image = checkpoint.copy()
+            else:
+                _apply_atlas_history_delta(image, delta, forward=False)
+        return image
+
+    def _promote_history_state(self, index: int) -> None:
+        if self._history[index][0] is not None:
+            return
+        image = self._history_image_at(index)
+        self._history[index] = (image, self._history[index][1])
 
     def _push_history(self, *, material_settings: dict | None = None) -> None:
         if (self._material_drop_transaction is not None
@@ -14790,9 +14873,12 @@ class TextureAtlasBuilder(QWidget):
             return
         self._atlas_state_generation += 1
         for image, _regions in self._history[self._history_index + 1:]:
-            if image is not self._working_image:
+            if image is not None and image is not self._working_image:
                 image.close()
+        for delta in self._history_deltas[self._history_index + 1:]:
+            _close_atlas_history_delta(delta)
         self._history = self._history[:self._history_index + 1]
+        self._history_deltas = self._history_deltas[:self._history_index + 1]
         self._history_region_tokens = self._history_region_tokens[:self._history_index + 1]
         self._history_details = self._history_details[:self._history_index + 1]
         self._history_shading = self._history_shading[:self._history_index + 1]
@@ -14810,7 +14896,19 @@ class TextureAtlasBuilder(QWidget):
         ]
         tokens = [self._region_token(region) for region in self._regions]
         self._region_tokens = list(zip(self._regions, tokens))
+        delta = None
+        if self._history:
+            previous_image = self._history[self._history_index][0]
+            if previous_image is None:
+                raise RuntimeError("Current Atlas history checkpoint is missing")
+            delta = _atlas_history_delta(previous_image, self._working_image)
+            if delta is not None:
+                previous_image.close()
+                self._history[self._history_index] = (
+                    None, self._history[self._history_index][1],
+                )
         self._history.append((self._working_image.copy(), copy.deepcopy(self._regions)))
+        self._history_deltas.append(delta)
         self._history_region_tokens.append(tokens)
         self._history_details.append(copy.deepcopy(self._detail_layers))
         self._history_shading.append(copy.deepcopy(self._shading_layers))
@@ -14831,7 +14929,12 @@ class TextureAtlasBuilder(QWidget):
             max(bytes_per_atlas * 3, MAX_ATLAS_PIXELS * 4),
         )
         while len(self._history) > 2 and self._history_memory_bytes() > max_bytes:
+            self._promote_history_state(1)
             image, _regions = self._history.pop(0)
+            if image is not None and image is not self._working_image:
+                image.close()
+            _close_atlas_history_delta(self._history_deltas[1])
+            self._history_deltas.pop(1)
             self._history_region_tokens.pop(0)
             self._history_details.pop(0)
             self._history_shading.pop(0)
@@ -14839,8 +14942,6 @@ class TextureAtlasBuilder(QWidget):
             self._history_interior_sampling.pop(0)
             self._history_material_settings.pop(0)
             self._history_seam_links.pop(0)
-            if image is not self._working_image:
-                image.close()
             self._history_index -= 1
         self._update_primary_action_state()
 
@@ -14950,8 +15051,9 @@ class TextureAtlasBuilder(QWidget):
                 active_path = None
             if active_path in transaction["before_projects"]:
                 if self._history_index > 0:
+                    previous_index = self._history_index
                     self._history_index -= 1
-                    self._restore_history()
+                    self._restore_history(previous_index)
                     return
                 if self._workspace_member_dirty:
                     self._set_status(
@@ -14979,8 +15081,9 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._history_index <= 0:
             return
+        previous_index = self._history_index
         self._history_index -= 1
-        self._restore_history()
+        self._restore_history(previous_index)
 
     def redo(self) -> None:
         if self._material_drop_transaction is not None:
@@ -14995,8 +15098,9 @@ class TextureAtlasBuilder(QWidget):
                 active_path = None
             if active_path in transaction["before_projects"]:
                 if self._history_index + 1 < len(self._history):
+                    previous_index = self._history_index
                     self._history_index += 1
-                    self._restore_history()
+                    self._restore_history(previous_index)
                     return
                 if self._workspace_member_dirty:
                     self._set_status(
@@ -15024,17 +15128,36 @@ class TextureAtlasBuilder(QWidget):
             return
         if self._history_index + 1 >= len(self._history):
             return
+        previous_index = self._history_index
         self._history_index += 1
-        self._restore_history()
+        self._restore_history(previous_index)
 
-    def _restore_history(self) -> None:
+    def _restore_history(self, previous_index: int) -> None:
         self._atlas_state_generation += 1
         self._pending_detection_candidates = None
         self._refresh_detection_review()
         self._clear_queued_seam_links(record_history=False)
         saved_image, saved_regions = self._history[self._history_index]
         previous_image = self._working_image
-        self._working_image = saved_image.copy()
+        delta_index = max(previous_index, self._history_index)
+        delta = self._history_deltas[delta_index]
+        if delta is None:
+            if saved_image is None:
+                raise RuntimeError("Atlas resize history checkpoint is missing")
+            self._working_image = saved_image.copy()
+        else:
+            _apply_atlas_history_delta(
+                self._working_image, delta,
+                forward=self._history_index > previous_index,
+            )
+            if saved_image is None:
+                saved_image = self._working_image.copy()
+                self._history[self._history_index] = (saved_image, saved_regions)
+            source_image, source_regions = self._history[previous_index]
+            if (source_image is not None
+                    and not self._history_state_is_resize_boundary(previous_index)):
+                source_image.close()
+                self._history[previous_index] = (None, source_regions)
         self._regions = copy.deepcopy(saved_regions)
         material_settings = self._history_material_settings[self._history_index]
         if material_settings is not None:
@@ -15069,8 +15192,9 @@ class TextureAtlasBuilder(QWidget):
             self._workspace_member_dirty = False
             self._autosave_timer.stop()
             self._remove_workspace_recovery()
-        if (previous_image is not None and previous_image is not saved_image
-                and all(previous_image is not image for image, _ in self._history)):
+        if (delta is None and previous_image is not None
+                and all(previous_image is not image for image, _ in self._history
+                        if image is not None)):
             previous_image.close()
 
     def _after_region_change(self, message: str, *, clear_links: bool = True) -> None:
