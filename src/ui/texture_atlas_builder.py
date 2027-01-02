@@ -53,7 +53,7 @@ from ..core.texture_atlas import (
 )
 from ..core.app_paths import legacy_application_data_directory
 from ..core.atlas_processing import AtlasProcessingCancelled, iter_tiles
-from ..core.atlas_document import MAX_DOCUMENT_PIXELS, TileDocument, TilePatch
+from ..core.atlas_document import MAX_DIMENSION, MAX_DOCUMENT_PIXELS, TileDocument, TilePatch
 from ..core.atlas_document_export import export_document_png
 from ..core.atlas_protection import build_locked_region_mask
 from ..core.texture_atlas_complexion import (
@@ -131,6 +131,7 @@ _ATLAS_CANVAS_PREVIEW_MAX_PIXELS = 1_000_000
 _ATLAS_CANVAS_TILE_SIZE = 256
 _ATLAS_CANVAS_CACHE_BYTES = 16 * 1024 * 1024
 _ATLAS_HISTORY_TILE_SIZE = 256
+_ATLAS_HISTORY_MAX_DOCUMENTS = 128
 _ATLAS_DOCUMENT_MIN_PIXELS = 1_000_000
 _ASYNC_ATLAS_DETECTION_PIXELS = 1_048_576
 _MATERIAL_FINGERPRINT_BAND_HEIGHT = 256
@@ -591,8 +592,14 @@ def _atlas_canvas_preview(image) -> tuple[Image.Image, bool]:
         raise
 
 
+def _supports_atlas_document(image):
+    return (image.width * image.height >= _ATLAS_DOCUMENT_MIN_PIXELS
+            and max(image.size) <= MAX_DIMENSION
+            and not any(image.info.get(key) for key in ("icc_profile", "exif")))
+
+
 def _atlas_history_checkpoint(image):
-    if image.width * image.height >= _ATLAS_DOCUMENT_MIN_PIXELS:
+    if _supports_atlas_document(image):
         return TileDocument.from_image(image)
     return image.copy()
 
@@ -12000,8 +12007,7 @@ class TextureAtlasBuilder(QWidget):
             path += ".png"
         image = None
         try:
-            if (self._upscale.value() == 1 and self._working_image.width
-                    * self._working_image.height >= _ATLAS_DOCUMENT_MIN_PIXELS):
+            if self._upscale.value() == 1 and _supports_atlas_document(self._working_image):
                 checkpoint = (self._history[self._history_index][0]
                               if self._history_index >= 0 else None)
                 if (isinstance(checkpoint, TileDocument)
@@ -15242,7 +15248,8 @@ class TextureAtlasBuilder(QWidget):
         tokens = [self._region_token(region) for region in self._regions]
         self._region_tokens = list(zip(self._regions, tokens))
         delta = None
-        checkpoint = _atlas_history_checkpoint(self._working_image)
+        checkpoint = None
+        previous_image = None
         try:
             regions = copy.deepcopy(self._regions)
             if self._history:
@@ -15250,13 +15257,22 @@ class TextureAtlasBuilder(QWidget):
                 if previous_image is None:
                     raise RuntimeError("Current Atlas history checkpoint is missing")
                 delta = _atlas_history_delta(previous_image, self._working_image)
-                if delta is not None:
+            if (isinstance(delta, TilePatch) and delta.count == 0
+                    and _supports_atlas_document(self._working_image)):
+                delta.close()
+                delta = []
+                checkpoint = previous_image
+            else:
+                checkpoint = _atlas_history_checkpoint(self._working_image)
+            if previous_image is not None and delta is not None:
+                if checkpoint is not previous_image:
                     previous_image.close()
-                    self._history[self._history_index] = (
-                        None, self._history[self._history_index][1],
-                    )
+                self._history[self._history_index] = (
+                    None, self._history[self._history_index][1],
+                )
         except Exception:
-            checkpoint.close()
+            if checkpoint is not None and checkpoint is not previous_image:
+                checkpoint.close()
             _close_atlas_history_delta(delta)
             raise
         self._history.append((checkpoint, regions))
@@ -15280,7 +15296,11 @@ class TextureAtlasBuilder(QWidget):
             MAX_ATLAS_PIXELS * 4 * 3,
             max(bytes_per_atlas * 3, MAX_ATLAS_PIXELS * 4),
         )
-        while len(self._history) > 2 and self._history_memory_bytes() > max_bytes:
+        while len(self._history) > 2 and (
+                sum(isinstance(image, TileDocument) for image, _ in self._history)
+                + sum(isinstance(delta, TilePatch) for delta in self._history_deltas)
+                > _ATLAS_HISTORY_MAX_DOCUMENTS
+                or self._history_memory_bytes() > max_bytes):
             self._promote_history_state(1)
             image, _regions = self._history.pop(0)
             if image is not None and image is not self._working_image:
@@ -15299,7 +15319,7 @@ class TextureAtlasBuilder(QWidget):
 
     def _project_image_for_save(self):
         image = self._working_image
-        if image.width * image.height < _ATLAS_DOCUMENT_MIN_PIXELS:
+        if not _supports_atlas_document(image):
             return image
         checkpoint = (
             self._history[self._history_index][0] if self._history_index >= 0 else None
@@ -15608,7 +15628,7 @@ class TextureAtlasBuilder(QWidget):
                 else:
                     base = self._working_image
                     temporary = None
-                    if base.width * base.height >= _ATLAS_DOCUMENT_MIN_PIXELS:
+                    if _supports_atlas_document(base):
                         checkpoint = (self._history[self._history_index][0]
                                       if self._history_index >= 0 else None)
                         if isinstance(checkpoint, TileDocument) and _atlas_images_equal(checkpoint, base):
@@ -15693,7 +15713,7 @@ class TextureAtlasBuilder(QWidget):
             self._canvas.set_image(image, self._regions, self._selected,
                                    take_ownership=True, preserve_view=True)
             return
-        if image.width * image.height < _ATLAS_DOCUMENT_MIN_PIXELS:
+        if not _supports_atlas_document(image):
             self._canvas.set_image(image, self._regions, self._selected,
                                    preserve_view=True)
             return

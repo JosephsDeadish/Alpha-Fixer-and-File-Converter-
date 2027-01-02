@@ -46,6 +46,8 @@ Loaded tiled projects own temporary storage and must be closed explicitly;
 image decoding remains an explicit full-buffer compatibility boundary.
 Workspace resolution and reconciliation understand tiled member projects,
 while migration of legacy projects retains its strict version-1 contract.
+Builder history uses a raw-payload byte budget and retains at most 128
+disk-backed checkpoint and patch databases, bounding open SQLite handles.
 
 The document paths admit 8192² image storage, patches, saving, reopening,
 export and core shading/depth rendering. Rectangular/run-mask/contour Details
@@ -56,6 +58,28 @@ reconstruction, brush/detection paths, encoded Details/shading resources,
 linked transactions and several compatibility buffers still require broader
 integration and acceptance. All other application requirements remain open
 in the complete roadmap below.
+
+Builder integration now uses disk-backed checkpoints and one compact patch
+database per large-image edit, including tight changed subrectangles rather
+than a pair of databases per changed tile. A 128-document/patch history limit
+also bounds file-descriptor use; pruning retains a replayable checkpoint.
+Large project saves and autosaves use the tiled container, workspace member
+IDs survive reconciliation, and full-size non-upscaled PNG export runs from
+an independent tiled worker snapshot. Normal canvas refreshes and visible
+zoom tiles read windows from the document rather than retaining a full Pillow
+composite. Working/source images and transient material/complexion previews
+still use Pillow compatibility buffers.
+Panoramic dimensions beyond the tile-document axis limit and images carrying
+ICC/EXIF metadata retain legacy paths, avoiding new restrictions or metadata loss.
+
+A synthetic 4096² Builder workflow exercised full-image and local edits,
+undo/redo, tiled autosave/reopen, protected-region/settings persistence, zoom and asynchronous
+PNG export. It took 17.36 s and reached 500,660 KiB sampled process RSS.
+The initial queued-event delay was 1.68 s: this is a functional integration
+test, not responsiveness acceptance or proof of all major 4K operations.
+No representative real-texture visual acceptance was performed. Builder
+still rejects 8192² projects before full-image decoding; successful 8K
+document workflows below must not be reported as 8K Builder support.
 
 Measured synthetic document workflows (Linux, not Builder acceptance) used
 two RGBA layers and an L mask, cross-tile edits, patch undo/redo, transactional
@@ -71,6 +95,20 @@ miss shorter spikes. An additional 8K rerun was interrupted when its temporary
 workspace disappeared; this does not supersede the earlier passing workflow.
 These procedural textures do not establish representative visual quality,
 GUI responsiveness or comprehensive 8K Builder support.
+Per-document caches are bounded, not a single application-wide memory budget.
+Orderly close, cancellation and error cleanup are covered; process-kill orphan
+database cleanup and power-loss durability are not qualified. Builder
+save/autosave still use synchronous compatibility paths; background export
+does not establish background saving or responsive editing across every tool.
+Shared application regressions passed MainWindow lifecycle (18), Alpha batch
+scope (9), Converter (216, with three skips), Video layout (28) and GIF
+undo/redo (16). Settings/theme checks passed 594 tests but retained three
+effect-toggle failures for Ghost, Slime and Noodle; all three reproduced on
+the pre-milestone commit, with no changes to theme/settings implementation or
+assertions. An initial combined application run was interrupted after
+stalling; these counts refer to completed individual reruns, not a clean
+application-wide suite. The latest GitHub runtime-validation run required
+action and had no jobs or failure logs; no packaged-build approval was requested.
 
 Full-resolution Atlas foundation — **incomplete**: shared tile traversal now
 supports cooperative cancellation; Details compositing, shading and depth

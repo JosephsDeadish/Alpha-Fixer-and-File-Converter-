@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import struct
 import tempfile
 import zipfile
 import zlib
@@ -3623,6 +3624,7 @@ def _validate_project(document: dict, *, max_pixels=None) -> dict:
 
 
 _MAX_PROJECT_TILES = 65_536
+_MAX_PROJECT_CENTRAL_DIRECTORY_BYTES = 8 * 1024 * 1024
 
 
 class _TiledProject(dict):
@@ -3813,15 +3815,61 @@ def _finite_project_float(value):
     return number
 
 
+def _preflight_project_zip(handle):
+    """Bound and count central-directory records before ZipFile allocates them."""
+    from .atlas_document import MAX_DOCUMENT_PIXELS
+
+    file_size = os.fstat(handle.fileno()).st_size
+    if file_size > MAX_PROJECT_BYTES + MAX_DOCUMENT_PIXELS * 4 + 16 * 1024 * 1024:
+        raise ValueError("Atlas project archive exceeds the size limit")
+    end = zipfile._EndRecData(handle)
+    if end is None:
+        raise ValueError("Invalid atlas project archive end record")
+    count = end[zipfile._ECD_ENTRIES_TOTAL]
+    directory_size = end[zipfile._ECD_SIZE]
+    directory_offset = end[zipfile._ECD_OFFSET]
+    directory_end = end[zipfile._ECD_LOCATION]
+    if (end[zipfile._ECD_DISK_NUMBER] != 0
+            or end[zipfile._ECD_DISK_START] != 0
+            or end[zipfile._ECD_ENTRIES_THIS_DISK] != count
+            or not 1 <= count <= _MAX_PROJECT_TILES + 1
+            or directory_size > _MAX_PROJECT_CENTRAL_DIRECTORY_BYTES
+            or directory_offset + directory_size != directory_end
+            or directory_end > file_size
+            or len(end[zipfile._ECD_COMMENT]) != end[zipfile._ECD_COMMENT_SIZE]):
+        raise ValueError("Invalid atlas project central directory")
+    handle.seek(directory_offset)
+    actual = 0
+    while handle.tell() < directory_end:
+        remaining = directory_end - handle.tell()
+        if remaining < zipfile.sizeCentralDir:
+            raise ValueError("Invalid atlas project central directory")
+        header = handle.read(zipfile.sizeCentralDir)
+        if len(header) != zipfile.sizeCentralDir:
+            raise ValueError("Truncated atlas project central directory")
+        fields = struct.unpack(zipfile.structCentralDir, header)
+        if fields[zipfile._CD_SIGNATURE] != zipfile.stringCentralDir:
+            raise ValueError("Invalid atlas project central directory entry")
+        length = (fields[zipfile._CD_FILENAME_LENGTH]
+                  + fields[zipfile._CD_EXTRA_FIELD_LENGTH]
+                  + fields[zipfile._CD_COMMENT_LENGTH])
+        if length > directory_end - handle.tell():
+            raise ValueError("Invalid atlas project central directory entry")
+        handle.seek(length, os.SEEK_CUR)
+        actual += 1
+        if actual > count or actual > _MAX_PROJECT_TILES + 1:
+            raise ValueError("Too many atlas project archive entries")
+    if actual != count:
+        raise ValueError("Invalid atlas project archive entry count")
+    return handle
+
+
 def _load_tiled_project(path, cancel_check, progress):
     from .atlas_document import MAX_DIMENSION, MAX_DOCUMENT_PIXELS, MAX_TILE_SIZE, TileDocument
 
-    # Bound central-directory and compressed data before ZipFile parses it.
-    if os.path.getsize(path) > MAX_PROJECT_BYTES + MAX_DOCUMENT_PIXELS * 4 + 16 * 1024 * 1024:
-        raise ValueError("Atlas project archive exceeds the size limit")
     result = None
     try:
-        with zipfile.ZipFile(path, "r") as archive:
+        with open(path, "rb") as handle, zipfile.ZipFile(_preflight_project_zip(handle), "r") as archive:
             infos = archive.infolist()
             if not infos or len(infos) > _MAX_PROJECT_TILES + 1:
                 raise ValueError("Invalid atlas project archive entries")

@@ -12,17 +12,18 @@ except ImportError:
 
 from PIL import Image
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
 
 from src.core.atlas_document import TileDocument, TilePatch
-from src.core.texture_atlas import load_project, save_project
+from src.core.texture_atlas import decode_project_image, load_project, save_project
 from src.core.texture_atlas_workspace import resolve_region_ids
 from src.ui.texture_atlas_builder import (
     AtlasCanvas, _load_project_metadata, _atlas_canvas_preview,
 )
 from tests.test_texture_atlas_ui import app, atlas_builder
+from tests.test_atlas_document_workflows import rss_sampler
 
 
 def _large_atlas(builder, path):
@@ -57,6 +58,65 @@ def test_large_history_uses_disk_and_restores_alpha_and_resize(atlas_builder, tm
     assert builder._working_image.size == (20, 20)
     builder._clear_history()
     assert not os.path.exists(patch.path)
+
+
+def test_disk_history_handle_limit_prunes_and_preserves_undo(atlas_builder, tmp_path, monkeypatch):
+    from src.ui import texture_atlas_builder as module
+    builder = atlas_builder
+    monkeypatch.setattr(module, "_ATLAS_HISTORY_MAX_DOCUMENTS", 3)
+    _large_atlas(builder, tmp_path / "source.png")
+    builder._working_image.putpixel((0, 0), (10, 0, 0, 120))
+    builder._push_history()
+    oldest = builder._history_deltas[-1]
+    for value in (20, 30, 40, 50):
+        builder._working_image.putpixel((0, 0), (value, 0, 0, 120))
+        builder._push_history()
+    handles = sum(isinstance(image, TileDocument) for image, _ in builder._history)
+    handles += sum(isinstance(delta, TilePatch) for delta in builder._history_deltas)
+    assert handles <= 3
+    assert not os.path.exists(oldest.path)
+    builder.undo()
+    assert builder._working_image.getpixel((0, 0)) == (40, 0, 0, 120)
+    builder.redo()
+    assert builder._working_image.getpixel((0, 0)) == (50, 0, 0, 120)
+    with Image.new("RGBA", (20, 20)) as image:
+        builder._load_atlas(str(tmp_path / "small.png"), image)
+    for value in range(5):
+        builder._working_image.putpixel((0, 0), (value, 1, 2, 255))
+        builder._push_history()
+    assert len(builder._history) == 6
+
+
+def test_metadata_history_moves_checkpoint_and_pixel_branch_is_independent(atlas_builder, tmp_path):
+    builder = atlas_builder
+    _large_atlas(builder, tmp_path / "source.png")
+    checkpoint = builder._history[-1][0]
+    builder._regions = [{"name": "Region", "x": 1, "y": 2, "width": 10, "height": 10}]
+    with patch("src.ui.texture_atlas_builder._atlas_history_checkpoint",
+               side_effect=AssertionError("metadata edit copied checkpoint")):
+        builder._push_history()
+    assert builder._history[0][0] is None
+    assert builder._history[-1][0] is checkpoint
+    builder.undo()
+    assert builder._regions == []
+    builder.redo()
+    assert builder._regions[0]["name"] == "Region"
+    checkpoint = builder._history[builder._history_index][0]
+    builder._working_image.putpixel((0, 0), (50, 60, 70, 80))
+    builder._push_history()
+    assert not os.path.exists(checkpoint.path)
+    builder.undo()
+    assert builder._working_image.getpixel((0, 0)) == (3, 5, 7, 120)
+    builder.undo()
+    assert builder._regions == []
+    builder.redo()
+    assert builder._regions[0]["name"] == "Region"
+    builder._working_image.putpixel((0, 0), (90, 100, 110, 120))
+    builder._push_history()
+    builder.undo()
+    assert builder._working_image.getpixel((0, 0)) == (3, 5, 7, 120)
+    builder.redo()
+    assert builder._working_image.getpixel((0, 0)) == (90, 100, 110, 120)
 
 
 def test_large_autosave_and_dialog_synchronize_untracked_pixels(atlas_builder, tmp_path):
@@ -173,6 +233,53 @@ def test_oversized_project_rejected_before_full_image_decode(atlas_builder):
     decode.assert_not_called()
 
 
+def test_wide_legacy_atlas_keeps_pillow_history_and_save(atlas_builder, tmp_path):
+    builder = atlas_builder
+    with Image.new("RGBA", (16384, 64), (3, 5, 7, 120)) as image:
+        builder._load_atlas(str(tmp_path / "wide.png"), image)
+    assert isinstance(builder._history[-1][0], Image.Image)
+    builder._working_image.putpixel((16000, 63), (10, 20, 30, 40))
+    builder._push_history()
+    builder.undo()
+    assert builder._working_image.getpixel((16000, 63)) == (3, 5, 7, 120)
+    builder.redo()
+    assert builder._working_image.getpixel((16000, 63)) == (10, 20, 30, 40)
+    builder._autosave()
+    assert not zipfile.is_zipfile(builder._recovery_path)
+    assert builder._load_project(str(builder._recovery_path))
+    assert builder._working_image.size == (16384, 64)
+    assert builder._working_image.getpixel((16000, 63)) == (10, 20, 30, 40)
+
+
+def test_large_profiled_atlas_keeps_pillow_history_and_export(atlas_builder, tmp_path):
+    builder = atlas_builder
+    profile = b"synthetic ICC profile"
+    with Image.new("RGBA", (1000, 1000), (3, 5, 7, 120)) as image:
+        image.info["icc_profile"] = profile
+        builder._load_atlas(str(tmp_path / "profile.png"), image)
+    assert builder._working_image.info["icc_profile"] == profile
+    assert isinstance(builder._history[-1][0], Image.Image)
+    builder._working_image.putpixel((0, 0), (10, 20, 30, 40))
+    builder._push_history()
+    builder.undo()
+    builder.redo()
+    builder._autosave()
+    assert not zipfile.is_zipfile(builder._recovery_path)
+    with decode_project_image(load_project(builder._recovery_path)) as saved:
+        assert saved.info["icc_profile"] == profile
+    output = tmp_path / "profile-export.png"
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
+               return_value=(str(output), "")):
+        builder._save_reconstruction()
+    for _ in range(1000):
+        if builder._export_worker is None:
+            break
+        QTest.qWait(10)
+    assert builder._export_worker is None
+    with Image.open(output) as exported:
+        assert exported.info["icc_profile"] == profile
+
+
 @pytest.mark.parametrize("signature", [b"PK\x03\x04", b'{"fo'])
 def test_project_digest_rejects_oversized_file_before_hashing(signature):
     from src.ui import texture_atlas_builder as module
@@ -279,13 +386,19 @@ def test_cancel_large_export_preserves_existing_destination(atlas_builder, tmp_p
     assert "cancelled" in builder._status.text().lower()
 
 
-def test_synthetic_4k_builder_history_save_preview_and_export(atlas_builder, tmp_path):
+def test_synthetic_4k_builder_history_save_preview_and_export(atlas_builder, tmp_path, rss_sampler):
     """Synthetic flat RGBA workload; timings are not representative benchmarks."""
+    baseline_rss, mark_rss = rss_sampler
     start = time.monotonic()
     builder = atlas_builder
     image = Image.new("RGBA", (4096, 4096), (11, 22, 33, 99))
+    event_started = time.monotonic()
+    event_delay = []
+    QTimer.singleShot(0, lambda: event_delay.append(time.monotonic() - event_started))
     builder._load_atlas(str(tmp_path / "synthetic.png"), image)
     image.close()
+    QTest.qWait(1)
+    assert event_delay
     builder._add_region_from_selection(10, 10, 30, 30)
     builder._regions[0]["locked"] = True
     builder._working_image.putpixel((3000, 3000), (210, 80, 40, 77))
@@ -339,5 +452,8 @@ def test_synthetic_4k_builder_history_save_preview_and_export(atlas_builder, tmp
         assert exported.getpixel((3000, 3000)) == (210, 80, 40, 77)
     rss = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
            if resource is not None else "unavailable")
+    sampled_rss = mark_rss()
     print(f"\nsynthetic Builder 4K: {time.monotonic() - start:.2f}s, "
-          f"peak RSS {rss} (KiB on Linux)")
+          f"baseline RSS {baseline_rss} KiB, sampled peak RSS {sampled_rss} KiB, "
+          f"raw ru_maxrss {rss}, initial queued-event delay {event_delay[0]:.2f}s "
+          "(Linux RSS units; not a responsiveness acceptance test)")

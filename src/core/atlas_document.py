@@ -446,9 +446,12 @@ class TilePatch:
                 raise ValueError("Patch is closed")
             column = "after" if forward else "before"
             rows = self._db.execute(f"SELECT x, y, width, height, {column} FROM tiles")
-            for x, y, width, height, data in rows:
-                with Image.frombytes(self.mode, (width, height), bytes(data)) as window:
-                    image.paste(window, (x, y))
+            try:
+                for x, y, width, height, data in rows:
+                    with Image.frombytes(self.mode, (width, height), bytes(data)) as window:
+                        image.paste(window, (x, y))
+            finally:
+                rows.close()
 
     def _apply(self, document, column, cancel_check, progress):
         if not isinstance(document, TileDocument):
@@ -471,22 +474,25 @@ class TilePatch:
                 document._db.execute("BEGIN")
                 rows = self._db.execute(
                     f"SELECT x, y, width, height, {column} FROM tiles ORDER BY y, x")
-                for index, (x, y, width, height, data) in enumerate(rows, 1):
-                    check_cancelled(cancel_check)
-                    tile_x = x // document.tile_size * document.tile_size
-                    tile_y = y // document.tile_size * document.tile_size
-                    core = document._tile_box(tile_x, tile_y)
-                    original = document._get_tile(tile_x, tile_y)
-                    with Image.frombytes(document.mode, (core[2] - tile_x, core[3] - tile_y),
-                                         original) as tile, \
-                            Image.frombytes(document.mode, (width, height), bytes(data)) as window:
-                        tile.paste(window, (x - tile_x, y - tile_y))
-                        updated = tile.tobytes()
-                    if original != updated:
-                        document._write_tile(tile_x, tile_y, updated)
-                        changed = _union(changed, core)
-                    if progress is not None:
-                        progress(index, total)
+                try:
+                    for index, (x, y, width, height, data) in enumerate(rows, 1):
+                        check_cancelled(cancel_check)
+                        tile_x = x // document.tile_size * document.tile_size
+                        tile_y = y // document.tile_size * document.tile_size
+                        core = document._tile_box(tile_x, tile_y)
+                        original = document._get_tile(tile_x, tile_y)
+                        with Image.frombytes(document.mode, (core[2] - tile_x, core[3] - tile_y),
+                                             original) as tile, \
+                                Image.frombytes(document.mode, (width, height), bytes(data)) as window:
+                            tile.paste(window, (x - tile_x, y - tile_y))
+                            updated = tile.tobytes()
+                        if original != updated:
+                            document._write_tile(tile_x, tile_y, updated)
+                            changed = _union(changed, core)
+                        if progress is not None:
+                            progress(index, total)
+                finally:
+                    rows.close()
                 check_cancelled(cancel_check)
                 document._db.commit()
                 document._mark_changed(changed)

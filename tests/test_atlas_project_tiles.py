@@ -1,5 +1,6 @@
 import copy
 import json
+import struct
 import zipfile
 
 import pytest
@@ -112,6 +113,64 @@ def test_cancelled_load_closes_partial_document(tmp_path, monkeypatch):
     with pytest.raises(AtlasProcessingCancelled):
         load_project(path, cancel_check=lambda: cancelled[0], progress=progress)
     assert len(set(closed)) == 1
+
+
+@pytest.mark.parametrize("corruption", ["count", "directory_size", "underreported_count"])
+def test_oversized_directory_rejected_before_zipfile(tmp_path, monkeypatch, corruption):
+    from src.core import texture_atlas
+
+    path = tmp_path / "atlas.project"
+    with TileDocument((5, 3), tile_size=2) as tiled:
+        save_project(path, "source.png", tiled.size, [], working_image=tiled)
+    data = bytearray(path.read_bytes())
+    end = len(data) - 22
+    assert data[end:end + 4] == b"PK\x05\x06"
+    if corruption == "directory_size":
+        struct.pack_into("<I", data, end + 12,
+                         texture_atlas._MAX_PROJECT_CENTRAL_DIRECTORY_BYTES + 1)
+    else:
+        monkeypatch.setattr(texture_atlas, "_MAX_PROJECT_TILES", 2)
+        if corruption == "underreported_count":
+            struct.pack_into("<HH", data, end + 8, 1, 1)
+    path.write_bytes(data)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("ZipFile was constructed for an invalid central directory")
+
+    monkeypatch.setattr(zipfile, "ZipFile", forbidden)
+    with pytest.raises(ValueError):
+        load_project(path)
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_zip64_directory_counts_are_bounded(tmp_path, monkeypatch, oversized):
+    from src.core import texture_atlas
+
+    path = tmp_path / "atlas.project"
+    with TileDocument((5, 3), tile_size=2) as tiled:
+        save_project(path, "source.png", tiled.size, [], working_image=tiled)
+    data = path.read_bytes()
+    end = data[-22:]
+    fields = struct.unpack(zipfile.structEndArchive, end)
+    count = texture_atlas._MAX_PROJECT_TILES + 2 if oversized else fields[4]
+    directory_size, directory_offset = fields[5:7]
+    record_offset = len(data) - len(end)
+    record = struct.pack(zipfile.structEndArchive64, zipfile.stringEndArchive64,
+                         44, 45, 45, 0, 0, count, count,
+                         directory_size, directory_offset)
+    locator = struct.pack(zipfile.structEndArchive64Locator,
+                          zipfile.stringEndArchive64Locator, 0, record_offset, 1)
+    path.write_bytes(data[:-22] + record + locator + end)
+    if oversized:
+        def forbidden(*args, **kwargs):
+            pytest.fail("ZipFile was constructed for an invalid ZIP64 directory")
+
+        monkeypatch.setattr(zipfile, "ZipFile", forbidden)
+        with pytest.raises(ValueError):
+            load_project(path)
+    else:
+        with load_project(path) as loaded:
+            assert loaded.tile_document.size == (5, 3)
 
 
 @pytest.mark.parametrize("corruption", [
