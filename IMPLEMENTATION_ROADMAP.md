@@ -75,19 +75,28 @@ open and reports the error.
 
 The implementing agents reported 204 passing material tests (including 22
 new tests), 73 seam tests, 84 shading tests, and 85 storage and orphan-cleanup
-tests. Orphan cleanup conservatively skips uncertain, locked, legacy,
-sidecar-bearing and Windows files; its API is not yet invoked by Builder and
-it is not a general cleanup guarantee. A later offscreen Atlas regression run
-reported 978 passing tests and eight warnings in 249.29 s, including the
+tests. Orphan cleanup runs in a background thread after application startup.
+It conservatively skips uncertain, locked, legacy, sidecar-bearing and Windows
+files; it is not a general crash-cleanup guarantee. A later offscreen Atlas
+regression run reported 978 passing tests and eight warnings in 249.29 s, including the
 tiled shading and background-save tests. Separate focused save tests reported
 13 passing.
 The three theme regression cases have a mock-host initialization correction;
 the complete theme suite has not been rerun. No representative
-real-texture acceptance, new 4K/8K Builder performance measurements, or
+real-texture acceptance, full 4K/8K Builder performance characterization, or
 complete 8K Builder workflow has been demonstrated in this follow-up.
 The existing Builder size limit remains in place. Secret scanning found no
 secrets. The post-commit CodeQL check failed during its Git diff with a timeout
 and SIGPIPE; it did not provide an analysis result and was not retried.
+
+An experimental 8K Builder integration was not retained: a synthetic PNG
+import and material application succeeded, but shading editing failed before
+save, reopen or export could be verified. Import took 6.68 s, with 54.5 MiB
+peak Python-traced allocations and a 1.10 s maximum UI timer gap; these are not
+process peak memory or responsiveness acceptance. Shading dimension limits,
+safe document ownership and failure handling, unsupported operations, and
+end-to-end persistence and pixel accuracy remain blockers. The Builder's
+existing size limit is unchanged.
 
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather

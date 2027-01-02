@@ -23,7 +23,7 @@ import tempfile
 import subprocess
 from pathlib import Path
 
-from src.core.app_paths import writable_app_directory
+from src.core.app_paths import start_atlas_orphan_cleanup, writable_app_directory
 from src.version import APP_DISPLAY_NAME
 from src.core.runtime_validation import (
     enrich_dds_manifest_entries,
@@ -2323,6 +2323,7 @@ def main():
 
     window.show()
     logger.info("Main window show requested.")
+    QTimer.singleShot(0, start_atlas_orphan_cleanup)
     if gui_acceptance_out := os.environ.get("ALPHA_FIXER_GUI_ACCEPTANCE_OUT"):
         from src.core.gui_acceptance import run_gui_acceptance
         QTimer.singleShot(1000, lambda: run_gui_acceptance(app, window, gui_acceptance_out))

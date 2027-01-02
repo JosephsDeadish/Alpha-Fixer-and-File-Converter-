@@ -5,12 +5,15 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 import pytest
 
 from src.core import atlas_document as storage
+from src.core import app_paths
 
 
 @pytest.fixture
@@ -323,3 +326,179 @@ def test_database_connect_failure_cleans_original_file(temp_storage, monkeypatch
         storage.TileDocument((2, 2))
     assert not list(temp_storage.iterdir())
     assert not storage._leases
+
+
+def test_startup_cleanup_preserves_live_and_uncertain_storage(temp_storage):
+    orphan, guarded = crashed_storage(temp_storage)
+    sidecar = Path(str(guarded) + "-wal")
+    sidecar.write_bytes(b"unrelated sidecar")
+    malformed = temp_storage / "atlas-abcdefgh.sqlite"
+    malformed.write_bytes(b"not an atlas database")
+    child = subprocess.Popen(
+        [sys.executable, "-c", CHILD, str(temp_storage), "live"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        live = [Path(child.stdout.readline().strip()) for _ in range(2)]
+        assert all(path.is_file() for path in live)
+        with storage.TileDocument((2, 2)) as local:
+            worker = app_paths.start_atlas_orphan_cleanup()
+            assert worker is not None
+            worker.join(timeout=30)
+            assert not worker.is_alive()
+            assert orphan.exists() == (os.name == "nt")
+            assert guarded.exists() and sidecar.read_bytes() == b"unrelated sidecar"
+            assert malformed.read_bytes() == b"not an atlas database"
+            assert all(path.exists() for path in live)
+            assert Path(local.path).exists()
+            assert local.getpixel((0, 0)) == (0, 0, 0, 0)
+    finally:
+        if child.poll() is None:
+            child.communicate("close\n", timeout=30)
+    assert child.returncode == 0
+
+
+def test_startup_cleanup_is_nonblocking_and_logs_failure(monkeypatch, caplog):
+    entered, release = threading.Event(), threading.Event()
+
+    def fail():
+        entered.set()
+        assert release.wait(timeout=30)
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(storage, "cleanup_orphaned_temp_storage", fail)
+    worker = app_paths.start_atlas_orphan_cleanup()
+    assert worker is not None
+    try:
+        assert entered.wait(timeout=30)
+        assert worker.daemon and worker.is_alive()
+    finally:
+        release.set()
+        worker.join(timeout=30)
+    assert not worker.is_alive()
+    assert "Atlas temporary storage cleanup failed" in caplog.text
+
+
+def test_startup_cleanup_does_not_follow_symlinks(temp_storage):
+    paths = crashed_storage(temp_storage)
+    target = temp_storage / "important.sqlite"
+    paths[0].rename(target)
+    try:
+        paths[0].symlink_to(target)
+        Path(str(paths[1]) + "-journal").symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    before = target.read_bytes()
+    worker = app_paths.start_atlas_orphan_cleanup()
+    assert worker is not None
+    worker.join(timeout=30)
+    assert not worker.is_alive()
+    assert paths[0].is_symlink() and paths[1].exists()
+    assert target.read_bytes() == before
+
+
+def test_startup_cleanup_thread_failure_is_nonfatal(monkeypatch, caplog):
+    def fail(_self):
+        raise RuntimeError("thread unavailable")
+
+    monkeypatch.setattr(app_paths.threading.Thread, "start", fail)
+    assert app_paths.start_atlas_orphan_cleanup() is None
+    assert "Could not start atlas temporary storage cleanup" in caplog.text
+
+
+def test_main_schedules_cleanup_after_window_is_shown(monkeypatch, caplog):
+    import main
+    from PyQt6 import QtCore, QtGui, QtWidgets
+
+    callbacks, events = [], []
+
+    class Application:
+        def __init__(self, _args):
+            pass
+
+        @staticmethod
+        def setHighDpiScaleFactorRoundingPolicy(_policy):
+            pass
+
+        def setStyle(self, _style):
+            pass
+
+        def setFont(self, _font):
+            pass
+
+    class CoreApplication:
+        setApplicationName = staticmethod(lambda _name: None)
+        setOrganizationName = staticmethod(lambda _name: None)
+
+    class Font:
+        HintingPreference = SimpleNamespace(PreferDefaultHinting=0)
+
+        def __init__(self, *_args):
+            pass
+
+        def setHintingPreference(self, _preference):
+            pass
+
+    class Window:
+        def __init__(self, _settings):
+            pass
+
+        def set_runtime_capability_summary(self, _summary):
+            pass
+
+        def show(self):
+            events.append("shown")
+
+    class Settings:
+        def get(self, _key, default):
+            return default
+
+    class Watchdog:
+        def start(self):
+            pass
+
+    monkeypatch.setattr(QtWidgets, "QApplication", Application)
+    monkeypatch.setattr(QtCore, "QCoreApplication", CoreApplication)
+    monkeypatch.setattr(QtCore, "QTimer", SimpleNamespace(singleShot=lambda ms, cb: callbacks.append((ms, cb))))
+    monkeypatch.setattr(QtGui, "QFont", Font)
+    monkeypatch.setitem(sys.modules, "src.core.settings_manager", SimpleNamespace(SettingsManager=Settings))
+    monkeypatch.setitem(sys.modules, "src.ui.main_window", SimpleNamespace(MainWindow=Window))
+    monkeypatch.setitem(sys.modules, "src.ui.splash_screen", SimpleNamespace(ThemeSplashScreen=None))
+    monkeypatch.setattr(main, "_runtime_capability_dump_requested", lambda: False)
+    monkeypatch.setattr(main, "_runtime_selftest_iterations", lambda: 0)
+    monkeypatch.setattr(main, "_check_system_libs", lambda: True)
+    monkeypatch.setattr(main, "_install_qt_message_filter", lambda _handler: None)
+    monkeypatch.setattr(main, "_acquire_single_instance_lock", lambda: None)
+    monkeypatch.setattr(main, "_should_show_splash", lambda _settings: False)
+    monkeypatch.setattr(main, "_runtime_capability_summary", lambda: {})
+    monkeypatch.setattr(main, "_optional_qt_runtime_notice", lambda: "")
+    monkeypatch.setattr(main, "_smoke_test_duration_ms", lambda: 0)
+    monkeypatch.setattr(main, "_HangWatchdog", Watchdog)
+    def fail_cleanup():
+        events.append("cleanup")
+        raise RuntimeError("cleanup failed")
+
+    def start_cleanup():
+        worker = app_paths.start_atlas_orphan_cleanup()
+        assert worker is not None
+        worker.join(timeout=30)
+        assert not worker.is_alive()
+
+    monkeypatch.setattr(storage, "cleanup_orphaned_temp_storage", fail_cleanup)
+    monkeypatch.setattr(main, "start_atlas_orphan_cleanup", start_cleanup)
+    monkeypatch.delenv("ALPHA_FIXER_GUI_ACCEPTANCE_OUT", raising=False)
+
+    def run_event_loop(*_args):
+        events.append("event loop")
+        for delay, callback in callbacks:
+            assert delay == 0
+            callback()
+        return 0
+
+    monkeypatch.setattr(main, "_run_gui_event_loop", run_event_loop)
+    with pytest.raises(SystemExit) as exit_info:
+        main.main()
+    assert exit_info.value.code == 0
+    assert events == ["shown", "event loop", "cleanup"]
+    assert "Atlas temporary storage cleanup failed" in caplog.text

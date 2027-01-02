@@ -5,10 +5,32 @@ import logging
 from pathlib import Path
 import sys
 import tempfile
+import threading
 
 from ..version import APP_INTERNAL_NAME, LEGACY_APP_IDENTIFIER
 
 logger = logging.getLogger(__name__)
+
+
+def start_atlas_orphan_cleanup():
+    """Reclaim safely identifiable abandoned atlas storage off the UI thread."""
+    def cleanup():
+        try:
+            from .atlas_document import cleanup_orphaned_temp_storage
+
+            removed = cleanup_orphaned_temp_storage()
+            if removed:
+                logger.info("Removed %d abandoned atlas temporary databases", removed)
+        except Exception:
+            logger.warning("Atlas temporary storage cleanup failed", exc_info=True)
+
+    try:
+        worker = threading.Thread(target=cleanup, name="atlas-orphan-cleanup", daemon=True)
+        worker.start()
+        return worker
+    except Exception:
+        logger.warning("Could not start atlas temporary storage cleanup", exc_info=True)
+        return None
 
 
 def user_data_directory() -> Path:
