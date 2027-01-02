@@ -353,57 +353,75 @@ def neutralize_texture_shading(
         return result
     try:
         with ExitStack() as stack:
-            rgb = stack.enter_context(image.convert("RGB"))
-            luminance = stack.enter_context(ImageOps.grayscale(rgb))
             if image.mode == "RGBA":
                 alpha = stack.enter_context(image.getchannel("A"))
             else:
                 alpha = stack.enter_context(Image.new("L", image.size, 255))
-            weighted = np.rint(
-                np.asarray(luminance, dtype=np.float32)
-                * (np.asarray(alpha, dtype=np.float32) / 255)
-            ).astype(np.uint8)
-            weighted_image = stack.enter_context(Image.fromarray(weighted, "L"))
+            weighted_image = stack.enter_context(Image.new("L", image.size))
+            for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
+                with image.crop(box) as band, band.convert("RGB") as rgb, \
+                        ImageOps.grayscale(rgb) as luminance, alpha.crop(box) as local_alpha:
+                    weighted = np.rint(
+                        np.asarray(luminance, dtype=np.float32)
+                        * (np.asarray(local_alpha, dtype=np.float32) / 255)
+                    ).astype(np.uint8)
+                    with Image.fromarray(weighted, "L") as local_weighted:
+                        weighted_image.paste(local_weighted, box[:2])
             blurred_weighted = stack.enter_context(
                 weighted_image.filter(ImageFilter.GaussianBlur(radius=radius))
             )
             blurred_alpha = stack.enter_context(
                 alpha.filter(ImageFilter.GaussianBlur(radius=radius))
             )
-            field = np.asarray(blurred_weighted, dtype=np.float32)
-            coverage = np.asarray(blurred_alpha, dtype=np.float32) / 255
-            np.divide(field, coverage, out=field, where=coverage > 1e-4)
-            visible = np.asarray(alpha) > 0
-            if not np.any(visible):
+            histogram = np.zeros(256 * 256, dtype=np.int64)
+            for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
+                with blurred_weighted.crop(box) as weighted, blurred_alpha.crop(box) as blurred, \
+                        alpha.crop(box) as local_alpha:
+                    visible = np.asarray(local_alpha) > 0
+                    keys = (np.asarray(weighted, dtype=np.uint16) * 256
+                            + np.asarray(blurred, dtype=np.uint16))
+                    histogram += np.bincount(keys[visible], minlength=256 * 256)
+            count = int(histogram.sum())
+            if not count:
                 return result
-            target = float(np.median(field[visible]))
-            gain = np.ones_like(field, dtype=np.float32)
-            np.divide(target, field, out=gain, where=field > 1)
-            np.clip(gain, 0.5, 2.0, out=gain)
-            gain = 1 + (gain - 1) * (strength / 100)
-            gain[~visible] = 1
-            source = np.asarray(rgb, dtype=np.float32)
-            corrected = np.clip(source * gain[:, :, None], 0, 255)
-            if mask is not None:
-                coverage = np.asarray(mask, dtype=np.float32)[:, :, None] / 255
-                corrected = source * (1 - coverage) + corrected * coverage
-            normalized = np.rint(corrected).astype(np.uint8)
-            with Image.fromarray(normalized, "RGB") as normalized_rgb:
-                if image.mode == "RGBA":
-                    alpha_channel = image.getchannel("A")
-                    try:
-                        channels = normalized_rgb.split()
-                        try:
-                            result.close()
-                            result = Image.merge("RGBA", (*channels, alpha_channel))
-                        finally:
-                            for channel in channels:
-                                channel.close()
-                    finally:
-                        alpha_channel.close()
-                else:
-                    result.close()
-                    result = normalized_rgb.copy()
+            keys = np.flatnonzero(histogram)
+            values = (keys // 256).astype(np.float32)
+            coverage = (keys % 256).astype(np.float32) / 255
+            np.divide(values, coverage, out=values, where=coverage > 1e-4)
+            order = np.argsort(values)
+            cumulative = np.cumsum(histogram[keys[order]])
+            median_indices = np.searchsorted(cumulative, [(count - 1) // 2, count // 2], side="right")
+            target = float(np.median(values[order[median_indices]]))
+            for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
+                with ExitStack() as band_stack:
+                    band = band_stack.enter_context(image.crop(box))
+                    rgb = band_stack.enter_context(band.convert("RGB"))
+                    local_alpha = band_stack.enter_context(alpha.crop(box))
+                    weighted = band_stack.enter_context(blurred_weighted.crop(box))
+                    blurred = band_stack.enter_context(blurred_alpha.crop(box))
+                    field = np.asarray(weighted, dtype=np.float32)
+                    coverage = np.asarray(blurred, dtype=np.float32) / 255
+                    np.divide(field, coverage, out=field, where=coverage > 1e-4)
+                    visible = np.asarray(local_alpha) > 0
+                    gain = np.ones_like(field, dtype=np.float32)
+                    np.divide(target, field, out=gain, where=field > 1)
+                    np.clip(gain, 0.5, 2.0, out=gain)
+                    gain = 1 + (gain - 1) * (strength / 100)
+                    gain[~visible] = 1
+                    source = np.asarray(rgb, dtype=np.float32)
+                    corrected = np.clip(source * gain[:, :, None], 0, 255)
+                    if mask is not None:
+                        local_mask = band_stack.enter_context(mask.crop(box))
+                        coverage = np.asarray(local_mask, dtype=np.float32)[:, :, None] / 255
+                        corrected = source * (1 - coverage) + corrected * coverage
+                    normalized = np.rint(corrected).astype(np.uint8)
+                    normalized_rgb = band_stack.enter_context(Image.fromarray(normalized, "RGB"))
+                    if image.mode == "RGBA":
+                        normalized_rgba = band_stack.enter_context(normalized_rgb.convert("RGBA"))
+                        normalized_rgba.putalpha(local_alpha)
+                        result.paste(normalized_rgba, box[:2])
+                    else:
+                        result.paste(normalized_rgb, box[:2])
         return result
     except Exception:
         result.close()

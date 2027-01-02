@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 from src.core.atlas_processing import AtlasProcessingCancelled
 from src.core import texture_atlas_shading as shading
@@ -42,6 +42,74 @@ def test_neutralize_texture_shading_reduces_broad_light_preserves_alpha_and_mask
         assert source.tobytes() == before
         with neutralize_texture_shading(source, strength=0) as unchanged:
             assert unchanged.tobytes() == before
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+@pytest.mark.parametrize("masked", [False, True])
+def test_neutralize_bands_match_full_image_reference(monkeypatch, mode, masked):
+    rng = np.random.default_rng(814)
+    channels = 4 if mode == "RGBA" else 3
+    pixels = rng.integers(0, 256, (23, 31, channels), dtype=np.uint8)
+    if mode == "RGBA":
+        pixels[0, :, 3] = 0
+        pixels[1, :, 3] = 1
+    mask_values = rng.integers(0, 256, (23, 31), dtype=np.uint8)
+    monkeypatch.setattr(shading, "_TILE_SIZE", 7)
+    with Image.fromarray(pixels, mode) as image, Image.fromarray(mask_values, "L") as mask:
+        with image.convert("RGB") as rgb, ImageOps.grayscale(rgb) as luminance:
+            alpha = image.getchannel("A") if mode == "RGBA" else Image.new("L", image.size, 255)
+            with alpha:
+                weighted = np.rint(
+                    np.asarray(luminance, dtype=np.float32)
+                    * (np.asarray(alpha, dtype=np.float32) / 255)
+                ).astype(np.uint8)
+                with Image.fromarray(weighted, "L") as weighted_image, \
+                        weighted_image.filter(ImageFilter.GaussianBlur(radius=3)) as blurred_weighted, \
+                        alpha.filter(ImageFilter.GaussianBlur(radius=3)) as blurred_alpha:
+                    field = np.asarray(blurred_weighted, dtype=np.float32)
+                    coverage = np.asarray(blurred_alpha, dtype=np.float32) / 255
+                    np.divide(field, coverage, out=field, where=coverage > 1e-4)
+                    visible = np.asarray(alpha) > 0
+                    target = float(np.median(field[visible]))
+                    gain = np.ones_like(field, dtype=np.float32)
+                    np.divide(target, field, out=gain, where=field > 1)
+                    np.clip(gain, 0.5, 2.0, out=gain)
+                    gain = 1 + (gain - 1) * 0.73
+                    gain[~visible] = 1
+                    source = np.asarray(rgb, dtype=np.float32)
+                    corrected = np.clip(source * gain[:, :, None], 0, 255)
+                    if masked:
+                        coverage = np.asarray(mask, dtype=np.float32)[:, :, None] / 255
+                        corrected = source * (1 - coverage) + corrected * coverage
+                    expected = np.rint(corrected).astype(np.uint8)
+                    with neutralize_texture_shading(
+                            image, strength=73, radius=3, mask=mask if masked else None) as result:
+                        np.testing.assert_array_equal(np.asarray(result)[:, :, :3], expected)
+                        if mode == "RGBA":
+                            np.testing.assert_array_equal(np.asarray(result)[:, :, 3], pixels[:, :, 3])
+
+
+def test_4k_neutralization_bounds_numpy_image_conversions(monkeypatch):
+    seen = []
+    original_asarray = np.asarray
+
+    def track_asarray(value, *args, **kwargs):
+        if isinstance(value, Image.Image):
+            seen.append(value.size)
+        return original_asarray(value, *args, **kwargs)
+
+    with Image.new("RGBA", (4096, 4096), (50, 80, 110, 200)) as image, \
+            Image.new("L", image.size, 255) as mask:
+        image.paste((120, 80, 50, 0), (0, 0, 10, 10))
+        mask.paste(0, (100, 100, 110, 110))
+        monkeypatch.setattr(shading.np, "asarray", track_asarray)
+        with neutralize_texture_shading(image, radius=4, mask=mask) as result:
+            assert result.getpixel((0, 0)) == (120, 80, 50, 0)
+            assert result.getpixel((105, 105)) == (50, 80, 110, 200)
+            assert result.getpixel((4095, 4095)) == (50, 80, 110, 200)
+    assert seen
+    assert all(width <= shading._TILE_SIZE and height <= shading._TILE_SIZE
+               for width, height in seen)
 
 
 @pytest.mark.parametrize("kwargs", [
