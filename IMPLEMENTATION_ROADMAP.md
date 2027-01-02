@@ -148,6 +148,17 @@ A 4097×4096 Builder import regression confirms rejection leaves the currently
 open atlas, source image, and history intact. This guards the existing limit;
 it does not enable 8K editing or complete full-resolution acceptance.
 
+Material shading neutralization now uses bounded 512² NumPy windows and a
+weighted/coverage histogram to retain the global median, rather than retaining
+full-frame floating-point arrays. Full-resolution Pillow image and blur buffers
+remain, and blur is not cancellable. Small RGB/RGBA masked and unmasked
+comparisons match the previous full-image calculation; a synthetic 4096² test
+checks the NumPy image-conversion bounds and selected pixels. Shading/material
+core tests passed 218; Builder and shading/material UI tests passed 106,
+including the existing synthetic 4K workflow. This is not a representative
+texture evaluation or complete 4K/8K acceptance. Post-commit CodeQL failed
+during Git diff with timeout/SIGPIPE and provided no analysis result.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit

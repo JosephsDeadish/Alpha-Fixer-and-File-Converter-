@@ -373,6 +373,7 @@ def neutralize_texture_shading(
             blurred_alpha = stack.enter_context(
                 alpha.filter(ImageFilter.GaussianBlur(radius=radius))
             )
+            # Each field value depends only on these two 8-bit blurred samples.
             histogram = np.zeros(256 * 256, dtype=np.int64)
             for box, _ in iter_tiles((0, 0, *image.size), tile_size=_TILE_SIZE):
                 with blurred_weighted.crop(box) as weighted, blurred_alpha.crop(box) as blurred, \
