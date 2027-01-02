@@ -2439,8 +2439,8 @@ class TextureAtlasBuilder(QWidget):
         self._seam_tab_index = self._inspector.addTab(
             self._build_seam_panel(), "Seams"
         )
-        self._inspector.addTab(self._build_tiling_panel(), "Tiling")
-        self._inspector.addTab(
+        self._tiling_tab_index = self._inspector.addTab(self._build_tiling_panel(), "Tiling")
+        self._workspace_tab_index = self._inspector.addTab(
             self._build_reconstruction_panel(), "Workspace / Export"
         )
         self._character_skin_tab_index = self._inspector.addTab(
@@ -3297,6 +3297,7 @@ class TextureAtlasBuilder(QWidget):
                 self._btn_segment_material, self._btn_smart_apply,
                 self._btn_continuous_material, self._btn_workspace_material,
                 self._btn_workspace_seams, self._btn_workspace_export_lod,
+                self._btn_extract_selected, self._btn_extract_all,
             ):
                 control.setEnabled(False)
                 control.setToolTip(reason)
@@ -3314,7 +3315,8 @@ class TextureAtlasBuilder(QWidget):
             return
         large = bool(getattr(self, "_large_document_mode", False))
         unsupported_tabs = (
-            self._seam_tab_index, self._character_skin_tab_index,
+            self._seam_tab_index, self._tiling_tab_index, self._workspace_tab_index,
+            self._character_skin_tab_index,
             self._brush_tab_index, self._clothing_tab_index,
             self._details_tab_index, self._shading_tab_index,
         )
@@ -8807,7 +8809,16 @@ class TextureAtlasBuilder(QWidget):
         self._update_large_document_controls()
         self._refresh_canvas()
         self._autosave_timer.stop()
-        self._set_status(f"Loaded {Path(path).name} · {image.width} × {image.height} · original UV placement preserved.")
+        message = (
+            f"Loaded {Path(path).name} · {image.width} × {image.height} · "
+            "original UV placement preserved."
+        )
+        if self._large_document_mode:
+            message += (
+                " Tiled mode: pixel tools, layer compositing and workspace editing "
+                "are disabled; region metadata, undo/redo, save, recovery and export remain available."
+            )
+        self._set_status(message)
         if not isinstance(image, TileDocument):
             image.close()
 

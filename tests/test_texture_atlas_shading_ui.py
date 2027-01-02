@@ -93,10 +93,13 @@ def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
     assert isinstance(builder._working_image, TileDocument)
     assert builder._working_image.size == (8192, 8192)
     assert builder._large_document_mode
+    assert "workspace editing are disabled" in builder._status.text()
     builder._material = Image.new("RGBA", (2, 2), (220, 40, 30, 255))
     builder._update_material_action_state()
     assert not builder._btn_apply_material.isEnabled()
     assert "disabled" in builder._btn_apply_material.toolTip().lower()
+    assert not builder._inspector.isTabEnabled(builder._tiling_tab_index)
+    assert not builder._inspector.isTabEnabled(builder._workspace_tab_index)
     assert not builder._inspector.isTabEnabled(builder._details_tab_index)
     assert not builder._inspector.isTabEnabled(builder._shading_tab_index)
     assert not builder._inspector.isTabEnabled(builder._brush_tab_index)

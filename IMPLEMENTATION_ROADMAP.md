@@ -144,6 +144,33 @@ editing, bounded document ownership and history, per-operation guards, and
 crash-safe background workspace autosave remain open. The post-commit CodeQL
 attempt timed out during Git diff and supplied no analysis result.
 
+Public large-document import follow-up — **partial 8K Builder access, not
+8K editing acceptance**: standard Open Atlas and image-drop actions now route
+oversized PNGs through the existing strict streaming importer. The resulting
+RGBA `TileDocument` remains disk-backed in Builder state, history, tiled v2
+project/recovery saves, reopen, canvas and full-resolution PNG export. PNG
+format, dimensions and decoding errors fail without replacing the current
+atlas. Existing Pillow imports and panoramic legacy images retain their
+previous limits and behavior. Exact snapshot identities now let history and
+canvas checks recognize unchanged tile-document clones without rescanning
+every tile; changed documents still take the byte-comparison path.
+
+Large-document mode is deliberately guarded: the current canvas displays the
+uncomposited source; pixel tools, detection, material application, Details,
+Shading, depth, brush, seam, tiling and workspace editing are disabled with
+tooltips/status text. Manual region metadata, its undo/redo history, standalone
+background project/recovery save, reopen and export remain available. 8K
+workspace membership is rejected because workspace recovery still publishes
+multiple synchronous resources without a verified crash-safe transaction.
+The synthetic 8192² normal-Open workflow passed in 39 seconds; a banded SHA-256
+comparison found all exported RGBA bytes matched the source, including hidden
+RGB under transparent alpha. It also checked metadata undo/redo, save, recovery
+reopen and project reopen. This is not pixel-editing acceptance, a visual
+rendering check, representative texture validation, or responsiveness/peak
+memory acceptance. Material and shading are still core-capable in some tiled
+paths but are not exposed in 8K Builder mode pending bounded background preview,
+operation lifecycle and cancellation integration.
+
 A subsequent Atlas regression run had 321 passes and one cancellation-test
 failure: the test inspected the progress bar before Qt delivered queued worker
 signals. The test now waits for those signals without dropping its assertions;
