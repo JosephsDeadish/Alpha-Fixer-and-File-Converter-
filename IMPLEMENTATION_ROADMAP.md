@@ -159,6 +159,14 @@ including the existing synthetic 4K workflow. This is not a representative
 texture evaluation or complete 4K/8K acceptance. Post-commit CodeQL failed
 during Git diff with timeout/SIGPIPE and provided no analysis result.
 
+Neutralization now checks cooperative cancellation between processing tiles and
+Pillow blur operations; an individual blur remains non-interruptible. Material
+workers translate this cancellation to their existing cancellation result and
+discard partial work. Focused core material/shading tests passed 226 and
+Builder/UI tests passed 106. This does not change the 4K working limit or
+complete 4K/8K acceptance. Post-commit CodeQL timed out during Git diff and
+provided no analysis result.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
