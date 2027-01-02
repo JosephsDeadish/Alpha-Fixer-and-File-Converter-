@@ -312,6 +312,56 @@ class _SeamProgressDialog(QDialog):
         self.close()
 
 
+class _LargeShadingPreviewWorker(QThread):
+    result_ready = pyqtSignal(int, object, object, str, bool)
+    progress = pyqtSignal(int, int, int)
+
+    def __init__(self, generation, image, regions, shading, parent=None):
+        super().__init__(parent)
+        self.generation = generation
+        self.image = image
+        self.regions = regions
+        self.shading = shading
+        self.cancel_event = Event()
+        self._last_percent = -1
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def _report_progress(self, completed, total):
+        percent = min(100, completed * 100 // total) if total else 0
+        if percent != self._last_percent:
+            self._last_percent = percent
+            self.progress.emit(self.generation, completed, total)
+
+    def run(self):
+        composite = preview = None
+        error = ""
+        cancelled = False
+        try:
+            composite = _render_atlas(
+                self.image, self.regions, [], self.shading,
+                include_details=False, cancel_check=self.cancel_event.is_set,
+                progress_callback=self._report_progress,
+            )
+            preview, _ = _atlas_canvas_preview(
+                composite, cancel_check=self.cancel_event.is_set,
+            )
+            cancelled = self.cancel_event.is_set()
+        except AtlasProcessingCancelled:
+            cancelled = True
+        except Exception as exception:
+            error = str(exception)
+        if cancelled or error:
+            if composite is not None:
+                composite.close()
+                composite = None
+            if preview is not None:
+                preview.close()
+                preview = None
+        self.result_ready.emit(self.generation, composite, preview, error, cancelled)
+
+
 def _render_material_snapshot(snapshot, cancel_event, progress_callback=None):
     image = snapshot["image"]
     material = snapshot["material"]
@@ -368,13 +418,22 @@ class _MaterialWorker(QThread):
 
     def run(self):
         result = composite = None
+        self.preview_thumbnail = None
+        self.result_thumbnail = None
         error = ""
         cancelled = False
+        source_image = self.snapshot["image"]
+        borrowed_image = self.snapshot.get("borrow_image", False)
+        image = source_image
         try:
             if self.cancel_event.is_set():
                 raise AtlasMaterialCancelled()
-            self.image_fingerprint = _material_image_fingerprint(
-                self.snapshot["image"], self.cancel_event,
+            if borrowed_image:
+                image = source_image.copy(cancel_check=self.cancel_event.is_set)
+                self.snapshot["image"] = image
+            self.image_fingerprint = (
+                None if isinstance(image, TileDocument)
+                else _material_image_fingerprint(image, self.cancel_event)
             )
             self.material_fingerprint = _material_image_fingerprint(
                 self.snapshot["material"], self.cancel_event,
@@ -388,13 +447,23 @@ class _MaterialWorker(QThread):
                     self.snapshot["shading"],
                     cancel_check=self.cancel_event.is_set,
                 )
+                if isinstance(composite, TileDocument):
+                    self.preview_thumbnail, _ = _atlas_canvas_preview(
+                        composite, cancel_check=self.cancel_event.is_set,
+                    )
+            elif (isinstance(result, TileDocument) and not self.snapshot["shading"]
+                  and not self.cancel_event.is_set()):
+                self.result_thumbnail, _ = _atlas_canvas_preview(
+                    result, cancel_check=self.cancel_event.is_set,
+                )
             cancelled = self.cancel_event.is_set()
         except (AtlasMaterialCancelled, AtlasProcessingCancelled):
             cancelled = True
         except Exception as exception:
             error = str(exception)
         finally:
-            self.snapshot["image"].close()
+            if not borrowed_image or image is not source_image:
+                image.close()
             self.snapshot["material"].close()
         if cancelled or error:
             if result is not None:
@@ -403,6 +472,11 @@ class _MaterialWorker(QThread):
             if composite is not None:
                 composite.close()
                 composite = None
+            for name in ("preview_thumbnail", "result_thumbnail"):
+                thumbnail = getattr(self, name)
+                if thumbnail is not None:
+                    thumbnail.close()
+                    setattr(self, name, None)
         self.result_ready.emit(result, composite, error, cancelled)
 
 
@@ -618,14 +692,14 @@ def _load_builder_import(path):
 
 def _render_atlas(
         base, regions, details, shading, *, include_details=True,
-        cancel_check=None):
+        cancel_check=None, progress_callback=None):
     with materialize_shading_layers(
             shading, base.size, tiled=isinstance(base, TileDocument),
             cancel_check=cancel_check) as layers:
         return render_details(
             base, regions, details, include_details=include_details,
             shading_layers=layers if layers else None,
-            cancel_check=cancel_check,
+            cancel_check=cancel_check, progress_callback=progress_callback,
         )
 
 
@@ -649,7 +723,7 @@ def _pil_to_pixmap(image: Image.Image) -> QPixmap:
         rgba.close()
 
 
-def _atlas_canvas_preview(image) -> tuple[Image.Image, bool]:
+def _atlas_canvas_preview(image, *, cancel_check=None) -> tuple[Image.Image, bool]:
     """Return a bounded display image while keeping editing data full resolution."""
     if (image.width * image.height <= _ATLAS_CANVAS_PREVIEW_MAX_PIXELS
             and not isinstance(image, TileDocument)):
@@ -671,7 +745,8 @@ def _atlas_canvas_preview(image) -> tuple[Image.Image, bool]:
     ))
     try:
         for (left, top, right, bottom), _ in iter_tiles(
-                (0, 0, preview.width, preview.height), tile_size=128):
+                (0, 0, preview.width, preview.height), tile_size=128,
+                cancel_check=cancel_check):
             with image.crop((left * factor, top * factor,
                              min(right * factor, image.width),
                              min(bottom * factor, image.height))) as window:
@@ -892,6 +967,7 @@ class AtlasCanvas(QGraphicsView):
         self.setToolTip("Ctrl+wheel to zoom; Ctrl+0 fits the atlas.")
         self._pixmap_item = None
         self._preview_source = None
+        self._preview_source_owned = False
         self._preview_pending = []
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
@@ -990,8 +1066,12 @@ class AtlasCanvas(QGraphicsView):
     def set_image(
         self, image: Image.Image, regions: list[dict], selected: int = -1, *,
         candidate_preview: bool = True, take_ownership: bool = False,
-        preserve_view: bool = False,
+        preserve_view: bool = False, borrow_document: bool = False,
+        preview_image: Image.Image | None = None,
     ) -> None:
+        if (borrow_document and (
+                not isinstance(image, TileDocument) or take_ownership)):
+            raise ValueError("Only a non-owned TileDocument can be borrowed")
         preserve_view = (
             preserve_view and self._pixmap_item is not None and self._zoomed
             and self._scene.sceneRect().size() == QRectF(
@@ -1018,16 +1098,25 @@ class AtlasCanvas(QGraphicsView):
         self._rubber_band = None
         self._selection_points.clear()
         self._selection_path_item = None
-        preview, owns_preview = _atlas_canvas_preview(image)
+        if preview_image is None:
+            preview, owns_preview = _atlas_canvas_preview(image)
+        else:
+            preview, owns_preview = preview_image, False
         try:
             pixmap = _pil_to_pixmap(preview)
         finally:
-            if owns_preview:
+            needs_source = owns_preview or isinstance(image, TileDocument)
+            if needs_source:
                 preview.close()
         self._pixmap_item = _AtlasPreviewItem(pixmap, image.size)
         self._scene.addItem(self._pixmap_item)
         if owns_preview:
-            self._preview_source = image if take_ownership else image.copy()
+            if borrow_document:
+                self._preview_source = image
+                self._preview_source_owned = False
+            else:
+                self._preview_source = image if take_ownership else image.copy()
+                self._preview_source_owned = True
         self._pixmap_item.setTransform(QTransform.fromScale(
             image.width / pixmap.width(), image.height / pixmap.height(),
         ))
@@ -1056,15 +1145,17 @@ class AtlasCanvas(QGraphicsView):
             self._zoomed = False
             self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
         self._schedule_visible_preview()
-        if take_ownership and not owns_preview:
+        if take_ownership and not needs_source:
             image.close()
 
     def _clear_preview_source(self):
         self._preview_timer.stop()
         self._preview_pending.clear()
-        if self._preview_source is not None:
-            self._preview_source.close()
-            self._preview_source = None
+        source = self._preview_source
+        self._preview_source = None
+        if source is not None and self._preview_source_owned:
+            source.close()
+        self._preview_source_owned = False
 
     def _schedule_visible_preview(self):
         if self._preview_source is None or self._pixmap_item is None:
@@ -1855,6 +1946,11 @@ class TextureAtlasBuilder(QWidget):
         self._shading_layers = []
         self._history_shading = []
         self._updating_shading = False
+        self._large_shading_preview_generation = 0
+        self._large_shading_preview_worker = None
+        self._large_shading_preview_closing = False
+        self._large_shading_preview_pending = False
+        self._large_shading_preview_displayed = False
         self._brush_source_point = None
         self._brush_source_detail_index = None
         self._complexion_color = (184, 126, 101)
@@ -1889,6 +1985,12 @@ class TextureAtlasBuilder(QWidget):
         self._material_preview_timer.setSingleShot(True)
         self._material_preview_timer.setInterval(100)
         self._material_preview_timer.timeout.connect(self._show_material_preview)
+        self._large_shading_preview_timer = QTimer(self)
+        self._large_shading_preview_timer.setSingleShot(True)
+        self._large_shading_preview_timer.setInterval(120)
+        self._large_shading_preview_timer.timeout.connect(
+            self._start_large_shading_preview
+        )
         self._history: list[tuple[Image.Image | None, list[dict]]] = []
         self._history_deltas = []
         self._history_index = -1
@@ -3318,7 +3420,7 @@ class TextureAtlasBuilder(QWidget):
             self._seam_tab_index, self._tiling_tab_index, self._workspace_tab_index,
             self._character_skin_tab_index,
             self._brush_tab_index, self._clothing_tab_index,
-            self._details_tab_index, self._shading_tab_index,
+            self._details_tab_index,
         )
         for index in unsupported_tabs:
             self._inspector.setTabEnabled(index, not large)
@@ -3327,6 +3429,14 @@ class TextureAtlasBuilder(QWidget):
                 "Not available for large tile-backed documents yet."
                 if large else "",
             )
+        self._inspector.setTabEnabled(self._shading_tab_index, True)
+        self._inspector.setTabToolTip(
+            self._shading_tab_index,
+            "Tile-backed color shading is available; embedded full-atlas masks and "
+            "depth maps are not supported for large documents."
+            if large else "",
+        )
+        self._shading_cancel_preview.setVisible(large)
         if large:
             if hasattr(self, "_btn_apply_material"):
                 self._update_material_action_state()
@@ -3373,6 +3483,16 @@ class TextureAtlasBuilder(QWidget):
             button.clicked.connect(slot)
             setattr(self, attr, button)
             self._shading_action_buttons.append(button)
+        self._shading_cancel_preview = tip(
+            QPushButton("Cancel preview"), "cancel_preview",
+            "Cancel the current large-document shading preview",
+        )
+        self._shading_cancel_preview.setVisible(False)
+        self._shading_cancel_preview.setEnabled(False)
+        self._shading_cancel_preview.clicked.connect(
+            self._cancel_large_shading_preview_from_ui
+        )
+        layout.addWidget(self._shading_cancel_preview)
         form = QFormLayout()
         self._shading_kind = tip(QComboBox(), "kind", "Shading kind")
         self._shading_kind.addItem("Highlight", "highlight")
@@ -3645,8 +3765,13 @@ class TextureAtlasBuilder(QWidget):
             return True
         self._shading_layers = layers
         self._refresh_shading(index)
-        self._push_history()
-        self._restore_atlas_view()
+        self._push_history(pixels_unchanged=True)
+        if (getattr(self, "_large_document_mode", False) and layers
+                and all(layer.get("mask") is None
+                        and layer.get("depth_map") is None for layer in layers)):
+            self._schedule_large_shading_preview()
+        else:
+            self._restore_atlas_view()
         self._schedule_autosave()
         self._set_status("Shading updated; original atlas pixels are unchanged.")
         return True
@@ -8759,6 +8884,7 @@ class TextureAtlasBuilder(QWidget):
             except Exception:
                 source_image.close()
                 raise
+        self._cancel_large_shading_preview(wait=True)
         self._autosave_timer.stop()
         self._cancel_project_saves()
         self._recovery_save_failed = False
@@ -8789,6 +8915,7 @@ class TextureAtlasBuilder(QWidget):
         self._canvas.set_selection_enabled(False)
         self._source_image = source_image
         self._working_image = working_image
+        self._large_shading_preview_displayed = False
         self._large_document_mode = isinstance(working_image, TileDocument) and (
             working_image.width * working_image.height > MAX_ATLAS_PIXELS
         )
@@ -8815,8 +8942,9 @@ class TextureAtlasBuilder(QWidget):
         )
         if self._large_document_mode:
             message += (
-                " Tiled mode: pixel tools, layer compositing and workspace editing "
-                "are disabled; region metadata, undo/redo, save, recovery and export remain available."
+                " Tiled mode: resource-free color shading, region metadata, undo/redo, "
+                "save, recovery and export are available; pixel tools, material, Details "
+                "and workspace editing remain disabled."
             )
         self._set_status(message)
         if not isinstance(image, TileDocument):
@@ -11114,7 +11242,8 @@ class TextureAtlasBuilder(QWidget):
             self._schedule_material_preview()
         elif self._preview_kind == "material":
             self._restore_atlas_view()
-        elif self._working_image is not None:
+        elif (self._working_image is not None
+                and not getattr(self, "_large_document_mode", False)):
             self._refresh_canvas()
 
     def _schedule_material_preview(self, *_args) -> None:
@@ -11123,7 +11252,9 @@ class TextureAtlasBuilder(QWidget):
                 or self._inspector.currentIndex() != 1
                 or not self._material_live_preview.isChecked()
                 or self._working_image is None or self._material is None
-                or not self._material_targets_available()):
+                or not self._material_targets_available()
+                or (getattr(self, "_large_document_mode", False)
+                    and self._large_document_material_reason())):
             self._material_preview_timer.stop()
             if self._preview_kind == "material":
                 self._restore_atlas_view()
@@ -11137,25 +11268,66 @@ class TextureAtlasBuilder(QWidget):
         return (0 <= self._selected < len(self._regions)
                 and not self._regions[self._selected].get("locked", False))
 
+    def _large_document_material_regions(self):
+        if not 0 <= self._selected < len(self._regions):
+            return []
+        target = copy.deepcopy(self._regions[self._selected])
+        target_bounds = _region_box(target, self._working_image.size)
+        regions = [target]
+        for region in self._regions:
+            if not region.get("locked", False):
+                continue
+            bounds = _region_box(region, self._working_image.size)
+            if (bounds[0] < target_bounds[2] and bounds[2] > target_bounds[0]
+                    and bounds[1] < target_bounds[3] and bounds[3] > target_bounds[1]):
+                regions.append(copy.deepcopy(region))
+        return regions
+
+    def _large_document_material_reason(self):
+        if self._material_scope.currentData() != "selected":
+            return "Large documents support selected-region material edits only."
+        if self._material_mapping.currentData() not in ("planar", "radial"):
+            return "Large-document material edits currently support planar or radial mapping."
+        if not self._material_repeat.isChecked():
+            return "Large-document material edits currently require repeating materials."
+        try:
+            regions = self._large_document_material_regions()
+            area = sum(
+                (bounds[2] - bounds[0]) * (bounds[3] - bounds[1])
+                for bounds in (
+                    _region_box(region, self._working_image.size) for region in regions
+                )
+            )
+        except (ValueError, TypeError, KeyError):
+            return "Select a valid unlocked region for material editing."
+        if not regions or area > MAX_MATERIAL_PIXELS:
+            return (
+                "The selected region and overlapping locked regions must fit the "
+                f"{MAX_MATERIAL_PIXELS:,}-pixel material working limit."
+            )
+        return ""
+
     def _update_material_action_state(self, *_args) -> None:
         button = getattr(self, "_btn_apply_material", None)
         if button is None:
             return
+        large = getattr(self, "_large_document_mode", False)
+        reason = self._large_document_material_reason() if large else ""
         ready = (
             self._working_image is not None
             and self._material is not None
             and self._material_targets_available()
-            and not getattr(self, "_large_document_mode", False)
+            and not reason
         )
         button.setEnabled(ready)
         if hasattr(self, "_btn_quick_material_preview"):
             self._btn_quick_material_preview.setEnabled(ready)
-            if getattr(self, "_large_document_mode", False):
-                button.setToolTip(
-                    "Material application is disabled for large documents until "
-                    "the operation is bounded and background-safe."
+            if large:
+                tooltip = reason or (
+                    "Background material editing is available for this selected region."
                 )
-                self._btn_quick_material_preview.setToolTip(button.toolTip())
+                button.setToolTip(tooltip)
+                self._btn_quick_material_preview.setToolTip(tooltip)
             self._btn_quick_material_cancel.setEnabled(
                 self._preview_kind == "material" or bool(self._material_workers)
             )
@@ -11192,6 +11364,7 @@ class TextureAtlasBuilder(QWidget):
             copy.deepcopy(self._contour_sampling_records),
             copy.deepcopy(self._interior_sampling_records),
             copy.deepcopy(self._detail_layers), copy.deepcopy(self._shading_layers),
+            self._atlas_state_generation,
             self._material_drop_transaction,
         )
 
@@ -11244,25 +11417,32 @@ class TextureAtlasBuilder(QWidget):
                 interior_sample_points=(self._interior_handle_entries(pixel_influence=True)
                                         if mapping == "silhouette_mesh" else None),
             )
-        image = self._working_image.copy()
+        borrow_image = isinstance(self._working_image, TileDocument)
+        image = self._working_image if borrow_image else self._working_image.copy()
+        regions = copy.deepcopy(self._regions)
+        selected = self._selected
+        if borrow_image:
+            regions = self._large_document_material_regions()
+            selected = 0
         material = None
         try:
             material = self._material.copy()
-            return dict(image=image, material=material, regions=copy.deepcopy(self._regions),
+            return dict(image=image, borrow_image=borrow_image,
+                        material=material, regions=regions,
                         details=copy.deepcopy(self._detail_layers),
                         shading=copy.deepcopy(self._shading_layers), scope=scope,
-                        selected=self._selected, options=copy.deepcopy(options))
+                        selected=selected, options=copy.deepcopy(options))
         except Exception:
-            image.close()
+            if not borrow_image:
+                image.close()
             if material is not None:
                 material.close()
             raise
 
     def _start_material_worker(self, preview, success_message=None):
-        if getattr(self, "_large_document_mode", False):
-            self._set_status(
-                "Material application is unavailable for large tile-backed documents yet."
-            )
+        if (getattr(self, "_large_document_mode", False)
+                and self._large_document_material_reason()):
+            self._set_status(self._large_document_material_reason())
             return
         self._invalidate_material_workers()
         state = self._material_request_state()
@@ -11316,7 +11496,8 @@ class TextureAtlasBuilder(QWidget):
                 and worker.generation == self._material_generation
                 and self._material_state_matches(worker.state)
             )
-            if valid and not cancelled and not error:
+            if (valid and not cancelled and not error
+                    and not isinstance(self._working_image, TileDocument)):
                 valid = (
                     _material_image_fingerprint(self._working_image) == worker.image_fingerprint
                     and _material_image_fingerprint(self._material) == worker.material_fingerprint
@@ -11328,6 +11509,11 @@ class TextureAtlasBuilder(QWidget):
                 result.close()
             if composite is not None:
                 composite.close()
+            for name in ("preview_thumbnail", "result_thumbnail"):
+                thumbnail = getattr(worker, name, None)
+                if thumbnail is not None:
+                    thumbnail.close()
+                    setattr(worker, name, None)
             if valid and error:
                 if self._material_drop_transaction is not None:
                     self._restore_material_drop_transaction(
@@ -11350,9 +11536,20 @@ class TextureAtlasBuilder(QWidget):
             return
         if worker.preview:
             result.close()
-            if self._present_material_preview(composite) and worker.success_message:
+            thumbnail = getattr(worker, "preview_thumbnail", None)
+            worker.preview_thumbnail = None
+            if (self._present_material_preview(
+                    composite, preview_thumbnail=thumbnail)
+                    and worker.success_message):
                 self._set_status(worker.success_message)
         else:
+            thumbnail = getattr(worker, "result_thumbnail", None)
+            worker.result_thumbnail = None
+            if thumbnail is not None:
+                previous = getattr(self, "_pending_large_canvas_preview", None)
+                if previous is not None:
+                    previous.close()
+                self._pending_large_canvas_preview = thumbnail
             self._commit_material_result(result, self._material_drop_transaction)
 
     def _material_state_matches(self, state):
@@ -11539,17 +11736,27 @@ class TextureAtlasBuilder(QWidget):
                 self._set_status(f"Material preview unavailable: {error}")
             return False
 
-    def _present_material_preview(self, preview) -> bool:
+    def _present_material_preview(self, preview, *, preview_thumbnail=None) -> bool:
         try:
             if self._preview_image is not None:
                 self._preview_image.close()
             self._preview_image = preview
             self._preview_kind = "material"
             self._update_material_action_state()
-            self._canvas.set_image(
-                preview, self._regions, self._selected,
-                candidate_preview=False, preserve_view=True,
-            )
+            if isinstance(preview, TileDocument):
+                self._canvas.set_image(
+                    preview, self._regions, self._selected,
+                    candidate_preview=False, take_ownership=True,
+                    preserve_view=True, preview_image=preview_thumbnail,
+                )
+            else:
+                self._canvas.set_image(
+                    preview, self._regions, self._selected,
+                    candidate_preview=False, preserve_view=True,
+                )
+            if preview_thumbnail is not None:
+                preview_thumbnail.close()
+                preview_thumbnail = None
             if self._material_mapping.currentData() == "perspective":
                 region = self._regions[self._selected]
                 points = (tuple(tuple(spin.value() for spin in point)
@@ -11637,6 +11844,8 @@ class TextureAtlasBuilder(QWidget):
             self._set_status("Material preview only; choose Apply to change the atlas.")
             return True
         except Exception as error:
+            if preview_thumbnail is not None:
+                preview_thumbnail.close()
             if self._preview_kind == "material":
                 self._restore_atlas_view()
             if self._material_drop_transaction is not None:
@@ -11734,6 +11943,10 @@ class TextureAtlasBuilder(QWidget):
             if rendered is not None:
                 self._working_image = previous
                 rendered.close()
+            pending_preview = getattr(self, "_pending_large_canvas_preview", None)
+            self._pending_large_canvas_preview = None
+            if pending_preview is not None:
+                pending_preview.close()
             if transaction is not None:
                 self._restore_material_drop_transaction(
                     f"Material application failed; prior material and settings restored: {error}"
@@ -15624,7 +15837,9 @@ class TextureAtlasBuilder(QWidget):
             image.close()
         self._history[index] = (checkpoint, self._history[index][1])
 
-    def _push_history(self, *, material_settings: dict | None = None) -> None:
+    def _push_history(
+            self, *, material_settings: dict | None = None,
+            pixels_unchanged: bool = False) -> None:
         if (self._material_drop_transaction is not None
                 and not self._material_drop_committing):
             self._restore_material_drop_transaction(
@@ -15664,10 +15879,15 @@ class TextureAtlasBuilder(QWidget):
             regions = copy.deepcopy(self._regions)
             if self._history:
                 previous_image = self._history[self._history_index][0]
-                if previous_image is None:
+                if previous_image is None and not pixels_unchanged:
                     raise RuntimeError("Current Atlas history checkpoint is missing")
-                delta = _atlas_history_delta(previous_image, self._working_image)
-            if (isinstance(delta, TilePatch) and delta.count == 0
+                if pixels_unchanged:
+                    delta = []
+                else:
+                    delta = _atlas_history_delta(previous_image, self._working_image)
+            if pixels_unchanged and self._history:
+                checkpoint = previous_image
+            elif (isinstance(delta, TilePatch) and delta.count == 0
                     and _supports_atlas_document(self._working_image)):
                 delta.close()
                 delta = []
@@ -15702,10 +15922,7 @@ class TextureAtlasBuilder(QWidget):
         self._history_seam_links.append(copy.deepcopy(self._seam_links))
         self._history_index = len(self._history) - 1
         bytes_per_atlas = self._working_image.width * self._working_image.height * 4
-        max_bytes = min(
-            MAX_ATLAS_PIXELS * 4 * 3,
-            max(bytes_per_atlas * 3, MAX_ATLAS_PIXELS * 4),
-        )
+        max_bytes = max(bytes_per_atlas * 3, MAX_ATLAS_PIXELS * 4 * 3)
         while len(self._history) > 2 and (
                 sum(isinstance(image, TileDocument) for image, _ in self._history)
                 + sum(isinstance(delta, TilePatch) for delta in self._history_deltas)
@@ -16022,20 +16239,32 @@ class TextureAtlasBuilder(QWidget):
         if self._working_image is not None:
             try:
                 if getattr(self, "_large_document_mode", False):
-                    self._canvas.set_image(
-                        self._working_image, self._regions, self._selected,
-                        preserve_view=True,
+                    has_shading = bool(self._shading_layers) and not any(
+                        layer.get("mask") is not None
+                        or layer.get("depth_map") is not None
+                        for layer in self._shading_layers
                     )
+                    pending_preview = getattr(
+                        self, "_pending_large_canvas_preview", None,
+                    )
+                    self._pending_large_canvas_preview = None
+                    try:
+                        if not self._large_shading_preview_displayed or not has_shading:
+                            self._canvas.set_image(
+                                self._working_image, self._regions, self._selected,
+                                preserve_view=True, borrow_document=True,
+                                preview_image=pending_preview,
+                            )
+                            self._large_shading_preview_displayed = False
+                    finally:
+                        if pending_preview is not None:
+                            pending_preview.close()
                     self._canvas.set_detail_handles(
                         self._detail_layers, self._detail_list.currentRow(),
                         enabled=False, regions=self._regions,
                         snap=self._detail_snap.isChecked(),
                     )
-                    self._set_status(
-                        "Large document opened in tiled mode. Layer compositing and "
-                        "pixel-editing tools remain disabled until background preview "
-                        "and editing support is complete."
-                    )
+                    self._schedule_large_shading_preview()
                     return
                 index = self._shading_list.currentRow()
                 show_depth = (
@@ -16134,10 +16363,128 @@ class TextureAtlasBuilder(QWidget):
                 and self._complexion_preview.isChecked()):
             self._show_complexion_preview()
 
-    def _set_canvas_composite(self, image):
+    def _schedule_large_shading_preview(self):
+        if not getattr(self, "_large_document_mode", False):
+            return
+        self._large_shading_preview_generation += 1
+        worker = self._large_shading_preview_worker
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+        layers = self._shading_layers
+        if not layers or any(
+                layer.get("mask") is not None or layer.get("depth_map") is not None
+                for layer in layers):
+            self._large_shading_preview_timer.stop()
+            self._shading_cancel_preview.setEnabled(False)
+            self._large_shading_preview_pending = False
+            if layers:
+                self._set_status(
+                    "Large tiled shading preview is unavailable for layers with "
+                    "embedded masks or depth maps."
+                )
+            return
+        self._large_shading_preview_pending = True
+        self._large_shading_preview_timer.start()
+
+    def _start_large_shading_preview(self):
+        if (not self._large_document_mode or self._working_image is None
+                or not self._shading_layers
+                or any(layer.get("mask") is not None or layer.get("depth_map") is not None
+                       for layer in self._shading_layers)):
+            self._large_shading_preview_pending = False
+            return
+        if self._large_shading_preview_worker is not None:
+            self._large_shading_preview_worker.cancel()
+            return
+        self._large_shading_preview_pending = False
+        worker = _LargeShadingPreviewWorker(
+            self._large_shading_preview_generation, self._working_image,
+            copy.deepcopy(self._regions), copy.deepcopy(self._shading_layers), self,
+        )
+        self._large_shading_preview_worker = worker
+        self._shading_cancel_preview.setEnabled(True)
+        worker.result_ready.connect(self._large_shading_preview_ready)
+        worker.progress.connect(self._large_shading_preview_progress)
+        worker.finished.connect(
+            lambda current=worker: self._large_shading_preview_finished(current)
+        )
+        worker.start()
+
+    def _large_shading_preview_progress(self, generation, completed, total):
+        if generation == self._large_shading_preview_generation:
+            self._set_status(
+                f"Rendering tiled shading preview · {completed:,} / {total:,} tiles"
+            )
+
+    def _large_shading_preview_ready(
+            self, generation, image, preview, error, cancelled):
+        if (cancelled or generation != self._large_shading_preview_generation
+                or self._large_shading_preview_closing):
+            if image is not None:
+                image.close()
+            if preview is not None:
+                preview.close()
+            return
+        if error:
+            if image is not None:
+                image.close()
+            if preview is not None:
+                preview.close()
+            self._set_status(f"Tiled shading preview unavailable: {error}")
+            return
+        if image is None or preview is None:
+            if image is not None:
+                image.close()
+            if preview is not None:
+                preview.close()
+            return
+        try:
+            self._set_canvas_composite(image, preview_image=preview)
+            self._large_shading_preview_displayed = True
+            self._set_status("Tiled shading preview updated.")
+        except Exception as exception:
+            image.close()
+            self._set_status(f"Tiled shading preview unavailable: {exception}")
+        finally:
+            preview.close()
+
+    def _large_shading_preview_finished(self, worker):
+        current = self._large_shading_preview_worker is worker
+        if current:
+            self._large_shading_preview_worker = None
+            self._shading_cancel_preview.setEnabled(False)
+        worker.deleteLater()
+        if (current and not self._large_shading_preview_closing
+                and self._large_document_mode and self._shading_layers
+                and self._large_shading_preview_pending
+                and worker.generation != self._large_shading_preview_generation):
+            self._large_shading_preview_timer.start()
+
+    def _cancel_large_shading_preview(self, *, wait=False):
+        self._large_shading_preview_generation += 1
+        self._large_shading_preview_pending = False
+        self._large_shading_preview_timer.stop()
+        worker = self._large_shading_preview_worker
+        if worker is not None:
+            worker.cancel()
+            if wait:
+                worker.wait()
+                if self._large_shading_preview_worker is worker:
+                    self._large_shading_preview_worker = None
+
+    def _cancel_large_shading_preview_from_ui(self):
+        self._cancel_large_shading_preview()
+        self._shading_cancel_preview.setEnabled(False)
+        self._set_status(
+            "Tiled shading preview cancelled; the last completed preview and source "
+            "pixels are unchanged."
+        )
+
+    def _set_canvas_composite(self, image, *, preview_image=None):
         if isinstance(image, TileDocument):
             self._canvas.set_image(image, self._regions, self._selected,
-                                   take_ownership=True, preserve_view=True)
+                                   take_ownership=True, preserve_view=True,
+                                   preview_image=preview_image)
             return
         if not _supports_atlas_document(image):
             self._canvas.set_image(image, self._regions, self._selected,
@@ -16206,6 +16553,8 @@ class TextureAtlasBuilder(QWidget):
         self._browser_layout_memory.cancel_pending_restore()
         self._initial_workspace_timer.stop()
         self._initial_editor_timer.stop()
+        self._large_shading_preview_closing = True
+        self._cancel_large_shading_preview(wait=True)
         self._pending_detection_candidates = None
         self._canvas.set_detection_candidate_preview(None)
         self._canvas._clear_preview_source()

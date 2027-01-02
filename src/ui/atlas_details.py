@@ -1251,7 +1251,7 @@ class _TiledDetailsPermission:
 
 def render_details(
         base, regions, layers, *, include_details=True, shading_layers=None,
-        cancel_check=None, protected_mask=None):
+        cancel_check=None, protected_mask=None, progress_callback=None):
     """Composite shading and detail layers within unlocked shapes without changing alpha."""
     check_cancelled(cancel_check)
     if isinstance(base, TileDocument) and base.mode != "RGBA":
@@ -1260,8 +1260,10 @@ def render_details(
             not isinstance(protected_mask, (Image.Image, TileDocument))
             or protected_mask.mode != "L" or protected_mask.size != base.size):
         raise ValueError("Invalid additional detail protection mask")
-    result = (base.copy(cancel_check=cancel_check) if isinstance(base, TileDocument)
-              else base.copy())
+    result = None
+    if shading_layers is None:
+        result = (base.copy(cancel_check=cancel_check)
+                  if isinstance(base, TileDocument) else base.copy())
     if shading_layers is None and (
             not include_details or not any(layer["visible"] and layer["opacity"] for layer in layers)):
         return result
@@ -1280,8 +1282,8 @@ def render_details(
                     shaded = render_shading_layers(
                         base, shading_layers, permitted_mask=permission,
                         cancel_check=cancel_check,
+                        progress_callback=progress_callback,
                     )
-                    result.close()
                     result = shaded
             elif shading_layers is None and not any(
                     region.get("points") is not None
@@ -1307,8 +1309,8 @@ def render_details(
                     shaded = render_shading_layers(
                         base, shading_layers, permitted_mask=allowed,
                         cancel_check=cancel_check,
+                        progress_callback=progress_callback,
                     )
-                    result.close()
                     result = shaded
             for layer in layers if include_details else ():
                 check_cancelled(cancel_check)
@@ -1351,5 +1353,6 @@ def render_details(
                 result.putalpha(original_alpha)
         return result
     except Exception:
-        result.close()
+        if result is not None:
+            result.close()
         raise

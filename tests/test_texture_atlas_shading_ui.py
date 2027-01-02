@@ -1,14 +1,15 @@
 import copy
 import hashlib
 import json
+from time import monotonic
 from unittest.mock import patch
 
 import pytest
 from tests.test_texture_atlas_ui import _wait_for_project_save
 from PIL import Image
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QPoint, Qt
-from PyQt6.QtGui import QHelpEvent
+from PyQt6.QtCore import QEvent, QPoint, Qt, QTimer
+from PyQt6.QtGui import QHelpEvent, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
 
@@ -26,6 +27,15 @@ def _wait_for_export(builder):
             return
         QTest.qWait(10)
     pytest.fail("Timed out waiting for atlas export")
+
+
+def _wait_for_large_shading_preview(builder):
+    for _ in range(12000):
+        worker = builder._large_shading_preview_worker
+        if worker is None and not builder._large_shading_preview_timer.isActive():
+            return
+        QTest.qWait(10)
+    pytest.fail("Timed out waiting for large tiled shading preview")
 
 
 @pytest.fixture
@@ -57,6 +67,50 @@ def rendered(builder):
         return image.copy()
 
 
+def test_public_8k_bounded_material_edit_preserves_locks_and_alpha(builder, tmp_path):
+    source = tmp_path / "material-8k.png"
+    with Image.new("RGBA", (8192, 8192), (80, 90, 100, 123)) as image:
+        image.putpixel((256, 256), (11, 12, 13, 0))
+        image.save(source)
+    with patch("src.ui.texture_atlas_builder.QFileDialog.getOpenFileName",
+               return_value=(str(source), "Images")), \
+            patch.object(builder, "_confirm_replace_open_atlas", return_value=True):
+        builder._open_atlas()
+
+    builder._regions = [
+        {"name": "editable", "x": 250, "y": 250, "width": 16, "height": 16,
+         "locked": False},
+        {"name": "protected", "x": 252, "y": 252, "width": 2, "height": 2,
+         "locked": True},
+    ]
+    builder._selected = 0
+    builder._refresh_region_list()
+    builder._material_scope.setCurrentIndex(
+        builder._material_scope.findData("selected")
+    )
+    builder._material_shading.setChecked(False)
+    builder._material = Image.new("RGBA", (2, 2), (220, 40, 30, 255))
+    builder._update_material_action_state()
+    assert builder._btn_apply_material.isEnabled()
+    with patch.object(builder, "_show_error") as show_error:
+        builder._btn_apply_material.click()
+        for _ in range(12000):
+            if not builder._material_workers:
+                break
+            QTest.qWait(10)
+        else:
+            pytest.fail("Timed out waiting for tiled material application")
+    show_error.assert_not_called()
+    assert isinstance(builder._working_image, TileDocument)
+    assert builder._working_image.getpixel((251, 251)) == (220, 40, 30, 123)
+    assert builder._working_image.getpixel((252, 252)) == (80, 90, 100, 123)
+    assert builder._working_image.getpixel((256, 256)) == (11, 12, 13, 0)
+    builder.undo()
+    assert builder._working_image.getpixel((251, 251)) == (80, 90, 100, 123)
+    builder.redo()
+    assert builder._working_image.getpixel((251, 251)) == (220, 40, 30, 123)
+
+
 def test_shading_page_actions_and_depth_disclosure_preserve_edits(builder):
     builder._inspector.setCurrentIndex(builder._shading_tab_index)
     page = builder._inspector.currentWidget()
@@ -79,7 +133,7 @@ def test_shading_page_actions_and_depth_disclosure_preserve_edits(builder):
 
 
 def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
-    """Verify the public bounded 8K Builder path without claiming full editing."""
+    """Verify normal 8K import, tiled color shading, persistence and export."""
     from src.ui import texture_atlas_builder as module
 
     source = tmp_path / "synthetic.png"
@@ -93,22 +147,27 @@ def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
     assert isinstance(builder._working_image, TileDocument)
     assert builder._working_image.size == (8192, 8192)
     assert builder._large_document_mode
-    assert "workspace editing are disabled" in builder._status.text()
+    assert "resource-free color shading" in builder._status.text()
+    assert "workspace editing remain disabled" in builder._status.text()
     builder._material = Image.new("RGBA", (2, 2), (220, 40, 30, 255))
-    builder._update_material_action_state()
-    assert not builder._btn_apply_material.isEnabled()
-    assert "disabled" in builder._btn_apply_material.toolTip().lower()
-    assert not builder._inspector.isTabEnabled(builder._tiling_tab_index)
-    assert not builder._inspector.isTabEnabled(builder._workspace_tab_index)
-    assert not builder._inspector.isTabEnabled(builder._details_tab_index)
-    assert not builder._inspector.isTabEnabled(builder._shading_tab_index)
-    assert not builder._inspector.isTabEnabled(builder._brush_tab_index)
     builder._regions = [
         {"name": "unlocked", "x": 0, "y": 0, "width": 8192, "height": 8192,
          "locked": False},
         {"name": "protected", "x": 512, "y": 512, "width": 2, "height": 2,
          "locked": True},
     ]
+    builder._selected = 0
+    builder._material_scope.setCurrentIndex(
+        builder._material_scope.findData("selected")
+    )
+    builder._update_material_action_state()
+    assert not builder._btn_apply_material.isEnabled()
+    assert "4,000,000-pixel" in builder._btn_apply_material.toolTip()
+    assert not builder._inspector.isTabEnabled(builder._tiling_tab_index)
+    assert not builder._inspector.isTabEnabled(builder._workspace_tab_index)
+    assert not builder._inspector.isTabEnabled(builder._details_tab_index)
+    assert builder._inspector.isTabEnabled(builder._shading_tab_index)
+    assert not builder._inspector.isTabEnabled(builder._brush_tab_index)
     builder._reset_history()
     builder._selected = 0
     builder._refresh_region_list()
@@ -120,6 +179,53 @@ def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
     builder.redo()
     assert builder._regions[0]["name"] == "full UV atlas"
 
+    timer_gaps = []
+    last_tick = [monotonic()]
+    heartbeat = QTimer()
+    heartbeat.setInterval(10)
+
+    def record_heartbeat():
+        now = monotonic()
+        timer_gaps.append(now - last_tick[0])
+        last_tick[0] = now
+
+    heartbeat.timeout.connect(record_heartbeat)
+    heartbeat.start()
+    stage_durations = []
+    started = monotonic()
+    builder._inspector.setCurrentIndex(builder._shading_tab_index)
+    stage_durations.append(("select shading tab", monotonic() - started))
+    started = monotonic()
+    builder._shading_add.click()
+    stage_durations.append(("add layer", monotonic() - started))
+    started = monotonic()
+    builder._shading_strength.setValue(100)
+    stage_durations.append(("change shading", monotonic() - started))
+    builder._autosave_timer.stop()
+    _wait_for_large_shading_preview(builder)
+    heartbeat.stop()
+    assert timer_gaps and max(timer_gaps) < 2.0, stage_durations
+    assert builder._shading_layers[0]["strength"] == 100
+    assert builder._working_image.getpixel((256, 256)) == (11, 12, 13, 0)
+    assert builder._working_image.getpixel((512, 512)) == (80, 90, 100, 123)
+    builder.undo()
+    assert builder._shading_layers[0]["strength"] == 30
+    _wait_for_large_shading_preview(builder)
+    builder.redo()
+    assert builder._shading_layers[0]["strength"] == 100
+    _wait_for_large_shading_preview(builder)
+    builder._shading_strength.setValue(99)
+    builder._large_shading_preview_timer.stop()
+    builder._start_large_shading_preview()
+    assert builder._large_shading_preview_worker is not None
+    builder._shading_cancel_preview.click()
+    _wait_for_large_shading_preview(builder)
+    assert "preview cancelled" in builder._status.text().lower()
+    assert builder._large_shading_preview_displayed
+    assert builder._canvas._pixmap_item is not None
+    builder._shading_strength.setValue(100)
+    _wait_for_large_shading_preview(builder)
+
     def digest(image):
         result = hashlib.sha256()
         for top in range(0, 8192, 256):
@@ -127,7 +233,36 @@ def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
                 result.update(band.tobytes())
         return result.digest()
 
-    expected = digest(builder._working_image)
+    source_digest = digest(builder._working_image)
+    with _render_atlas(
+            builder._working_image, builder._regions,
+            builder._detail_layers, builder._shading_layers) as composite:
+        expected = digest(composite)
+        expected_preview, owns_preview = module._atlas_canvas_preview(composite)
+        try:
+            expected_display = module._pil_to_pixmap(expected_preview).toImage()
+            expected_display = expected_display.convertToFormat(
+                QImage.Format.Format_RGBA8888,
+            )
+            displayed = builder._canvas._pixmap_item.pixmap().toImage()
+            displayed = displayed.convertToFormat(QImage.Format.Format_RGBA8888)
+            assert (displayed.width(), displayed.height()) == (
+                expected_preview.width, expected_preview.height,
+            )
+            actual_bytes = bytes(
+                displayed.constBits().asstring(displayed.sizeInBytes())
+            )
+            expected_bytes = bytes(
+                expected_display.constBits().asstring(expected_display.sizeInBytes())
+            )
+            assert hashlib.sha256(actual_bytes).digest() == hashlib.sha256(
+                expected_bytes,
+            ).digest()
+        finally:
+            if owns_preview:
+                expected_preview.close()
+    assert builder._large_shading_preview_displayed
+    assert builder._status.text() == "Tiled shading preview updated."
     project = tmp_path / "public.atlas.json"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",
                return_value=(str(project), "")):
@@ -138,9 +273,13 @@ def test_public_8k_builder_import_save_reopen_and_export(builder, tmp_path):
     assert builder._autosave()
     _wait_for_project_save(builder)
     assert builder._load_project(str(builder._recovery_path))
-    assert digest(builder._working_image) == expected
+    assert digest(builder._working_image) == source_digest
     assert builder._load_project(str(project))
-    assert digest(builder._working_image) == expected
+    _wait_for_large_shading_preview(builder)
+    with _render_atlas(
+            builder._working_image, builder._regions,
+            builder._detail_layers, builder._shading_layers) as reopened:
+        assert digest(reopened) == expected
 
     export = tmp_path / "public.png"
     with patch("src.ui.texture_atlas_builder.QFileDialog.getSaveFileName",

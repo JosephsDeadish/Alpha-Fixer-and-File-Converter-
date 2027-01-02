@@ -191,6 +191,24 @@ def test_document_canvas_preview_and_detail_are_windowed(app):
     assert not os.path.exists(path)
 
 
+def test_document_canvas_borrows_without_copying_or_closing_owner(app):
+    source = Image.new("RGBA", (1001, 1001), (12, 24, 36, 80))
+    document = TileDocument.from_image(source)
+    canvas = AtlasCanvas()
+    try:
+        with patch.object(
+                document, "copy",
+                side_effect=AssertionError("borrowed canvas must not clone document")):
+            canvas.set_image(document, [], borrow_document=True)
+            assert canvas._preview_source is document
+            canvas._clear_preview_source()
+        assert document.getpixel((0, 0)) == (12, 24, 36, 80)
+    finally:
+        canvas.close()
+        document.close()
+        source.close()
+
+
 def test_metadata_load_closes_document_and_reopens_pixels(atlas_builder, tmp_path):
     builder = atlas_builder
     _large_atlas(builder, tmp_path / "source.png")

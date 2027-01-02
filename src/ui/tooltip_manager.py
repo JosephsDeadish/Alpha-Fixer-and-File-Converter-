@@ -11428,6 +11428,7 @@ _SHADING_HELP = {
     "softness": ("Feather the permitted shading mask in pixels.", "Soften the shading edges.", "Blur the layer's shading boundary in pixels."),
     "profile": ("Select a preset color-shading profile.", "Choose a starting shading style.", "Pick a shading starting point, not magic lighting."),
     "apply_profile": ("Append the selected profile as editable layers.", "Add the chosen shading style to the list.", "Drop the chosen profile into the layer stack."),
+    "cancel_preview": ("Cancel the running tiled shading preview; the source atlas remains unchanged.", "Stop the large-image shading preview. Your atlas pixels stay the same.", "Stop the tiled shading render; it won't alter your original pixels."),
 }
 for _name, (_normal, _beginner, _unfiltered) in _SHADING_HELP.items():
     _key = "atlas_shading_" + _name
