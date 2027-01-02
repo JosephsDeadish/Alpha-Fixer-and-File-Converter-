@@ -1278,22 +1278,29 @@ def mask_runs_from_image(mask: Image.Image) -> list[list[int]]:
     if (not isinstance(mask, Image.Image) or mask.width < 1 or mask.height < 1
             or mask.width * mask.height > MAX_ATLAS_PIXELS):
         raise ValueError("Invalid region mask image")
-    grayscale = mask.convert("L")
-    try:
-        pixels = np.asarray(grayscale) > 0
-    finally:
-        grayscale.close()
-    padded = np.pad(pixels, ((0, 0), (1, 1)))
-    changes = np.diff(padded.astype(np.int8), axis=1)
-    if np.count_nonzero(changes == 1) > MAX_ISLAND_RUNS:
-        raise ValueError("Region mask exceeds the configured run limit")
-    starts = np.flatnonzero(changes == 1)
-    ends = np.flatnonzero(changes == -1)
+    def changes_by_band():
+        for top in range(0, mask.height, 64):
+            bottom = min(mask.height, top + 64)
+            with mask.crop((0, top, mask.width, bottom)) as band, band.convert("L") as grayscale:
+                pixels = np.asarray(grayscale) > 0
+            padded = np.pad(pixels, ((0, 0), (1, 1)))
+            yield top, np.diff(padded.astype(np.int8), axis=1)
+
+    count = 0
+    for _, changes in changes_by_band():
+        count += np.count_nonzero(changes == 1)
+        if count > MAX_ISLAND_RUNS:
+            raise ValueError("Region mask exceeds the configured run limit")
+    runs = []
     stride = mask.width + 1
-    return [
-        [int(start // stride), int(start % stride), int(end % stride)]
-        for start, end in zip(starts, ends)
-    ]
+    for top, changes in changes_by_band():
+        starts = np.flatnonzero(changes == 1)
+        ends = np.flatnonzero(changes == -1)
+        runs.extend(
+            [int(top + start // stride), int(start % stride), int(end % stride)]
+            for start, end in zip(starts, ends)
+        )
+    return runs
 
 
 def merge_candidate_regions(regions: list[dict], atlas_size: tuple[int, int]) -> dict:

@@ -149,6 +149,57 @@ def test_fragmented_mask_refuses_before_allocating_run_index_arrays():
     flatnonzero.assert_not_called()
 
 
+@pytest.mark.parametrize("mode", ["L", "RGB", "RGBA", "P"])
+def test_mask_runs_match_full_image_reference_across_bands(mode):
+    rng = np.random.default_rng(1284)
+    pixels = rng.choice([0, 0, 0, 0, 1, 200], size=(137, 23)).astype(np.uint8)
+    pixels[0, :] = 0
+    pixels[63:66, 0] = 255
+    pixels[127:, -1] = 255
+    with Image.fromarray(pixels, "L") as source, source.convert(mode) as mask:
+        with mask.convert("L") as grayscale:
+            active = np.asarray(grayscale) > 0
+        expected = []
+        for y, row in enumerate(active):
+            starts = np.flatnonzero(np.diff(np.r_[False, row, False].astype(np.int8)) == 1)
+            ends = np.flatnonzero(np.diff(np.r_[False, row, False].astype(np.int8)) == -1)
+            expected.extend([[y, int(start), int(end)] for start, end in zip(starts, ends)])
+        before = mask.tobytes()
+        assert mask_runs_from_image(mask) == expected
+        assert mask.tobytes() == before
+
+
+def test_4k_mask_run_encoding_uses_bounded_bands(monkeypatch):
+    seen = []
+    convert = Image.Image.convert
+
+    def tracked_convert(image, *args, **kwargs):
+        seen.append(image.size)
+        return convert(image, *args, **kwargs)
+
+    with Image.new("L", (4096, 4096), 255) as mask:
+        monkeypatch.setattr(Image.Image, "convert", tracked_convert)
+        runs = mask_runs_from_image(mask)
+    assert runs == [[y, 0, 4096] for y in range(4096)]
+    assert len(seen) == 128
+    assert all(width == 4096 and height <= 64 for width, height in seen)
+
+
+def test_mask_run_complexity_limit_is_global_across_bands(monkeypatch):
+    from src.core import texture_atlas
+
+    with Image.new("L", (3, 130), 0) as mask:
+        for y in (0, 63, 64, 129):
+            mask.putpixel((1, y), 255)
+        monkeypatch.setattr(texture_atlas, "MAX_ISLAND_RUNS", 4)
+        assert mask_runs_from_image(mask) == [[y, 1, 2] for y in (0, 63, 64, 129)]
+        monkeypatch.setattr(texture_atlas, "MAX_ISLAND_RUNS", 3)
+        with patch.object(texture_atlas.np, "flatnonzero") as flatnonzero:
+            with pytest.raises(ValueError, match="run limit"):
+                mask_runs_from_image(mask)
+        flatnonzero.assert_not_called()
+
+
 def test_detection_extraction_and_reconstruction_keep_exact_rgba_and_uvs(tmp_path):
     pixels = np.zeros((14, 24, 4), dtype=np.uint8)
     pixels[2:10, 2:10] = (40, 100, 220, 91)
