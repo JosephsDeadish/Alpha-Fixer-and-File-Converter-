@@ -167,6 +167,16 @@ Builder/UI tests passed 106. This does not change the 4K working limit or
 complete 4K/8K acceptance. Post-commit CodeQL timed out during Git diff and
 provided no analysis result.
 
+Region-mask run encoding now scans bounded 64-row bands in two passes: it
+checks the global run limit before allocating run indices, then encodes spans
+in the existing order. A synthetic 4096² mask regression checks conversion
+band dimensions; smaller L/RGB/RGBA/palette masks check equivalence and limits.
+Core, contour and material suites passed 227 tests. A combined Builder and
+dialog run had 235 passes and one narrow-dialog layout failure; that test
+passed in isolation, so the combined failure remains unresolved. This does not
+raise Atlas limits, demonstrate 8K editing, or complete 4K acceptance.
+CodeQL timed out during Git diff and supplied no analysis result.
+
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
 than a pair of databases per changed tile. A 128-document/patch history limit
