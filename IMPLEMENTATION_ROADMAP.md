@@ -85,7 +85,9 @@ The three theme regression cases have a mock-host initialization correction;
 the complete theme suite has not been rerun. No representative
 real-texture acceptance, new 4K/8K Builder performance measurements, or
 complete 8K Builder workflow has been demonstrated in this follow-up.
-The existing Builder size limit remains in place.
+The existing Builder size limit remains in place. Secret scanning found no
+secrets. The post-commit CodeQL check failed during its Git diff with a timeout
+and SIGPIPE; it did not provide an analysis result and was not retried.
 
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
