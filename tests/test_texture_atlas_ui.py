@@ -1204,6 +1204,34 @@ def test_asset_material_quick_action_previews_before_undoable_apply(atlas_builde
     assert builder._working_image.getpixel((3, 3)) == source_pixel
 
 
+def test_oversized_atlas_rejection_preserves_current_builder_state(atlas_builder):
+    builder = atlas_builder
+    before_pixels = builder._working_image.tobytes()
+    before_source = builder._source_image.tobytes()
+    before_path = builder._source_path
+    before_history_index = builder._history_index
+
+    class OversizedImage:
+        width = 4097
+        height = 4096
+
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    oversized = OversizedImage()
+    with pytest.raises(ValueError, match="working limit"):
+        builder._load_atlas("oversized.png", oversized)
+    assert oversized.closed
+    assert builder._source_path == before_path
+    assert builder._working_image.size == (24, 20)
+    assert builder._working_image.tobytes() == before_pixels
+    assert builder._source_image.tobytes() == before_source
+    assert builder._history_index == before_history_index
+
+
 def _material_asset(name="Dropped cloth", color=(230, 25, 45, 255), settings=None):
     image = Image.new("RGBA", (2, 2), color)
     encoded = io.BytesIO()

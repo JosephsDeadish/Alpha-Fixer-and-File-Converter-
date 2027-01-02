@@ -144,6 +144,9 @@ Builder open, as does a pending material preview that prevents recovery.
 Focused workspace, recovery, background-save and UI suites passed 200 tests.
 Workspace autosave is still synchronous, and these
 checks do not establish atomic multi-file publication or crash safety.
+A 4097×4096 Builder import regression confirms rejection leaves the currently
+open atlas, source image, and history intact. This guards the existing limit;
+it does not enable 8K editing or complete full-resolution acceptance.
 
 Builder integration now uses disk-backed checkpoints and one compact patch
 database per large-image edit, including tight changed subrectangles rather
